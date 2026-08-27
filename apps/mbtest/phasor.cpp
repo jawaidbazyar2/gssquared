@@ -809,6 +809,42 @@ void testAppletiniWarmth() {
                    impulse_expected[1] && split_tail.right == 0.0f,
            "warmth keeps independent left and right filter histories");
 
+    // Host centering happens after the exact physical card path.  A primary
+    // socket impulse must therefore acquire Appletini's full-level warmth
+    // shape in the physical right channel before that shaped residual and its
+    // tail are copied to L/R at constant power.
+    PhasorAudio::WarmthFilter physical_path;
+    PhasorAudio::WarmthFilter ay_only_path;
+    const PhasorAudio::StereoSample physical_impulse =
+        physical_path.process(0.0f, 0.25f);
+    const PhasorAudio::StereoSample ay_silence =
+        ay_only_path.process(0.0f, 0.0f);
+    const PL::StereoSample centered_impulse =
+        PL::centerPostCardSpeech(
+            {physical_impulse.left, physical_impulse.right},
+            {ay_silence.left, ay_silence.right});
+    const float centered_impulse_expected =
+        (static_cast<float>(impulse_expected[0]) / 32768.0f) *
+        PL::kCenterPanGain;
+    const PhasorAudio::StereoSample physical_tail =
+        physical_path.process(0.0f, 0.0f);
+    const PhasorAudio::StereoSample ay_silence_tail =
+        ay_only_path.process(0.0f, 0.0f);
+    const PL::StereoSample centered_tail =
+        PL::centerPostCardSpeech(
+            {physical_tail.left, physical_tail.right},
+            {ay_silence_tail.left, ay_silence_tail.right});
+    const float centered_tail_expected =
+        (static_cast<float>(impulse_expected[1]) / 32768.0f) *
+        PL::kCenterPanGain;
+    expect(std::fabs(centered_impulse.left - centered_impulse_expected) <
+               0.000001f &&
+               centered_impulse.left == centered_impulse.right &&
+               std::fabs(centered_tail.left - centered_tail_expected) <
+               0.000001f &&
+               centered_tail.left == centered_tail.right,
+           "speech is centered only after Appletini warmth and its tail");
+
     PhasorAudio::WarmthChannel reset_probe;
     const int16_t first = reset_probe.processPcm(8192);
     const int16_t continued = reset_probe.processPcm(8192);
@@ -868,6 +904,14 @@ void testAyDecode() {
     constexpr PL::AySelection none{false, false};
     constexpr PL::AySelection primary_only{true, false};
     constexpr PL::AySelection both{true, true};
+
+    expect(PL::ayControlPinsChanged(0x00),
+           "ORB writes update AY control and RESET pins");
+    expect(PL::ayControlPinsChanged(0x02),
+           "DDRB writes can assert or release AY RESET");
+    expect(!PL::ayControlPinsChanged(0x01) &&
+               !PL::ayControlPinsChanged(0x03),
+           "Port A writes do not change AY control pins");
 
     expectRoute(PL::decodeAyRoute(PL::kModePhasor, PL::kViaLow,
                                   0x03, both),
@@ -958,35 +1002,66 @@ void testStereoMapping() {
 void testAudioMixer() {
     constexpr float epsilon = 0.000001f;
 
-    const PL::StereoSample primary =
-        PL::mixAudioSample(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
-    expect(std::fabs(primary.left - PL::kCenterPanGain) < epsilon &&
-               std::fabs(primary.right - PL::kCenterPanGain) < epsilon,
-           "primary SSI is constant-power centered");
-    expect(std::fabs(primary.left * primary.left +
-                     primary.right * primary.right - 1.0f) < epsilon,
-           "center pan preserves single-SSI power");
+    const PL::StereoSample primary_physical =
+        PL::mixPhysicalCardSample(
+            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
+    expect(primary_physical.left == 0.0f &&
+               primary_physical.right == 1.0f,
+           "primary SSI enters Appletini's physical right card path");
 
-    const PL::StereoSample secondary =
-        PL::mixAudioSample(0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
-    expect(std::fabs(secondary.left - primary.left) < epsilon &&
-               std::fabs(secondary.right - primary.right) < epsilon,
-           "secondary SSI uses the same centered route");
+    const PL::StereoSample secondary_physical =
+        PL::mixPhysicalCardSample(
+            0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
+    expect(secondary_physical.left == 1.0f &&
+               secondary_physical.right == 0.0f,
+           "secondary SSI enters Appletini's physical left card path");
 
-    // 0.6 + 0.6 - 0.6/sqrt(2) = ~0.7757. An intermediate clamp after the
-    // two AY banks would instead produce ~0.5757, exposing source-order bias.
-    const PL::StereoSample cancellation =
-        PL::mixAudioSample(0.6f, 0.6f, 0.6f, 0.6f, 0.0f, -0.6f);
-    constexpr float expected =
-        1.2f - 0.6f * PL::kCenterPanGain;
-    expect(std::fabs(cancellation.left - expected) < epsilon &&
-               std::fabs(cancellation.right - expected) < epsilon,
-           "AY and SSI sources sum before the single final limiter");
+    // Saturation is per physical Appletini channel before the independent
+    // warmth filters, rather than after cross-coupling both SSI sockets.
+    const PL::StereoSample physical_limited =
+        PL::mixPhysicalCardSample(
+            0.8f, -0.8f, 0.8f, -0.8f, 1.0f, 1.0f);
+    expect(physical_limited.left == 1.0f &&
+               physical_limited.right == 0.0f,
+           "physical AY bank and AY+SSI stages saturate in hardware order");
 
-    const PL::StereoSample limited =
-        PL::mixAudioSample(0.8f, -0.8f, 0.8f, -0.8f, 1.0f, 1.0f);
-    expect(limited.left == 1.0f && limited.right > -0.2f,
-           "completed card mix is limited once at the output");
+    const PL::StereoSample nested_cancellation =
+        PL::mixPhysicalCardSample(
+            0.0f, 0.8f, 0.0f, 0.8f, 0.0f, -1.0f);
+    expect(nested_cancellation.left == 0.0f &&
+               nested_cancellation.right == 0.0f,
+           "socket speech cannot undo clipping in the preceding AY bank");
+
+    const PL::StereoSample ay_only = {0.25f, -0.25f};
+    const PL::StereoSample primary_post_card = {0.25f, 0.25f};
+    const PL::StereoSample primary_centered =
+        PL::centerPostCardSpeech(primary_post_card, ay_only);
+    const float expected_speech = 0.5f * PL::kCenterPanGain;
+    expect(std::fabs(primary_centered.left -
+                     (ay_only.left + expected_speech)) < epsilon &&
+               std::fabs(primary_centered.right -
+                     (ay_only.right + expected_speech)) < epsilon,
+           "post-card primary speech residual is centered without moving AY");
+    expect(std::fabs(
+               (primary_centered.left - ay_only.left) *
+                   (primary_centered.left - ay_only.left) +
+               (primary_centered.right - ay_only.right) *
+                   (primary_centered.right - ay_only.right) - 0.25f) < epsilon,
+           "post-card center pan preserves single-socket speech power");
+
+    const PL::StereoSample secondary_post_card = {-0.25f, -0.25f};
+    const PL::StereoSample secondary_centered =
+        PL::centerPostCardSpeech(secondary_post_card, ay_only);
+    expect(std::fabs(secondary_centered.left -
+                     (ay_only.left - expected_speech)) < epsilon &&
+               std::fabs(secondary_centered.right -
+                     (ay_only.right - expected_speech)) < epsilon,
+           "post-card secondary speech residual uses the same centered route");
+
+    const PL::StereoSample final_limited =
+        PL::centerPostCardSpeech({1.0f, 1.0f}, {0.8f, 0.8f});
+    expect(final_limited.left == 1.0f && final_limited.right == 1.0f,
+           "centered dual-socket residual has one final safety saturation");
 }
 
 } // namespace

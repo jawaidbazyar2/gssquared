@@ -57,6 +57,12 @@ constexpr int32_t kOutputSlewStep = 3000;
 constexpr uint8_t kSsiOutputScale = 10;
 constexpr uint8_t kNoiseShaperInputShift = 6;
 constexpr uint8_t kF2NoiseInputGainShift = 3;
+// The Appletini backend reaches SYNTH_OUT 151 clocks after audio_tick in its
+// 133.333 MHz fabric domain.  Production timing below converts this interval
+// into the emulator's absolute c14M clock instead of rounding it to whole XCK
+// periods; accelerated CPUs can issue more than one bus access per XCK.
+constexpr uint64_t kAppletiniFabricClockHz = 133333000;
+constexpr uint64_t kSynthPipelineFabricClocks = 151;
 
 // SSI-263 phoneme/allophone starting targets in the compatible SC-01A tract
 // parameter space.  Appletini's original inverse table left nineteen valid
@@ -713,21 +719,52 @@ public:
         resetHistory();
         output_ = 0;
         visible_output_ = 0;
+        pipeline_pending_ = false;
+        pipeline_uses_absolute_time_ = false;
+        pipeline_xck_edges_remaining_ = 0;
     }
 
     void startPhone() {
-        // Appletini aborts any in-flight multi-cycle synthesis pipeline when
-        // a new SSI phone starts. Its audio_q register consequently retains
-        // the sample that was visible at the preceding audio tick. Host-side
-        // rendering computes that next sample atomically, so discard the
-        // hidden look-ahead value before masking the old phone's histories.
-        output_ = visible_output_;
+        // Appletini only discards the hidden look-ahead while its 151-fabric-
+        // clock pipeline is still in flight.  At 133.333 MHz that spans a
+        // little more than one effective XCK/video cycle.  Once SYNTH_OUT has
+        // committed, a later phone start clears the filter histories but
+        // retains the newer audio_q value.
+        if (pipeline_pending_) {
+            output_ = visible_output_;
+        }
+        pipeline_pending_ = false;
+        pipeline_uses_absolute_time_ = false;
+        pipeline_xck_edges_remaining_ = 0;
         resetHistory();
+    }
+
+    void commitPipeline() {
+        pipeline_pending_ = false;
+        pipeline_uses_absolute_time_ = false;
+        pipeline_xck_edges_remaining_ = 0;
+    }
+
+    void clockXck() {
+        // Production launches use an absolute c14M deadline because a 7/14
+        // MHz CPU can write between effective XCK edges.  Keep this fallback
+        // only for callers that do not supply an emulated timestamp.
+        if (pipeline_pending_ && !pipeline_uses_absolute_time_ &&
+            pipeline_xck_edges_remaining_ != 0) {
+            --pipeline_xck_edges_remaining_;
+            if (pipeline_xck_edges_remaining_ == 0) {
+                commitPipeline();
+            }
+        }
     }
 
     float render(const FormantCore &sample_core,
                  const FormantCore &filter_core, bool excitation,
-                 uint8_t amplitude) {
+                 uint8_t amplitude, bool absolute_pipeline_time) {
+        // Reaching the next audio tick also proves that the preceding sample's
+        // hardware pipeline completed, including callers that render speech
+        // without advancing the independent response clock.
+        commitPipeline();
         // The RTL mixer observes audio_q at the audio-tick edge, then the
         // backend computes the sample launched by that edge.  Preserve that
         // one-sample output-register latency instead of exposing the newly
@@ -811,6 +848,13 @@ public:
             static_cast<int64_t>(output_scaled) * 2);
         const int16_t target = softLimit16(output_gain);
         output_ = slewLimit16(output_, target);
+        // mb2 renders before clockXck on a coincident emulated cycle.  Keep the
+        // result abortable through that immediate edge and commit it on the
+        // following one: 151 fabric clocks are about 1.156 effective-XCK
+        // periods.
+        pipeline_pending_ = true;
+        pipeline_uses_absolute_time_ = absolute_pipeline_time;
+        pipeline_xck_edges_remaining_ = absolute_pipeline_time ? 0 : 2;
         return static_cast<float>(visible_output) / 32768.0f;
     }
 
@@ -967,6 +1011,9 @@ private:
     int32_t presence_low_ = 0;
     int16_t output_ = 0;
     int16_t visible_output_ = 0;
+    bool pipeline_pending_ = false;
+    bool pipeline_uses_absolute_time_ = false;
+    uint8_t pipeline_xck_edges_remaining_ = 0;
 };
 
 } // namespace
@@ -998,8 +1045,30 @@ public:
         samples_remaining = 0;
         samples_total = 0;
         samples_elapsed = 0;
+        pipeline_deadline_valid = false;
+        pipeline_commit_c14m = 0;
         core.reset(cold_start);
         synth.reset();
+    }
+
+    void synchronizePipeline(uint64_t c14m_now) {
+        if (pipeline_deadline_valid && c14m_now >= pipeline_commit_c14m) {
+            synth.commitPipeline();
+            pipeline_deadline_valid = false;
+        }
+    }
+
+    void armPipelineDeadline(uint64_t c14m_now, uint64_t c14m_rate) {
+        // Round the 151-fabric-clock interval upward to the first observable
+        // c14M tick at or after SYNTH_OUT.  At both NTSC and PAL rates this is
+        // 17 c14M ticks, preserving the two accelerated-CPU ticks between one
+        // effective XCK edge and the real Appletini commit.
+        const uint64_t latency =
+            (kSynthPipelineFabricClocks * c14m_rate +
+             kAppletiniFabricClockHz - 1) /
+            kAppletiniFabricClockHz;
+        pipeline_commit_c14m = c14m_now + latency;
+        pipeline_deadline_valid = true;
     }
 
     void controlPowerDown() {
@@ -1042,6 +1111,7 @@ public:
         // verified Appletini backend masks the old IIR delay-line values when
         // that coefficient set changes.
         synth.startPhone();
+        pipeline_deadline_valid = false;
         active = true;
         response_active = true;
         duration_active = true;
@@ -1097,6 +1167,7 @@ public:
     }
 
     void clockXck() {
+        synth.clockXck();
         bool response_boundary = false;
 
         if (active && response_active) {
@@ -1135,7 +1206,12 @@ public:
         acknowledge_guard = false;
     }
 
-    float generateSample() {
+    float generateSample(bool absolute_pipeline_time = false,
+                         uint64_t c14m_now = 0,
+                         uint64_t c14m_rate = 0) {
+        if (absolute_pipeline_time) {
+            synchronizePipeline(c14m_now);
+        }
         const uint8_t amplitude = static_cast<uint8_t>(registers[3] & 0x0F);
         // Appletini suppresses both excitation paths while CTL is high or
         // amplitude is zero.  Continuing to drive hidden filter history here
@@ -1154,7 +1230,11 @@ public:
             core.filter_dirty = false;
         }
         const float sample = synth.render(
-            sample_core, core, excite, excite ? amplitude : 0);
+            sample_core, core, excite, excite ? amplitude : 0,
+            absolute_pipeline_time);
+        if (absolute_pipeline_time) {
+            armPipelineDeadline(c14m_now, c14m_rate);
+        }
 
         if (active) {
             ++samples_elapsed;
@@ -1185,6 +1265,8 @@ public:
     uint32_t samples_remaining = 0;
     uint32_t samples_total = 0;
     uint32_t samples_elapsed = 0;
+    bool pipeline_deadline_valid = false;
+    uint64_t pipeline_commit_c14m = 0;
 };
 
 SSI263::SSI263() : impl_(std::make_unique<Impl>()) {
@@ -1249,6 +1331,13 @@ void SSI263::write(uint8_t reg, uint8_t value) {
     }
 }
 
+void SSI263::writeTimed(uint8_t reg, uint8_t value, uint64_t c14m_now,
+                        uint64_t c14m_rate) {
+    (void)c14m_rate;
+    impl_->synchronizePipeline(c14m_now);
+    write(reg, value);
+}
+
 uint8_t SSI263::read(uint8_t /*reg*/) const {
     return impl_->ready ? 0x80 : 0x00;
 }
@@ -1283,6 +1372,10 @@ bool SSI263::takeCompletion() {
 
 float SSI263::renderSample() {
     return impl_->generateSample();
+}
+
+float SSI263::renderSampleTimed(uint64_t c14m_now, uint64_t c14m_rate) {
+    return impl_->generateSample(true, c14m_now, c14m_rate);
 }
 
 void SSI263::mixSamples(std::vector<float> &stereo, uint32_t sample_count) {

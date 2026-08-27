@@ -60,6 +60,11 @@ public:
     // Registers 0..4 are DURPHON, INFLECT, RATEINF, CTTRAMP and FILFREQ.
     // The chip decodes registers 4..7 as aliases of FILFREQ.
     void write(uint8_t reg, uint8_t value);
+    // Timestamped production writes distinguish Appletini's 151-fabric-clock
+    // sample commit from the earlier effective-XCK boundary at accelerated
+    // CPU speeds. The timestamp is in NClock's absolute c14M units.
+    void writeTimed(uint8_t reg, uint8_t value, uint64_t c14m_now,
+                    uint64_t c14m_rate);
     uint8_t read(uint8_t reg) const;
 
     bool ready() const;
@@ -79,6 +84,7 @@ public:
     // Render exactly one mono sample at kSampleRate. Response/D7 timing remains
     // driven exclusively by clockXck().
     float renderSample();
+    float renderSampleTimed(uint64_t c14m_now, uint64_t c14m_rate);
 
     // Mix mono speech into an interleaved stereo Mockingboard frame.
     void mixSamples(std::vector<float> &stereo, uint32_t sample_count);

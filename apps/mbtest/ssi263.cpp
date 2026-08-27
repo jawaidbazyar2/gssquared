@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include "devices/mockingboard/SSI263.hpp"
@@ -604,6 +605,32 @@ int main() {
         }
     }
 
+    // Exercise every native phone through the same Appletini-clocked render
+    // path used by the golden vectors.  The RTL's final slew limiter permits
+    // at most 3000 PCM counts between adjacent samples, and its verified
+    // phoneme set never reaches either hard PCM rail.  This turns the reported
+    // per-phoneme scratch/clipping failure into an exhaustive regression
+    // instead of relying only on the two detailed waveform windows above.
+    for (uint8_t phone = 0; phone < kExpectedNativeRows.size(); ++phone) {
+        const std::vector<int16_t> phone_pcm =
+            renderAppletiniReference(phone, 0xE6);
+        int16_t previous = 0;
+        for (size_t sample = 0; sample < phone_pcm.size(); ++sample) {
+            const int16_t output = phone_pcm[sample];
+            const int32_t step = std::abs(
+                static_cast<int32_t>(output) -
+                static_cast<int32_t>(previous));
+            if (output == INT16_MIN || output == INT16_MAX || step > 3000) {
+                std::fprintf(stderr,
+                    "SSI-263 phone $%02X clipped/slewed at sample %zu "
+                    "(previous=%d output=%d step=%d)\n",
+                    phone, sample, previous, output, step);
+                return 1;
+            }
+            previous = output;
+        }
+    }
+
     // Every public response mode and RATE value uses exact effective-XCK
     // counts. D7 is a request boundary: ACK clears it without stopping or
     // restarting the phone, and the next full interval asserts it again.
@@ -885,6 +912,148 @@ int main() {
                 boundary, chained[boundary - 1], chained[boundary]);
             return 1;
         }
+    }
+
+    // Appletini's fixed-point sample reaches SYNTH_OUT 151 fabric clocks
+    // after audio_tick: later than one effective XCK/video cycle, but before
+    // two.  A phone start before that commit aborts the look-ahead sample;
+    // after the commit it must retain the newer audio_q value.  The chained
+    // hash above exercises only the immediate-abort phase.
+    constexpr size_t phase_probe_sample = kP08WindowOffset + 10;
+    const int16_t phase_probe_visible = p08_ff00[phase_probe_sample];
+    const int16_t phase_probe_committed = p08_ff00[phase_probe_sample + 1];
+    if (phase_probe_visible == phase_probe_committed) {
+        std::fprintf(stderr, "SSI-263 phone-start phase probe is degenerate\n");
+        return 1;
+    }
+
+    const auto preparePhoneStartPhase = [](SSI263 &speech) {
+        speech.write(4, 0x00);
+        speech.write(2, 0xA8);
+        speech.write(1, 0x40);
+        speech.write(0, 0x08);
+        speech.write(3, 0x5A);
+
+        uint64_t xck_phase = 0;
+        int16_t visible = 0;
+        for (size_t sample = 0; sample <= phase_probe_sample; ++sample) {
+            visible = pcm16(speech.renderSample());
+            if (sample != phase_probe_sample) {
+                xck_phase += kAppletiniEffectiveXckRate;
+                const uint64_t ticks = xck_phase / SSI263::kSampleRate;
+                xck_phase %= SSI263::kSampleRate;
+                clockTicks(speech, ticks);
+            }
+        }
+        return visible;
+    };
+
+    SSI263 immediate_start;
+    SSI263 one_edge_start;
+    SSI263 two_edge_start;
+    if (preparePhoneStartPhase(immediate_start) != phase_probe_visible ||
+        preparePhoneStartPhase(one_edge_start) != phase_probe_visible ||
+        preparePhoneStartPhase(two_edge_start) != phase_probe_visible) {
+        std::fprintf(stderr, "SSI-263 phone-start phase setup diverged\n");
+        return 1;
+    }
+
+    immediate_start.write(0, 0x30);
+    one_edge_start.clockXck();
+    one_edge_start.write(0, 0x30);
+    two_edge_start.clockXck();
+    two_edge_start.clockXck();
+    two_edge_start.write(0, 0x30);
+
+    const int16_t immediate_output = pcm16(immediate_start.renderSample());
+    const int16_t one_edge_output = pcm16(one_edge_start.renderSample());
+    const int16_t two_edge_output = pcm16(two_edge_start.renderSample());
+    if (immediate_output != phase_probe_visible ||
+        one_edge_output != phase_probe_visible ||
+        two_edge_output != phase_probe_committed) {
+        std::fprintf(stderr,
+            "SSI-263 phone-start pipeline phase mismatch "
+            "(visible=%d committed=%d immediate=%d one=%d two=%d)\n",
+            phase_probe_visible, phase_probe_committed, immediate_output,
+            one_edge_output, two_edge_output);
+        return 1;
+    }
+
+    // One effective NTSC XCK/video interval is about 14 c14M ticks, while
+    // Appletini reaches SYNTH_OUT after 151 clocks at 133.333 MHz: the first
+    // observable committed instant is c14M tick 17.  A 7/14 MHz CPU can issue
+    // a DURPHON write in the otherwise invisible ticks 15 and 16, so the
+    // production timestamp path must not round the pipeline down to one XCK.
+    constexpr uint64_t kNtscC14mRate = 14318180;
+    constexpr uint64_t kAppletiniFabricRate = 133333000;
+    constexpr uint64_t kPipelineFabricClocks = 151;
+    constexpr uint64_t kPipelineC14mTicks =
+        (kPipelineFabricClocks * kNtscC14mRate +
+         kAppletiniFabricRate - 1) / kAppletiniFabricRate;
+    static_assert(kPipelineC14mTicks == 17);
+
+    const auto prepareTimedPhoneStartPhase = [](SSI263 &speech) {
+        speech.write(4, 0x00);
+        speech.write(2, 0xA8);
+        speech.write(1, 0x40);
+        speech.write(0, 0x08);
+        speech.write(3, 0x5A);
+
+        uint64_t c14m_now = 0;
+        uint64_t sample_phase = 0;
+        uint64_t xck_phase = 0;
+        int16_t visible = 0;
+        for (size_t sample = 0; sample <= phase_probe_sample; ++sample) {
+            visible = pcm16(speech.renderSampleTimed(
+                c14m_now, kNtscC14mRate));
+            if (sample != phase_probe_sample) {
+                xck_phase += kAppletiniEffectiveXckRate;
+                const uint64_t ticks = xck_phase / SSI263::kSampleRate;
+                xck_phase %= SSI263::kSampleRate;
+                clockTicks(speech, ticks);
+                sample_phase += kNtscC14mRate;
+                c14m_now += sample_phase / SSI263::kSampleRate;
+                sample_phase %= SSI263::kSampleRate;
+            }
+        }
+        return std::pair<int16_t, uint64_t>{visible, c14m_now};
+    };
+
+    SSI263 before_fabric_commit;
+    SSI263 at_fabric_commit;
+    const auto [before_visible, before_launch] =
+        prepareTimedPhoneStartPhase(before_fabric_commit);
+    const auto [at_visible, at_launch] =
+        prepareTimedPhoneStartPhase(at_fabric_commit);
+    if (before_visible != phase_probe_visible ||
+        at_visible != phase_probe_visible || before_launch != at_launch) {
+        std::fprintf(stderr,
+            "SSI-263 absolute pipeline phase setup diverged\n");
+        return 1;
+    }
+
+    before_fabric_commit.writeTimed(
+        0, 0x30, before_launch + kPipelineC14mTicks - 1,
+        kNtscC14mRate);
+    at_fabric_commit.writeTimed(
+        0, 0x30, at_launch + kPipelineC14mTicks,
+        kNtscC14mRate);
+    const int16_t before_fabric_output = pcm16(
+        before_fabric_commit.renderSampleTimed(
+            before_launch + kPipelineC14mTicks - 1,
+            kNtscC14mRate));
+    const int16_t at_fabric_output = pcm16(
+        at_fabric_commit.renderSampleTimed(
+            at_launch + kPipelineC14mTicks,
+            kNtscC14mRate));
+    if (before_fabric_output != phase_probe_visible ||
+        at_fabric_output != phase_probe_committed) {
+        std::fprintf(stderr,
+            "SSI-263 absolute c14M commit mismatch "
+            "(visible=%d committed=%d before=%d at=%d)\n",
+            phase_probe_visible, phase_probe_committed,
+            before_fabric_output, at_fabric_output);
+        return 1;
     }
 
     // Registers 4..7 alias the same FILFREQ latch even though that latch does

@@ -153,6 +153,13 @@ constexpr uint8_t ayChipForVia(uint8_t via) {
     return via == kViaHigh ? kAyChipForHighVia : kAyChipForLowVia;
 }
 
+// VIA ORB is register 0 and DDRB is register 2. Either write can change the
+// effective PB control pins because input-configured bits are pulled high.
+// In particular, changing DDRB alone can assert or release active-low PB2.
+constexpr bool ayControlPinsChanged(uint8_t via_register) {
+    return via_register == 0x00 || via_register == 0x02;
+}
+
 struct AySelection {
     bool primary;
     bool secondary;
@@ -231,23 +238,40 @@ constexpr float limitAudioSample(float sample) {
     return sample > 1.0f ? 1.0f : (sample < -1.0f ? -1.0f : sample);
 }
 
-// Combine the two already-stereo AY banks and the two mono SSI sockets.  Keep
-// every intermediate in the float mix domain and saturate only the completed
-// card output; clipping after each source would make cancellation and the
-// result itself depend on source order.
-constexpr StereoSample mixAudioSample(float ay_primary_left,
-                                      float ay_primary_right,
-                                      float ay_secondary_left,
-                                      float ay_secondary_right,
-                                      float ssi_secondary,
-                                      float ssi_primary) {
-    const float centered_speech =
-        (ssi_secondary + ssi_primary) * kCenterPanGain;
+// Reproduce Appletini's physical card topology before any host-side speech
+// centering.  The secondary SSI socket feeds the left card channel and the
+// primary socket feeds the right; each channel is saturated independently
+// before it enters that channel's warmth network.
+constexpr StereoSample mixPhysicalCardSample(float ay_primary_left,
+                                              float ay_primary_right,
+                                              float ay_secondary_left,
+                                              float ay_secondary_right,
+                                              float ssi_secondary,
+                                              float ssi_primary) {
+    const float ay_left =
+        limitAudioSample(ay_primary_left + ay_secondary_left);
+    const float ay_right =
+        limitAudioSample(ay_primary_right + ay_secondary_right);
     return {
-        limitAudioSample(ay_primary_left + ay_secondary_left +
-                         centered_speech),
-        limitAudioSample(ay_primary_right + ay_secondary_right +
-                         centered_speech),
+        limitAudioSample(ay_left + ssi_secondary),
+        limitAudioSample(ay_right + ssi_primary),
+    };
+}
+
+// Center only the post-card speech residual.  `physical_card` and `ay_only`
+// have already traversed independent, persistent copies of Appletini's
+// nonlinear warmth path.  Their difference is therefore the exact audible
+// contribution (including the filter tail and any local AY interaction) of
+// each physical SSI socket.  Moving that residual after the card path keeps
+// Appletini's speech timbre while satisfying GSSquared's both-speakers policy.
+constexpr StereoSample centerPostCardSpeech(StereoSample physical_card,
+                                            StereoSample ay_only) {
+    const float centered_speech =
+        ((physical_card.left - ay_only.left) +
+         (physical_card.right - ay_only.right)) * kCenterPanGain;
+    return {
+        limitAudioSample(ay_only.left + centered_speech),
+        limitAudioSample(ay_only.right + centered_speech),
     };
 }
 

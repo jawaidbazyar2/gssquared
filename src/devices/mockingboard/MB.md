@@ -393,7 +393,21 @@ Mode 0 ignores the extra chip-select behavior and exposes only the two primary
 AYs. Mode 5 exposes all four and doubles their master clock, as a real Phasor
 does. Mode 7 exposes the two AYs behind VIA-B but leaves their clock at the
 normal Mockingboard rate. The two AYs behind a VIA share that VIA's existing
-stereo placement.
+stereo placement. PB2 is a held level shared by both AY banks behind that VIA;
+either ORB or DDRB can assert or release it. While low, the AY divider, noise,
+envelope, registers, and address latch remain reset rather than merely receiving
+a reset pulse.
+
+AY synthesis follows Appletini's YM2149 core at the master-clock edge level:
+the shared divide-by-eight tone cadence, divide-by-sixteen noise cadence,
+17-bit noise polynomial and toggle, registered envelope enables, all 16
+five-bit envelope shapes, and register 6/13 reset-pulse priority. The unusual
+zero-period tone output also preserves the RTL's literal one-based mixer-bit
+index. Tone and noise are logical gates for one channel volume rather than
+additive sources. The 32-entry AY DAC table is converted with the same four-bit
+PCM shift as Appletini, so one full-scale voice is `255 * 16 / 32768` and six
+voices on one native-mode side remain below 0.75 instead of overdriving the
+card mixer.
 
 ## Dual SSI-263 sockets
 
@@ -410,18 +424,21 @@ A2-A0 select registers 0-7, with 4-7 all aliasing FILFREQ. Because the selects
 are independent, a write with both A6 and A5 set reaches both speech chips.
 The coincident VIA decode still occurs according to the current card mode.
 
-Each SSI is a mono source. GSSquared centers both sockets into the left and
-right channels of the shared 48 kHz card stream with a constant-power
-`1/sqrt(2)` coefficient. Software using only the usual primary socket is thus
-audible in both speakers without doubling its total power. The AY banks retain
-their existing stereo placement. The card mixer sums the active AY and centered
-SSI sources in floating point and saturates once at the completed card output;
-this avoids source-order-dependent clipping. The saturated mix then passes
-through the same fixed +8 card-level warmth network used by Appletini: a
-warm-band boost, one-quarter treble subtraction, and a soft knee at 20480 PCM.
-The three FPGA-rate one-poles are collapsed to deterministic Q1.31 updates on
-the 48 kHz card timeline. Their state survives an Apple warm reset and is
-cleared by a cold/card reset.
+Each SSI is a mono source. The physical card path first follows Appletini
+exactly: the secondary socket enters the left AY channel, the primary socket
+enters the right AY channel, each active AY bank saturates before speech is
+added with a second per-channel saturation, and both completed channels
+traverse the fixed +8 warmth network at full socket level. A parallel
+AY-only warmth path then exposes each socket's exact post-card speech residual.
+GSSquared centers those residuals into the left and right outputs with a
+constant-power `1/sqrt(2)` coefficient, so software using only the usual
+primary socket is audible in both speakers without changing the total speech
+power or moving the AY stereo image. The final centered sum has one safety
+saturation for coherent dual-socket output. The warmth network provides a
+warm-band boost, one-quarter treble subtraction, and a soft knee at 20480 PCM;
+its three FPGA-rate one-poles are collapsed to deterministic Q1.31 updates on
+the 48 kHz card timeline. Both physical and AY-only filter histories survive
+an Apple warm reset and are cleared together by a cold/card reset.
 
 The exact 48 kHz synthesis stream is independent of the host audio device
 clock. The SDL output starts behind a 50 ms safety prefill, targets a 60 ms
@@ -515,8 +532,9 @@ the Appletini signal path at 48 kHz with Q15 filter coefficients, saturating
 24-bit intermediate stages, and signed 16-bit output. Its output stage mirrors
 Appletini's soft limiter (a knee at +/-8192 with 4:1 compression beyond it) and
 limits adjacent output changes to 3000 counts per sample. The result is then
-converted to the card mixer's floating-point domain for constant-power stereo
-placement and the single final card-output saturation described above.
+converted to the card mixer's floating-point domain for the physical
+Appletini mix/warmth path, followed by the post-card constant-power speech
+placement and final safety saturation described above.
 
 This remains neither a transistor-level SC-02 model nor a claim of equivalence
 to every analog SSI-263. Native selector-4/control routing that has no

@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <deque>
 #include <vector>
+#include "AYEnvelope.hpp"
+#include "AYToneNoise.hpp"
 #include "debug.hpp"
 #include "PhasorAudio.hpp"
 #include "util/EventTimer.hpp"
@@ -55,8 +57,8 @@ constexpr uint32_t OUTPUT_SAMPLE_RATE_INT = PhasorAudio::kSampleRate;
 struct RegisterEvent {
     double timestamp;      // Time in seconds when this event occurs
     uint8_t chip_index;    // Which AY chip (0 or 1)
-    uint8_t register_num;  // Which register (0-13)
-    uint8_t value;         // New value for the register
+    uint8_t register_num;  // Which register (0-15), or AY_RESET_EVENT
+    uint8_t value;         // New register value, or RESET level (1 asserted)
     
     // For sorting events by timestamp
     bool operator<(const RegisterEvent& other) const {
@@ -64,63 +66,42 @@ struct RegisterEvent {
     }
 };
 
-#if 0
-// Add a static array for the normalized volume levels
-static const float normalized_levels[16] = {
-    0.00000,
-    0.00795,
-    0.01123,
-    0.01586,
-    0.02241,
-    0.03165,
-    0.04470,
-    0.06313,
-    0.08917,
-    0.12595,
-    0.17790,
-    0.25127,
-    0.35489,
-    0.50126,
-    0.70800,
-    1.00000,
-};
-#endif
+inline constexpr uint8_t AY_RESET_EVENT = 0xff;
 
-#if 1
-// Add a static array for the normalized volume levels
-static const float normalized_levels[16] = {
-    0x0000 / 65535.0f * 0.25f, 0x0385 / 65535.0f * 0.25f, 0x053D / 65535.0f * 0.25f, 0x0770 / 65535.0f * 0.25f,
-    0x0AD7 / 65535.0f * 0.25f, 0x0FD5 / 65535.0f * 0.25f, 0x15B0 / 65535.0f * 0.25f, 0x230C / 65535.0f * 0.25f,
-    0x2B4C / 65535.0f * 0.25f, 0x43C1 / 65535.0f * 0.25f, 0x5A4B / 65535.0f * 0.25f, 0x732F / 65535.0f * 0.25f,
-    0x9204 / 65535.0f * 0.25f, 0xAFF1 / 65535.0f * 0.25f, 0xD921 / 65535.0f * 0.25f, 0xFFFF / 65535.0f * 0.25f
-};
+namespace Ay8910Audio {
 
-// Add a static array for the normalized volume levels
-/* static const float normalized_levels[16] = {
-    0x0000 / 65535.0f, 0x0385 / 65535.0f, 0x053D / 65535.0f, 0x0770 / 65535.0f,
-    0x0AD7 / 65535.0f, 0x0FD5 / 65535.0f, 0x15B0 / 65535.0f, 0x230C / 65535.0f,
-    0x2B4C / 65535.0f, 0x43C1 / 65535.0f, 0x5A4B / 65535.0f, 0x732F / 65535.0f,
-    0x9204 / 65535.0f, 0xAFF1 / 65535.0f, 0xD921 / 65535.0f, 0xFFFF / 65535.0f
-};
- */
-#endif
+// Appletini hdl/apple/YM2149.sv gates each channel with
+//   (tone disabled OR tone output) AND (noise disabled OR noise output).
+// A disabled generator is therefore forced open; tone and noise are never
+// additive audio sources and can never double the selected channel volume.
+inline constexpr float gatedChannelOutput(bool tone_disabled,
+                                          bool tone_output,
+                                          bool noise_disabled,
+                                          bool noise_output,
+                                          float volume) noexcept {
+    const bool gate = (tone_disabled || tone_output) &&
+                      (noise_disabled || noise_output);
+    return gate ? volume : 0.0f;
+}
+
+} // namespace Ay8910Audio
 
  class AY8910s {
     private:
+        using ToneChannel = Ay8910ToneNoise::ToneChannel;
+
         // Constants
-        static constexpr double MASTER_CLOCK = /* 1020500.0 */ 1020484.0; // 1MHz
-        static constexpr int CLOCK_DIVIDER = 16;
-        static constexpr double CHIP_FREQUENCY = MASTER_CLOCK / CLOCK_DIVIDER; // 62.5kHz
-        static constexpr int ENVELOPE_CLOCK_DIVIDER = 256;  // First stage divider for envelope
+        static constexpr double MASTER_CLOCK = Ay8910Envelope::kMasterClockHz;
         static constexpr float FILTER_CUTOFF = 0.3f; // Filter coefficient (0-1) (lower is more aggressive)
         
-        float get_volume(uint8_t volsetting) {
-            return normalized_levels[volsetting]; /*  * 0.25f */;
+        static constexpr float get_volume(uint8_t volsetting) {
+            return Ay8910Envelope::fixedVolume(volsetting);
         }
 
     public:
         AY8910s(std::vector<float>* buffer, EventTimer *event_timer,  NClock *clock, AudioSystem *audio_system /* , InterruptController *irq_control, uint8_t slot */) 
-            : current_time(0.0), time_accumulator(0.0), envelope_time_accumulator(0.0), audio_buffer(buffer), audio_system(audio_system) {
+            : current_time(0.0), master_time_accumulator(0.0),
+              audio_buffer(buffer), audio_system(audio_system) {
             // Initialize per-chip bus address latch to "invalid / no register
             // selected" so writes without a preceding LATCH are ignored
             // (matches AY8913 power-on/reset behavior; audited by mb-audit
@@ -129,36 +110,12 @@ static const float normalized_levels[16] = {
             reg_num[1] = 0xFF;
             // Initialize chips
             for (int c = 0; c < 2; c++) {
-                // Initialize registers to 0
-                for (int r = 0; r < AY_8913_REGISTER_COUNT; r++) {
-                    chips[c].registers[r] = 0;
+                resetChipPlaybackState(chips[c]);
+                live_reset_asserted[c] = false;
+                playback_reset_asserted[c] = false;
+                for (int r = 0; r < AY_8913_REGISTER_COUNT; ++r) {
                     chips[c].live_registers[r] = 0;
                 }
-                
-                // Initialize tone channels
-                for (int i = 0; i < 3; i++) {
-                    chips[c].tone_channels[i].period = 0;
-                    //chips[c].tone_channels[i].counter = 0; // TODO: was 1, for testing claude suggestion.
-                    chips[c].tone_channels[i].counter = 1;
-                    chips[c].tone_channels[i].output = false;
-                    chips[c].tone_channels[i].volume = 0;
-                    chips[c].tone_channels[i].use_envelope = false;
-                }
-                
-                // Initialize noise generator
-                chips[c].noise_period = 1;
-                chips[c].noise_counter = 1;
-                chips[c].noise_rng = 1;
-                chips[c].noise_output = false;
-                chips[c].mixer_control = 0;
-                chips[c].envelope_period = 0;
-                chips[c].envelope_shape = 0;
-                chips[c].envelope_counter = 0;
-                chips[c].envelope_output = 0;
-                chips[c].envelope_hold = false;
-                chips[c].envelope_attack = false;
-                chips[c].current_envelope_level = 0.0f;
-                chips[c].target_envelope_level = 0.0f;
             }
             for (int i = 0; i < 7; i++) {
                 filters[i].last_sample = 0.0f;
@@ -183,18 +140,22 @@ static const float normalized_levels[16] = {
         }
         
         void reset() {
+            pending_events.clear();
+            master_time_accumulator = 0.0;
             for (int c = 0; c < 2; c++) {
-                for (int r = 0; r < AY_8913_REGISTER_COUNT; r++) {
-                    chips[c].registers[r] = 0;
+                resetChipPlaybackState(chips[c]);
+                live_reset_asserted[c] = false;
+                playback_reset_asserted[c] = false;
+                for (int r = 0; r < AY_8913_REGISTER_COUNT; ++r) {
                     chips[c].live_registers[r] = 0;
                 }
-                chips[c].registers[Mixer_Control] = 0x3F; // channels disabled
-                chips[c].live_registers[Mixer_Control] = 0x3F; // channels disabled
-                chips[c].mixer_control = 0x3F; // channels disabled
                 // Invalidate the AY register-address latch on reset (see
                 // constructor comment). Any value >= AY_8913_REGISTER_COUNT
                 // serves as the sentinel for "no register selected".
                 reg_num[c] = 0xFF;
+            }
+            for (filter_state& filter : filters) {
+                filter.last_sample = 0.0f;
             }
             // Zero the R-channel decorrelation delay line so reset produces
             // a clean output with no residual samples from the previous run.
@@ -217,15 +178,14 @@ static const float normalized_levels[16] = {
         AyBusResult busCycle(uint8_t chip_index, uint8_t pa, uint8_t pb, double time_seconds) {
             if (chip_index > 1) return { false, 0 };
 
+            const bool reset_asserted = (pb & 0b100) == 0;
+            setResetLine(chip_index, reset_asserted, time_seconds);
+
             // ~RESET asserted: zero all 16 registers at this timestamp and
             // invalidate the address latch. A subsequent WRITE (without a new
             // LATCH) must be ignored, and a subsequent READ must produce HiZ
             // (no data driven onto Port A).
-            if ((pb & 0b100) == 0) {
-                for (uint8_t r = 0; r < AY_8913_REGISTER_COUNT; r++) {
-                    queueRegisterChange(time_seconds, chip_index, r, 0);
-                }
-                reg_num[chip_index] = 0xFF;
+            if (reset_asserted) {
                 return { false, 0 };
             }
 
@@ -288,11 +248,55 @@ static const float normalized_levels[16] = {
                 printf("[Current Time: %12.6f] Event timestamp is in the past: %12.6f\n", current_time, dbg_last_event);
             }
         }
+
+        // Timestamp both edges of the physical active-low RESET pin. Appletini
+        // holds every YM2149 state machine in reset for the entire low level;
+        // treating assertion as a one-shot pulse lets its divider, envelope,
+        // and LFSR advance with the wrong phase before release.
+        //
+        // CPU-visible registers and the address latch are cleared immediately
+        // on assertion. Playback sees the level at its timestamp so queued
+        // writes preceding the edge retain their original ordering.
+        void setResetLine(uint8_t chip_index, bool asserted,
+                          double timestamp) {
+            if (chip_index > 1) {
+                return;
+            }
+            if (live_reset_asserted[chip_index] == asserted) {
+                return;
+            }
+
+            live_reset_asserted[chip_index] = asserted;
+            pending_events.push_back({
+                timestamp, chip_index, AY_RESET_EVENT,
+                static_cast<uint8_t>(asserted ? 1 : 0)});
+            if (asserted) {
+                for (int r = 0; r < AY_8913_REGISTER_COUNT; ++r) {
+                    chips[chip_index].live_registers[r] = 0;
+                }
+                reg_num[chip_index] = 0xFF;
+            }
+
+            dbg_last_event = timestamp;
+            dbg_last_time = current_time;
+        }
         
         // Process a register change
         void processRegisterChange(const RegisterEvent& event) {
-            if (event.chip_index > 1 || event.register_num > 15) {
+            if (event.chip_index > 1) {
                 return; // Invalid event
+            }
+
+            if (event.register_num == AY_RESET_EVENT) {
+                const bool asserted = event.value != 0;
+                playback_reset_asserted[event.chip_index] = asserted;
+                if (asserted) {
+                    resetChipPlaybackState(chips[event.chip_index]);
+                }
+                return;
+            }
+            if (event.register_num > 15) {
+                return;
             }
             
             AY3_8910& chip = chips[event.chip_index];
@@ -319,11 +323,9 @@ static const float normalized_levels[16] = {
                     setChannelAlpha(event.chip_index, 2);
                     break;
 
-                    case Noise_Period: // Noise period
-                    chip.noise_period = event.value & 0x1F;
-                    if (chip.noise_period == 0) {
-                        chip.noise_period = 1; // Avoid division by zero
-                    }
+                case Noise_Period: // Noise period
+                    chip.setNoisePeriod(event.value);
+                    chip.resetNoiseCounter();
                     break;
                     
                 case Mixer_Control: // Mixer control
@@ -339,15 +341,7 @@ static const float normalized_levels[16] = {
                     break;
                     
                 case Envelope_Shape: // Envelope shape
-                    chip.envelope_shape = event.value & 0x0F;
-                    // Reset envelope state
-                    chip.envelope_counter = 0;
-                    chip.envelope_hold = false;
-                    // Start in the correct phase based on Attack bit
-                    chip.envelope_attack = (chip.envelope_shape & 0x04) != 0;
-                    // Set initial output value based on attack/decay
-                    chip.envelope_output = chip.envelope_attack ? 0 : 15;
-                    chip.target_envelope_level = get_volume(chip.envelope_output);
+                    chip.writeShape(event.value);
                     break;
                     
                 case Ampl_A: // Channel A volume
@@ -357,175 +351,54 @@ static const float normalized_levels[16] = {
                         int channel = event.register_num - Ampl_A;
                         uint16_t volsetting = event.value & 0x0F;
                         // Check if envelope is enabled (bit 4)
-#if 0
-                        chip.tone_channels[channel].use_envelope = (event.value & 0x10) != 0;
-                        chip.tone_channels[channel].volume = normalized_levels[volsetting];
-                        //printf("%12.4f|chip %d channel %d use_envelope %d volume %d/%f\n", event.timestamp, event.chip_index, channel, chip.tone_channels[channel].use_envelope, volsetting, chip.tone_channels[channel].volume);
-#endif
-#if 1
                         if (event.value & 0x10) {
                             chip.tone_channels[channel].use_envelope = true;
-                            // Set initial volume from current envelope output, normalized to 0-1
-                            chip.tone_channels[channel].volume = normalized_levels[chip.envelope_output];
+                            chip.tone_channels[channel].volume =
+                                Ay8910Envelope::envelopeVolume(chip.envelope_output);
                         } else {
                             chip.tone_channels[channel].use_envelope = false;
-                            // Convert direct volume to 0-1 range
-                            chip.tone_channels[channel].volume = normalized_levels[event.value & 0x0F];
+                            chip.tone_channels[channel].volume = get_volume(volsetting);
                         }
-#endif
                     }
                     break;
             }
         }
         
-        // Process a single chip clock cycle
-        void processChipCycle(double cycle_time) {
+        // Process one asserted AY master-clock enable. Register events are
+        // applied at the first CE on or after their emulated bus timestamp,
+        // then all tone, noise, and envelope state advances on the same clock.
+        void processMasterClock(double cycle_time) {
+            struct ClockSuppressions {
+                bool all = false;
+                bool noise = false;
+                bool envelope = false;
+            } suppress[2];
+
             // Process any pending register changes that should happen by this time
             while (!pending_events.empty() && pending_events.front().timestamp <= cycle_time) {
-                processRegisterChange(pending_events.front());
+                const RegisterEvent event = pending_events.front();
+                if (event.chip_index < 2) {
+                    if (event.register_num == AY_RESET_EVENT &&
+                        event.value != 0) {
+                        suppress[event.chip_index].all = true;
+                    } else if (event.register_num == Noise_Period) {
+                        suppress[event.chip_index].noise = true;
+                    } else if (event.register_num == Envelope_Shape) {
+                        suppress[event.chip_index].envelope = true;
+                    }
+                }
+                processRegisterChange(event);
                 pending_events.pop_front();
             }
-            
-            // Process both chips
-            for (int c = 0; c < 2; c++) {
-                AY3_8910& chip = chips[c];
-#if 1                
-                // Process tone generators
-                for (int i = 0; i < 3; i++) {
-                    ToneChannel& channel = chip.tone_channels[i];
 
-                    // If period is 0 (e.g. right after reset, before the CPU
-                    // has programmed the tone period), do NOT toggle every
-                    // cycle. Toggling at chip_freq while the two chips wait
-                    // for period-register writes to arrive at slightly
-                    // different times would desynchronize them by a large,
-                    // random phase offset on startup.
-                    if (channel.period == 0) {
-                        continue;
-                    }
-
-                    if (channel.counter > 0) {
-                        channel.counter--;
-                        // Check for half period
-                        if (channel.counter == channel.period / 2) {
-                            channel.output = !channel.output;
-                        }
-                    } else {
-                        // Reset counter and toggle output
-                        channel.counter = channel.period;
-                        channel.output = !channel.output;
-                    }
-                }
-#endif            
-#if 0    
-                for (int i = 0; i < 3; i++) {
-                    ToneChannel& ch = chip.tone_channels[i];
-                    ch.counter++;
-                    if (ch.counter >= ch.period/2) {
-                        ch.counter = 0;
-                        ch.output = !ch.output;
-                    }
-                }
-#endif
-                // Process noise generator (simplified)
-                chip.noise_counter--;
-                if (chip.noise_counter <= 0) {
-                    chip.noise_counter = chip.noise_period;
-                    
-                    // Update noise RNG (simplified LFSR)
-                    uint32_t bit0 = chip.noise_rng & 1;
-                    uint32_t bit3 = (chip.noise_rng >> 3) & 1;
-                    uint32_t new_bit = bit0 ^ bit3;
-                    chip.noise_rng = (chip.noise_rng >> 1) | (new_bit << 16);
-                    chip.noise_output = (chip.noise_rng & 1) != 0;  // Use LSB of RNG as noise output
-                }
-            }
-        }
-        
-        // Process envelope generator at correct rate
-        void processEnvelope(double time_step) {
             for (int c = 0; c < 2; c++) {
-                AY3_8910& chip = chips[c];
-                
-                if (chip.envelope_period > 0) {
-                    // Update envelope counter at the correct rate
-                    chip.envelope_counter++;
-                    if (chip.envelope_counter >= (chip.envelope_period / 16)) {
-                        chip.envelope_counter = 0;
-                        
-                        // Extract control bits
-                        bool hold = (chip.envelope_shape & 0x01) != 0;      // Bit 0 (inverted in hardware)
-                        bool alternate = (chip.envelope_shape & 0x02) != 0; // Bit 1
-                        bool attack = (chip.envelope_shape & 0x04) != 0;    // Bit 2
-                        bool cont = (chip.envelope_shape & 0x08) != 0;      // Bit 3
-                        
-                        // State machine logic
-                        if (chip.envelope_hold) {
-                            // Do nothing when in hold state
-                            return;
-                        }
-                        
-                        if (chip.envelope_attack) {
-                            // In attack (rising) phase
-                            if (chip.envelope_output < 15) {
-                                // Still rising
-                                chip.envelope_output++;
-                                chip.target_envelope_level = get_volume(chip.envelope_output);
-                            } else {
-                                // Reached peak, determine next state
-                                // If continue and hold are both set, determine held value by (attack XOR alternate)
-                                if (cont && hold) {
-                                    bool held_at_15 = attack != alternate; // XOR operation
-                                    chip.envelope_output = held_at_15 ? 15 : 0;
-                                    chip.target_envelope_level = get_volume(chip.envelope_output);
-                                    chip.envelope_hold = true;
-                                }
-                                // Regular processing for other cases
-                                else if (hold) {
-                                    chip.envelope_hold = true;
-                                } else if (!cont) {
-                                    chip.envelope_output = 0;
-                                    chip.target_envelope_level = 0;
-                                    chip.envelope_hold = true;
-                                } else if (alternate) {
-                                    chip.envelope_attack = false; // Switch to decay
-                                } else {
-                                    // Reset to start of phase
-                                    chip.envelope_output = attack ? 0 : 15;
-                                    chip.target_envelope_level = get_volume(chip.envelope_output);
-                                }
-                            }
-                        } else {
-                            // In decay (falling) phase
-                            if (chip.envelope_output > 0) {
-                                // Still falling
-                                chip.envelope_output--;
-                                chip.target_envelope_level = get_volume(chip.envelope_output);
-                            } else {
-                                // Reached zero, determine next state
-                                // If continue and hold are both set, determine held value by (attack XOR alternate)
-                                if (cont && hold) {
-                                    bool held_at_15 = attack != alternate; // XOR operation
-                                    chip.envelope_output = held_at_15 ? 15 : 0;
-                                    chip.target_envelope_level = get_volume(chip.envelope_output);
-                                    chip.envelope_hold = true;
-                                }
-                                // Regular processing for other cases
-                                else if (hold) {
-                                    chip.envelope_hold = true;
-                                } else if (!cont) {
-                                    chip.envelope_hold = true;
-                                } else if (alternate) {
-                                    chip.envelope_attack = true; // Switch to attack
-                                } else {
-                                    // Reset to start of phase
-                                    chip.envelope_output = attack ? 0 : 15;
-                                    chip.target_envelope_level = get_volume(chip.envelope_output);
-                                }
-                            }
-                        }
-                    }
+                if (suppress[c].all || playback_reset_asserted[c]) {
+                    continue;
                 }
+                chips[c].Ay8910ToneNoise::State::clock(
+                    suppress[c].noise);
+                chips[c].Ay8910Envelope::State::clock(
+                    suppress[c].envelope);
             }
         }
         
@@ -540,59 +413,26 @@ static const float normalized_levels[16] = {
                       << " (counter: " << static_cast<int>(chips[0].envelope_counter) 
                       << "/" << static_cast<int>(chips[0].envelope_period) 
                       << ", shape: " << static_cast<int>(chips[0].envelope_shape)
-                      << ", attack: " << (chips[0].envelope_attack ? "true" : "false")
+                      << ", increment: " << (chips[0].envelope_increment ? "true" : "false")
                       << ", hold: " << (chips[0].envelope_hold ? "true" : "false")
                       << ")" << std::endl;
             
             const double output_time_step = 1.0f / OUTPUT_SAMPLE_RATE_INT;
-            const double chip_time_step = 1.0 / (CHIP_FREQUENCY * clock_multiplier);
-            const double envelope_base_frequency =
-                (MASTER_CLOCK * clock_multiplier) / ENVELOPE_CLOCK_DIVIDER;
-            const double envelope_base_time_step = 1.0 / envelope_base_frequency;
+            const double master_clock_frequency = MASTER_CLOCK * clock_multiplier;
+            const double master_clock_time_step = 1.0 / master_clock_frequency;
             
             for (int i = 0; i < num_samples; i++) {
-                // Track current time based on the sample index and output time step
-                double sample_time = current_time + (i * output_time_step);
-                time_accumulator += output_time_step;
-                envelope_time_accumulator += output_time_step;
-                
-                // Process all chip cycles that should occur during this output sample
-                while (time_accumulator >= chip_time_step) {
-                    double cycle_time = sample_time - time_accumulator;
-                    processChipCycle(cycle_time);
-                    time_accumulator -= chip_time_step;
-                }
-                
-                // Process envelope at the correct rate (master_clock / 256)
-                while (envelope_time_accumulator >= envelope_base_time_step) {
-                    processEnvelope(envelope_base_time_step);
-                    envelope_time_accumulator -= envelope_base_time_step;
-                }
-                
-                // Do envelope interpolation at audio rate. This makes changes to envelope levels transition smoothly on a per-sample basis.
-                for (int c = 0; c < 2; c++) {
-                    AY3_8910& chip = chips[c];
-                    
-                    // Base the interpolation speed on the envelope period
-                    // Shorter periods need faster interpolation
-                    float base_speed = 0.0003f;  // Our known good value for the test case
-                    float period_factor = 1.0f;
-                    if (chip.envelope_period > 0) {
-                        // Scale interpolation speed inversely with period
-                        // The larger the period, the slower the interpolation should be
-                        period_factor = static_cast<float>(0x3000) / chip.envelope_period;  // 0x3000 is a reference period
-                    }
-                    float interpolation_speed = base_speed * period_factor;
-                    
-                    chip.current_envelope_level += (chip.target_envelope_level - chip.current_envelope_level) * interpolation_speed;
-                    
-                    // Update channel volumes with interpolated value
-                    for (int i = 0; i < 3; i++) {
-                        if (chip.tone_channels[i].use_envelope) {
-                            // Keep as float, divide by 15 here to normalize to 0-1 range
-                            chip.tone_channels[i].volume = chip.current_envelope_level; // target_envelope_level is already normalized to 0-1
-                        }
-                    }
+                // The accumulator retains the fractional master-clock phase.
+                // Subtract before deriving cycle_time so the first edge is
+                // positive and events are not spuriously delayed by a frame.
+                const double sample_end =
+                    current_time + ((i + 1) * output_time_step);
+                master_time_accumulator += output_time_step;
+                while (master_time_accumulator >= master_clock_time_step) {
+                    master_time_accumulator -= master_clock_time_step;
+                    const double cycle_time =
+                        sample_end - master_time_accumulator;
+                    processMasterClock(cycle_time);
                 }
                 
                 // Mix output from 3 channels of each chip separately.
@@ -622,33 +462,21 @@ static const float normalized_levels[16] = {
 #if 1
                     for (int channel = 0; channel < 3; channel++) {
                         const ToneChannel& tone = chip.tone_channels[channel];
-                        bool tone_enabled = !(chip.mixer_control & (1 << channel));
-                        bool noise_enabled = !(chip.mixer_control & (1 << (channel + 3)));
-    
-                        // Only process if the channel has volume
-                        // If either tone or noise is enabled for this channel
-                        bool is_tone = tone_enabled && tone.period > 0 && (chip.registers[Ampl_A + channel] > 0);
-                        bool is_noise = noise_enabled;
-    
-                        if (is_tone || is_noise) {
-                            // For tone: true = +volume, false = -volume
-                            float tone_contribution = tone.output ? tone.volume : 0 /* -tone.volume */;
-                            
-                            // For noise: true = +volume, false = -volume
-                            float noise_contribution = (chip.noise_output ? tone.volume : 0 /* -tone.volume */) /* * 0.6f */;
-                            float channel_output;
-    
-                            // If both are enabled, average them
-                            if (is_tone && is_noise) {
-                                channel_output = (tone_contribution + noise_contribution) /* * 0.5f */;
-                            } else if (is_tone) {
-                                channel_output = tone_contribution;
-                            } else if (is_noise) {
-                                channel_output = noise_contribution;
-                            }
-                            //channel_output = applyLowPassFilter(channel_output, c, channel);
-                            mixed_output[c] += channel_output;
-                        }
+                        const bool tone_disabled =
+                            (chip.mixer_control & (1 << channel)) != 0;
+                        const bool noise_disabled =
+                            (chip.mixer_control & (1 << (channel + 3))) != 0;
+                        const float channel_volume = tone.use_envelope
+                            ? Ay8910Envelope::envelopeVolume(
+                                  chip.envelope_output)
+                            : tone.volume;
+                        const float channel_output =
+                            Ay8910Audio::gatedChannelOutput(
+                                tone_disabled, tone.output,
+                                noise_disabled, chip.noise_output,
+                                channel_volume);
+                        //channel_output = applyLowPassFilter(channel_output, c, channel);
+                        mixed_output[c] += channel_output;
                     }
 #endif
                     
@@ -780,34 +608,21 @@ static const float normalized_levels[16] = {
         // Filter state
         filter_state filters[7] = {0.0f}; // One state per channel, and one for the mixed output
         
-        // State for each tone channel (3 per chip, 2 chips)
-        struct ToneChannel {
-            uint16_t period;     // Tone period (12 bits, 0-4095)
-            uint16_t counter;    // Current counter value
-            bool output;         // Current output state
-            float volume;        // Volume (0-1)
-            bool use_envelope;   // Whether to use envelope generator
-        };
-        
         // State for each chip
-        struct AY3_8910 {
-            ToneChannel tone_channels[3];
-            uint16_t noise_period;
-            uint16_t noise_counter;
-            uint32_t noise_rng;
-            bool noise_output;    // Add noise output state
-            uint8_t mixer_control;
-            uint16_t envelope_period;  // Changed to 16-bit
-            uint8_t envelope_shape;
-            uint16_t envelope_counter;  // Changed to 16-bit to handle larger counts at master clock rate
-            uint8_t envelope_output;   // Current envelope value (0-15) integer.
-            bool envelope_hold;        // Whether envelope is holding
-            bool envelope_attack;      // Whether envelope is in attack phase
-            float current_envelope_level;  // Interpolated envelope level
-            float target_envelope_level;   // Target level we're interpolating towards
+        struct AY3_8910 : Ay8910Envelope::State,
+                          Ay8910ToneNoise::State {
             uint8_t registers[AY_8913_REGISTER_COUNT];  // register states during playback
             uint8_t live_registers[AY_8913_REGISTER_COUNT];  // Live register values as the 6502 sees them
         };
+
+        static void resetChipPlaybackState(AY3_8910& chip) {
+            for (int r = 0; r < AY_8913_REGISTER_COUNT; ++r) {
+                chip.registers[r] = 0;
+            }
+
+            chip.Ay8910ToneNoise::State::reset();
+            chip.Ay8910Envelope::State::reset();
+        }
         
         // Emulator state
     public:
@@ -818,10 +633,11 @@ static const float normalized_levels[16] = {
 
     private:
         double current_time;
-        double time_accumulator;
-        double envelope_time_accumulator;  // New accumulator for envelope timing
+        double master_time_accumulator;
         uint8_t clock_multiplier = 1;
         std::deque<RegisterEvent> pending_events;
+        bool live_reset_asserted[2] = {false, false};
+        bool playback_reset_asserted[2] = {false, false};
         std::vector<float>* audio_buffer;  // Pointer to external audio buffer
         AudioSystem *audio_system = nullptr;  // Shared audio settings (decorrelation, etc.)
         float alpha;

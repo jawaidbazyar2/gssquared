@@ -144,7 +144,12 @@ private:
     std::vector<float> output_audio_buffer;
     uint64_t speech_sample_phase = 0;
     size_t max_speech_values_per_frame = 0;
-    PhasorAudio::WarmthFilter warmth_filter;
+    // Appletini colors the physical L/R socket paths before GSSquared's
+    // requested speech centering.  A parallel AY-only path lets us extract
+    // the exact post-warmth contribution of each SSI without collapsing AY
+    // stereo or moving the card's nonlinear processing ahead of the sockets.
+    PhasorAudio::WarmthFilter physical_card_warmth_filter;
+    PhasorAudio::WarmthFilter ay_only_warmth_filter;
     PhasorAudio::OutputClockRecovery output_clock_recovery;
     uint32_t output_sample_rate = PhasorAudio::kSampleRate;
     uint32_t output_callback_frames = 1024;
@@ -630,8 +635,12 @@ private:
         if (PhasorLogic::advanceAudioSamplePhase(
                 speech_sample_phase, OUTPUT_SAMPLE_RATE_INT,
                 vid_cycles_rate)) {
-            const float secondary = ssi_secondary.renderSample();
-            const float primary = ssi_primary.renderSample();
+            const uint64_t c14m_now = clock->get_c14m();
+            const uint64_t c14m_rate = clock->get_c14m_per_second();
+            const float secondary =
+                ssi_secondary.renderSampleTimed(c14m_now, c14m_rate);
+            const float primary =
+                ssi_primary.renderSampleTimed(c14m_now, c14m_rate);
             // Single-step mode can suppress frame delivery while cycle
             // callbacks continue. Keep at most two frames of recent samples;
             // delivery below discards any older, now-inaudible history.
@@ -709,13 +718,19 @@ private:
         const double t = static_cast<double>(clock->get_vid_cycles()) /
                          static_cast<double>(vid_cycles_rate);
 
+        // PB2 is a level-connected, active-low reset shared by both AY banks
+        // on this VIA. Deliver both assertion and release even when the GAL
+        // routes no BDIR/BC1 transfer to a particular bank; otherwise that AY
+        // sees reset as a pulse and resumes its generators while PB2 is low.
+        const bool ay_reset_asserted = (pb & 0x04) == 0;
+        ay_primary->setResetLine(ay_chip, ay_reset_asserted, t);
+        ay_secondary->setResetLine(ay_chip, ay_reset_asserted, t);
+
         const PhasorLogic::AyRoute route =
             PhasorLogic::decodeAyRoute(phasor_mode, via, pb,
                                        ay_selected[via]);
 
         if (route.reset) {
-            ay_primary->busCycle(ay_chip, pa, pb, t);
-            ay_secondary->busCycle(ay_chip, pa, pb, t);
             ay_selected[via] = route.next_selection;
             n6522[via]->set_ira(0xFF);
             return;
@@ -856,7 +871,7 @@ public:
         for (uint8_t via = 0; via < 2; ++via) {
             if (!PhasorLogic::viaHit(via_hits, via)) continue;
             n6522[via]->write(reg, data);
-            if (reg == MB_6522_ORB) ayBusCycle(via);
+            if (PhasorLogic::ayControlPinsChanged(reg)) ayBusCycle(via);
         }
 
         // SSI decoding is additional to (and may overlap) the VIA decode.
@@ -865,8 +880,21 @@ public:
         const PhasorLogic::SsiSelects ssi_selects =
             PhasorLogic::decodeSsiWrites(phasor_mode, offset);
         const uint8_t ssi_reg = SSI263::registerForOffset(offset);
-        if (ssi_selects.primary) ssi_primary.write(ssi_reg, data);
-        if (ssi_selects.secondary) ssi_secondary.write(ssi_reg, data);
+        if (ssi_selects.primary || ssi_selects.secondary) {
+            // CPU bus handlers run before their cycle increment, so this is
+            // the absolute c14M instant of the write. It preserves the
+            // 151-fabric-clock SYNTH_OUT boundary even at 7/14 MHz.
+            const uint64_t c14m_now = clock->get_c14m();
+            const uint64_t c14m_rate = clock->get_c14m_per_second();
+            if (ssi_selects.primary) {
+                ssi_primary.writeTimed(
+                    ssi_reg, data, c14m_now, c14m_rate);
+            }
+            if (ssi_selects.secondary) {
+                ssi_secondary.writeTimed(
+                    ssi_reg, data, c14m_now, c14m_rate);
+            }
+        }
         updateCardIrq();
     }
     
@@ -924,27 +952,43 @@ public:
         secondary_audio_buffer.clear();
         ay_secondary->generateSamples(samples_this_frame, secondary_mask);
 
-        // Speech samples were produced on their original XCK timeline. Mix
-        // both mono SSI sockets at constant-power center, preserving the AY
-        // banks' existing stereo topology. Do one final saturation only after
-        // every card source has contributed, then apply Appletini's fixed +8
-        // card-level warmth network on the exact 48 kHz emulated timeline.
+        // Speech samples were produced on their original XCK timeline.
+        // Appletini first routes the secondary socket to physical left and
+        // the primary socket to physical right, saturates each AY+SSI channel,
+        // and applies its fixed +8 warmth network independently. Reproduce
+        // that nonlinear card path at full socket level. A parallel AY-only
+        // warmth path exposes the post-card speech residual; center that
+        // residual afterward so speech reaches both speakers without changing
+        // Appletini's socket-level timbre or collapsing the AY stereo image.
         const bool secondary_ay_audible = phasorNative() || echoPlus();
         const size_t value_count = std::min(
             audio_buffer.size(),
             std::min(secondary_audio_buffer.size(),
                      speech_audio_buffer.size()));
         for (size_t i = 0; i + 1 < value_count; i += 2) {
-            const PhasorLogic::StereoSample mixed =
-                PhasorLogic::mixAudioSample(
+            const PhasorLogic::StereoSample physical_input =
+                PhasorLogic::mixPhysicalCardSample(
                     audio_buffer[i], audio_buffer[i + 1],
                     secondary_ay_audible ? secondary_audio_buffer[i] : 0.0f,
                     secondary_ay_audible ? secondary_audio_buffer[i + 1] : 0.0f,
                     speech_audio_buffer[i], speech_audio_buffer[i + 1]);
-            const PhasorAudio::StereoSample shaped =
-                warmth_filter.process(mixed.left, mixed.right);
-            audio_buffer[i] = shaped.left;
-            audio_buffer[i + 1] = shaped.right;
+            const PhasorLogic::StereoSample ay_input =
+                PhasorLogic::mixPhysicalCardSample(
+                    audio_buffer[i], audio_buffer[i + 1],
+                    secondary_ay_audible ? secondary_audio_buffer[i] : 0.0f,
+                    secondary_ay_audible ? secondary_audio_buffer[i + 1] : 0.0f,
+                    0.0f, 0.0f);
+            const PhasorAudio::StereoSample physical_shaped =
+                physical_card_warmth_filter.process(
+                    physical_input.left, physical_input.right);
+            const PhasorAudio::StereoSample ay_shaped =
+                ay_only_warmth_filter.process(ay_input.left, ay_input.right);
+            const PhasorLogic::StereoSample centered =
+                PhasorLogic::centerPostCardSpeech(
+                    {physical_shaped.left, physical_shaped.right},
+                    {ay_shaped.left, ay_shaped.right});
+            audio_buffer[i] = centered.left;
+            audio_buffer[i + 1] = centered.right;
         }
         speech_audio_buffer.clear();
     
@@ -987,7 +1031,8 @@ public:
         if (cold_start) {
             speech_audio_buffer.clear();
             speech_sample_phase = vid_cycles_rate - OUTPUT_SAMPLE_RATE_INT;
-            warmth_filter.reset();
+            physical_card_warmth_filter.reset();
+            ay_only_warmth_filter.reset();
         }
         // Port A pull-ups on the Mockingboard hold the bus high whenever
         // neither the AY nor the VIA is driving. Pre-seed IRA so the CPU
