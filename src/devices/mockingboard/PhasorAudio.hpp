@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -28,59 +29,167 @@ namespace PhasorAudio {
 inline constexpr uint32_t kSampleRate = 48000;
 
 // The card synth and the host playback device are independent clocks. Feeding
-// SDL exactly one video frame of audio per video frame leaves no useful margin
-// for a normal 1024-frame device callback, scheduler jitter, or even small
-// crystal-rate error. Keep a modest queue and let SDL's stream resampler absorb
-// the clock difference; the SSI and AY generators themselves always remain on
-// the exact 48 kHz timebase above.
+// exactly one video frame of audio per video frame leaves no useful margin for
+// a normal 1024-frame device callback, scheduler jitter, or small crystal-rate
+// error. Keep a modest queue in device-rate frames and use a slow PI loop to
+// steer the separate 48 kHz-to-device-rate converter. Filtering queue error is
+// important: callback-sized steps in SDL's queue depth must not become 60 Hz
+// pitch modulation.
 class OutputClockRecovery {
 public:
     static constexpr uint32_t kPrefillMilliseconds = 50;
     static constexpr uint32_t kTargetMilliseconds = 60;
-    static constexpr float kMaximumRateAdjustment = 0.005f;
-    static constexpr uint32_t kPrefillFrames =
-        (kSampleRate * kPrefillMilliseconds) / 1000;
-    static constexpr uint32_t kTargetFrames =
-        (kSampleRate * kTargetMilliseconds) / 1000;
+    static constexpr uint32_t kMinimumDeviceRate = 8000;
+    static constexpr uint32_t kMaximumDeviceRate = 384000;
+    static constexpr uint32_t kMinimumCallbackFrames = 1;
+    static constexpr uint32_t kMaximumCallbackFrames = 16384;
+    static constexpr uint32_t kMaximumPrefillFrames =
+        kMaximumCallbackFrames * 2;
+    static constexpr uint32_t kMaximumTargetFrames =
+        kMaximumPrefillFrames + kMaximumCallbackFrames;
+    static constexpr float kMaximumRatioAdjustment = 0.005f;
+    static constexpr float kMaximumRatioSlew = 0.00002f;
+    static constexpr float kErrorFilterAlpha = 0.02f;
+    static constexpr float kProportionalGain = 0.015f;
+    static constexpr float kIntegralGain = 0.000010f;
+
+    explicit OutputClockRecovery(uint32_t device_rate = kSampleRate,
+                                 uint32_t callback_frames = 1024) {
+        configure(device_rate, callback_frames);
+    }
+
+    void reset(uint32_t device_rate, uint32_t callback_frames) {
+        configure(device_rate, callback_frames);
+        reset();
+    }
+
+    void reset(uint32_t device_rate) {
+        configure(device_rate, callback_frames_);
+        reset();
+    }
+
+    void configure(uint32_t device_rate, uint32_t callback_frames) {
+        device_rate_ = std::clamp(
+            device_rate != 0 ? device_rate : kSampleRate,
+            kMinimumDeviceRate, kMaximumDeviceRate);
+        callback_frames_ = std::clamp(
+            callback_frames != 0 ? callback_frames : kMinimumCallbackFrames,
+            kMinimumCallbackFrames, kMaximumCallbackFrames);
+    }
 
     void reset() {
         primed_ = false;
-        ratio_ = 1.0f;
+        filtered_error_ = 0.0f;
+        integral_correction_ = 0.0f;
+        frequency_ratio_ = 1.0f;
     }
 
-    bool needsPrefill(uint32_t queued_frames) const {
-        return !primed_ || queued_frames == 0;
+    uint32_t prefillFrames() const {
+        return clampFrameCount(std::max<uint64_t>(
+            framesForMilliseconds(kPrefillMilliseconds),
+            static_cast<uint64_t>(callback_frames_) * 2));
     }
+
+    uint32_t targetFrames() const {
+        return clampFrameCount(std::max<uint64_t>(
+            framesForMilliseconds(kTargetMilliseconds),
+            static_cast<uint64_t>(prefillFrames()) + callback_frames_));
+    }
+
+    uint32_t deviceRate() const { return device_rate_; }
+    uint32_t callbackFrames() const { return callback_frames_; }
+
+    bool needsStartupPrefill() const { return !primed_; }
 
     void markPrefilled() { primed_ = true; }
 
     float update(uint32_t queued_frames) {
-        if (!primed_ || kTargetFrames == 0) {
-            ratio_ = 1.0f;
-            return ratio_;
+        const uint32_t target_frames = targetFrames();
+        if (!primed_ || target_frames == 0) {
+            frequency_ratio_ = 1.0f;
+            return frequency_ratio_;
         }
 
         float error =
             (static_cast<float>(queued_frames) -
-             static_cast<float>(kTargetFrames)) /
-            static_cast<float>(kTargetFrames);
+             static_cast<float>(target_frames)) /
+            static_cast<float>(target_frames);
         if (error > 1.0f) error = 1.0f;
         if (error < -1.0f) error = -1.0f;
 
-        // SDL consumes input faster for ratios above 1.0 and slower below
-        // 1.0. A deep queue therefore speeds playback up slightly; a shallow
-        // queue slows it slightly. The bound is deliberately inaudible while
-        // comfortably covering ordinary audio-clock error.
-        ratio_ = 1.0f + error * kMaximumRateAdjustment;
-        return ratio_;
+        filtered_error_ +=
+            kErrorFilterAlpha * (error - filtered_error_);
+
+        // Conditional integration keeps the I term from winding up behind
+        // either actuator limit.  In particular, the ratio slew limiter is an
+        // actuator saturation too: accumulating correction while the ratio
+        // cannot follow it would guarantee a long wrong-direction recovery
+        // after a queue transient.  Integration that moves a saturated output
+        // back toward its usable range remains enabled.
+        const float candidate_integral = std::clamp(
+            integral_correction_ + kIntegralGain * filtered_error_,
+            -kMaximumRatioAdjustment, kMaximumRatioAdjustment);
+        const float integral_delta =
+            candidate_integral - integral_correction_;
+        const float candidate_unclamped =
+            1.0f + kProportionalGain * filtered_error_ +
+            candidate_integral;
+        const float candidate_desired = std::clamp(
+            candidate_unclamped,
+            1.0f - kMaximumRatioAdjustment,
+            1.0f + kMaximumRatioAdjustment);
+        const float candidate_ratio_delta =
+            candidate_desired - frequency_ratio_;
+
+        const bool pushes_high = integral_delta > 0.0f &&
+            (candidate_unclamped > 1.0f + kMaximumRatioAdjustment ||
+             candidate_ratio_delta > kMaximumRatioSlew);
+        const bool pushes_low = integral_delta < 0.0f &&
+            (candidate_unclamped < 1.0f - kMaximumRatioAdjustment ||
+             candidate_ratio_delta < -kMaximumRatioSlew);
+        if (!pushes_high && !pushes_low) {
+            integral_correction_ = candidate_integral;
+        }
+
+        const float desired_ratio = std::clamp(
+            1.0f + kProportionalGain * filtered_error_ +
+                integral_correction_,
+            1.0f - kMaximumRatioAdjustment,
+            1.0f + kMaximumRatioAdjustment);
+        const float delta = std::clamp(
+            desired_ratio - frequency_ratio_,
+            -kMaximumRatioSlew, kMaximumRatioSlew);
+        frequency_ratio_ = std::clamp(
+            frequency_ratio_ + delta,
+            1.0f - kMaximumRatioAdjustment,
+            1.0f + kMaximumRatioAdjustment);
+        return frequency_ratio_;
     }
 
-    float ratio() const { return ratio_; }
+    float frequencyRatio() const { return frequency_ratio_; }
+    float filteredError() const { return filtered_error_; }
+    float integralCorrection() const { return integral_correction_; }
     bool primed() const { return primed_; }
 
 private:
+    static constexpr uint32_t clampFrameCount(uint64_t frames) {
+        return frames > kMaximumTargetFrames
+            ? kMaximumTargetFrames
+            : static_cast<uint32_t>(frames);
+    }
+
+    uint32_t framesForMilliseconds(uint32_t milliseconds) const {
+        return static_cast<uint32_t>(
+            (static_cast<uint64_t>(device_rate_) * milliseconds + 999) /
+            1000);
+    }
+
+    uint32_t device_rate_ = kSampleRate;
+    uint32_t callback_frames_ = 1024;
     bool primed_ = false;
-    float ratio_ = 1.0f;
+    float filtered_error_ = 0.0f;
+    float integral_correction_ = 0.0f;
+    float frequency_ratio_ = 1.0f;
 };
 
 // Appletini's Phasor output uses a fixed +8 warmth setting after the completed

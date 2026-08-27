@@ -1,8 +1,11 @@
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cmath>
 #include <cstdio>
 #include <vector>
+
+#include <SDL3/SDL_audio.h>
 
 #include "devices/mockingboard/PhasorAudio.hpp"
 #include "devices/mockingboard/PhasorLogic.hpp"
@@ -212,39 +215,50 @@ struct QueueSimulationResult {
     uint32_t underruns = 0;
     double minimum_depth = 0.0;
     double maximum_depth = 0.0;
+    double settled_mean_depth = 0.0;
+    double settled_mean_ratio = 0.0;
+    double settled_minimum_ratio = 2.0;
+    double settled_maximum_ratio = 0.0;
+    uint64_t settled_updates = 0;
     bool producer_stall_applied = false;
     bool reset_reprimed = false;
 };
 
 QueueSimulationResult simulateOutputQueue(double device_rate_error,
                                           bool recovery_enabled,
-                                          bool reset_halfway) {
+                                          bool reset_halfway,
+                                          uint32_t device_rate =
+                                              PhasorAudio::kSampleRate,
+                                          uint32_t callback_frames = 1024,
+                                          double duration_seconds = 360.0,
+                                          double callback_phase = 0.37) {
     constexpr uint64_t cycle_rate = 1020484;
     constexpr uint64_t cycles_per_frame = 17030;
-    constexpr uint64_t sample_rate = PhasorAudio::kSampleRate;
-    constexpr double duration_seconds = 180.0;
-    constexpr double callback_frames = 1024.0;
+    constexpr uint64_t source_rate = PhasorAudio::kSampleRate;
     constexpr std::array<double, 5> callback_jitter = {
         0.08, -0.08, 0.04, -0.04, 0.0,
     };
 
-    PhasorAudio::OutputClockRecovery recovery;
+    PhasorAudio::OutputClockRecovery recovery(
+        device_rate, callback_frames);
+    device_rate = recovery.deviceRate();
+    callback_frames = recovery.callbackFrames();
     double queued = recovery_enabled
-        ? PhasorAudio::OutputClockRecovery::kPrefillFrames
+        ? recovery.targetFrames()
         : 802.0;
     if (recovery_enabled) recovery.markPrefilled();
 
     const double frame_period =
         static_cast<double>(cycles_per_frame) /
         static_cast<double>(cycle_rate);
-    const double callback_period = callback_frames /
-        (static_cast<double>(sample_rate) * (1.0 + device_rate_error));
+    const double callback_period = static_cast<double>(callback_frames) /
+        (static_cast<double>(device_rate) * (1.0 + device_rate_error));
     size_t jitter_index = 0;
     double next_frame = frame_period;
-    double next_callback = callback_period *
-        (1.0 + callback_jitter[jitter_index++ % callback_jitter.size()]);
-    double ratio = 1.0;
-    uint64_t phase = cycle_rate - sample_rate;
+    double next_callback = callback_period * callback_phase;
+    double frequency_ratio = 1.0;
+    uint64_t phase = cycle_rate - source_rate;
+    const double settled_start = duration_seconds * (2.0 / 3.0);
 
     QueueSimulationResult result;
     result.minimum_depth = queued;
@@ -267,9 +281,9 @@ QueueSimulationResult simulateOutputQueue(double device_rate_error,
             next_event >= duration_seconds / 2.0) {
             recovery.reset();
             queued = 0.0;
-            if (recovery.needsPrefill(0)) {
+            if (recovery.needsStartupPrefill()) {
                 queued =
-                    PhasorAudio::OutputClockRecovery::kPrefillFrames;
+                    recovery.targetFrames();
                 recovery.markPrefilled();
                 result.reset_reprimed = true;
             }
@@ -277,17 +291,30 @@ QueueSimulationResult simulateOutputQueue(double device_rate_error,
 
         if (next_frame <= next_callback) {
             if (recovery_enabled) {
-                ratio = recovery.update(
+                frequency_ratio = recovery.update(
                     static_cast<uint32_t>(queued < 0.0 ? 0.0 : queued));
+                if (next_frame >= settled_start) {
+                    result.settled_mean_depth += queued;
+                    result.settled_mean_ratio += frequency_ratio;
+                    result.settled_minimum_ratio = std::min(
+                        result.settled_minimum_ratio, frequency_ratio);
+                    result.settled_maximum_ratio = std::max(
+                        result.settled_maximum_ratio, frequency_ratio);
+                    ++result.settled_updates;
+                }
             }
 
             const uint64_t accumulated =
-                phase + cycles_per_frame * sample_rate;
-            queued += static_cast<double>(accumulated / cycle_rate);
+                phase + cycles_per_frame * source_rate;
+            const double source_frames =
+                static_cast<double>(accumulated / cycle_rate);
+            queued += source_frames *
+                (static_cast<double>(device_rate) /
+                 static_cast<double>(source_rate)) / frequency_ratio;
             phase = accumulated % cycle_rate;
             next_frame += frame_period;
         } else {
-            const double consumed = callback_frames * ratio;
+            const double consumed = static_cast<double>(callback_frames);
             if (queued < consumed) {
                 ++result.underruns;
                 queued = 0.0;
@@ -303,48 +330,389 @@ QueueSimulationResult simulateOutputQueue(double device_rate_error,
         if (queued > result.maximum_depth) result.maximum_depth = queued;
     }
 
+    if (result.settled_updates != 0) {
+        result.settled_mean_depth /=
+            static_cast<double>(result.settled_updates);
+        result.settled_mean_ratio /=
+            static_cast<double>(result.settled_updates);
+    }
+
     return result;
+}
+
+bool drainSdlConverter(SDL_AudioStream *converter,
+                       std::vector<float> &output) {
+    for (;;) {
+        const int available = SDL_GetAudioStreamAvailable(converter);
+        if (available < 0 ||
+            (available % static_cast<int>(sizeof(float) * 2)) != 0) {
+            return false;
+        }
+        if (available == 0) return true;
+
+        const size_t old_values = output.size();
+        output.resize(old_values +
+                      static_cast<size_t>(available) / sizeof(float));
+        const int received = SDL_GetAudioStreamData(
+            converter, output.data() + old_values, available);
+        if (received <= 0 ||
+            (received % static_cast<int>(sizeof(float) * 2)) != 0) {
+            return false;
+        }
+        output.resize(old_values +
+                      static_cast<size_t>(received) / sizeof(float));
+    }
+}
+
+bool convertWithSdlChunks(const std::vector<float> &source,
+                          uint32_t output_rate, float frequency_ratio,
+                          const std::vector<size_t> &chunks,
+                          std::vector<float> &output) {
+    const SDL_AudioSpec source_spec = {
+        SDL_AUDIO_F32LE, 2,
+        static_cast<int>(PhasorAudio::kSampleRate)
+    };
+    const SDL_AudioSpec destination_spec = {
+        SDL_AUDIO_F32LE, 2, static_cast<int>(output_rate)
+    };
+    SDL_AudioStream *converter = SDL_CreateAudioStream(
+        &source_spec, &destination_spec);
+    if (!converter) return false;
+
+    bool ok = SDL_SetAudioStreamFrequencyRatio(
+        converter, frequency_ratio);
+    output.clear();
+    size_t source_frame = 0;
+    size_t chunk_index = 0;
+    const size_t source_frames = source.size() / 2;
+    while (ok && source_frame < source_frames) {
+        const size_t requested =
+            chunks[chunk_index++ % chunks.size()];
+        const size_t frames = std::min(
+            requested, source_frames - source_frame);
+        ok = SDL_PutAudioStreamData(
+            converter, source.data() + source_frame * 2,
+            static_cast<int>(frames * 2 * sizeof(float)));
+        if (ok) ok = drainSdlConverter(converter, output);
+        source_frame += frames;
+    }
+    SDL_DestroyAudioStream(converter);
+    return ok;
+}
+
+struct RatioSegment {
+    size_t frames;
+    float ratio;
+};
+
+bool convertWithSdlRatioSegments(
+        const std::vector<float> &source, uint32_t output_rate,
+        const std::vector<RatioSegment> &segments,
+        const std::vector<size_t> &chunks, std::vector<float> &output) {
+    const SDL_AudioSpec source_spec = {
+        SDL_AUDIO_F32LE, 2,
+        static_cast<int>(PhasorAudio::kSampleRate)
+    };
+    const SDL_AudioSpec destination_spec = {
+        SDL_AUDIO_F32LE, 2, static_cast<int>(output_rate)
+    };
+    SDL_AudioStream *converter = SDL_CreateAudioStream(
+        &source_spec, &destination_spec);
+    if (!converter) return false;
+
+    bool ok = true;
+    output.clear();
+    size_t source_frame = 0;
+    size_t chunk_index = 0;
+    const size_t source_frames = source.size() / 2;
+    for (const RatioSegment &segment : segments) {
+        if (!ok || source_frame + segment.frames > source_frames) {
+            ok = false;
+            break;
+        }
+        ok = SDL_SetAudioStreamFrequencyRatio(converter, segment.ratio);
+        size_t remaining = segment.frames;
+        while (ok && remaining != 0) {
+            const size_t requested =
+                chunks[chunk_index++ % chunks.size()];
+            const size_t frames = std::min(requested, remaining);
+            ok = SDL_PutAudioStreamData(
+                converter, source.data() + source_frame * 2,
+                static_cast<int>(frames * 2 * sizeof(float)));
+            if (ok) ok = drainSdlConverter(converter, output);
+            source_frame += frames;
+            remaining -= frames;
+        }
+    }
+    ok = ok && source_frame == source_frames;
+    SDL_DestroyAudioStream(converter);
+    return ok;
+}
+
+void testPersistentSdlConverter() {
+    constexpr size_t source_frames = 12001;
+    constexpr double pi = 3.14159265358979323846;
+    std::vector<float> source(source_frames * 2);
+    for (size_t frame = 0; frame < source_frames; ++frame) {
+        const double t = static_cast<double>(frame) /
+                         static_cast<double>(PhasorAudio::kSampleRate);
+        source[frame * 2] = static_cast<float>(
+            0.55 * std::sin(2.0 * pi * 997.0 * t) +
+            0.15 * std::sin(2.0 * pi * 7319.0 * t));
+        source[frame * 2 + 1] = static_cast<float>(
+            0.45 * std::cos(2.0 * pi * 613.0 * t));
+    }
+
+    const std::vector<size_t> contiguous_chunk = {source_frames};
+    const std::vector<size_t> video_chunks = {
+        1, 2, 17, 799, 3, 1024, 11, 257,
+    };
+    bool all_equivalent = true;
+    for (uint32_t output_rate : {44100u, 48000u, 96000u}) {
+        for (float ratio : {0.995f, 1.0f, 1.005f}) {
+            std::vector<float> contiguous;
+            std::vector<float> chunked;
+            if (!convertWithSdlChunks(
+                    source, output_rate, ratio, contiguous_chunk,
+                    contiguous) ||
+                !convertWithSdlChunks(
+                    source, output_rate, ratio, video_chunks, chunked) ||
+                contiguous.size() != chunked.size()) {
+                all_equivalent = false;
+                continue;
+            }
+            for (size_t i = 0; i < contiguous.size(); ++i) {
+                if (std::fabs(contiguous[i] - chunked[i]) > 0.000001f) {
+                    all_equivalent = false;
+                    break;
+                }
+            }
+        }
+    }
+    expect(all_equivalent,
+           "persistent SDL conversion is independent of video-frame chunking");
+
+    const std::vector<RatioSegment> changing_ratio = {
+        {3001, 0.9994f},
+        {4000, 1.0003f},
+        {5000, 0.9988f},
+    };
+    bool dynamic_equivalent = true;
+    for (uint32_t output_rate : {44100u, 48000u, 96000u}) {
+        std::vector<float> segmented;
+        std::vector<float> chunked;
+        if (!convertWithSdlRatioSegments(
+                source, output_rate, changing_ratio, contiguous_chunk,
+                segmented) ||
+            !convertWithSdlRatioSegments(
+                source, output_rate, changing_ratio, video_chunks,
+                chunked) ||
+            segmented.size() != chunked.size()) {
+            dynamic_equivalent = false;
+            continue;
+        }
+        for (size_t i = 0; i < segmented.size(); ++i) {
+            if (std::fabs(segmented[i] - chunked[i]) > 0.000001f) {
+                dynamic_equivalent = false;
+                break;
+            }
+        }
+    }
+    expect(dynamic_equivalent,
+           "persistent SDL conversion preserves dynamic-ratio chunk boundaries");
 }
 
 void testOutputClockRecovery() {
     using Recovery = PhasorAudio::OutputClockRecovery;
     constexpr float epsilon = 0.000001f;
 
-    Recovery recovery;
-    expect(Recovery::kPrefillFrames == 2400 &&
-               Recovery::kTargetFrames == 2880,
-           "Phasor output keeps a 50ms prefill and 60ms target at 48kHz");
-    expect(recovery.needsPrefill(0) && !recovery.primed(),
-           "new output-clock controller requests prefill");
-    recovery.markPrefilled();
-    expect(!recovery.needsPrefill(Recovery::kPrefillFrames),
-           "prefilled output-clock controller is ready");
-    expect(std::fabs(recovery.update(Recovery::kTargetFrames) - 1.0f) <
-               epsilon,
-           "target queue depth leaves playback rate exact");
-    expect(std::fabs(recovery.update(0) - 0.995f) < epsilon &&
-               std::fabs(recovery.update(Recovery::kTargetFrames * 2) -
-                         1.005f) < epsilon,
-           "queue correction is bounded to plus or minus 0.5 percent");
-    recovery.reset();
-    expect(recovery.needsPrefill(Recovery::kPrefillFrames) &&
-               !recovery.primed() && recovery.ratio() == 1.0f,
-           "device reset returns clock recovery to a clean prefill state");
+    auto expect_case = [](bool condition, const char *description,
+                          uint32_t rate, uint32_t callback, double drift) {
+        if (condition) return;
+        std::fprintf(stderr,
+                     "FAIL: %s (rate=%u callback=%u drift=%+.0fppm)\n",
+                     description, rate, callback, drift * 1000000.0);
+        ++failures;
+    };
 
-    for (double drift : {-0.0005, 0.0, 0.0005}) {
-        const QueueSimulationResult simulation =
-            simulateOutputQueue(drift, true, true);
-        expect(simulation.underruns == 0,
-               "clock recovery survives 1024-frame callbacks, jitter, and 500ppm drift");
-        expect(simulation.minimum_depth > 512.0 &&
-                   simulation.maximum_depth <
-                       Recovery::kTargetFrames * 2.0,
-               "clock recovery keeps output queue inside its bounded safety window");
-        expect(simulation.reset_reprimed,
-               "device-format reset re-primes the output queue during simulation");
-        expect(simulation.producer_stall_applied,
-               "queue simulation includes a one-off 25ms producer stall");
+    Recovery recovery(48000, 1024);
+    expect(recovery.prefillFrames() == 2400 &&
+               recovery.targetFrames() == 3424,
+           "Phasor queue margins include the real callback quantum");
+    expect(recovery.needsStartupPrefill() && !recovery.primed(),
+           "new output-clock PLL requests one startup prefill");
+    recovery.markPrefilled();
+    expect(!recovery.needsStartupPrefill(),
+           "prefilled output-clock PLL is ready");
+    expect(std::fabs(recovery.update(recovery.targetFrames()) - 1.0f) <
+               epsilon,
+           "target queue depth leaves converter ratio exact");
+    const float first_shallow_update = recovery.update(
+        recovery.targetFrames() - recovery.callbackFrames());
+    expect(first_shallow_update < 1.0f &&
+               1.0f - first_shallow_update <=
+                   Recovery::kMaximumRatioSlew + epsilon,
+           "one callback-sized queue drop stays inside the ratio slew bound");
+    recovery.reset();
+    expect(recovery.needsStartupPrefill() && !recovery.primed() &&
+               recovery.frequencyRatio() == 1.0f &&
+               recovery.filteredError() == 0.0f &&
+               recovery.integralCorrection() == 0.0f,
+           "device reset clears all PLL history and requests a clean prefill");
+
+    Recovery defaulted(0, 0);
+    expect(defaulted.deviceRate() == PhasorAudio::kSampleRate &&
+               defaulted.callbackFrames() ==
+                   Recovery::kMinimumCallbackFrames,
+           "zero-valued output format uses bounded safe defaults");
+    Recovery capped(~uint32_t{0}, ~uint32_t{0});
+    expect(capped.deviceRate() == Recovery::kMaximumDeviceRate &&
+               capped.callbackFrames() ==
+                   Recovery::kMaximumCallbackFrames &&
+               capped.prefillFrames() ==
+                   Recovery::kMaximumPrefillFrames &&
+               capped.targetFrames() == Recovery::kMaximumTargetFrames,
+           "untrusted output format cannot imply an unbounded allocation");
+
+    Recovery shallow(48000, 1024);
+    shallow.markPrefilled();
+    for (int i = 0; i < 1200; ++i) shallow.update(0);
+    const float shallow_integral = shallow.integralCorrection();
+    const float shallow_ratio = shallow.frequencyRatio();
+    for (int i = 0; i < 2000; ++i) {
+        shallow.update(shallow.targetFrames() * 2);
     }
+    const bool saturation_reverses =
+        shallow_ratio >= 1.0f -
+            Recovery::kMaximumRatioAdjustment - epsilon &&
+        shallow_ratio < 1.0f &&
+        shallow.frequencyRatio() <= 1.0f +
+            Recovery::kMaximumRatioAdjustment + epsilon &&
+        shallow.frequencyRatio() > 1.0f &&
+        std::fabs(shallow_integral) < 0.00005f &&
+        std::fabs(shallow.integralCorrection()) < 0.00005f;
+    if (!saturation_reverses) {
+        std::fprintf(stderr,
+                     "FAIL: amplitude and slew saturation reverse without "
+                     "integral windup (low_ratio=%.9f low_i=%.9f "
+                     "high_ratio=%.9f high_i=%.9f)\n",
+                     shallow_ratio, shallow_integral,
+                     shallow.frequencyRatio(), shallow.integralCorrection());
+        ++failures;
+    }
+
+    shallow.reset();
+    shallow.markPrefilled();
+    expect(std::fabs(shallow.update(shallow.targetFrames()) - 1.0f) <
+               epsilon,
+           "starvation reset can restart exactly at a target-depth prefill");
+
+    Recovery migration(44100, 128);
+    migration.markPrefilled();
+    for (int i = 0; i < 100; ++i) migration.update(0);
+    migration.reset(96000, 4096);
+    expect(migration.deviceRate() == 96000 &&
+               migration.callbackFrames() == 4096 &&
+               migration.prefillFrames() == 8192 &&
+               migration.targetFrames() == 12288 &&
+               migration.needsStartupPrefill() &&
+               migration.frequencyRatio() == 1.0f &&
+               migration.filteredError() == 0.0f &&
+               migration.integralCorrection() == 0.0f,
+           "device migration replaces queue geometry and clears PLL state");
+    migration.markPrefilled();
+    expect(std::fabs(migration.update(migration.targetFrames()) - 1.0f) <
+               epsilon,
+           "migrated output restarts at its new target without a pitch step");
+
+    struct MarginCase {
+        uint32_t rate;
+        uint32_t callback;
+        uint32_t prefill;
+        uint32_t target;
+    };
+    constexpr std::array<MarginCase, 18> margin_cases = {{
+        {44100,  128, 2205,  2646},
+        {44100,  256, 2205,  2646},
+        {44100,  512, 2205,  2717},
+        {44100, 1024, 2205,  3229},
+        {44100, 2048, 4096,  6144},
+        {44100, 4096, 8192, 12288},
+        {48000,  128, 2400,  2880},
+        {48000,  256, 2400,  2880},
+        {48000,  512, 2400,  2912},
+        {48000, 1024, 2400,  3424},
+        {48000, 2048, 4096,  6144},
+        {48000, 4096, 8192, 12288},
+        {96000,  128, 4800,  5760},
+        {96000,  256, 4800,  5760},
+        {96000,  512, 4800,  5760},
+        {96000, 1024, 4800,  5824},
+        {96000, 2048, 4800,  6848},
+        {96000, 4096, 8192, 12288},
+    }};
+
+    bool exact_margins = true;
+    for (const MarginCase &entry : margin_cases) {
+        Recovery margin(entry.rate, entry.callback);
+        exact_margins = exact_margins &&
+            margin.prefillFrames() == entry.prefill &&
+            margin.targetFrames() == entry.target &&
+            margin.prefillFrames() >= entry.callback * 2 &&
+            margin.targetFrames() >=
+                margin.prefillFrames() + entry.callback;
+    }
+    expect(exact_margins,
+           "queue margins cover every supported test rate and callback quantum");
+
+    for (const MarginCase &entry : margin_cases) {
+        Recovery rate_probe(entry.rate, entry.callback);
+        for (double drift : {-0.0005, 0.0, 0.0005}) {
+            const QueueSimulationResult simulation =
+                simulateOutputQueue(drift, true, false, entry.rate,
+                                    entry.callback);
+            const double expected_ratio = 1.0 / (1.0 + drift);
+            const double settled_ratio_span =
+                simulation.settled_maximum_ratio -
+                simulation.settled_minimum_ratio;
+            expect_case(simulation.underruns == 0,
+                        "PLL survives callback jitter, a 25ms stall, and drift",
+                        entry.rate, entry.callback, drift);
+            expect_case(simulation.minimum_depth >= entry.callback &&
+                            simulation.maximum_depth <
+                                rate_probe.targetFrames() * 2.0,
+                        "queue remains inside its callback-normalized safety window",
+                        entry.rate, entry.callback, drift);
+            expect_case(simulation.producer_stall_applied &&
+                            simulation.settled_updates != 0,
+                        "simulation applies its stall and reaches the measurement window",
+                        entry.rate, entry.callback, drift);
+            expect_case(std::fabs(simulation.settled_mean_depth -
+                                  rate_probe.targetFrames()) <
+                            rate_probe.targetFrames() * 0.02,
+                        "settled mean queue is within two percent of target",
+                        entry.rate, entry.callback, drift);
+            expect_case(std::fabs(simulation.settled_mean_ratio -
+                                  expected_ratio) < 0.00005,
+                        "settled mean ratio is within 50ppm of clock equilibrium",
+                        entry.rate, entry.callback, drift);
+            if (settled_ratio_span >= 0.0004) {
+                std::fprintf(stderr,
+                    "FAIL: settled ratio modulation exceeds 400ppm "
+                    "peak-to-peak (rate=%u callback=%u drift=%+.0fppm "
+                    "span=%.1fppm)\n",
+                    entry.rate, entry.callback, drift * 1000000.0,
+                    settled_ratio_span * 1000000.0);
+                ++failures;
+            }
+        }
+    }
+
+    const QueueSimulationResult reset_simulation =
+        simulateOutputQueue(0.0005, true, true, 48000, 1024);
+    expect(reset_simulation.underruns == 0 &&
+               reset_simulation.reset_reprimed,
+           "controller reset re-primes to target without an underrun");
 
     const QueueSimulationResult legacy =
         simulateOutputQueue(0.0005, false, false);
@@ -629,6 +997,7 @@ int main() {
     testNativeTimerReadTiming();
     testSpeechSampleTimeline();
     testSpeechFrameContinuity();
+    testPersistentSdlConverter();
     testOutputClockRecovery();
     testAppletiniWarmth();
     testSsiDecode();

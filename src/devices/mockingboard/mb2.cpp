@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -119,7 +120,8 @@ private:
     AY8910s *ay_secondary;
     SSI263 ssi_primary;
     SSI263 ssi_secondary;
-    SDL_AudioStream *stream;
+    SDL_AudioStream *stream = nullptr;
+    SDL_AudioStream *output_converter = nullptr;
     uint64_t last_cycle;
     uint8_t slot;
     EventTimer *event_timer;
@@ -139,57 +141,448 @@ private:
     std::vector<float> audio_buffer;
     std::vector<float> secondary_audio_buffer;
     std::vector<float> speech_audio_buffer;
+    std::vector<float> output_audio_buffer;
     uint64_t speech_sample_phase = 0;
     size_t max_speech_values_per_frame = 0;
     PhasorAudio::WarmthFilter warmth_filter;
     PhasorAudio::OutputClockRecovery output_clock_recovery;
+    uint32_t output_sample_rate = PhasorAudio::kSampleRate;
+    uint32_t output_callback_frames = 1024;
+    bool output_transport_ready = false;
+    bool starvation_silence_appended = false;
+    uint32_t output_recovery_retry_frames = 0;
+    bool converter_clear_error_reported = false;
+    bool playback_clear_error_reported = false;
+    bool bound_format_error_reported = false;
+    bool device_format_error_reported = false;
+    bool converter_format_error_reported = false;
+    bool queue_error_reported = false;
+    bool ratio_error_reported = false;
+    bool converter_put_error_reported = false;
+    bool converter_available_error_reported = false;
+    bool converter_get_error_reported = false;
+    bool output_put_error_reported = false;
+    bool output_size_error_reported = false;
+    bool input_alignment_error_reported = false;
+    bool output_alignment_error_reported = false;
     std::shared_ptr<AudioResetCallbackState> audio_reset_callback_state;
 
     static constexpr uint32_t kOutputChannels = 2;
     static constexpr uint32_t kOutputBytesPerFrame =
         kOutputChannels * sizeof(float);
+    static constexpr uint32_t kOutputRecoveryRetryFrames = 60;
 
-    uint32_t queuedOutputFrames() const {
-        if (!stream) return 0;
+    void logOutputErrorOnce(bool &reported, const char *operation) {
+        if (reported) return;
+        SDL_Log("Phasor audio %s failed: %s", operation, SDL_GetError());
+        reported = true;
+    }
+
+    bool checkedFloatByteCount(size_t sample_values, int &byte_count) {
+        constexpr size_t kMaximumFloatValues =
+            static_cast<size_t>(std::numeric_limits<int>::max()) /
+            sizeof(float);
+        if (sample_values > kMaximumFloatValues) {
+            if (!output_size_error_reported) {
+                SDL_Log("Phasor audio buffer is too large (%zu float values)",
+                        sample_values);
+                output_size_error_reported = true;
+            }
+            return false;
+        }
+        byte_count = static_cast<int>(sample_values * sizeof(float));
+        return true;
+    }
+
+    void scheduleOutputTransportRecovery() {
+        output_transport_ready = false;
+        starvation_silence_appended = false;
+        output_recovery_retry_frames = kOutputRecoveryRetryFrames;
+    }
+
+    bool queueOutputSilence(uint32_t frames, const char *operation) {
+        if (frames >
+            PhasorAudio::OutputClockRecovery::kMaximumTargetFrames) {
+            if (!output_size_error_reported) {
+                SDL_Log("Phasor audio silence request is too large "
+                        "(%u frames)", frames);
+                output_size_error_reported = true;
+            }
+            return false;
+        }
+        const size_t sample_values =
+            static_cast<size_t>(frames) * kOutputChannels;
+        int byte_count = 0;
+        if (!checkedFloatByteCount(sample_values, byte_count)) {
+            return false;
+        }
+
+        output_audio_buffer.assign(sample_values, 0.0f);
+        if (!audio_system->put_stream_data(
+                stream, output_audio_buffer.data(),
+                static_cast<size_t>(byte_count))) {
+            logOutputErrorOnce(output_put_error_reported, operation);
+            return false;
+        }
+        return true;
+    }
+
+    bool queuedOutputFrames(uint32_t &queued_frames) {
+        if (!stream) return false;
         const int queued_bytes = audio_system->get_stream_queued(stream);
-        return queued_bytes > 0
+        if (queued_bytes < 0) {
+            logOutputErrorOnce(queue_error_reported,
+                               "queue-depth query");
+            return false;
+        }
+        queued_frames = queued_bytes > 0
             ? static_cast<uint32_t>(queued_bytes) / kOutputBytesPerFrame
             : 0;
+        return true;
     }
 
-    void resetAndPrimeOutputStream() {
-        if (!stream) return;
+    bool queryBoundOutputFormat(uint32_t &sample_rate,
+                                uint32_t &callback_frames) {
+        if (!stream) return false;
 
-        SDL_ClearAudioStream(stream);
-        SDL_SetAudioStreamFrequencyRatio(stream, 1.0f);
-        output_clock_recovery.reset();
-
-        const std::vector<float> silence(
-            static_cast<size_t>(
-                PhasorAudio::OutputClockRecovery::kPrefillFrames) *
-                kOutputChannels,
-            0.0f);
-        if (audio_system->put_stream_data(
-                stream, silence.data(),
-                static_cast<uint32_t>(silence.size() * sizeof(float)))) {
-            output_clock_recovery.markPrefilled();
+        SDL_AudioSpec source_spec{};
+        SDL_AudioSpec destination_spec{};
+        if (!SDL_GetAudioStreamFormat(
+                stream, &source_spec, &destination_spec)) {
+            logOutputErrorOnce(bound_format_error_reported,
+                               "bound format query");
+            return false;
         }
+        using Recovery = PhasorAudio::OutputClockRecovery;
+        if (destination_spec.freq <
+                static_cast<int>(Recovery::kMinimumDeviceRate) ||
+            destination_spec.freq >
+                static_cast<int>(Recovery::kMaximumDeviceRate)) {
+            if (!bound_format_error_reported) {
+                SDL_Log("Phasor audio bound stream returned unsupported "
+                        "destination rate %d Hz", destination_spec.freq);
+                bound_format_error_reported = true;
+            }
+            return false;
+        }
+
+        sample_rate = static_cast<uint32_t>(destination_spec.freq);
+        callback_frames = 4096;
+
+        const SDL_AudioDeviceID device =
+            SDL_GetAudioStreamDevice(stream);
+        SDL_AudioSpec device_spec{};
+        int device_callback_frames = 0;
+        if (device == 0 || !SDL_GetAudioDeviceFormat(
+                device, &device_spec, &device_callback_frames)) {
+            // The queried bound destination rate is still authoritative. Use
+            // a conservative 4096-frame fallback, but report the missing
+            // hardware quantum once so it cannot silently shrink margins.
+            logOutputErrorOnce(device_format_error_reported,
+                               "device callback-size query");
+        } else {
+            if (device_spec.freq <
+                    static_cast<int>(Recovery::kMinimumDeviceRate) ||
+                device_spec.freq >
+                    static_cast<int>(Recovery::kMaximumDeviceRate) ||
+                device_callback_frames <
+                    static_cast<int>(Recovery::kMinimumCallbackFrames)) {
+                if (!device_format_error_reported) {
+                    SDL_Log("Phasor audio device returned unsupported "
+                            "format (%d Hz, %d callback frames)",
+                            device_spec.freq, device_callback_frames);
+                    device_format_error_reported = true;
+                }
+                return false;
+            }
+
+            const uint64_t scaled_callback_frames =
+                (static_cast<uint64_t>(device_callback_frames) *
+                     sample_rate +
+                 static_cast<uint32_t>(device_spec.freq) - 1) /
+                static_cast<uint32_t>(device_spec.freq);
+            if (scaled_callback_frames <
+                    Recovery::kMinimumCallbackFrames ||
+                scaled_callback_frames >
+                    Recovery::kMaximumCallbackFrames) {
+                if (!device_format_error_reported) {
+                    SDL_Log("Phasor audio device callback quantum is "
+                            "unsupported (%llu device-rate frames)",
+                            static_cast<unsigned long long>(
+                                scaled_callback_frames));
+                    device_format_error_reported = true;
+                }
+                return false;
+            }
+            callback_frames = static_cast<uint32_t>(
+                scaled_callback_frames);
+        }
+        return true;
     }
 
-    void updateOutputClockRecovery() {
-        if (!stream) return;
+    bool clearOutputTransport() {
+        bool cleared = true;
+        if (output_converter &&
+            !SDL_ClearAudioStream(output_converter)) {
+            logOutputErrorOnce(converter_clear_error_reported,
+                               "converter clear");
+            cleared = false;
+        }
+        if (stream && !SDL_ClearAudioStream(stream)) {
+            logOutputErrorOnce(playback_clear_error_reported,
+                               "playback clear");
+            cleared = false;
+        }
+        return cleared;
+    }
 
-        uint32_t queued_frames = queuedOutputFrames();
-        if (output_clock_recovery.needsPrefill(queued_frames)) {
-            // A drained stream has already inserted a discontinuity. Restart
-            // it behind a silent safety margin instead of immediately
-            // exposing another short frame to the device callback.
-            resetAndPrimeOutputStream();
-            queued_frames = queuedOutputFrames();
+    bool resetAndPrimeOutputTransport() {
+        // Every failure below gets one bounded retry opportunity per second
+        // instead of permanently muting the card or clearing at frame rate.
+        scheduleOutputTransportRecovery();
+        if (!stream || !output_converter || !clearOutputTransport()) {
+            return false;
         }
 
-        SDL_SetAudioStreamFrequencyRatio(
-            stream, output_clock_recovery.update(queued_frames));
+        uint32_t sample_rate = 0;
+        uint32_t callback_frames = 0;
+        if (!queryBoundOutputFormat(sample_rate, callback_frames)) {
+            return false;
+        }
+
+        // The playback stream is intentionally a format/channel converter
+        // only. Its input rate is made identical to the rate SDL reports on
+        // the bound device side, so it never performs asynchronous resampling.
+        if (!audio_system->update_stream(
+                stream, static_cast<int>(sample_rate),
+                kOutputChannels, SDL_AUDIO_F32LE, false)) {
+            return false;
+        }
+
+        SDL_AudioSpec bound_source{};
+        SDL_AudioSpec bound_destination{};
+        if (!SDL_GetAudioStreamFormat(
+                stream, &bound_source, &bound_destination)) {
+            logOutputErrorOnce(bound_format_error_reported,
+                               "configured bound format query");
+            return false;
+        }
+        if (bound_destination.freq <= 0 ||
+            bound_source.freq != bound_destination.freq ||
+            bound_source.format != SDL_AUDIO_F32LE ||
+            bound_source.channels != kOutputChannels) {
+            if (!bound_format_error_reported) {
+                SDL_Log("Phasor playback stream has an invalid configured "
+                        "source (%d -> %d Hz, %d channels, format %u)",
+                        bound_source.freq, bound_destination.freq,
+                        bound_source.channels,
+                        static_cast<unsigned>(bound_source.format));
+                bound_format_error_reported = true;
+            }
+            return false;
+        }
+
+        // Re-query after changing the source side. This catches a device
+        // migration racing the setup and refreshes the real callback quantum.
+        if (!queryBoundOutputFormat(sample_rate, callback_frames) ||
+            sample_rate != static_cast<uint32_t>(bound_source.freq)) {
+            return false;
+        }
+
+        const SDL_AudioSpec converter_source = {
+            SDL_AUDIO_F32LE, static_cast<int>(kOutputChannels),
+            static_cast<int>(PhasorAudio::kSampleRate)
+        };
+        const SDL_AudioSpec converter_destination = {
+            SDL_AUDIO_F32LE, static_cast<int>(kOutputChannels),
+            static_cast<int>(sample_rate)
+        };
+        if (!SDL_SetAudioStreamFormat(
+                output_converter, &converter_source,
+                &converter_destination)) {
+            logOutputErrorOnce(converter_format_error_reported,
+                               "converter format setup");
+            return false;
+        }
+        if (!SDL_SetAudioStreamFrequencyRatio(output_converter, 1.0f)) {
+            logOutputErrorOnce(ratio_error_reported,
+                               "converter ratio reset");
+            return false;
+        }
+
+        output_sample_rate = sample_rate;
+        output_callback_frames = callback_frames;
+        output_clock_recovery.reset(
+            output_sample_rate, output_callback_frames);
+        if (!queueOutputSilence(output_clock_recovery.targetFrames(),
+                                "startup prefill")) {
+            return false;
+        }
+        output_clock_recovery.markPrefilled();
+        output_transport_ready = true;
+        output_recovery_retry_frames = 0;
+        return true;
+    }
+
+    bool recoverOutputTransportIfDue() {
+        if (output_transport_ready) return true;
+        if (!stream || !output_converter) return false;
+        if (output_recovery_retry_frames != 0) {
+            --output_recovery_retry_frames;
+            return false;
+        }
+        return resetAndPrimeOutputTransport();
+    }
+
+    float updateOutputClockRecovery() {
+        if (!output_transport_ready) return 1.0f;
+
+        uint32_t queued_frames = 0;
+        if (!queuedOutputFrames(queued_frames)) {
+            // A query failure is not an empty queue. Preserve converter state
+            // and the last PLL setting; a device event will perform the next
+            // full reset if the format actually changed.
+            return output_clock_recovery.frequencyRatio();
+        }
+
+        if (queued_frames == 0) {
+            if (!starvation_silence_appended) {
+                // The device has already exposed a discontinuity. Preserve
+                // the converter's sample history, but restart the PLL from
+                // nominal speed and restore the full target safety margin.
+                output_clock_recovery.reset(
+                    output_sample_rate, output_callback_frames);
+                if (!SDL_SetAudioStreamFrequencyRatio(
+                        output_converter, 1.0f)) {
+                    logOutputErrorOnce(ratio_error_reported,
+                                       "starvation ratio reset");
+                    scheduleOutputTransportRecovery();
+                    return 1.0f;
+                }
+
+                const uint32_t recovery_frames =
+                    output_clock_recovery.targetFrames();
+                if (!queueOutputSilence(
+                        recovery_frames, "starvation recovery prefill")) {
+                    scheduleOutputTransportRecovery();
+                    return 1.0f;
+                }
+                output_clock_recovery.markPrefilled();
+                starvation_silence_appended = true;
+                queued_frames = recovery_frames;
+            }
+        } else {
+            starvation_silence_appended = false;
+        }
+
+        return output_clock_recovery.update(queued_frames);
+    }
+
+    bool convertAndQueueOutput(const float *samples,
+                               size_t sample_values) {
+        if (!output_converter || !stream || !samples ||
+            sample_values == 0) {
+            return false;
+        }
+        if (!recoverOutputTransportIfDue()) {
+            return false;
+        }
+
+        const float frequency_ratio = updateOutputClockRecovery();
+        if (!output_transport_ready) return false;
+        if (!SDL_SetAudioStreamFrequencyRatio(
+                output_converter, frequency_ratio)) {
+            // Keep converting with SDL's last accepted ratio. This is not a
+            // reason to clear either persistent stream.
+            logOutputErrorOnce(ratio_error_reported,
+                               "converter ratio update");
+        }
+
+        if ((sample_values % kOutputChannels) != 0) {
+            if (!input_alignment_error_reported) {
+                SDL_Log("Phasor converter received %zu float values, not a "
+                        "whole stereo frame", sample_values);
+                input_alignment_error_reported = true;
+            }
+            scheduleOutputTransportRecovery();
+            return false;
+        }
+        int source_bytes = 0;
+        if (!checkedFloatByteCount(sample_values, source_bytes)) {
+            scheduleOutputTransportRecovery();
+            return false;
+        }
+        if (!SDL_PutAudioStreamData(
+                output_converter, samples, source_bytes)) {
+            logOutputErrorOnce(converter_put_error_reported,
+                               "converter input");
+            scheduleOutputTransportRecovery();
+            return false;
+        }
+
+        for (;;) {
+            const int available =
+                SDL_GetAudioStreamAvailable(output_converter);
+            if (available < 0) {
+                logOutputErrorOnce(converter_available_error_reported,
+                                   "converter available query");
+                scheduleOutputTransportRecovery();
+                return false;
+            }
+            if (available == 0) return true;
+
+            if ((available % static_cast<int>(kOutputBytesPerFrame)) != 0) {
+                if (!output_alignment_error_reported) {
+                    SDL_Log("Phasor converter reported %d available bytes, "
+                            "not a whole stereo float frame", available);
+                    output_alignment_error_reported = true;
+                }
+                scheduleOutputTransportRecovery();
+                return false;
+            }
+
+            const uint32_t available_frames =
+                static_cast<uint32_t>(available) / kOutputBytesPerFrame;
+            if (available_frames >
+                PhasorAudio::OutputClockRecovery::kMaximumTargetFrames) {
+                if (!output_size_error_reported) {
+                    SDL_Log("Phasor converter output is unexpectedly large "
+                            "(%u frames)", available_frames);
+                    output_size_error_reported = true;
+                }
+                scheduleOutputTransportRecovery();
+                return false;
+            }
+
+            output_audio_buffer.resize(
+                static_cast<size_t>(available) / sizeof(float));
+            const int received = SDL_GetAudioStreamData(
+                output_converter, output_audio_buffer.data(), available);
+            if (received < 0) {
+                logOutputErrorOnce(converter_get_error_reported,
+                                   "converter output");
+                scheduleOutputTransportRecovery();
+                return false;
+            }
+            if (received == 0) return true;
+            if ((received % static_cast<int>(kOutputBytesPerFrame)) != 0) {
+                if (!output_alignment_error_reported) {
+                    SDL_Log("Phasor converter returned %d bytes, not a "
+                            "whole stereo float frame", received);
+                    output_alignment_error_reported = true;
+                }
+                scheduleOutputTransportRecovery();
+                return false;
+            }
+            if (!audio_system->put_stream_data(
+                    stream, output_audio_buffer.data(),
+                    static_cast<size_t>(received))) {
+                logOutputErrorOnce(output_put_error_reported,
+                                   "converted playback output");
+                scheduleOutputTransportRecovery();
+                return false;
+            }
+        }
     }
 
     bool mockingboardMode() const {
@@ -371,7 +764,37 @@ public:
         max_speech_values_per_frame =
             static_cast<size_t>(max_frame_samples) * 2;
 
-        stream = audio_system->create_stream(OUTPUT_SAMPLE_RATE_INT, 2, SDL_AUDIO_F32LE, false);
+        output_sample_rate = audio_system->get_device_sample_rate();
+        if (output_sample_rate == 0) {
+            output_sample_rate = PhasorAudio::kSampleRate;
+        }
+        stream = audio_system->create_stream(
+            static_cast<int>(output_sample_rate), kOutputChannels,
+            SDL_AUDIO_F32LE, false);
+
+        // This converter remains unbound: conversion happens synchronously
+        // when generate_frame pulls data from it. The separately bound stream
+        // below is configured to the actual device destination rate and never
+        // receives a frequency-ratio adjustment.
+        const SDL_AudioSpec converter_source = {
+            SDL_AUDIO_F32LE, static_cast<int>(kOutputChannels),
+            static_cast<int>(PhasorAudio::kSampleRate)
+        };
+        const SDL_AudioSpec converter_destination = {
+            SDL_AUDIO_F32LE, static_cast<int>(kOutputChannels),
+            static_cast<int>(output_sample_rate)
+        };
+        output_converter = SDL_CreateAudioStream(
+            &converter_source, &converter_destination);
+        if (!output_converter) {
+            SDL_Log("Couldn't create Phasor output converter: %s",
+                    SDL_GetError());
+        }
+
+        // Binding fixes the playback destination format. Query it now, make
+        // the source rate exactly match it, and prime the transport before
+        // any card samples can be submitted.
+        resetAndPrimeOutputTransport();
 
         // AudioSystem clears bound streams when the default device format
         // changes. Re-prime this stream in the same event turn; otherwise its
@@ -387,7 +810,7 @@ public:
                 if (const std::shared_ptr<AudioResetCallbackState> live =
                         state.lock();
                     live && live->owner) {
-                    live->owner->resetAndPrimeOutputStream();
+                    live->owner->resetAndPrimeOutputTransport();
                 }
             });
 
@@ -401,6 +824,7 @@ public:
         audio_reset_callback_state->owner = nullptr;
         shutting_down = true;
         updateCardIrq();
+        if (output_converter) SDL_DestroyAudioStream(output_converter);
         audio_system->destroy_stream(stream);
 
         delete n6522[0];
@@ -411,10 +835,10 @@ public:
     }
 
     void insert_empty_frame() {
-        // Keep synthesis at exactly 48 kHz, but start the asynchronous host
-        // device behind enough silence to cover its callback quantum and
-        // normal scheduling jitter.
-        resetAndPrimeOutputStream();
+        // Configure from the bound stream's actual destination and start the
+        // asynchronous device behind enough silence to cover both its real
+        // callback quantum and normal scheduling jitter.
+        if (!output_transport_ready) resetAndPrimeOutputTransport();
     }
     
     void debug_registers();
@@ -527,12 +951,9 @@ public:
         // Clear the audio buffer after each frame to prevent memory buildup
         // Send the generated audio data to the SDL audio stream
         int abs = audio_buffer.size();
-        if (abs > 0) {
+        if (abs > 0 && stream) {
             //printf("generate_mockingboard_frame: %zu\n", mb_d->audio_buffer.size());
-            updateOutputClockRecovery();
-            audio_system->put_stream_data(
-                stream, audio_buffer.data(),
-                static_cast<uint32_t>(audio_buffer.size() * sizeof(float)));
+            convertAndQueueOutput(audio_buffer.data(), audio_buffer.size());
         }
         audio_buffer.clear();
     
@@ -542,7 +963,11 @@ public:
                 // Get the number of samples in SDL audio stream buffer
                 int samples_in_buffer = 0;
                 if (stream) {
-                    samples_in_buffer = SDL_GetAudioStreamAvailable(stream) / sizeof(float);
+                    uint32_t queued_frames = 0;
+                    if (queuedOutputFrames(queued_frames)) {
+                        samples_in_buffer = static_cast<int>(
+                            queued_frames * kOutputChannels);
+                    }
                 }
                 printf("MB Status: buffer: %d, audio buffer size: %d, samples_per_frame: %d\n", samples_in_buffer, abs, samples_this_frame);
             }

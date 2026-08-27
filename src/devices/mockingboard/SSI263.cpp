@@ -746,8 +746,8 @@ public:
 
         const int32_t voice_input = scale4(voice_source, sample_core.filt_va);
         const int32_t noise_input = sat24(
-            static_cast<int64_t>(scale4(noise_source, sample_core.filt_fa)) <<
-            kNoiseShaperInputShift);
+            static_cast<int64_t>(scale4(noise_source, sample_core.filt_fa)) *
+            (int64_t{1} << kNoiseShaperInputShift));
 
         const int32_t f1 = f1_.process(
             voice_input, coefficients.f1[filter_core.filt_f1 & 0x0F]);
@@ -758,8 +758,8 @@ public:
         const int32_t f2_noise_input = sat24(
             // RTL evaluates the F2-noise scaling late in the pipeline from
             // the live FC latch, after a pending control commit can land.
-            static_cast<int64_t>(scale4(fn, filter_core.filt_fc)) <<
-            kF2NoiseInputGainShift);
+            static_cast<int64_t>(scale4(fn, filter_core.filt_fc)) *
+            (int64_t{1} << kF2NoiseInputGainShift));
         const int32_t f2_noise = f2_noise_.process(
             f2_noise_input,
             coefficients.f2[((filter_core.filt_f2 & 0x1F) << 4) |
@@ -808,7 +808,7 @@ public:
 
         const int32_t output_scaled = scale4(presence, kSsiOutputScale);
         const int32_t output_gain = sat24(
-            static_cast<int64_t>(output_scaled) << 1);
+            static_cast<int64_t>(output_scaled) * 2);
         const int16_t target = softLimit16(output_gain);
         output_ = slewLimit16(output_, target);
         return static_cast<float>(visible_output) / 32768.0f;

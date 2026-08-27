@@ -101,6 +101,7 @@ SDL_AudioStream *AudioSystem::create_stream(int sample_rate, int channels, SDL_A
     }
     if (!SDL_BindAudioStream(device_id, stream)) {  /* once bound, it'll start playing when there is data available! */
         SDL_Log("Failed to bind speaker stream to device: %s", SDL_GetError());
+        SDL_DestroyAudioStream(stream);
         return nullptr;
     }
     audio_stream_t streamr = {
@@ -114,22 +115,30 @@ SDL_AudioStream *AudioSystem::create_stream(int sample_rate, int channels, SDL_A
     return stream;
 }
 
-void AudioSystem::update_stream(SDL_AudioStream *stream, int sample_rate, int channels, SDL_AudioFormat sample_format, bool apply_volume) {
+bool AudioSystem::update_stream(SDL_AudioStream *stream, int sample_rate, int channels, SDL_AudioFormat sample_format, bool apply_volume) {
     for (auto &streamr : allocated_streams) {
         if (streamr.stream == stream) {
-            streamr.sample_rate = sample_rate;
-            streamr.channels = channels;
-            streamr.sample_format = sample_format;
-            streamr.apply_volume = apply_volume;
             SDL_AudioSpec spec = {
                 sample_format,
                 channels,
                 sample_rate
             };
-            SDL_SetAudioStreamFormat(stream, &spec, nullptr);
-            return;
+            if (!SDL_SetAudioStreamFormat(stream, &spec, nullptr)) {
+                SDL_Log("Failed to update audio stream format: %s",
+                        SDL_GetError());
+                return false;
+            }
+            // Keep the metadata synchronized with SDL only after SDL accepts
+            // the new source format.
+            streamr.sample_rate = sample_rate;
+            streamr.channels = channels;
+            streamr.sample_format = sample_format;
+            streamr.apply_volume = apply_volume;
+            return true;
         }
     }
+    SDL_Log("Failed to update unregistered audio stream");
+    return false;
 }
 
 void AudioSystem::destroy_stream(SDL_AudioStream *stream) {
