@@ -19,15 +19,14 @@
 #include "videx.hpp"
 #include "videx_80x24.hpp"
 #include "display/display.hpp"
-#include "display/types.hpp"
 #include "videosystem.hpp"
 #include "devices/displaypp/RGBA.hpp"
 
 void render_videx_scanline_80x24(display_state_t *ds, videx_data * videx_d, int y, void *pixels, int pitch) {
     //display_state_t *ds = (display_state_t *)get_module_state(cpu, MODULE_DISPLAY);
     RGBA_t *texturePixels = (RGBA_t *)pixels;
-
-    RGBA_t color_value = ds->video_system->get_mono_color();
+    static const RGBA_t black = RGBA_t::make(0,0,0,0xFF);
+    static const RGBA_t white = RGBA_t::make(0xFF,0xFF,0xFF,0xFF);
 
     /**
      * calculate memory address of start of line:
@@ -68,13 +67,18 @@ void render_videx_scanline_80x24(display_state_t *ds, videx_data * videx_d, int 
 
             bool is_cursor = (cursor_pos == char_addr);
             bool cursor_this_char = (cursor_visible && is_cursor && (ln >= cursor_start && ln <= cursor_end));
-
+            RGBA_t fg, bg;
+            
+            if (cursor_this_char) [[unlikely]] {
+                fg = black;
+                bg = white;
+            } else { 
+                fg = white;
+                bg = black;
+            }
+        
             for (int px = 0; px < 8; px++) {
-                if (cursor_this_char) {
-                    *texturePixels = (cmap & 0x80) ? RGBA_t::make(0,0,0,0) : color_value;
-                } else {
-                    *texturePixels = (cmap & 0x80) ? color_value : RGBA_t::make(0,0,0,0);
-                }
+                *texturePixels = (cmap & 0x80) ? fg : bg;
                 cmap <<= 1;
                 texturePixels++;
             }
@@ -141,13 +145,21 @@ void update_display_videx(cpu_state *cpu, videx_data * videx_d) {
         SDL_UnlockTexture(videx_d->videx_texture);
     }
 
-    static SDL_FRect dstrect = { 0.0f, 0.0f, (float)VIDEX_SCREEN_WIDTH, (float)VIDEX_SCREEN_HEIGHT };
+    // 2x nearest into an intermediate, then one linear/pixelart blit to the window.
+    // Restore the previous target: update_display may have us drawing into scene_target.
+    RGBA_t color = vs->get_mono_color();
+    SDL_Texture *prev_target = SDL_GetRenderTarget(vs->renderer);
+    SDL_SetTextureBlendMode(videx_d->videx_texture, SDL_BLENDMODE_NONE);
+    SDL_SetTextureColorMod(videx_d->videx_texture, color.r, color.g, color.b);
+    SDL_SetRenderTarget(vs->renderer, prev_target);
 
-    SDL_SetTextureBlendMode(videx_d->videx_texture, SDL_BLENDMODE_ADD); // double-draw this to increase brightness.
-    SDL_FRect dstadj = { 0.0f, 0.0f, 42.0f, 20.0f };
+    static SDL_FRect srcrect = {
+        0.0f, 0.0f,
+        (float)(VIDEX_SCREEN_WIDTH), (float)(VIDEX_SCREEN_HEIGHT)
+    };
+    static SDL_FRect dstadj = { 0.0f, 0.0f, 42.0f, 20.0f };
 
-    vs->render_frame(videx_d->videx_texture, &dstrect, &dstadj);
-    vs->render_frame(videx_d->videx_texture, &dstrect, &dstadj);
+    vs->render_frame(videx_d->videx_texture, &srcrect, &dstadj);
 }
 
 void videx_memory_write2(void *context, uint32_t address, uint8_t value) {

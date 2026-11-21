@@ -217,6 +217,8 @@ void init_slot_videx(computer_t *computer, SlotType_t slot) {
     }
     SDL_SetTextureScaleMode(videx_d->videx_texture, SDL_SCALEMODE_LINEAR);
 
+
+
     ResourceFile *rom = new ResourceFile("roms/cards/videx/videx-2.4.rom", READ_ONLY);
     if (rom == nullptr) {
         fprintf(stderr, "Failed to load videx-2.4.rom\n");
