@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include <SDL3/SDL.h>
@@ -60,20 +61,53 @@ typedef enum {
 } display_pixel_mode_t;
 
 
+struct video_output_t {
+    SDL_Window *window = nullptr;
+    SDL_Renderer *renderer = nullptr;
+    SDL_GPUDevice *gpu_device = nullptr;
+
+    SDL_FRect target = { 0.0f, 0.0f, 0.0f, 0.0f };
+    // Guest-visible screen area within the render target (excludes bezel borders).
+    SDL_FRect content = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+    float aspect_ratio = 0.0f;
+    int window_width = 0;
+    int window_height = 0;
+
+    SDL_Texture *scene_target = nullptr;
+    int scene_target_w = 0;
+    int scene_target_h = 0;
+
+    // Per-renderer CRT pass. Bound to this output's gpu_device; not shared.
+    GpuFragmentPass crt_pass;
+    // Source geometry of the last guest blit, for CRT uniforms.
+    SDL_FRect last_srcrect = { 0.0f, 0.0f, 0.0f, 0.0f };
+    // Apple Mega II: one texture row per two displayed lines. VGA/Videx: 1:1.
+    bool double_scanlines = false;
+
+    std::function<void()> on_close;
+    bool primary = false;
+};
+
+
 struct video_system_t {
     using FrameHandler = std::function<bool(bool)>;
     using HostOverlayHandler = std::function<void()>;
 
     std::multimap<int, FrameHandler, std::greater<int>> frame_handlers;
     std::vector<HostOverlayHandler> host_overlays;
+    // Output 0 is always the primary Apple window; additional outputs are
+    // registered by cards via add_output() / remove_output().
+    std::vector<std::unique_ptr<video_output_t>> outputs;
 
-    SDL_Window *window; // primary emulated display window
-    SDL_Renderer* renderer;
+    // Compatibility aliases mirroring outputs[0] (the primary Apple window).
+    SDL_Window *window = nullptr; // primary emulated display window
+    SDL_Renderer* renderer = nullptr;
     // Non-null when the renderer is the SDL GPU-backed renderer (required for
     // custom fragment-shader post-processing). Null means we fell back to the
     // classic renderer and shader effects are unavailable.
     SDL_GPUDevice *gpu_device = nullptr;
-    // CRT post-process pass. Only created when gpu_device is non-null.
+    // Alias of outputs[0]->crt_pass. Only created when the primary GPU device is non-null.
     GpuFragmentPass crt_pass;
     // GPU NTSC / monochrome decoder for the composite path. Null when unavailable
     // (classic renderer, no shader for this backend, or --ntsc-cpu).
@@ -136,31 +170,44 @@ struct video_system_t {
     };
 
 protected:
+    bool init_output(video_output_t &out, const char *title, int nom_w, int nom_h, float aspect, bool is_primary);
+    void destroy_output(video_output_t &out);
+    void sync_primary_aliases();
+    video_output_t *find_output_by_window_id(SDL_WindowID id) const;
+    void calculate_target_rect(video_output_t &out, int new_w, int new_h);
     void calculate_target_rect(int new_w, int new_h);
-    // Create the CRT fragment shader and its GPU render state. No-op (returns
-    // false) when the GPU renderer is not in use. Safe to call once at init.
-    bool init_crt_shader();
+    // Create the CRT fragment shader and its GPU render state on this output.
+    // No-op (returns false) when the GPU renderer is not in use.
+    bool init_crt_shader(video_output_t &out);
     // Create the GPU NTSC decoder when the backend has an ntsc shader and --ntsc-cpu is not set.
     bool init_ntsc_gpu();
     bool init_gscomposite_gpu();
-    // Create/recreate the offscreen scene_target to match (w x h) pixels. No-op
-    // when the CRT shader is unavailable. Called at init and on resize.
+    // Create/recreate an output's offscreen scene_target to match (w x h) pixels.
+    // No-op when GPU CRT is unavailable for that output. Called at init and on resize.
+    void ensure_scene_target(video_output_t &out, int w, int h);
     void ensure_scene_target(int w, int h);
     void show_crt_shader_unavailable();
     // GPU readback of the last presented guest frame (+ borders). Caller owns the surface.
     SDL_Surface *capture_screen_surface();
-    // When the CRT shader is active, blit the offscreen scene_target onto the
-    // swapchain (through the shader). No-op otherwise. Called by frame() after
+    // When the CRT shader is active, blit this output's scene_target onto its
+    // swapchain (through that output's shader). No-op otherwise.
+    void present_output(video_output_t &out);
+    // Primary-only wrapper: present_output(*outputs[0]). Called by frame() after
     // guest composition and before host overlays are drawn.
     void present_scene();
 
 public:
     video_system_t(computer_t *computer);
     ~video_system_t();
+    // Secondary video output registry (native only; returns nullptr on web or failure).
+    video_output_t *add_output(const char *title, int nom_w, int nom_h, std::function<void()> on_close = {});
+    void remove_output(video_output_t *output);
+    bool any_video_output_focused() const;
     void set_window_title(const char *title);
     void window_resize(const SDL_Event &event);
     // Recompute the target rect from the renderer's real pixel output size
     // (not window points), so the emulator image is sized for the high-DPI backbuffer.
+    void update_target_from_output(video_output_t &out);
     void update_target_from_output();
     void toggle_fullscreen();
     void set_window_fullscreen(display_fullscreen_mode_t mode);

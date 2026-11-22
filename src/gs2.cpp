@@ -249,14 +249,14 @@ static bool window_has_input_focus(SDL_Window *window) {
     return (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
-// The user is still in this app if the emulation window or an open debugger
+// The user is still in this app if any video output window or an open debugger
 // window has input focus. Same rule as display-sleep inhibition.
 static bool emulator_or_debugger_focused(computer_t *computer) {
     if (computer == nullptr) {
         return false;
     }
     video_system_t *vs = computer->video_system;
-    if (vs != nullptr && window_has_input_focus(vs->window)) {
+    if (vs != nullptr && vs->any_video_output_focused()) {
         return true;
     }
     if (computer->debug_window != nullptr && computer->debug_window->window_open
@@ -2420,7 +2420,7 @@ static void update_display_sleep(GS2AppState *state) {
 
 #ifndef __EMSCRIPTEN__
 // Freeze the guest while the main window is minimized when the user opted in.
-// A focused debugger window still counts as being in the app.
+// A focused secondary video output or debugger window still counts as being in the app.
 static bool should_pause_for_minimize(computer_t *computer) {
     if (computer == nullptr || !SystemSettings::instance().pause_when_minimized()) {
         return false;
@@ -2430,6 +2430,9 @@ static bool should_pause_for_minimize(computer_t *computer) {
         return false;
     }
     if ((SDL_GetWindowFlags(vs->window) & SDL_WINDOW_MINIMIZED) == 0) {
+        return false;
+    }
+    if (vs->any_video_output_focused()) {
         return false;
     }
     if (computer->debug_window != nullptr && computer->debug_window->window_open
