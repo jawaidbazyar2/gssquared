@@ -35,7 +35,12 @@ C0B5:80       ; InterlaceEnable
 
 Even lines come from `$E12000` (aux); odd lines from `$E02000` (main). Each bank has its own scan-line control bytes and palettes. Disable interlace (clear `$C0B5` bit 7, or leave `$C0B1` 5:4 other than `11`) to return to normal IIgs video.
 
-640×400 remains **exclusive**: it replaces Mega II and does not mix camera overlay.
+640×400 remains **exclusive** on the VOC picture: it does not mix camera overlay.
+
+**Display → Card Monitor** (same menu as Videx):
+
+- **Primary:** VOC picture is the Apple window. 640×400 replaces Mega II; camera overlay keys Mega II over the camera in that window.
+- **Separate:** extra window is the VOC monitor (640×400, or camera + keyed Mega II, or pass-through graphics). The Apple window stays the IIgs Mega II/VGC picture. Videosystem copies guest textures into the extra renderer (they cannot be shared across windows).
 
 Detection reads at `$C0B7`, `$C0B8`, and `$C0BD` return `$00` so Uthernet / Second Sight probes do not see those cards.
 

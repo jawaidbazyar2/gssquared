@@ -206,6 +206,7 @@ protected:
     // Create the CRT fragment shader and its GPU render state on this output.
     // No-op (returns false) when the GPU renderer is not in use.
     bool init_crt_shader(video_output_t &out);
+    bool init_voc_shader(video_output_t &out);
     // Create the GPU NTSC decoder when the backend has an ntsc shader and --ntsc-cpu is not set.
     bool init_ntsc_gpu();
     bool init_gscomposite_gpu();
@@ -229,8 +230,8 @@ protected:
     void compose_output(video_output_t &out, bool force_full_frame);
     uint64_t add_exclusive(video_output_t &out, int weight, FrameHandler handler);
     void remove_exclusive(video_output_t &out, uint64_t id);
-    void bind_card_exclusive(video_output_t &out);
-    void unbind_card_exclusive();
+    void bind_card_layers(video_output_t &out);
+    void unbind_card_layers();
 
 public:
     video_system_t(computer_t *computer);
@@ -309,19 +310,27 @@ public:
     RGBA_t get_mono_color() { return mono_color_table[display_mono_color]; };
     float get_mono_persistence() { return mono_persistence_table[display_mono_color]; };
 
-    // Two-monitor card picture (Videx, later SS/VOC). The card emits one way:
-    // raster, render_rgba(), return true if it produced a picture. Videosystem
-    // places that picture on the Apple window (Primary, exclusive) or on an
-    // extra output (Separate). Closing the extra window restores Primary.
-    void register_card_picture(int weight, const char *window_title, FrameHandler handler);
+    // Two-monitor card picture (Videx, VOC). Exclusive claims the VOC/Videx
+    // picture; optional base/overlay run when exclusive returns false (VOC
+    // camera + Mega II key). Display > Card Monitor places those layers on
+    // the Apple window (Primary) or an extra output (Separate). Closing the
+    // extra window restores Primary.
+    void register_card_picture(int weight, const char *window_title, FrameHandler handler,
+        FrameHandler base = {}, FrameHandler overlay = {});
     void unregister_card_picture();
     bool has_card_output() const { return static_cast<bool>(card_picture_handler); }
+    // True when the card picture is on an extra window, not the Apple window.
+    bool card_monitor_is_separate() const { return card_output != nullptr; }
     // True while composing a non-primary output (Videx AN0+TEXT is Primary-only).
     bool composing_extra_output() const { return composing != nullptr && !composing->primary; }
     // Upload CPU pixels onto the output currently being composed (card extra
     // in Separate, primary otherwise). Tint is SDL color-mod (Videx phosphor).
+    // srcrect/content_inset crop the uploaded buffer like render_frame.
+    // pitch_bytes 0 means width * sizeof(RGBA_t).
     void render_rgba(const void *pixels, int width, int height, SDL_FRect *dstadj,
-        bool double_scanlines, RGBA_t tint = RGBA_t::make(0xFF, 0xFF, 0xFF));
+        bool double_scanlines, RGBA_t tint = RGBA_t::make(0xFF, 0xFF, 0xFF),
+        const SDL_FRect *srcrect = nullptr, const SDL_FRect *content_inset_src = nullptr,
+        int pitch_bytes = 0);
 
     // VOC overlay: Mega II exclusive yields; camera is base; Mega II is overlay.
     void set_base_overlay_active(bool active) { overlay_active = active; }
@@ -334,10 +343,17 @@ public:
 private:
     bool overlay_chroma_blit(video_output_t &out, SDL_Texture *texture, SDL_FRect *srcrect,
         const SDL_FRect &adj_target, bool respect_mode);
+    // Extra outputs cannot sample another window's SDL textures. Copy into this
+    // output's upload_texture (STREAMING lock, else ReadPixels on primary).
+    SDL_Texture *adopt_texture(video_output_t &out, SDL_Texture *texture);
     FrameHandler card_picture_handler;
+    FrameHandler card_base_handler;
+    FrameHandler card_overlay_handler;
     std::string card_picture_title;
     int card_picture_weight = 1;
     uint64_t card_exclusive_id = 0;
+    uint64_t card_base_id = 0;
+    uint64_t card_overlay_id = 0;
     video_output_t *card_exclusive_output = nullptr;
     uint64_t next_layer_id = 1;
     video_output_t *card_output = nullptr;

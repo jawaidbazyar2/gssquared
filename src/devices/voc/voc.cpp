@@ -58,11 +58,9 @@ struct voc_data : public SlotData {
     bool field_parity = false;
     std::unique_ptr<AppleII_View> view;
     std::unique_ptr<Frame640x400> frame;
-    uint64_t exclusive_id = 0;
-    uint64_t base_id = 0;
 #if !defined(__EMSCRIPTEN__)
     SDL_Camera *camera = nullptr;
-    SDL_Texture *camera_tex = nullptr;
+    SDL_Surface *camera_surf = nullptr;
     int camera_w = 0;
     int camera_h = 0;
     bool camera_subsystem = false;
@@ -213,9 +211,9 @@ void voc_open_camera(voc_data *d) {
 }
 
 void voc_close_camera(voc_data *d) {
-    if (d->camera_tex) {
-        SDL_DestroyTexture(d->camera_tex);
-        d->camera_tex = nullptr;
+    if (d->camera_surf) {
+        SDL_DestroySurface(d->camera_surf);
+        d->camera_surf = nullptr;
         d->camera_w = 0;
         d->camera_h = 0;
     }
@@ -230,29 +228,7 @@ void voc_close_camera(voc_data *d) {
     }
 }
 
-bool voc_ensure_camera_texture(voc_data *d, video_system_t *vs, int w, int h) {
-    if (!vs || !vs->renderer || w <= 0 || h <= 0) {
-        return false;
-    }
-    if (d->camera_tex && d->camera_w == w && d->camera_h == h) {
-        return true;
-    }
-    if (d->camera_tex) {
-        SDL_DestroyTexture(d->camera_tex);
-        d->camera_tex = nullptr;
-    }
-    d->camera_tex = SDL_CreateTexture(vs->renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_STREAMING, w, h);
-    if (!d->camera_tex) {
-        fprintf(stderr, "VOC camera: texture failed: %s\n", SDL_GetError());
-        return false;
-    }
-    d->camera_w = w;
-    d->camera_h = h;
-    SDL_SetTextureBlendMode(d->camera_tex, SDL_BLENDMODE_NONE);
-    return true;
-}
-
-bool voc_drain_camera(voc_data *d, video_system_t *vs) {
+bool voc_drain_camera(voc_data *d, video_system_t * /*vs*/) {
     if (!d->camera || !voc_camera_permitted(d)) {
         return d->camera_frame_ok;
     }
@@ -271,20 +247,19 @@ bool voc_drain_camera(voc_data *d, video_system_t *vs) {
     if (!latest) {
         return d->camera_frame_ok;
     }
-    SDL_Surface *converted = latest;
-    if (latest->format != PIXEL_FORMAT) {
-        converted = SDL_ConvertSurface(latest, PIXEL_FORMAT);
-    }
-    if (converted && voc_ensure_camera_texture(d, vs, converted->w, converted->h)) {
-        if (SDL_UpdateTexture(d->camera_tex, nullptr, converted->pixels, converted->pitch)) {
-            d->camera_frame_ok = true;
-        }
-    }
-    if (converted && converted != latest) {
-        SDL_DestroySurface(converted);
-    }
+    SDL_Surface *converted = SDL_ConvertSurface(latest, PIXEL_FORMAT);
     SDL_ReleaseCameraFrame(d->camera, latest);
-    return d->camera_frame_ok;
+    if (!converted) {
+        return d->camera_frame_ok;
+    }
+    if (d->camera_surf) {
+        SDL_DestroySurface(d->camera_surf);
+    }
+    d->camera_surf = converted;
+    d->camera_w = converted->w;
+    d->camera_h = converted->h;
+    d->camera_frame_ok = true;
+    return true;
 }
 #endif
 
@@ -315,12 +290,12 @@ bool voc_camera_base(voc_data *d, bool /*force_full_frame*/) {
     return false;
 #else
     voc_drain_camera(d, vs);
-    if (!d->camera_tex) {
+    if (!d->camera_surf) {
         return false;
     }
-    SDL_FRect src = { 0.0f, 0.0f, (float)d->camera_w, (float)d->camera_h };
     static SDL_FRect dstadj = { 0.0f, 0.0f, (float)BORDER_WIDTH, (float)BORDER_HEIGHT };
-    vs->render_frame(d->camera_tex, &src, &dstadj);
+    vs->render_rgba(d->camera_surf->pixels, d->camera_w, d->camera_h, &dstadj, false,
+        RGBA_t::make(0xFF, 0xFF, 0xFF), nullptr, nullptr, d->camera_surf->pitch);
     return true;
 #endif
 }
@@ -408,14 +383,9 @@ bool voc_frame(voc_data *d, bool /*force_full_frame*/) {
 
     d->frame->open();
     d->view->generate_voc400(e1, e0, d->frame.get(), e1_interleave, false);
+    static SDL_FRect dstadj = { 0.0f, 0.0f, (float)BORDER_WIDTH, (float)BORDER_HEIGHT };
+    d->computer->video_system->render_rgba(d->frame->data(), 640, 400, &dstadj, false);
     d->frame->close();
-
-    SDL_Texture *tex = d->frame->get_texture();
-    if (tex && d->computer->video_system) {
-        SDL_FRect src = {0.0f, 0.0f, 640.0f, 400.0f};
-        static SDL_FRect dstadj = { 0.0f, 0.0f, (float)BORDER_WIDTH, (float)BORDER_HEIGHT };
-        d->computer->video_system->render_frame(tex, &src, &dstadj);
-    }
 
     d->field_parity = !d->field_parity;
     return true;
@@ -442,20 +412,27 @@ void init_voc(computer_t *computer, SlotType_t slot) {
         computer->mmu->set_C0XX_write_handler(slot_base + off, {voc_write_c0xx, d});
     }
 
-    if (!vs->outputs.empty() && vs->outputs[0]) {
-        d->exclusive_id = vs->add_layer(*vs->outputs[0], video_layer_mode::exclusive, 1,
-            [d, computer](bool force_full_frame) -> bool {
-                bool ret = voc_frame(d, force_full_frame);
-                if (ret && computer->clock && computer->clock->get_video_scanner()) {
-                    computer->clock->get_video_scanner()->get_frame_scan()->clear();
-                }
-                return ret;
-            });
-        d->base_id = vs->add_layer(*vs->outputs[0], video_layer_mode::base, 0,
-            [d](bool force_full_frame) -> bool {
-                return voc_camera_base(d, force_full_frame);
-            });
-    }
+    vs->register_card_picture(1, "GSSquared - Video Overlay Card",
+        [d, computer](bool force_full_frame) -> bool {
+            bool ret = voc_frame(d, force_full_frame);
+            if (ret && computer->clock && computer->clock->get_video_scanner()) {
+                computer->clock->get_video_scanner()->get_frame_scan()->clear();
+            }
+            return ret;
+        },
+        [d](bool force_full_frame) -> bool {
+            return voc_camera_base(d, force_full_frame);
+        },
+        [computer](bool force_full_frame) -> bool {
+            auto *ds = static_cast<display_state_t *>(computer->get_module_state(MODULE_DISPLAY));
+            if (!ds) {
+                return false;
+            }
+            if (ds->framebased || force_full_frame) {
+                return update_display_apple2(ds);
+            }
+            return update_display_apple2_cycle(ds);
+        });
 
 #if !defined(__EMSCRIPTEN__)
     voc_open_camera(d);
@@ -470,16 +447,7 @@ void init_voc(computer_t *computer, SlotType_t slot) {
         if (d->computer && d->computer->video_system) {
             video_system_t *vs = d->computer->video_system;
             vs->set_base_overlay_active(false);
-            if (!vs->outputs.empty() && vs->outputs[0]) {
-                if (d->exclusive_id) {
-                    vs->remove_layer(*vs->outputs[0], d->exclusive_id);
-                }
-                if (d->base_id) {
-                    vs->remove_layer(*vs->outputs[0], d->base_id);
-                }
-            }
-            d->exclusive_id = 0;
-            d->base_id = 0;
+            vs->unregister_card_picture();
         }
 #if !defined(__EMSCRIPTEN__)
         voc_close_camera(d);

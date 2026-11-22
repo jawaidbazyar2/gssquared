@@ -205,5 +205,8 @@ void display_dump_text_page(MMU_II *mmu, int page);
 
 void display_update_video_scanner(display_state_t *ds);
 
+bool update_display_apple2(display_state_t *ds);
+bool update_display_apple2_cycle(display_state_t *ds);
+
 void update_vgc_interrupt(display_state_t *ds, bool assert_now);
 void update_megaii_interrupt(display_state_t *ds, bool assert_now);

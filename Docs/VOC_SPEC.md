@@ -551,6 +551,14 @@ mix (camera is already dest).
 **Implemented in KEGS:** Single emulator window; no dual physical monitor
 support.
 
+**GSSquared:** Display → Card Monitor. **Primary** is the KEGS-style single
+window (VOC exclusive/overlay on the Apple window). **Separate** opens an extra
+window as the VOC monitor: 640×400 exclusive, or camera base + Mega II overlay,
+or opaque Mega II pass-through. The Apple window keeps Mega II (`overlay_active`
+is cleared while composing primary). Extra outputs cannot sample another
+window's SDL textures; `render_frame` copies into that output's upload texture
+and runs its own VOC chroma-key shader.
+
 ---
 
 ## 6. Initialization and Detection

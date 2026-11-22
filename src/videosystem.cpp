@@ -82,11 +82,7 @@ bool video_system_t::init_output(video_output_t &out, const char *title, int nom
         is_primary ? "primary" : "secondary", rname, out.gpu_device ? "yes" : "no");
 
     init_crt_shader(out);
-    if (is_primary && out.gpu_device) {
-        if (out.voc_pass.create(out.renderer, out.gpu_device, "voc", 1, 1)) {
-            printf("VOC overlay shader: initialized\n");
-        }
-    }
+    init_voc_shader(out);
 
     // Start the window cleared to black.
     SDL_SetRenderDrawColor(out.renderer, 0, 0, 0, 255);
@@ -492,6 +488,17 @@ bool video_system_t::init_crt_shader(video_output_t &out) {
     return true;
 }
 
+bool video_system_t::init_voc_shader(video_output_t &out) {
+    if (!out.gpu_device) {
+        return false;
+    }
+    if (!out.voc_pass.create(out.renderer, out.gpu_device, "voc", 1, 1)) {
+        return false;
+    }
+    printf("VOC overlay shader: initialized (%s)\n", out.primary ? "primary" : "secondary");
+    return true;
+}
+
 // Primary-only GPU NTSC decoder. --ntsc-cpu or a missing shader falls back to CPU.
 bool video_system_t::init_ntsc_gpu() {
     if (!gpu_device) {
@@ -592,6 +599,13 @@ void video_system_t::render_frame(video_output_t &out, SDL_Texture *texture, SDL
     }
     if (out.primary) {
         content = out.content;
+    }
+
+    if (!out.primary) {
+        texture = adopt_texture(out, texture);
+        if (!texture) {
+            return;
+        }
     }
 
     if (respect_mode) {
@@ -1169,39 +1183,69 @@ void video_system_t::remove_exclusive(video_output_t &out, uint64_t id) {
     remove_layer(out, id);
 }
 
-void video_system_t::unbind_card_exclusive() {
-    if (card_exclusive_id && card_exclusive_output) {
-        remove_exclusive(*card_exclusive_output, card_exclusive_id);
+void video_system_t::unbind_card_layers() {
+    if (card_exclusive_output) {
+        if (card_exclusive_id) {
+            remove_layer(*card_exclusive_output, card_exclusive_id);
+        }
+        if (card_base_id) {
+            remove_layer(*card_exclusive_output, card_base_id);
+        }
+        if (card_overlay_id) {
+            remove_layer(*card_exclusive_output, card_overlay_id);
+        }
     }
     card_exclusive_id = 0;
+    card_base_id = 0;
+    card_overlay_id = 0;
     card_exclusive_output = nullptr;
 }
 
-void video_system_t::bind_card_exclusive(video_output_t &out) {
+void video_system_t::bind_card_layers(video_output_t &out) {
     if (card_exclusive_output == &out && card_exclusive_id != 0) {
         return;
     }
-    unbind_card_exclusive();
+    unbind_card_layers();
     if (!card_picture_handler) {
         return;
     }
-    card_exclusive_id = add_exclusive(out, card_picture_weight, [this](bool force_full_frame) {
-        return card_picture_handler ? card_picture_handler(force_full_frame) : false;
-    });
+    card_exclusive_id = add_layer(out, video_layer_mode::exclusive, card_picture_weight,
+        [this](bool force_full_frame) {
+            return card_picture_handler ? card_picture_handler(force_full_frame) : false;
+        });
+    if (card_base_handler) {
+        card_base_id = add_layer(out, video_layer_mode::base, 0,
+            [this](bool force_full_frame) {
+                return card_base_handler ? card_base_handler(force_full_frame) : false;
+            });
+    }
+    // Mega II overlay for VOC already lives on primary (display.cpp). Bind the
+    // card overlay only on the extra window so Separate can key over camera.
+    if (card_overlay_handler && !out.primary) {
+        card_overlay_id = add_layer(out, video_layer_mode::overlay, 0,
+            [this](bool force_full_frame) {
+                return card_overlay_handler ? card_overlay_handler(force_full_frame) : false;
+            });
+    }
     card_exclusive_output = &out;
 }
 
-void video_system_t::register_card_picture(int weight, const char *window_title, FrameHandler handler) {
-    unbind_card_exclusive();
+void video_system_t::register_card_picture(int weight, const char *window_title, FrameHandler handler,
+        FrameHandler base, FrameHandler overlay) {
+    unbind_card_layers();
     card_picture_handler = std::move(handler);
+    card_base_handler = std::move(base);
+    card_overlay_handler = std::move(overlay);
     card_picture_title = window_title && window_title[0] ? window_title : "GSSquared - Card Monitor";
     card_picture_weight = weight;
     sync_card_monitor_output();
 }
 
 void video_system_t::unregister_card_picture() {
-    unbind_card_exclusive();
+    unbind_card_layers();
     card_picture_handler = {};
+    card_base_handler = {};
+    card_overlay_handler = {};
     sync_card_monitor_output();
 }
 
@@ -1228,14 +1272,14 @@ void video_system_t::sync_card_monitor_output() {
                 SystemSettings::instance().set_card_monitor_separate(false);
                 card_output = nullptr;
                 if (card_picture_handler && !outputs.empty() && outputs[0]) {
-                    bind_card_exclusive(*outputs[0]);
+                    bind_card_layers(*outputs[0]);
                 }
             });
         }
         if (card_output) {
-            bind_card_exclusive(*card_output);
+            bind_card_layers(*card_output);
         } else if (!outputs.empty() && outputs[0]) {
-            bind_card_exclusive(*outputs[0]);
+            bind_card_layers(*outputs[0]);
         }
     } else {
         if (card_output) {
@@ -1243,17 +1287,62 @@ void video_system_t::sync_card_monitor_output() {
             video_output_t *out = card_output;
             card_output = nullptr;
             if (card_picture_handler && !outputs.empty() && outputs[0]) {
-                bind_card_exclusive(*outputs[0]);
+                bind_card_layers(*outputs[0]);
             } else {
-                unbind_card_exclusive();
+                unbind_card_layers();
             }
             remove_output(out);
         } else if (card_picture_handler && !outputs.empty() && outputs[0]) {
-            bind_card_exclusive(*outputs[0]);
+            bind_card_layers(*outputs[0]);
         } else {
-            unbind_card_exclusive();
+            unbind_card_layers();
         }
     }
+}
+
+SDL_Texture *video_system_t::adopt_texture(video_output_t &out, SDL_Texture *texture) {
+    if (!texture || texture == out.upload_texture || texture == out.chroma_keyed
+        || texture == out.scene_target) {
+        return texture;
+    }
+    float tw = 0, th = 0;
+    SDL_GetTextureSize(texture, &tw, &th);
+    const int w = static_cast<int>(tw);
+    const int h = static_cast<int>(th);
+    if (!ensure_upload_texture(out, w, h)) {
+        return nullptr;
+    }
+
+    bool copied = false;
+    void *pixels = nullptr;
+    int pitch = 0;
+    if (SDL_LockTexture(texture, nullptr, &pixels, &pitch) && pixels) {
+        copied = SDL_UpdateTexture(out.upload_texture, nullptr, pixels, pitch);
+        SDL_UnlockTexture(texture);
+    }
+    if (!copied && !outputs.empty() && outputs[0] && outputs[0]->renderer) {
+        SDL_Renderer *src_r = outputs[0]->renderer;
+        SDL_Texture *prev = SDL_GetRenderTarget(src_r);
+        SDL_SetRenderTarget(src_r, texture);
+        SDL_Surface *surf = SDL_RenderReadPixels(src_r, nullptr);
+        SDL_SetRenderTarget(src_r, prev);
+        if (surf) {
+            copied = SDL_UpdateTexture(out.upload_texture, nullptr, surf->pixels, surf->pitch);
+            SDL_DestroySurface(surf);
+        }
+    }
+    if (!copied) {
+        fprintf(stderr, "Failed to import texture for extra output: %s\n", SDL_GetError());
+        return nullptr;
+    }
+
+    Uint8 r = 255, g = 255, b = 255, a = 255;
+    SDL_GetTextureColorMod(texture, &r, &g, &b);
+    SDL_GetTextureAlphaMod(texture, &a);
+    SDL_SetTextureColorMod(out.upload_texture, r, g, b);
+    SDL_SetTextureAlphaMod(out.upload_texture, a);
+    SDL_SetTextureBlendMode(out.upload_texture, SDL_BLENDMODE_NONE);
+    return out.upload_texture;
 }
 
 bool video_system_t::ensure_upload_texture(video_output_t &out, int w, int h) {
@@ -1283,7 +1372,8 @@ bool video_system_t::ensure_upload_texture(video_output_t &out, int w, int h) {
 }
 
 void video_system_t::render_rgba(const void *pixels, int width, int height, SDL_FRect *dstadj,
-        bool double_scanlines, RGBA_t tint) {
+        bool double_scanlines, RGBA_t tint, const SDL_FRect *srcrect,
+        const SDL_FRect *content_inset_src, int pitch_bytes) {
     video_output_t *out = active_compose_output();
     if (!out || !pixels || width <= 0 || height <= 0) {
         return;
@@ -1291,14 +1381,15 @@ void video_system_t::render_rgba(const void *pixels, int width, int height, SDL_
     if (!ensure_upload_texture(*out, width, height)) {
         return;
     }
-    if (!SDL_UpdateTexture(out->upload_texture, nullptr, pixels, width * static_cast<int>(sizeof(RGBA_t)))) {
+    const int pitch = pitch_bytes > 0 ? pitch_bytes : width * static_cast<int>(sizeof(RGBA_t));
+    if (!SDL_UpdateTexture(out->upload_texture, nullptr, pixels, pitch)) {
         fprintf(stderr, "Failed to upload card frame: %s\n", SDL_GetError());
         return;
     }
     SDL_SetTextureBlendMode(out->upload_texture, SDL_BLENDMODE_NONE);
     SDL_SetTextureColorMod(out->upload_texture, tint.r, tint.g, tint.b);
-    SDL_FRect srcrect = { 0.0f, 0.0f, (float)width, (float)height };
-    render_frame(*out, out->upload_texture, &srcrect, dstadj, true, nullptr, double_scanlines);
+    SDL_FRect src = srcrect ? *srcrect : SDL_FRect{ 0.0f, 0.0f, (float)width, (float)height };
+    render_frame(*out, out->upload_texture, &src, dstadj, true, content_inset_src, double_scanlines);
 }
 
 // OSD/modals: drawn last on the primary, in window points, after Shadow Mask.
@@ -1327,6 +1418,11 @@ void video_system_t::compose_output(video_output_t &out, bool force_full_frame) 
     SDL_RenderClear(out.renderer);
 
     composing = &out;
+    // Separate card window is the VOC/Videx monitor. The Apple window stays
+    // Mega II; overlay_active is set later on the extra compose if mixing.
+    if (out.primary && card_output) {
+        overlay_active = false;
+    }
     blending_overlay = false;
     bool claimed = false;
     for (const auto &pair : out.exclusives) {
