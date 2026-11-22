@@ -91,6 +91,11 @@ bool update_display_apple2_cycle(display_state_t *ds) {
     display_color_engine_t engine = vs->display_color_engine;
     // Without the IIgs encoder pass, GS Composite is plain Composite.
     if (engine == DM_ENGINE_GSCOMPOSITE && !gs_gpu) engine = DM_ENGINE_NTSC;
+    // VOC chroma-key is RGB444 vs the VGC DAC, not the NTSC/GS-composite decode.
+    // Finder 640 / VideoMix white is palette $FFF; composite readback is not.
+    if (vs->base_overlay_active()) {
+        engine = DM_ENGINE_RGB;
+    }
     switch (engine) {
         case DM_ENGINE_MONO:
             tint = vs->get_mono_color();
@@ -1116,16 +1121,20 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
     }
 
     if (!vs->outputs.empty() && vs->outputs[0]) {
+        auto apple_frame = [ds](bool force_full_frame) -> bool {
+            if (ds->framebased || force_full_frame) {
+                return update_display_apple2(ds);
+            }
+            return update_display_apple2_cycle(ds);
+        };
         vs->add_layer(*vs->outputs[0], video_layer_mode::exclusive, 0,
-            [ds](bool force_full_frame) -> bool {
-                bool ret;
-                if (ds->framebased || force_full_frame) {
-                    ret = update_display_apple2(ds);
-                } else {
-                    ret = update_display_apple2_cycle(ds);
+            [ds, apple_frame](bool force_full_frame) -> bool {
+                if (ds->video_system && ds->video_system->base_overlay_active()) {
+                    return false;
                 }
-                return ret;
+                return apple_frame(force_full_frame);
             });
+        vs->add_layer(*vs->outputs[0], video_layer_mode::overlay, 0, apple_frame);
     }
 
     if (ds->video_scanner_type == Scanner_AppleIIgs) {

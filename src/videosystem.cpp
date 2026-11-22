@@ -10,6 +10,7 @@
 #include "util/Event.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include "util/dialog.hpp"
 #include "util/SystemSettings.hpp"
 #include "display/NtscGpu.hpp"
@@ -107,6 +108,18 @@ void video_system_t::destroy_output(video_output_t &out) {
         out.upload_texture = nullptr;
         out.upload_w = 0;
         out.upload_h = 0;
+    }
+    if (out.chroma_texture) {
+        SDL_DestroyTexture(out.chroma_texture);
+        out.chroma_texture = nullptr;
+        out.chroma_w = 0;
+        out.chroma_h = 0;
+    }
+    if (out.chroma_staging) {
+        SDL_DestroyTexture(out.chroma_staging);
+        out.chroma_staging = nullptr;
+        out.chroma_staging_w = 0;
+        out.chroma_staging_h = 0;
     }
     out.crt_pass.destroy(out.gpu_device);
     if (out.renderer) {
@@ -572,6 +585,12 @@ void video_system_t::render_frame(video_output_t &out, SDL_Texture *texture, SDL
         }
     }
 
+    if (blending_overlay && overlay_chroma_blit(out, texture, srcrect, adj_target, respect_mode)) {
+        out.last_dstrect = adj_target;
+        out.double_scanlines = double_scanlines;
+        return;
+    }
+
     SDL_RenderTexture(out.renderer, texture, srcrect, &adj_target);
     out.last_texture = texture;
     out.last_srcrect = *srcrect;
@@ -587,6 +606,131 @@ void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_
     if (out) {
         render_frame(*out, texture, srcrect, dstadj, respect_mode, content_inset_src, true);
     }
+}
+
+void video_system_t::set_overlay_chroma_key(bool key_on, uint8_t r4, uint8_t g4, uint8_t b4,
+        uint8_t key_dissolve, uint8_t nonkey_dissolve) {
+    chroma_key_on = key_on;
+    chroma_r4 = static_cast<uint8_t>(r4 & 0x0F);
+    chroma_g4 = static_cast<uint8_t>(g4 & 0x0F);
+    chroma_b4 = static_cast<uint8_t>(b4 & 0x0F);
+    chroma_key_dissolve = static_cast<uint8_t>(key_dissolve > 7 ? 7 : key_dissolve);
+    chroma_nonkey_dissolve = static_cast<uint8_t>(nonkey_dissolve > 7 ? 7 : nonkey_dissolve);
+}
+
+bool video_system_t::overlay_chroma_blit(video_output_t &out, SDL_Texture *texture, SDL_FRect *srcrect,
+        const SDL_FRect &adj_target, bool respect_mode) {
+    const uint8_t key_d = chroma_key_on ? chroma_key_dissolve : chroma_nonkey_dissolve;
+    const uint8_t nonkey_d = chroma_nonkey_dissolve;
+    if (!chroma_key_on && nonkey_d == 0) {
+        return false; // opaque Apple
+    }
+    if (!chroma_key_on && nonkey_d == 7) {
+        return true; // 100% video: skip Apple blit
+    }
+    if (chroma_key_on && key_d == 0 && nonkey_d == 0) {
+        return false;
+    }
+    if (!texture || !srcrect || !out.renderer) {
+        return false;
+    }
+
+    const int w = static_cast<int>(srcrect->w);
+    const int h = static_cast<int>(srcrect->h);
+    if (w <= 0 || h <= 0) {
+        return false;
+    }
+
+    if (!out.chroma_staging || out.chroma_staging_w != w || out.chroma_staging_h != h) {
+        if (out.chroma_staging) {
+            SDL_DestroyTexture(out.chroma_staging);
+            out.chroma_staging = nullptr;
+        }
+        out.chroma_staging = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
+        out.chroma_staging_w = w;
+        out.chroma_staging_h = h;
+    }
+    if (!out.chroma_staging) {
+        return false;
+    }
+
+    SDL_Texture *prev_target = SDL_GetRenderTarget(out.renderer);
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
+    SDL_SetRenderTarget(out.renderer, out.chroma_staging);
+    SDL_RenderTexture(out.renderer, texture, srcrect, nullptr);
+    SDL_Surface *raw = SDL_RenderReadPixels(out.renderer, nullptr);
+    SDL_SetRenderTarget(out.renderer, prev_target);
+    if (!raw) {
+        return false;
+    }
+
+    SDL_Surface *rgba = raw;
+    if (raw->format != PIXEL_FORMAT) {
+        rgba = SDL_ConvertSurface(raw, PIXEL_FORMAT);
+        SDL_DestroySurface(raw);
+        if (!rgba) {
+            return false;
+        }
+    }
+
+    const bool vary = chroma_key_on && key_d != nonkey_d;
+    // Palette RGB is n<<4|n (n*17). Allow a little DAC slop; not enough to
+    // confuse adjacent 4-bit greys (white 255 vs light gray 170).
+    const int kr = chroma_r4 * 17;
+    const int kg = chroma_g4 * 17;
+    const int kb = chroma_b4 * 17;
+    constexpr int k_slop = 20;
+    for (int y = 0; y < h; y++) {
+        auto *row = reinterpret_cast<RGBA_t *>(
+            static_cast<uint8_t *>(rgba->pixels) + y * rgba->pitch);
+        for (int x = 0; x < w; x++) {
+            uint8_t d = nonkey_d;
+            if (vary) {
+                const bool keyed =
+                    std::abs(static_cast<int>(row[x].r) - kr) <= k_slop
+                    && std::abs(static_cast<int>(row[x].g) - kg) <= k_slop
+                    && std::abs(static_cast<int>(row[x].b) - kb) <= k_slop;
+                d = keyed ? key_d : nonkey_d;
+            }
+            row[x].a = static_cast<uint8_t>(((7 - d) * 255) / 7);
+        }
+    }
+
+    if (!out.chroma_texture || out.chroma_w != w || out.chroma_h != h) {
+        if (out.chroma_texture) {
+            if (out.last_texture == out.chroma_texture) {
+                out.last_texture = nullptr;
+            }
+            SDL_DestroyTexture(out.chroma_texture);
+            out.chroma_texture = nullptr;
+        }
+        out.chroma_texture = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_STREAMING, w, h);
+        out.chroma_w = w;
+        out.chroma_h = h;
+    }
+    if (!out.chroma_texture) {
+        SDL_DestroySurface(rgba);
+        return false;
+    }
+    if (!SDL_UpdateTexture(out.chroma_texture, nullptr, rgba->pixels, rgba->pitch)) {
+        SDL_DestroySurface(rgba);
+        return false;
+    }
+    SDL_DestroySurface(rgba);
+
+    SDL_SetTextureBlendMode(out.chroma_texture, SDL_BLENDMODE_BLEND);
+    if (respect_mode) {
+        if (display_pixel_mode == DM_PIXEL_FUZZ) {
+            SDL_SetTextureScaleMode(out.chroma_texture, SDL_SCALEMODE_LINEAR);
+        } else {
+            SDL_SetTextureScaleMode(out.chroma_texture, SDL_SCALEMODE_PIXELART);
+        }
+    }
+    SDL_FRect src = { 0.0f, 0.0f, (float)w, (float)h };
+    SDL_RenderTexture(out.renderer, out.chroma_texture, &src, &adj_target);
+    out.last_texture = out.chroma_texture;
+    out.last_srcrect = src;
+    return true;
 }
 
 // Blit a 1:1 framebuffer (VGA/text) into the Apple content hole, filling the bezel.
@@ -1201,6 +1345,7 @@ void video_system_t::compose_output(video_output_t &out, bool force_full_frame) 
     SDL_RenderClear(out.renderer);
 
     composing = &out;
+    blending_overlay = false;
     bool claimed = false;
     for (const auto &pair : out.exclusives) {
         if (pair.second.handler && pair.second.handler(force_full_frame)) {
@@ -1214,11 +1359,13 @@ void video_system_t::compose_output(video_output_t &out, bool force_full_frame) 
                 pair.second.handler(force_full_frame);
             }
         }
+        blending_overlay = true;
         for (const auto &pair : out.overlays) {
             if (pair.second.handler) {
                 pair.second.handler(force_full_frame);
             }
         }
+        blending_overlay = false;
     }
     composing = nullptr;
 

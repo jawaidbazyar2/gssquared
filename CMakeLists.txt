@@ -225,6 +225,8 @@ function(configure_sdl_builds)
         set(SDLIMAGE_WEBP OFF)
         set(SDLIMAGE_JPG OFF)
         set(SDLIMAGE_BMP ON)
+        # VOC overlay uses SDL3 camera on native builds only.
+        set(SDL_CAMERA OFF)
     else()
         set(BUILD_SHARED_LIBS ON)
 

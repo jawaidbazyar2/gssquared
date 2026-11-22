@@ -98,6 +98,14 @@ struct video_output_t {
     SDL_Texture *upload_texture = nullptr;
     int upload_w = 0;
     int upload_h = 0;
+    // Apple overlay with chroma-key alpha (VOC genlock).
+    SDL_Texture *chroma_texture = nullptr;
+    int chroma_w = 0;
+    int chroma_h = 0;
+    // Render-target for overlay readback; kept across frames, resized if needed.
+    SDL_Texture *chroma_staging = nullptr;
+    int chroma_staging_w = 0;
+    int chroma_staging_h = 0;
 
     std::function<void()> on_close;
     // Guest layers on this output. Exclusive: first true wins, highest z first.
@@ -218,7 +226,6 @@ protected:
     void present_scene();
     // Open/close the Card Monitor extra window from card_monitor_separate.
     void sync_card_monitor_output();
-    video_output_t *active_compose_output();
     bool ensure_upload_texture(video_output_t &out, int w, int h);
     // Clear, run this output's layers, restore the swapchain target.
     void compose_output(video_output_t &out, bool force_full_frame);
@@ -287,6 +294,8 @@ public:
     // Guest layer on an output. Exclusive z is today's weight (higher first).
     uint64_t add_layer(video_output_t &out, video_layer_mode mode, int z, FrameHandler handler);
     void remove_layer(video_output_t &out, uint64_t id);
+    // Output currently being composed (output 0 if none).
+    video_output_t *active_compose_output();
     // Register a host UI overlay (e.g. OSD) drawn last on the primary window
     // in window-point coordinates, after guest composition and Shadow Mask.
     void register_host_overlay(HostOverlayHandler handler);
@@ -316,7 +325,17 @@ public:
     void render_rgba(const void *pixels, int width, int height, SDL_FRect *dstadj,
         bool double_scanlines, RGBA_t tint = RGBA_t::make(0xFF, 0xFF, 0xFF));
 
+    // VOC overlay: Mega II exclusive yields; camera is base; Mega II is overlay.
+    void set_base_overlay_active(bool active) { overlay_active = active; }
+    bool base_overlay_active() const { return overlay_active; }
+    // Key the Apple overlay (4-bit RGB nibbles, dissolve 0..7). key_on false
+    // uses nonkey_dissolve for every pixel.
+    void set_overlay_chroma_key(bool key_on, uint8_t r4, uint8_t g4, uint8_t b4,
+        uint8_t key_dissolve, uint8_t nonkey_dissolve);
+
 private:
+    bool overlay_chroma_blit(video_output_t &out, SDL_Texture *texture, SDL_FRect *srcrect,
+        const SDL_FRect &adj_target, bool respect_mode);
     FrameHandler card_picture_handler;
     std::string card_picture_title;
     int card_picture_weight = 1;
@@ -326,4 +345,12 @@ private:
     video_output_t *card_output = nullptr;
     // Output currently inside compose_output(); nullptr between composes.
     video_output_t *composing = nullptr;
+    bool overlay_active = false;
+    bool blending_overlay = false;
+    bool chroma_key_on = false;
+    uint8_t chroma_r4 = 0;
+    uint8_t chroma_g4 = 0;
+    uint8_t chroma_b4 = 0;
+    uint8_t chroma_key_dissolve = 7;
+    uint8_t chroma_nonkey_dissolve = 0;
 };

@@ -269,7 +269,7 @@ within `$C0B0`–`$C0BF` are undocumented in KEGS.
 | NonKeyDissolve | 6:4 | 0 = 100% graphics, 7 = 100% video |
 | OutputSetupDisabled | 7 | 0 = output setup enabled |
 
-**Reset:** `$07`. **Register-defined** — stored, not rendered.
+**Reset (hardware / KEGS):** `$07`. **GSSquared:** `$00` (both dissolves 100% graphics) so the host camera stays idle until guest software writes a non-zero dissolve. VideoMix / Tool 33 still program `$07` when they want punch-through.
 
 ### `$C0B4` — Key Color (Green / Blue)
 
@@ -287,10 +287,18 @@ within `$C0B0`–`$C0BF` are undocumented in KEGS.
 | 3:0 | KeyColorRed | Key color red component |
 | 4 | OutExtBlank | 0 = graphics blanking; 1 = external blanking |
 | 5 | GenLockDisable | 0 = genlock enabled; 1 = disabled |
-| 6 | KeyColorDisable | 0 = key color enabled |
+| 6 | KeyColorEnable | 1 = key color enabled (see note) |
 | 7 | InterlaceEnable | 1 = interlace mode (requires `$C0B1` 5:4 = `11`) |
 
 **Reset:** `$40`.
+
+**Bit 6 polarity (observed, contradicts KEGS):** KEGS comments call bit 6
+`KeyColorDisable` with 0 = enabled. Apple's software says otherwise. Tool 33
+writes `$4F` to `$C0B5` at GS/OS startup, and the VideoMix NDA never calls
+`VDKeyControl`, yet VideoMix's Key slider works on hardware. VideoMix's white
+pick leaves `$C0B3=$07 $C0B4=$FF $C0B5=$4F`. The reset trio `$C0B3=$07`,
+`$C0B4=$00`, `$C0B5=$40` is the owner's-guide default: key black, Key = video,
+Non-Key = graphics. GSSquared treats bit 6 set as key enabled.
 
 ### `$C0B6` — Hue / Saturation Adjust
 
@@ -418,16 +426,59 @@ scan-byte format.
 
 **Register-defined** — registers stored; compositing not rendered.
 
-Intended overlay pipeline for future implementation:
+Hardware overlay pipeline (real VOC):
 
 1. External NTSC/RGB input digitized; `$C0B0` bits 3–4 report VideoDetected /
    GenLocked.
-2. Genlock controlled by `$C0B5` bit 5 (`GenLockDisable`).
+2. Genlock (`$C0B5` bit 5, `GenLockDisable`) **slaves the VOC output’s H/V**
+   to the incoming signal. Overlay then punches Apple graphics through that
+   picture.
 3. Key color (`$C0B4`/`$C0B5`) marks transparent pixels.
 4. KeyDissolve / NonKeyDissolve (`$C0B3`) blend graphics and live video.
 5. `$C0B5` bit 4 (OutExtBlank) selects graphics vs external blanking.
 6. **Optional loopback** (**Inferred**): VOC output fed back as input to build
    a sprite/overlay layer.
+
+Typical education use: live camera / tape / laserdisc as the picture, Apple
+text or graphics on top (chroma-key later). That is compositor case C: external
+video is a **base** layer; Mega II is an **overlay**. 640×400 interlace remains
+exclusive case A and does not use this path.
+
+#### GSSquared implementation intent (not hardware genlock)
+
+Do **not** slave the 14M clock to the camera. GSSquared stays at Apple NTSC
+frame rate (~59.9227 Hz, `16688154` ns/frame). The camera is sampled once per
+Apple frame.
+
+**Host capture** is SDL3 camera (`SDL_OpenCamera` / `SDL_AcquireCameraFrame` /
+`SDL_ReleaseCameraFrame`). HDMI grabbers show up as cameras. A `.mp4` is a
+decoder, not this API.
+
+`SDL_CameraSpec` lets software **request** a rate as
+`framerate_numerator` / `framerate_denominator`. `SDL_OpenCamera` picks the
+**closest hardware mode**. SDL will not drop or duplicate frames to hit the
+request; `SDL_GetCameraFormat` is the actual rate. `SDL_AcquireCameraFrame` is
+non-blocking. Common menus: 30/1, 60/1, 60000/1001 (59.94). Almost nothing
+offers 59.9226. HDMI capture follows the *source*, not the spec.
+
+**59.9227 vs source rate is a queue, not a clock:**
+
+| Source | vs Apple frame | Policy |
+|--------|----------------|--------|
+| 60.00 | ~0.13% fast (one extra frame ~every 13 s) | Drain to latest; drop extras |
+| 59.94 | ~0.03% fast | Same, rarer |
+| 30 | half rate | Hold last frame for two Apple frames |
+
+Each `compose_output`, acquire until empty, keep the newest surface, blit as
+base. If nothing new, reuse last. Do not stall the emu waiting for the camera.
+`$C0B0` VideoDetected / GenLocked can mean “device open” / “got a frame
+recently,” not true H/V lock.
+
+**Compositor:** Mega II exclusive must **not** claim in overlay mode (it always
+returns true today). Then: camera `base` into the bordered content hole; Mega II
+`overlay`. First proof can be opaque/alpha Mega II on the camera; chroma-key /
+dissolve is a later filter. macOS camera permission applies; unplug still
+yields blank frames plus a device event.
 
 ### 5.6 Dual-Monitor Mode
 
@@ -465,7 +516,7 @@ From `voc_reset()`:
 | Register | Value | Notes |
 |----------|-------|-------|
 | `$C0B1` | `$0D` | GG Bus + MainPageLin |
-| `$C0B3` | `$07` | |
+| `$C0B3` | `$07` hardware / `$00` GSSquared | Hardware punch-through; GSSquared idle until guest mixes |
 | `$C0B4` | `$00` | |
 | `$C0B5` | `$40` | |
 | `$C0B6` | `$00` | |
