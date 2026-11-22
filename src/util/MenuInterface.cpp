@@ -131,6 +131,10 @@ void MenuInterface::toggleSsTextMode() {
 	SystemSettings::instance().toggle_ss_text_mode();
 }
 
+void MenuInterface::setCardMonitorSeparate(bool separate) {
+	SystemSettings::instance().set_card_monitor_separate(separate);
+}
+
 int MenuInterface::getCurrentSpeed() {
 	if (!computer_ || !computer_->clock) return -1;
 	return (int)computer_->clock->get_clock_mode();
@@ -220,6 +224,10 @@ bool MenuInterface::getSsTextMode() {
 	return SystemSettings::instance().ss_text_mode();
 }
 
+bool MenuInterface::getCardMonitorSeparate() {
+	return SystemSettings::instance().card_monitor_separate();
+}
+
 bool MenuInterface::isEmulationRunning() {
 	return computer_ != nullptr;
 }
@@ -230,6 +238,11 @@ bool MenuInterface::hasBazFast() {
 
 bool MenuInterface::hasSecondSight() {
 	return computer_ && computer_->has_second_sight();
+}
+
+bool MenuInterface::hasCardOutput() {
+	return computer_ && computer_->video_system
+		&& computer_->video_system->has_card_output();
 }
 
 bool MenuInterface::getMountDrivers() {

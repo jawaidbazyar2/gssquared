@@ -47,6 +47,7 @@ static HMENU g_ayWaveformMenu = NULL;
 static HMENU g_monitorMenu    = NULL;
 static HMENU g_hudMenu        = NULL;
 static HMENU g_scalingMenu    = NULL;
+static HMENU g_cardMonitorMenu = NULL;
 static HMENU g_displayPopup   = NULL;
 static HMENU g_helpPopup      = NULL;
 static std::vector<storage_key_t> g_driveKeys;
@@ -291,6 +292,20 @@ static void updatePopupState(HMENU popup)
         return;
     }
 
+    // ── Card Monitor ────────────────────────────────────────────────────────
+    if (popup == g_cardMonitorMenu) {
+        bool separate = mi->getCardMonitorSeparate();
+        bool has_card = mi->hasCardOutput();
+        int n = GetMenuItemCount(g_cardMonitorMenu);
+        for (int i = 0; i < n; ++i) {
+            UINT id = getItemId(g_cardMonitorMenu, i);
+            setItemCheck(g_cardMonitorMenu, i,
+                         (id == static_cast<UINT>(MENU_DISPLAY_CARD_MONITOR_SEPARATE)) == separate);
+            setItemEnable(g_cardMonitorMenu, i, running && has_card);
+        }
+        return;
+    }
+
     // ── Scaling ──────────────────────────────────────────────────────────────
     if (popup == g_scalingMenu) {
         bool sharp = mi->getScalingSharp();
@@ -357,8 +372,14 @@ static void updatePopupState(HMENU popup)
         bool ss_text_on = mi->getSsTextMode();
         int n = GetMenuItemCount(g_displayPopup);
         for (int i = 0; i < n; ++i) {
-            UINT id = getItemId(g_displayPopup, i);
-            if (id == static_cast<UINT>(MENU_DISPLAY_SS_TEXT)) {
+            MENUITEMINFOW mii = {};
+            mii.cbSize = sizeof(mii);
+            mii.fMask  = MIIM_ID | MIIM_SUBMENU;
+            GetMenuItemInfoW(g_displayPopup, static_cast<UINT>(i), TRUE, &mii);
+            UINT id = mii.wID;
+            if (mii.hSubMenu == g_cardMonitorMenu) {
+                setItemEnable(g_displayPopup, i, running && mi->hasCardOutput());
+            } else if (id == static_cast<UINT>(MENU_DISPLAY_SS_TEXT)) {
                 setItemCheck(g_displayPopup, i, ss_text_on);
                 setItemEnable(g_displayPopup, i, running && has_ss);
             } else if (id == static_cast<UINT>(MENU_DISPLAY_CRT_SHADER)) {
@@ -449,6 +470,8 @@ static void dispatchCommand(UINT id)
     case MENU_DISPLAY_FULLSCREEN: mi->displayFullScreen(); return;
     case MENU_HUD_STATS:          mi->toggleHudStats();    return;
     case MENU_HUD_DRIVES:         mi->toggleHudDrives();   return;
+    case MENU_DISPLAY_CARD_MONITOR_PRIMARY:  mi->setCardMonitorSeparate(false); return;
+    case MENU_DISPLAY_CARD_MONITOR_SEPARATE: mi->setCardMonitorSeparate(true);  return;
     case MENU_DISPLAY_SS_TEXT:    mi->toggleSsTextMode();  return;
     case MENU_DISPLAY_CRT_SHADER: mi->toggleCrtShader();   return;
     case MENU_DISPLAY_PERSISTENCE:  mi->toggleMonoPersistence(); return;
@@ -718,6 +741,11 @@ static void setupMenus()
                 reinterpret_cast<UINT_PTR>(g_hudMenu), L"HUD");
 
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_FULLSCREEN, L"Full Screen");
+    g_cardMonitorMenu = CreatePopupMenu();
+    AppendMenuW(g_cardMonitorMenu, MF_STRING, MENU_DISPLAY_CARD_MONITOR_PRIMARY,  L"Primary");
+    AppendMenuW(g_cardMonitorMenu, MF_STRING, MENU_DISPLAY_CARD_MONITOR_SEPARATE, L"Separate");
+    AppendMenuW(g_displayPopup, MF_STRING | MF_POPUP,
+                reinterpret_cast<UINT_PTR>(g_cardMonitorMenu), L"Card Monitor");
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_SS_TEXT, L"Second Sight Text");
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_CRT_SHADER, L"Shadow Mask");
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_PERSISTENCE, L"Phosphor Persistence");

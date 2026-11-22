@@ -99,6 +99,12 @@ void video_system_t::destroy_output(video_output_t &out) {
         out.scene_target_h = 0;
     }
     out.last_texture = nullptr;
+    if (out.upload_texture) {
+        SDL_DestroyTexture(out.upload_texture);
+        out.upload_texture = nullptr;
+        out.upload_w = 0;
+        out.upload_h = 0;
+    }
     out.crt_pass.destroy(out.gpu_device);
     if (out.renderer) {
         SDL_DestroyRenderer(out.renderer);
@@ -395,6 +401,8 @@ video_system_t::video_system_t(computer_t *computer) {
 
 // Extras first, then primary-only GPU decoders, then output 0 (its CRT pass).
 video_system_t::~video_system_t() {
+    card_output = nullptr;
+    compose_output = nullptr;
     if (screenshot_writer) {
         delete screenshot_writer;
         screenshot_writer = nullptr;
@@ -518,38 +526,38 @@ void video_system_t::set_window_title(const char *title) {
     SDL_SetWindowTitle(window, decorated.c_str());
 }
 
-// Blit Mega II (and other Apple-scan) frames into the primary letterbox.
-// Records last_srcrect on output 0 with double_scanlines so CRT uniforms match.
-void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj, bool respect_mode,
-        const SDL_FRect *content_inset_src) {
+// Blit a guest texture into this output's letterbox. Records last_srcrect /
+// double_scanlines on that output so CRT uniforms and capture match the source.
+void video_system_t::render_frame(video_output_t &out, SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj,
+        bool respect_mode, const SDL_FRect *content_inset_src, bool double_scanlines) {
 
     SDL_FRect adj_target;
     if (dstadj) {
-        float scale_x = target.w / srcrect->w; // recalc the scale
-        float scale_y = target.h / srcrect->h; // recalc the scale
-        
+        float scale_x = out.target.w / srcrect->w; // recalc the scale
+        float scale_y = out.target.h / srcrect->h; // recalc the scale
+
         float xadj = dstadj->w * scale_x;
         float yadj = dstadj->h * scale_y;
-        adj_target.x = target.x + xadj;
-        adj_target.y = target.y + yadj;
-        adj_target.w = target.w - xadj*2;
-        adj_target.h = target.h - yadj*2;
+        adj_target.x = out.target.x + xadj;
+        adj_target.y = out.target.y + yadj;
+        adj_target.w = out.target.w - xadj*2;
+        adj_target.h = out.target.h - yadj*2;
     } else {
-        adj_target = target;
+        adj_target = out.target;
     }
 
     if (content_inset_src && srcrect->w > 0.0f && srcrect->h > 0.0f) {
         const float scale_x = adj_target.w / srcrect->w;
         const float scale_y = adj_target.h / srcrect->h;
-        content.x = adj_target.x + content_inset_src->x * scale_x;
-        content.y = adj_target.y + content_inset_src->y * scale_y;
-        content.w = content_inset_src->w * scale_x;
-        content.h = content_inset_src->h * scale_y;
+        out.content.x = adj_target.x + content_inset_src->x * scale_x;
+        out.content.y = adj_target.y + content_inset_src->y * scale_y;
+        out.content.w = content_inset_src->w * scale_x;
+        out.content.h = content_inset_src->h * scale_y;
     } else {
-        content = adj_target;
+        out.content = adj_target;
     }
-    if (!outputs.empty() && outputs[0]) {
-        outputs[0]->content = content;
+    if (out.primary) {
+        content = out.content;
     }
 
     if (respect_mode) {
@@ -560,11 +568,18 @@ void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_
         }
     }
 
-    SDL_RenderTexture(renderer, texture, srcrect, &adj_target);
+    SDL_RenderTexture(out.renderer, texture, srcrect, &adj_target);
+    out.last_texture = texture;
+    out.last_srcrect = *srcrect;
+    out.last_dstrect = adj_target;
+    out.double_scanlines = double_scanlines;
+}
+
+// Primary-only wrapper: Mega II (and other Apple-scan) frames, double-scanned.
+void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj, bool respect_mode,
+        const SDL_FRect *content_inset_src) {
     if (!outputs.empty() && outputs[0]) {
-        outputs[0]->last_texture = texture;
-        outputs[0]->last_srcrect = *srcrect;
-        outputs[0]->double_scanlines = true;
+        render_frame(*outputs[0], texture, srcrect, dstadj, respect_mode, content_inset_src, true);
     }
 }
 
@@ -603,6 +618,7 @@ void video_system_t::render_frame_vga(SDL_Texture *texture, SDL_FRect *srcrect,
         outputs[0]->content = content;
         outputs[0]->last_texture = texture;
         outputs[0]->last_srcrect = *srcrect;
+        outputs[0]->last_dstrect = dest;
         outputs[0]->double_scanlines = false;
     }
 }
@@ -684,9 +700,9 @@ void video_system_t::update_target_from_output(video_output_t &out) {
     int pixel_w = 0, pixel_h = 0;
     SDL_GetCurrentRenderOutputSize(out.renderer, &pixel_w, &pixel_h);
     calculate_target_rect(out, pixel_w, pixel_h);
-    if (!out.primary) {
+    if (!out.primary && out.last_srcrect.w <= 0.0f) {
         out.last_srcrect = { 0.0f, 0.0f, out.target.w, out.target.h };
-        out.double_scanlines = false;
+        out.last_dstrect = out.target;
     }
     ensure_scene_target(out, pixel_w, pixel_h);
     if (out.primary) {
@@ -987,6 +1003,118 @@ void video_system_t::register_frame_processor(int weight, FrameHandler handler) 
     frame_handlers.insert({weight, handler});
 }
 
+void video_system_t::register_card_picture(int weight, const char *window_title, FrameHandler handler) {
+    card_picture_handler = std::move(handler);
+    card_picture_title = window_title && window_title[0] ? window_title : "GSSquared - Card Monitor";
+    if (!card_picture_processor_registered) {
+        register_frame_processor(weight, [this](bool force_full_frame) -> bool {
+            if (card_output) {
+                return false;
+            }
+            return run_card_picture(force_full_frame);
+        });
+        card_picture_processor_registered = true;
+    }
+    sync_card_monitor_output();
+}
+
+void video_system_t::unregister_card_picture() {
+    card_picture_handler = {};
+    sync_card_monitor_output();
+}
+
+bool video_system_t::run_card_picture(bool force_full_frame) {
+    if (!card_picture_handler) {
+        return false;
+    }
+    return card_picture_handler(force_full_frame);
+}
+
+video_output_t *video_system_t::active_compose_output() {
+    if (compose_output) {
+        return compose_output;
+    }
+    if (!outputs.empty()) {
+        return outputs[0].get();
+    }
+    return nullptr;
+}
+
+void video_system_t::sync_card_monitor_output() {
+    const bool want_separate = SystemSettings::instance().card_monitor_separate()
+        && static_cast<bool>(card_picture_handler);
+    if (want_separate) {
+        if (!card_output) {
+            const int nom_w = window_width > 0 ? window_width
+                : (BASE_WIDTH + border_width * 2) * SCALE_X;
+            const int nom_h = window_height > 0 ? window_height
+                : (BASE_HEIGHT + border_height * 2) * SCALE_Y;
+            card_output = add_output(card_picture_title.c_str(), nom_w, nom_h, [this]() {
+                SystemSettings::instance().set_card_monitor_separate(false);
+                card_output = nullptr;
+            });
+            if (card_output) {
+                card_output->draw = [this](bool force_full_frame) {
+                    compose_output = card_output;
+                    run_card_picture(force_full_frame);
+                    compose_output = nullptr;
+                };
+            }
+        }
+    } else if (card_output) {
+        card_output->draw = {};
+        card_output->on_close = {};
+        video_output_t *out = card_output;
+        card_output = nullptr;
+        remove_output(out);
+    }
+}
+
+bool video_system_t::ensure_upload_texture(video_output_t &out, int w, int h) {
+    if (!out.renderer || w <= 0 || h <= 0) {
+        return false;
+    }
+    if (out.upload_texture && out.upload_w == w && out.upload_h == h) {
+        return true;
+    }
+    if (out.upload_texture) {
+        if (out.last_texture == out.upload_texture) {
+            out.last_texture = nullptr;
+        }
+        SDL_DestroyTexture(out.upload_texture);
+        out.upload_texture = nullptr;
+        out.upload_w = 0;
+        out.upload_h = 0;
+    }
+    out.upload_texture = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_STREAMING, w, h);
+    if (!out.upload_texture) {
+        fprintf(stderr, "Error creating card upload texture: %s\n", SDL_GetError());
+        return false;
+    }
+    out.upload_w = w;
+    out.upload_h = h;
+    return true;
+}
+
+void video_system_t::render_rgba(const void *pixels, int width, int height, SDL_FRect *dstadj,
+        bool double_scanlines, RGBA_t tint) {
+    video_output_t *out = active_compose_output();
+    if (!out || !pixels || width <= 0 || height <= 0) {
+        return;
+    }
+    if (!ensure_upload_texture(*out, width, height)) {
+        return;
+    }
+    if (!SDL_UpdateTexture(out->upload_texture, nullptr, pixels, width * static_cast<int>(sizeof(RGBA_t)))) {
+        fprintf(stderr, "Failed to upload card frame: %s\n", SDL_GetError());
+        return;
+    }
+    SDL_SetTextureBlendMode(out->upload_texture, SDL_BLENDMODE_NONE);
+    SDL_SetTextureColorMod(out->upload_texture, tint.r, tint.g, tint.b);
+    SDL_FRect srcrect = { 0.0f, 0.0f, (float)width, (float)height };
+    render_frame(*out, out->upload_texture, &srcrect, dstadj, true, nullptr, double_scanlines);
+}
+
 // OSD/modals: drawn last on the primary, in window points, after Shadow Mask.
 void video_system_t::register_host_overlay(HostOverlayHandler handler) {
     host_overlays.push_back(std::move(handler));
@@ -998,8 +1126,9 @@ void video_system_t::clear_host_overlays() {
 }
 
 // One video tick: compose Mega II on output 0, CRT+OSD+present primary, then
-// present extra outputs (per-output Shadow Mask when that pass exists).
+// extra outputs (clear, out.draw, CRT, present).
 void video_system_t::frame(bool force_full_frame) {
+    sync_card_monitor_output();
     update_display(force_full_frame);
 
     // If the CRT post-process shader is active, composite the offscreen scene
@@ -1024,7 +1153,7 @@ void video_system_t::frame(bool force_full_frame) {
 
     present();
 
-    // Extra video outputs: videosystem presents; guest layers (Videx/SS) come later.
+    // Extra video outputs: videosystem clears; the card draws; CRT + present.
     for (size_t i = 1; i < outputs.size(); ++i) {
         video_output_t *out = outputs[i].get();
         if (!out || !out->renderer) continue;
@@ -1036,6 +1165,9 @@ void video_system_t::frame(bool force_full_frame) {
         }
         SDL_SetRenderDrawColor(out->renderer, 0, 0, 0, 255);
         SDL_RenderClear(out->renderer);
+        if (out->draw) {
+            out->draw(force_full_frame);
+        }
         if (use_scene) {
             SDL_SetRenderTarget(out->renderer, nullptr);
             present_output(*out);
@@ -1069,26 +1201,24 @@ void video_system_t::update_display(bool force_full_frame) {
 }
 
 // Blit this output's scene_target through its own CRT pass. Uniforms come from
-// that output's last_srcrect and double_scanlines, not the primary's globals.
+// that output's last source and blit dest, not the primary's globals.
 void video_system_t::present_output(video_output_t &out) {
     if (!(crt_shader_enabled && out.crt_pass.ok() && out.scene_target)) {
         return; // shader disabled/unavailable: composition drew to the swapchain.
     }
-    // Feed the CRT shader a resolution that matches the emulated source texture
-    // mapped into scene_target. The shader tiles resolution.y/2 bands across the
-    // full texture; scale Y by the content-to-source ratio so each band aligns
-    // with one source scanline (last_srcrect.h lines in target.h pixels).
-    // Scale X similarly so the RGB grille tracks source pixels.
-    // Apple Mega II is already double-scanned (one texture row per two displayed
-    // lines); VGA/Videx-style source is 1:1 so the Y scale is 1.
-    const float content_w = out.target.w > 0.0f ? out.target.w : (float)out.scene_target_w;
-    const float content_h = out.target.h > 0.0f ? out.target.h : (float)out.scene_target_h;
-    const float src_w = out.last_srcrect.w > 0.0f ? out.last_srcrect.w : content_w;
-    const float src_h = out.last_srcrect.h > 0.0f ? out.last_srcrect.h : content_h;
-    const float y_scale = out.double_scanlines ? 2.0f : 1.0f;
+    // sin(uv.y * resolution.y * PI) completes one period every two resolution
+    // units, so 2 * src_h * scene / dest puts one scanline band on each source
+    // row in the blit dest (Mega II 232-row canvas, Videx 216-row 80-col, …).
+    // Dest is the actual blit rect (Videx dstadj inset), not the letterbox.
+    const float dest_w = out.last_dstrect.w > 0.0f ? out.last_dstrect.w
+        : (out.target.w > 0.0f ? out.target.w : (float)out.scene_target_w);
+    const float dest_h = out.last_dstrect.h > 0.0f ? out.last_dstrect.h
+        : (out.target.h > 0.0f ? out.target.h : (float)out.scene_target_h);
+    const float src_w = out.last_srcrect.w > 0.0f ? out.last_srcrect.w : dest_w;
+    const float src_h = out.last_srcrect.h > 0.0f ? out.last_srcrect.h : dest_h;
     crt_uniforms_t uniforms = {};
-    uniforms.texture_width = (float)out.scene_target_w * src_w / content_w;
-    uniforms.texture_height = y_scale * (float)out.scene_target_h * src_h / content_h;
+    uniforms.texture_width = (float)out.scene_target_w * src_w / dest_w;
+    uniforms.texture_height = 2.0f * (float)out.scene_target_h * src_h / dest_h;
     SDL_SetGPURenderStateFragmentUniforms(out.crt_pass.state, 0, &uniforms, sizeof(uniforms));
 
     // Blit the offscreen scene onto the swapchain 1:1 through the CRT shader.

@@ -396,6 +396,27 @@ static void build_menu_bar()
             mi->displayFullScreen();
 
         {
+            bool has_card = mi->hasCardOutput();
+            bool separate = mi->getCardMonitorSeparate();
+#if defined(__EMSCRIPTEN__)
+            const bool can_separate = false;
+#else
+            const bool can_separate = has_card;
+#endif
+            if (!has_card) ImGui::BeginDisabled();
+            if (begin_menu("Card Monitor")) {
+                if (ImGui::MenuItem("Primary", nullptr, !separate))
+                    mi->setCardMonitorSeparate(false);
+                if (!can_separate) ImGui::BeginDisabled();
+                if (ImGui::MenuItem("Separate", nullptr, separate))
+                    mi->setCardMonitorSeparate(true);
+                if (!can_separate) ImGui::EndDisabled();
+                end_menu();
+            }
+            if (!has_card) ImGui::EndDisabled();
+        }
+
+        {
             bool ss_on = mi->getSsTextMode();
             bool has_ss = mi->hasSecondSight();
             if (!has_ss) ImGui::BeginDisabled();

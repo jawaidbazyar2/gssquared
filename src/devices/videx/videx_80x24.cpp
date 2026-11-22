@@ -19,7 +19,6 @@
 #include "videx.hpp"
 #include "videx_80x24.hpp"
 #include "display/display.hpp"
-#include "videosystem.hpp"
 #include "devices/displaypp/RGBA.hpp"
 
 void render_videx_scanline_80x24(display_state_t *ds, videx_data * videx_d, int y, void *pixels, int pitch) {
@@ -102,7 +101,7 @@ void videx_render_line(display_state_t *ds, videx_data * videx_d, int y) {
  */
 void update_display_videx(cpu_state *cpu, videx_data * videx_d) {
     display_state_t *ds = (display_state_t *)videx_d->computer->get_module_state(MODULE_DISPLAY);
-    video_system_t *vs = videx_d->video_system;
+    (void)cpu;
 
 // openemulator disagrees, claims bit 5 = 1 means display cursor. But the manual clearly says bit 5 = 0 means cursor is on.
     bool cursor_blink_mode = (videx_d->reg[R10_CURSOR_START] & 0b01000000) != 0;
@@ -125,41 +124,12 @@ void update_display_videx(cpu_state *cpu, videx_data * videx_d) {
         }
     }
 
-    int framedirty = 0;
     for (int line = 0; line < 24; line++) {
         if (videx_d->line_dirty[line]) {
             videx_render_line(ds, videx_d, line);
             videx_d->line_dirty[line] = false;
-            framedirty=1;
         }
     }
-// copy buffer into texture in one go.
-    if (framedirty) {
-        void* pixels;
-        int pitch;
-        if (!SDL_LockTexture(videx_d->videx_texture, NULL, &pixels, &pitch)) {
-            fprintf(stderr, "Failed to lock texture: %s\n", SDL_GetError());
-            return;
-        }
-        memcpy(pixels, videx_d->buffer, VIDEX_SCREEN_WIDTH * VIDEX_SCREEN_HEIGHT * sizeof(RGBA_t));
-        SDL_UnlockTexture(videx_d->videx_texture);
-    }
-
-    // 2x nearest into an intermediate, then one linear/pixelart blit to the window.
-    // Restore the previous target: update_display may have us drawing into scene_target.
-    RGBA_t color = vs->get_mono_color();
-    SDL_Texture *prev_target = SDL_GetRenderTarget(vs->renderer);
-    SDL_SetTextureBlendMode(videx_d->videx_texture, SDL_BLENDMODE_NONE);
-    SDL_SetTextureColorMod(videx_d->videx_texture, color.r, color.g, color.b);
-    SDL_SetRenderTarget(vs->renderer, prev_target);
-
-    static SDL_FRect srcrect = {
-        0.0f, 0.0f,
-        (float)(VIDEX_SCREEN_WIDTH), (float)(VIDEX_SCREEN_HEIGHT)
-    };
-    static SDL_FRect dstadj = { 0.0f, 0.0f, 42.0f, 20.0f };
-
-    vs->render_frame(videx_d->videx_texture, &srcrect, &dstadj);
 }
 
 void videx_memory_write2(void *context, uint32_t address, uint8_t value) {

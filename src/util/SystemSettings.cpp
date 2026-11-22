@@ -125,6 +125,7 @@ bool SystemSettings::load() {
     disconnected_when_no_gamepad_ = false;
     joyport_select_ = 1; // center
     ss_text_mode_ = false;
+    card_monitor_separate_ = false;
     mono_persistence_ = true;
     scaling_sharp_ = false;
     pause_when_minimized_ = false;
@@ -187,6 +188,7 @@ bool SystemSettings::load() {
         }
         if (const auto* display = table["display"].as_table()) {
             ss_text_mode_ = (*display)["ss_text_mode"].value_or(false);
+            card_monitor_separate_ = (*display)["card_monitor_separate"].value_or(false);
             mono_persistence_ = (*display)["mono_persistence"].value_or(true);
             if (const auto s = (*display)["scaling"].value<std::string>()) {
                 scaling_sharp_ = (*s == "sharp");
@@ -259,6 +261,7 @@ bool SystemSettings::save() const {
 
     toml::table display;
     display.insert("ss_text_mode", ss_text_mode_);
+    display.insert("card_monitor_separate", card_monitor_separate_);
     display.insert("mono_persistence", mono_persistence_);
     display.insert("scaling", scaling_sharp_ ? "sharp" : "smooth");
     table.insert("display", std::move(display));
@@ -359,6 +362,14 @@ void SystemSettings::set_ss_text_mode(bool enabled) {
         return;
     }
     ss_text_mode_ = enabled;
+    save();
+}
+
+void SystemSettings::set_card_monitor_separate(bool separate) {
+    if (card_monitor_separate_ == separate) {
+        return;
+    }
+    card_monitor_separate_ = separate;
     save();
 }
 

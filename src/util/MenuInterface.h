@@ -56,6 +56,7 @@ public:
 	void toggleHudDrives();
 	void toggleDisconnectedWhenNoGamepad();
 	void toggleSsTextMode();
+	void setCardMonitorSeparate(bool separate);
 	void displayFullScreen();
 	void editCopyScreen();
 	void editPasteText();
@@ -90,11 +91,13 @@ public:
 	bool getHudDrives();
 	bool getDisconnectedWhenNoGamepad();
 	bool getSsTextMode();
+	bool getCardMonitorSeparate();
 	bool isEmulationRunning();
 	bool isPaused();
 	bool isMouseCaptured();
 	bool hasBazFast();
 	bool hasSecondSight();
+	bool hasCardOutput();
 	bool getMountDrivers();
 	int  getCurrentControllerMode();
 	int  getJoyportSelect();

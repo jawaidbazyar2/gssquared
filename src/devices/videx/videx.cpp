@@ -147,20 +147,28 @@ void deinit_slot_videx(videx_data *videx_d) {
     delete videx_d;
 }
 
-bool videx_frame(videx_data *videx_d) {
-    cpu_state *cpu = videx_d->cpu;
+bool videx_frame(videx_data *videx_d, bool force_full_frame) {
     display_state_t *ds = (display_state_t *)videx_d->computer->get_module_state(MODULE_DISPLAY);
-
-    // the backbuffer must be cleared each frame. The docs state this clearly
-    // but I didn't know what the backbuffer was. Also, I assumed doing it once
-    // at startup was enough. NOPE.
-    videx_d->video_system->clear();
-
-    if (videx_d && ds->display_mode == TEXT_MODE && videx_d->annunciator_0 ) {
-        update_display_videx(cpu, videx_d ); 
-        return true;
+    if (!ds) {
+        return false;
     }
-    return false;
+    // AN0+TEXT only claims the Apple window. A dedicated extra output always
+    // shows the Videx picture.
+    if (!videx_d->video_system->composing_extra_output()
+        && (ds->display_mode != TEXT_MODE || !videx_d->annunciator_0)) {
+        return false;
+    }
+    if (force_full_frame) {
+        for (int line = 0; line < 24; line++) {
+            videx_set_line_dirty(videx_d, line);
+        }
+    }
+    update_display_videx(videx_d->cpu, videx_d);
+    static SDL_FRect dstadj = { 0.0f, 0.0f, (float)BORDER_WIDTH, (float)BORDER_HEIGHT };
+    videx_d->video_system->render_rgba(
+        videx_d->buffer, VIDEX_SCREEN_WIDTH, VIDEX_SCREEN_HEIGHT,
+        &dstadj, false, videx_d->video_system->get_mono_color());
+    return true;
 }
 
 uint8_t videx_read_C0xx_anc0(void *context, uint32_t addr) {
@@ -183,7 +191,6 @@ void init_slot_videx(computer_t *computer, SlotType_t slot) {
     videx_d->mmu = computer->mmu;
     videx_d->computer = computer;
     videx_d->cpu = cpu;
-    videx_d->clock = computer->clock;
 
     videx_d->id = DEVICE_ID_VIDEX;
     // set in CPU so we can reference later
@@ -204,18 +211,6 @@ void init_slot_videx(computer_t *computer, SlotType_t slot) {
     };
 
     for (int i = 0; i < 18; i++) videx_d->reg[i] = registers_init[i];
-
-    // Create the screen texture for Videx
-    videx_d->videx_texture = SDL_CreateTexture(vs->renderer,
-        PIXEL_FORMAT,
-        SDL_TEXTUREACCESS_STREAMING,
-        VIDEX_SCREEN_WIDTH, VIDEX_SCREEN_HEIGHT);
-
-    if (!videx_d->videx_texture) {
-        fprintf(stderr, "Error creating screen texture: %s\n", SDL_GetError());
-        return;
-    }
-    SDL_SetTextureScaleMode(videx_d->videx_texture, SDL_SCALEMODE_LINEAR);
 
 
 
@@ -270,17 +265,13 @@ void init_slot_videx(computer_t *computer, SlotType_t slot) {
     computer->mmu->set_C0XX_write_handler(0xC059, { videx_write_c0xx_anc0, videx_d });
 
     computer->register_shutdown_handler([videx_d]() {
-        SDL_DestroyTexture(videx_d->videx_texture);
+        videx_d->video_system->unregister_card_picture();
         deinit_slot_videx(videx_d);
         return true;
     });
 
-    computer->video_system->register_frame_processor(1, [videx_d](bool force_full_frame) -> bool {
-        bool ret = videx_frame(videx_d);
-        if (ret) {
-            // TODO: clear the main video scan buffer. this is sort of ugly to have here.. big dependency.
-            videx_d->clock->get_video_scanner()->get_frame_scan()->clear();
-        }
-        return ret;
-    });
+    computer->video_system->register_card_picture(1, "GSSquared - Videx VideoTerm",
+        [videx_d](bool force_full_frame) -> bool {
+            return videx_frame(videx_d, force_full_frame);
+        });
 }

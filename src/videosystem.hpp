@@ -80,14 +80,23 @@ struct video_output_t {
 
     // Per-renderer CRT pass. Bound to this output's gpu_device; not shared.
     GpuFragmentPass crt_pass;
-    // Last guest blit (producer-owned texture; videosystem does not destroy it).
+    // Last guest blit. Producer-owned unless it aliases upload_texture.
     SDL_Texture *last_texture = nullptr;
     // Source geometry of the last guest blit, for CRT uniforms and capture.
     SDL_FRect last_srcrect = { 0.0f, 0.0f, 0.0f, 0.0f };
-    // Apple Mega II: one texture row per two displayed lines. VGA/Videx: 1:1.
+    // Destination of that blit in this output's pixel space (may be inset vs target).
+    SDL_FRect last_dstrect = { 0.0f, 0.0f, 0.0f, 0.0f };
+    // Capture/clipboard: Apple Mega II duplicates each source row. CRT pitch
+    // uses last_srcrect vs last_dstrect, not this flag.
     bool double_scanlines = false;
+    // Videosystem-owned streaming texture for render_rgba() on this output.
+    SDL_Texture *upload_texture = nullptr;
+    int upload_w = 0;
+    int upload_h = 0;
 
     std::function<void()> on_close;
+    // Extra outputs only: guest blit after videosystem clears this output.
+    std::function<void(bool force_full_frame)> draw;
     bool primary = false;
 };
 
@@ -99,7 +108,7 @@ struct video_system_t {
     std::multimap<int, FrameHandler, std::greater<int>> frame_handlers;
     std::vector<HostOverlayHandler> host_overlays;
     // Output 0 is always the primary Apple window; additional outputs are
-    // registered by cards via add_output() / remove_output().
+    // registered via add_output() / remove_output() (card-monitor extra, later VOC).
     std::vector<std::unique_ptr<video_output_t>> outputs;
 
     // Compatibility aliases mirroring outputs[0] (the primary Apple window).
@@ -195,6 +204,11 @@ protected:
     // Primary-only wrapper: present_output(*outputs[0]). Called by frame() after
     // guest composition and before host overlays are drawn.
     void present_scene();
+    // Open/close the Card Monitor extra window from card_monitor_separate.
+    void sync_card_monitor_output();
+    video_output_t *active_compose_output();
+    bool ensure_upload_texture(video_output_t &out, int w, int h);
+    bool run_card_picture(bool force_full_frame);
 
 public:
     video_system_t(computer_t *computer);
@@ -213,6 +227,8 @@ public:
     void set_window_fullscreen(display_fullscreen_mode_t mode);
     display_fullscreen_mode_t get_window_fullscreen();
     void sync_window();
+    void render_frame(video_output_t &out, SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj,
+        bool respect_mode = true, const SDL_FRect *content_inset_src = nullptr, bool double_scanlines = true);
     void render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj, bool respect_mode = true,
         const SDL_FRect *content_inset_src = nullptr);
     // Present a framebuffer with no baked-in bezel (Second Sight VGA, GPU, text).
@@ -266,4 +282,27 @@ public:
     void pop_mouse_capture();
     RGBA_t get_mono_color() { return mono_color_table[display_mono_color]; };
     float get_mono_persistence() { return mono_persistence_table[display_mono_color]; };
+
+    // Two-monitor card picture (Videx, later SS/VOC). The card emits one way:
+    // raster, render_rgba(), return true if it produced a picture. Videosystem
+    // places that picture on the Apple window (Primary, exclusive) or on an
+    // extra output (Separate). Closing the extra window restores Primary.
+    void register_card_picture(int weight, const char *window_title, FrameHandler handler);
+    void unregister_card_picture();
+    bool has_card_output() const { return static_cast<bool>(card_picture_handler); }
+    // True while the card-picture handler is running on the extra window
+    // (Separate). False for Primary exclusive compose on output 0.
+    bool composing_extra_output() const { return compose_output != nullptr; }
+    // Upload CPU pixels onto the output currently being composed (card extra
+    // in Separate, primary otherwise). Tint is SDL color-mod (Videx phosphor).
+    void render_rgba(const void *pixels, int width, int height, SDL_FRect *dstadj,
+        bool double_scanlines, RGBA_t tint = RGBA_t::make(0xFF, 0xFF, 0xFF));
+
+private:
+    FrameHandler card_picture_handler;
+    std::string card_picture_title;
+    bool card_picture_processor_registered = false;
+    video_output_t *card_output = nullptr;
+    // Non-null while a card-picture handler is running on an extra output.
+    video_output_t *compose_output = nullptr;
 };

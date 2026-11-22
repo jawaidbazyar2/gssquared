@@ -140,6 +140,8 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)scalingSharp:(id)sender;
 - (void)toggleHudStats:(id)sender;
 - (void)toggleHudDrives:(id)sender;
+- (void)cardMonitorPrimary:(id)sender;
+- (void)cardMonitorSeparate:(id)sender;
 - (void)toggleSsTextMode:(id)sender;
 - (void)editCopyScreen:(id)sender;
 - (void)editPasteText:(id)sender;
@@ -243,6 +245,15 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 	if (menuItem.action == @selector(toggleHudDrives:)) {
 		[menuItem setState:getMenuInterface()->getHudDrives() ? NSControlStateValueOn : NSControlStateValueOff];
 	}
+	if ([[menuItem title] isEqualToString:NSLocalizedString(@"Card Monitor", nil)]) {
+		return getMenuInterface()->isEmulationRunning() && getMenuInterface()->hasCardOutput();
+	}
+	if (menuItem.action == @selector(cardMonitorPrimary:) || menuItem.action == @selector(cardMonitorSeparate:)) {
+		bool separate = getMenuInterface()->getCardMonitorSeparate();
+		bool is_separate = menuItem.action == @selector(cardMonitorSeparate:);
+		[menuItem setState:(separate == is_separate) ? NSControlStateValueOn : NSControlStateValueOff];
+		return getMenuInterface()->isEmulationRunning() && getMenuInterface()->hasCardOutput();
+	}
 	if (menuItem.action == @selector(toggleSsTextMode:)) {
 		[menuItem setState:getMenuInterface()->getSsTextMode() ? NSControlStateValueOn : NSControlStateValueOff];
 		return getMenuInterface()->isEmulationRunning() && getMenuInterface()->hasSecondSight();
@@ -341,6 +352,8 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)scalingSharp:(id)sender      { getMenuInterface()->setScaling(true); (void)sender; }
 - (void)toggleHudStats:(id)sender    { getMenuInterface()->toggleHudStats(); (void)sender; }
 - (void)toggleHudDrives:(id)sender   { getMenuInterface()->toggleHudDrives(); (void)sender; }
+- (void)cardMonitorPrimary:(id)sender  { getMenuInterface()->setCardMonitorSeparate(false); (void)sender; }
+- (void)cardMonitorSeparate:(id)sender { getMenuInterface()->setCardMonitorSeparate(true); (void)sender; }
 - (void)toggleSsTextMode:(id)sender  { getMenuInterface()->toggleSsTextMode(); (void)sender; }
 - (void)editCopyScreen:(id)sender    { getMenuInterface()->editCopyScreen(); (void)sender; }
 - (void)editPasteText:(id)sender     { getMenuInterface()->editPasteText(); (void)sender; }
@@ -992,6 +1005,26 @@ static void setupMenus(void) {
 		keyEquivalent:@""] autorelease];
 	[fullScreenItem setTarget:sMenuHandler];
 	[displayMenu addItem:fullScreenItem];
+
+	NSMenu *cardMonitorMenu = [[[NSMenu alloc] initWithTitle:NSLocalizedString(@"Card Monitor", nil)] autorelease];
+	NSMenuItem *cardMonitorPrimaryItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Primary", nil)
+		       action:@selector(cardMonitorPrimary:)
+		keyEquivalent:@""] autorelease];
+	[cardMonitorPrimaryItem setTarget:sMenuHandler];
+	[cardMonitorMenu addItem:cardMonitorPrimaryItem];
+	NSMenuItem *cardMonitorSeparateItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Separate", nil)
+		       action:@selector(cardMonitorSeparate:)
+		keyEquivalent:@""] autorelease];
+	[cardMonitorSeparateItem setTarget:sMenuHandler];
+	[cardMonitorMenu addItem:cardMonitorSeparateItem];
+	NSMenuItem *cardMonitorMenuItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Card Monitor", nil)
+		       action:nil
+		keyEquivalent:@""] autorelease];
+	[cardMonitorMenuItem setSubmenu:cardMonitorMenu];
+	[displayMenu addItem:cardMonitorMenuItem];
 
 	NSMenuItem *ssTextItem = [[[NSMenuItem alloc]
 		initWithTitle:NSLocalizedString(@"Second Sight Text", nil)
