@@ -1115,15 +1115,18 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
         set_bordercolor(ds, 0x00);
     }
 
-    vs->register_frame_processor(0, [ds](bool force_full_frame) -> bool {
-        bool ret;
-        if (ds->framebased || force_full_frame) {
-            ret = update_display_apple2(ds);
-        } else {
-            ret = update_display_apple2_cycle(ds);
-        }
-        return ret;
-    });
+    if (!vs->outputs.empty() && vs->outputs[0]) {
+        vs->add_layer(*vs->outputs[0], video_layer_mode::exclusive, 0,
+            [ds](bool force_full_frame) -> bool {
+                bool ret;
+                if (ds->framebased || force_full_frame) {
+                    ret = update_display_apple2(ds);
+                } else {
+                    ret = update_display_apple2_cycle(ds);
+                }
+                return ret;
+            });
+    }
 
     if (ds->video_scanner_type == Scanner_AppleIIgs) {
         // For generating the 1sec interrupt, try to sync to real time as close to a 1 second increment as possible,

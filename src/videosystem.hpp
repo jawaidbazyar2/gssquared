@@ -60,6 +60,11 @@ typedef enum {
     DM_NUM_PIXEL_MODES
 } display_pixel_mode_t;
 
+enum class video_layer_mode {
+    exclusive,
+    base,
+    overlay
+};
 
 struct video_output_t {
     SDL_Window *window = nullptr;
@@ -95,12 +100,16 @@ struct video_output_t {
     int upload_h = 0;
 
     std::function<void()> on_close;
-    // Exclusive producers on this output (first true wins, highest weight first).
-    struct exclusive_producer_t {
+    // Guest layers on this output. Exclusive: first true wins, highest z first.
+    // Base then overlay run only when no exclusive claimed (back to front, lower z first).
+    struct layer_t {
         uint64_t id = 0;
+        video_layer_mode mode = video_layer_mode::exclusive;
         std::function<bool(bool)> handler;
     };
-    std::multimap<int, exclusive_producer_t, std::greater<int>> exclusives;
+    std::multimap<int, layer_t, std::greater<int>> exclusives;
+    std::multimap<int, layer_t> bases;
+    std::multimap<int, layer_t> overlays;
     bool primary = false;
 };
 
@@ -211,7 +220,7 @@ protected:
     void sync_card_monitor_output();
     video_output_t *active_compose_output();
     bool ensure_upload_texture(video_output_t &out, int w, int h);
-    // Clear, run this output's exclusive producers, restore the swapchain target.
+    // Clear, run this output's layers, restore the swapchain target.
     void compose_output(video_output_t &out, bool force_full_frame);
     uint64_t add_exclusive(video_output_t &out, int weight, FrameHandler handler);
     void remove_exclusive(video_output_t &out, uint64_t id);
@@ -275,8 +284,9 @@ public:
     bool get_crt_shader_enabled() const { return crt_shader_enabled; }
     void set_crt_shader_enabled(bool enabled, bool show_message = false);
     void toggle_crt_shader();
-    // Migration API: exclusive producer on output 0 (Mega II weight 0, SS/VOC weight 1).
-    void register_frame_processor(int weight, FrameHandler handler);
+    // Guest layer on an output. Exclusive z is today's weight (higher first).
+    uint64_t add_layer(video_output_t &out, video_layer_mode mode, int z, FrameHandler handler);
+    void remove_layer(video_output_t &out, uint64_t id);
     // Register a host UI overlay (e.g. OSD) drawn last on the primary window
     // in window-point coordinates, after guest composition and Shadow Mask.
     void register_host_overlay(HostOverlayHandler handler);
@@ -312,7 +322,7 @@ private:
     int card_picture_weight = 1;
     uint64_t card_exclusive_id = 0;
     video_output_t *card_exclusive_output = nullptr;
-    uint64_t next_exclusive_id = 1;
+    uint64_t next_layer_id = 1;
     video_output_t *card_output = nullptr;
     // Output currently inside compose_output(); nullptr between composes.
     video_output_t *composing = nullptr;

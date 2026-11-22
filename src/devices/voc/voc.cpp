@@ -50,6 +50,7 @@ struct voc_data : public SlotData {
     bool field_parity = false;
     std::unique_ptr<AppleII_View> view;
     std::unique_ptr<Frame640x400> frame;
+    uint64_t layer_id = 0;
 
     voc_data() {
         id = DEVICE_ID_VOC;
@@ -190,13 +191,16 @@ void init_voc(computer_t *computer, SlotType_t slot) {
         computer->mmu->set_C0XX_write_handler(slot_base + off, {voc_write_c0xx, d});
     }
 
-    computer->video_system->register_frame_processor(1, [d, computer](bool force_full_frame) -> bool {
-        bool ret = voc_frame(d, force_full_frame);
-        if (ret && computer->clock && computer->clock->get_video_scanner()) {
-            computer->clock->get_video_scanner()->get_frame_scan()->clear();
-        }
-        return ret;
-    });
+    if (!vs->outputs.empty() && vs->outputs[0]) {
+        d->layer_id = vs->add_layer(*vs->outputs[0], video_layer_mode::exclusive, 1,
+            [d, computer](bool force_full_frame) -> bool {
+                bool ret = voc_frame(d, force_full_frame);
+                if (ret && computer->clock && computer->clock->get_video_scanner()) {
+                    computer->clock->get_video_scanner()->get_frame_scan()->clear();
+                }
+                return ret;
+            });
+    }
 
     computer->register_reset_handler([d](bool /*cold_start*/) {
         d->reset_regs();
@@ -204,6 +208,13 @@ void init_voc(computer_t *computer, SlotType_t slot) {
     });
 
     computer->register_shutdown_handler([d]() {
+        if (d->layer_id && d->computer && d->computer->video_system) {
+            video_system_t *vs = d->computer->video_system;
+            if (!vs->outputs.empty() && vs->outputs[0]) {
+                vs->remove_layer(*vs->outputs[0], d->layer_id);
+            }
+            d->layer_id = 0;
+        }
         delete d;
         return true;
     });

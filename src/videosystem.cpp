@@ -100,6 +100,8 @@ void video_system_t::destroy_output(video_output_t &out) {
     }
     out.last_texture = nullptr;
     out.exclusives.clear();
+    out.bases.clear();
+    out.overlays.clear();
     if (out.upload_texture) {
         SDL_DestroyTexture(out.upload_texture);
         out.upload_texture = nullptr;
@@ -1001,19 +1003,44 @@ void video_system_t::save_screenshot() {
     SDL_DestroySurface(surface);
 }
 
-uint64_t video_system_t::add_exclusive(video_output_t &out, int weight, FrameHandler handler) {
-    const uint64_t id = next_exclusive_id++;
-    out.exclusives.insert({weight, video_output_t::exclusive_producer_t{id, std::move(handler)}});
+uint64_t video_system_t::add_layer(video_output_t &out, video_layer_mode mode, int z, FrameHandler handler) {
+    const uint64_t id = next_layer_id++;
+    video_output_t::layer_t layer{id, mode, std::move(handler)};
+    switch (mode) {
+        case video_layer_mode::exclusive:
+            out.exclusives.insert({z, std::move(layer)});
+            break;
+        case video_layer_mode::base:
+            out.bases.insert({z, std::move(layer)});
+            break;
+        case video_layer_mode::overlay:
+            out.overlays.insert({z, std::move(layer)});
+            break;
+    }
     return id;
 }
 
-void video_system_t::remove_exclusive(video_output_t &out, uint64_t id) {
-    for (auto it = out.exclusives.begin(); it != out.exclusives.end(); ++it) {
-        if (it->second.id == id) {
-            out.exclusives.erase(it);
-            return;
+void video_system_t::remove_layer(video_output_t &out, uint64_t id) {
+    auto erase_id = [id](auto &layers) {
+        for (auto it = layers.begin(); it != layers.end(); ++it) {
+            if (it->second.id == id) {
+                layers.erase(it);
+                return true;
+            }
         }
+        return false;
+    };
+    if (erase_id(out.exclusives) || erase_id(out.bases) || erase_id(out.overlays)) {
+        return;
     }
+}
+
+uint64_t video_system_t::add_exclusive(video_output_t &out, int weight, FrameHandler handler) {
+    return add_layer(out, video_layer_mode::exclusive, weight, std::move(handler));
+}
+
+void video_system_t::remove_exclusive(video_output_t &out, uint64_t id) {
+    remove_layer(out, id);
 }
 
 void video_system_t::unbind_card_exclusive() {
@@ -1036,13 +1063,6 @@ void video_system_t::bind_card_exclusive(video_output_t &out) {
         return card_picture_handler ? card_picture_handler(force_full_frame) : false;
     });
     card_exclusive_output = &out;
-}
-
-// Migration API: exclusive producer on output 0 (Mega II weight 0, SS/VOC weight 1).
-void video_system_t::register_frame_processor(int weight, FrameHandler handler) {
-    if (!outputs.empty() && outputs[0]) {
-        add_exclusive(*outputs[0], weight, std::move(handler));
-    }
 }
 
 void video_system_t::register_card_picture(int weight, const char *window_title, FrameHandler handler) {
@@ -1165,7 +1185,8 @@ void video_system_t::clear_host_overlays() {
     host_overlays.clear();
 }
 
-// Clear, run exclusive producers (first true wins), leave the swapchain bound.
+// Clear, run layers, leave the swapchain bound. Exclusive first-true-wins;
+// if none claimed, all bases then all overlays (false skips that layer only).
 void video_system_t::compose_output(video_output_t &out, bool force_full_frame) {
     if (!out.renderer) {
         return;
@@ -1180,9 +1201,23 @@ void video_system_t::compose_output(video_output_t &out, bool force_full_frame) 
     SDL_RenderClear(out.renderer);
 
     composing = &out;
+    bool claimed = false;
     for (const auto &pair : out.exclusives) {
         if (pair.second.handler && pair.second.handler(force_full_frame)) {
+            claimed = true;
             break;
+        }
+    }
+    if (!claimed) {
+        for (const auto &pair : out.bases) {
+            if (pair.second.handler) {
+                pair.second.handler(force_full_frame);
+            }
+        }
+        for (const auto &pair : out.overlays) {
+            if (pair.second.handler) {
+                pair.second.handler(force_full_frame);
+            }
         }
     }
     composing = nullptr;
