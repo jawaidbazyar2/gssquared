@@ -85,6 +85,8 @@ struct video_output_t {
 
     // Per-renderer CRT pass. Bound to this output's gpu_device; not shared.
     GpuFragmentPass crt_pass;
+    // VOC chroma-key overlay pass. Created on the primary GPU renderer only.
+    GpuFragmentPass voc_pass;
     // Last guest blit. Producer-owned unless it aliases upload_texture.
     SDL_Texture *last_texture = nullptr;
     // Source geometry of the last guest blit, for CRT uniforms and capture.
@@ -98,14 +100,10 @@ struct video_output_t {
     SDL_Texture *upload_texture = nullptr;
     int upload_w = 0;
     int upload_h = 0;
-    // Apple overlay with chroma-key alpha (VOC genlock).
-    SDL_Texture *chroma_texture = nullptr;
-    int chroma_w = 0;
-    int chroma_h = 0;
-    // Render-target for overlay readback; kept across frames, resized if needed.
-    SDL_Texture *chroma_staging = nullptr;
-    int chroma_staging_w = 0;
-    int chroma_staging_h = 0;
+    // 1:1 keyed Apple overlay (VOC). Shader writes here; dest blit uses FUZZ/PIXELART.
+    SDL_Texture *chroma_keyed = nullptr;
+    int chroma_keyed_w = 0;
+    int chroma_keyed_h = 0;
 
     std::function<void()> on_close;
     // Guest layers on this output. Exclusive: first true wins, highest z first.

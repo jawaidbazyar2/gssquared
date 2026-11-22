@@ -48,6 +48,8 @@ When the VOC is installed, genlock is enabled (`$C0B5` `GenLockDisable` = 0), 64
 
 `$C0B0` bit 3 (`VideoDetected`) means the camera is present and permitted; bit 4 (`GenLocked`) means a frame was received recently. The 14M clock is **not** slaved to the camera. The camera stays open while the VOC is installed; frames are acquired only when genlock is on, 640×400 is off, and some dissolve would show video (key on with `KeyDissolve` > 0, or `NonKeyDissolve` > 0).
 
+The mix is a GPU fragment shader: key at Apple texel size, then scale that RGBA with the normal FUZZ/PIXELART blit over the camera. There is no CPU readback path; without an SDL GPU renderer there is no per-pixel key — only opaque Apple or skip-Apple.
+
 Chroma-key uses `$C0B3`–`$C0B5`:
 
 - `$C0B5` bit 6 set turns keying on. KEGS labels this bit the other way; VideoMix and Tool 33 behavior show set = enabled ([VOC_SPEC.md](VOC_SPEC.md) `$C0B5` note).

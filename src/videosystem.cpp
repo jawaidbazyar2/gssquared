@@ -82,6 +82,11 @@ bool video_system_t::init_output(video_output_t &out, const char *title, int nom
         is_primary ? "primary" : "secondary", rname, out.gpu_device ? "yes" : "no");
 
     init_crt_shader(out);
+    if (is_primary && out.gpu_device) {
+        if (out.voc_pass.create(out.renderer, out.gpu_device, "voc", 1, 1)) {
+            printf("VOC overlay shader: initialized\n");
+        }
+    }
 
     // Start the window cleared to black.
     SDL_SetRenderDrawColor(out.renderer, 0, 0, 0, 255);
@@ -90,8 +95,8 @@ bool video_system_t::init_output(video_output_t &out, const char *title, int nom
     return true;
 }
 
-// Tear down one output. CRT pass must die before the renderer/device it is bound to;
-// scene_target likewise before the renderer that created it.
+// Tear down one output. GPU fragment passes must die before the renderer/device
+// they are bound to; scene_target likewise before the renderer that created it.
 void video_system_t::destroy_output(video_output_t &out) {
     if (out.scene_target) {
         SDL_DestroyTexture(out.scene_target);
@@ -109,18 +114,13 @@ void video_system_t::destroy_output(video_output_t &out) {
         out.upload_w = 0;
         out.upload_h = 0;
     }
-    if (out.chroma_texture) {
-        SDL_DestroyTexture(out.chroma_texture);
-        out.chroma_texture = nullptr;
-        out.chroma_w = 0;
-        out.chroma_h = 0;
+    if (out.chroma_keyed) {
+        SDL_DestroyTexture(out.chroma_keyed);
+        out.chroma_keyed = nullptr;
+        out.chroma_keyed_w = 0;
+        out.chroma_keyed_h = 0;
     }
-    if (out.chroma_staging) {
-        SDL_DestroyTexture(out.chroma_staging);
-        out.chroma_staging = nullptr;
-        out.chroma_staging_w = 0;
-        out.chroma_staging_h = 0;
-    }
+    out.voc_pass.destroy(out.gpu_device);
     out.crt_pass.destroy(out.gpu_device);
     if (out.renderer) {
         SDL_DestroyRenderer(out.renderer);
@@ -461,6 +461,23 @@ struct crt_uniforms_t {
     float pad1;
 };
 
+// Matches voc.frag.hlsl cbuffer Voc (32 bytes, D3D12 cbuffer alignment).
+struct voc_chroma_uniforms_t {
+    float key_r;
+    float key_g;
+    float key_b;
+    float slop;
+    float key_alpha;
+    float nonkey_alpha;
+    float key_on;
+    float pad;
+};
+static_assert(sizeof(voc_chroma_uniforms_t) == 32, "must match cbuffer Voc");
+
+static float voc_dissolve_alpha(uint8_t d) {
+    return static_cast<float>((7 - d) * 255 / 7) / 255.0f;
+}
+
 // Bind a CRT fragment pass to this output's renderer/device. Not shareable
 // across CreateGPURenderer instances. No-op on classic (non-GPU) renderers.
 bool video_system_t::init_crt_shader(video_output_t &out) {
@@ -631,7 +648,7 @@ bool video_system_t::overlay_chroma_blit(video_output_t &out, SDL_Texture *textu
     if (chroma_key_on && key_d == 0 && nonkey_d == 0) {
         return false;
     }
-    if (!texture || !srcrect || !out.renderer) {
+    if (!out.voc_pass.ok() || !texture || !srcrect || !out.renderer) {
         return false;
     }
 
@@ -641,94 +658,59 @@ bool video_system_t::overlay_chroma_blit(video_output_t &out, SDL_Texture *textu
         return false;
     }
 
-    if (!out.chroma_staging || out.chroma_staging_w != w || out.chroma_staging_h != h) {
-        if (out.chroma_staging) {
-            SDL_DestroyTexture(out.chroma_staging);
-            out.chroma_staging = nullptr;
-        }
-        out.chroma_staging = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
-        out.chroma_staging_w = w;
-        out.chroma_staging_h = h;
-    }
-    if (!out.chroma_staging) {
-        return false;
-    }
-
-    SDL_Texture *prev_target = SDL_GetRenderTarget(out.renderer);
-    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
-    SDL_SetRenderTarget(out.renderer, out.chroma_staging);
-    SDL_RenderTexture(out.renderer, texture, srcrect, nullptr);
-    SDL_Surface *raw = SDL_RenderReadPixels(out.renderer, nullptr);
-    SDL_SetRenderTarget(out.renderer, prev_target);
-    if (!raw) {
-        return false;
-    }
-
-    SDL_Surface *rgba = raw;
-    if (raw->format != PIXEL_FORMAT) {
-        rgba = SDL_ConvertSurface(raw, PIXEL_FORMAT);
-        SDL_DestroySurface(raw);
-        if (!rgba) {
-            return false;
-        }
-    }
-
-    const bool vary = chroma_key_on && key_d != nonkey_d;
-    // Palette RGB is n<<4|n (n*17). Allow a little DAC slop; not enough to
-    // confuse adjacent 4-bit greys (white 255 vs light gray 170).
-    const int kr = chroma_r4 * 17;
-    const int kg = chroma_g4 * 17;
-    const int kb = chroma_b4 * 17;
-    constexpr int k_slop = 20;
-    for (int y = 0; y < h; y++) {
-        auto *row = reinterpret_cast<RGBA_t *>(
-            static_cast<uint8_t *>(rgba->pixels) + y * rgba->pitch);
-        for (int x = 0; x < w; x++) {
-            uint8_t d = nonkey_d;
-            if (vary) {
-                const bool keyed =
-                    std::abs(static_cast<int>(row[x].r) - kr) <= k_slop
-                    && std::abs(static_cast<int>(row[x].g) - kg) <= k_slop
-                    && std::abs(static_cast<int>(row[x].b) - kb) <= k_slop;
-                d = keyed ? key_d : nonkey_d;
-            }
-            row[x].a = static_cast<uint8_t>(((7 - d) * 255) / 7);
-        }
-    }
-
-    if (!out.chroma_texture || out.chroma_w != w || out.chroma_h != h) {
-        if (out.chroma_texture) {
-            if (out.last_texture == out.chroma_texture) {
+    if (!out.chroma_keyed || out.chroma_keyed_w != w || out.chroma_keyed_h != h) {
+        if (out.chroma_keyed) {
+            if (out.last_texture == out.chroma_keyed) {
                 out.last_texture = nullptr;
             }
-            SDL_DestroyTexture(out.chroma_texture);
-            out.chroma_texture = nullptr;
+            SDL_DestroyTexture(out.chroma_keyed);
+            out.chroma_keyed = nullptr;
         }
-        out.chroma_texture = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_STREAMING, w, h);
-        out.chroma_w = w;
-        out.chroma_h = h;
+        out.chroma_keyed = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
+        if (!out.chroma_keyed) {
+            return false;
+        }
+        out.chroma_keyed_w = w;
+        out.chroma_keyed_h = h;
     }
-    if (!out.chroma_texture) {
-        SDL_DestroySurface(rgba);
-        return false;
-    }
-    if (!SDL_UpdateTexture(out.chroma_texture, nullptr, rgba->pixels, rgba->pitch)) {
-        SDL_DestroySurface(rgba);
-        return false;
-    }
-    SDL_DestroySurface(rgba);
 
-    SDL_SetTextureBlendMode(out.chroma_texture, SDL_BLENDMODE_BLEND);
-    if (respect_mode) {
-        if (display_pixel_mode == DM_PIXEL_FUZZ) {
-            SDL_SetTextureScaleMode(out.chroma_texture, SDL_SCALEMODE_LINEAR);
-        } else {
-            SDL_SetTextureScaleMode(out.chroma_texture, SDL_SCALEMODE_PIXELART);
-        }
+    voc_chroma_uniforms_t uniforms = {};
+    uniforms.key_r = static_cast<float>(chroma_r4 * 17) / 255.0f;
+    uniforms.key_g = static_cast<float>(chroma_g4 * 17) / 255.0f;
+    uniforms.key_b = static_cast<float>(chroma_b4 * 17) / 255.0f;
+    uniforms.slop = 20.0f / 255.0f;
+    uniforms.key_alpha = voc_dissolve_alpha(key_d);
+    uniforms.nonkey_alpha = voc_dissolve_alpha(nonkey_d);
+    uniforms.key_on = chroma_key_on ? 1.0f : 0.0f;
+    SDL_SetGPURenderStateFragmentUniforms(out.voc_pass.state, 0, &uniforms, sizeof(uniforms));
+
+    SDL_BlendMode saved_blend = SDL_BLENDMODE_NONE;
+    SDL_ScaleMode saved_scale = SDL_SCALEMODE_NEAREST;
+    SDL_GetTextureBlendMode(texture, &saved_blend);
+    SDL_GetTextureScaleMode(texture, &saved_scale);
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+
+    SDL_Texture *prev_target = SDL_GetRenderTarget(out.renderer);
+    SDL_SetRenderTarget(out.renderer, out.chroma_keyed);
+    SDL_SetRenderGPUState(out.renderer, out.voc_pass.state);
+    SDL_RenderTexture(out.renderer, texture, srcrect, nullptr);
+    SDL_SetRenderGPUState(out.renderer, nullptr);
+    SDL_SetRenderTarget(out.renderer, prev_target);
+
+    SDL_SetTextureBlendMode(texture, saved_blend);
+    SDL_SetTextureScaleMode(texture, saved_scale);
+
+    SDL_SetTextureBlendMode(out.chroma_keyed, SDL_BLENDMODE_BLEND);
+    if (respect_mode && display_pixel_mode == DM_PIXEL_FUZZ) {
+        SDL_SetTextureScaleMode(out.chroma_keyed, SDL_SCALEMODE_LINEAR);
+    } else {
+        SDL_SetTextureScaleMode(out.chroma_keyed, SDL_SCALEMODE_PIXELART);
     }
     SDL_FRect src = { 0.0f, 0.0f, (float)w, (float)h };
-    SDL_RenderTexture(out.renderer, out.chroma_texture, &src, &adj_target);
-    out.last_texture = out.chroma_texture;
+    SDL_RenderTexture(out.renderer, out.chroma_keyed, &src, &adj_target);
+
+    out.last_texture = out.chroma_keyed;
     out.last_srcrect = src;
     return true;
 }
