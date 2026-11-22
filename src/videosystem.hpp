@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 #include <SDL3/SDL.h>
 #include <functional>
 #include <map>
@@ -61,8 +62,10 @@ typedef enum {
 
 struct video_system_t {
     using FrameHandler = std::function<bool(bool)>;
+    using HostOverlayHandler = std::function<void()>;
 
     std::multimap<int, FrameHandler, std::greater<int>> frame_handlers;
+    std::vector<HostOverlayHandler> host_overlays;
 
     SDL_Window *window; // primary emulated display window
     SDL_Renderer* renderer;
@@ -146,6 +149,10 @@ protected:
     void show_crt_shader_unavailable();
     // GPU readback of the last presented guest frame (+ borders). Caller owns the surface.
     SDL_Surface *capture_screen_surface();
+    // When the CRT shader is active, blit the offscreen scene_target onto the
+    // swapchain (through the shader). No-op otherwise. Called by frame() after
+    // guest composition and before host overlays are drawn.
+    void present_scene();
 
 public:
     video_system_t(computer_t *computer);
@@ -198,11 +205,16 @@ public:
     void set_crt_shader_enabled(bool enabled, bool show_message = false);
     void toggle_crt_shader();
     void register_frame_processor(int weight, FrameHandler handler);
+    // Register a host UI overlay (e.g. OSD) drawn last on the primary window
+    // in window-point coordinates, after guest composition and Shadow Mask.
+    void register_host_overlay(HostOverlayHandler handler);
+    void clear_host_overlays();
+    // Full video frame: compose guest layers, apply Shadow Mask (if active),
+    // draw registered host overlays, and present.
+    void frame(bool force_full_frame = false);
+    // Compose guest layers only (no Shadow Mask blit, host overlays, or present).
+    // Used internally by frame() and by step-into's end-of-frame scan drain.
     void update_display(bool force_full_frame = false);
-    // When the CRT shader is active, blit the offscreen scene_target onto the
-    // swapchain (through the shader). No-op otherwise. Called once per frame
-    // after update_display() and before the OSD is drawn.
-    void present_scene();
     void push_mouse_capture(bool capture);
     void pop_mouse_capture();
     RGBA_t get_mono_color() { return mono_color_table[display_mono_color]; };

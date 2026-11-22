@@ -175,8 +175,10 @@ bool update_display_apple2_cycle(display_state_t *ds) {
 }
 
 /**
- * Frame-based Apple II blit. Scanner advance for LS / step lives in
- * frame_video_update() so VBL still runs when another processor owns the frame.
+ * Frame-based Apple II blit. Scanner timing belongs to NClock / Mega II, not
+ * video_system_t. (Step-into currently pumps the scanner in gs2.cpp before
+ * calling video_system->frame(true); that pump is undesirable on IIgs and
+ * scheduled for replacement.)
  */
 
 bool update_display_apple2(display_state_t *ds) {

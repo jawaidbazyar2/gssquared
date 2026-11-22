@@ -663,6 +663,40 @@ void video_system_t::register_frame_processor(int weight, FrameHandler handler) 
     frame_handlers.insert({weight, handler});
 }
 
+void video_system_t::register_host_overlay(HostOverlayHandler handler) {
+    host_overlays.push_back(std::move(handler));
+}
+
+void video_system_t::clear_host_overlays() {
+    host_overlays.clear();
+}
+
+void video_system_t::frame(bool force_full_frame) {
+    update_display(force_full_frame);
+
+    // If the CRT post-process shader is active, composite the offscreen scene
+    // onto the swapchain (through the shader) before host overlays are drawn.
+    present_scene();
+
+    // Host overlays (OSD, modals, HUD) are authored in window-point coordinates
+    // (laid out against SDL_GetWindowSize, which returns points). On a high-DPI
+    // backbuffer the renderer output is in real pixels, so render overlays through
+    // a points-sized logical presentation, then restore the emulator's real-pixel
+    // convention (DISABLED).
+    if (!host_overlays.empty()) {
+        int points_w = 0, points_h = 0;
+        SDL_GetWindowSize(window, &points_w, &points_h);
+        SDL_SetRenderLogicalPresentation(renderer, points_w, points_h,
+            SDL_LOGICAL_PRESENTATION_STRETCH);
+        for (const auto &overlay : host_overlays) {
+            overlay();
+        }
+        SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+    }
+
+    present();
+}
+
 void video_system_t::update_display(bool force_full_frame) {
     // When the CRT shader is active, draw the emulator frame into the offscreen
     // scene_target so it can be post-processed during present_scene(). Otherwise
