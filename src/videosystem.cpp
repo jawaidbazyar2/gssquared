@@ -99,6 +99,7 @@ void video_system_t::destroy_output(video_output_t &out) {
         out.scene_target_h = 0;
     }
     out.last_texture = nullptr;
+    out.exclusives.clear();
     if (out.upload_texture) {
         SDL_DestroyTexture(out.upload_texture);
         out.upload_texture = nullptr;
@@ -402,7 +403,8 @@ video_system_t::video_system_t(computer_t *computer) {
 // Extras first, then primary-only GPU decoders, then output 0 (its CRT pass).
 video_system_t::~video_system_t() {
     card_output = nullptr;
-    compose_output = nullptr;
+    card_exclusive_output = nullptr;
+    composing = nullptr;
     if (screenshot_writer) {
         delete screenshot_writer;
         screenshot_writer = nullptr;
@@ -575,11 +577,13 @@ void video_system_t::render_frame(video_output_t &out, SDL_Texture *texture, SDL
     out.double_scanlines = double_scanlines;
 }
 
-// Primary-only wrapper: Mega II (and other Apple-scan) frames, double-scanned.
+// Blit onto the output currently being composed (output 0 unless a producer is
+// running on an extra). Mega II always lives on output 0.
 void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj, bool respect_mode,
         const SDL_FRect *content_inset_src) {
-    if (!outputs.empty() && outputs[0]) {
-        render_frame(*outputs[0], texture, srcrect, dstadj, respect_mode, content_inset_src, true);
+    video_output_t *out = active_compose_output();
+    if (out) {
+        render_frame(*out, texture, srcrect, dstadj, respect_mode, content_inset_src, true);
     }
 }
 
@@ -997,42 +1001,67 @@ void video_system_t::save_screenshot() {
     SDL_DestroySurface(surface);
 }
 
-// Exclusive guest producer on the primary (weight 1 cards, weight 0 Mega II).
-// Not a per-output layer list yet; extras still special-case in frame().
+uint64_t video_system_t::add_exclusive(video_output_t &out, int weight, FrameHandler handler) {
+    const uint64_t id = next_exclusive_id++;
+    out.exclusives.insert({weight, video_output_t::exclusive_producer_t{id, std::move(handler)}});
+    return id;
+}
+
+void video_system_t::remove_exclusive(video_output_t &out, uint64_t id) {
+    for (auto it = out.exclusives.begin(); it != out.exclusives.end(); ++it) {
+        if (it->second.id == id) {
+            out.exclusives.erase(it);
+            return;
+        }
+    }
+}
+
+void video_system_t::unbind_card_exclusive() {
+    if (card_exclusive_id && card_exclusive_output) {
+        remove_exclusive(*card_exclusive_output, card_exclusive_id);
+    }
+    card_exclusive_id = 0;
+    card_exclusive_output = nullptr;
+}
+
+void video_system_t::bind_card_exclusive(video_output_t &out) {
+    if (card_exclusive_output == &out && card_exclusive_id != 0) {
+        return;
+    }
+    unbind_card_exclusive();
+    if (!card_picture_handler) {
+        return;
+    }
+    card_exclusive_id = add_exclusive(out, card_picture_weight, [this](bool force_full_frame) {
+        return card_picture_handler ? card_picture_handler(force_full_frame) : false;
+    });
+    card_exclusive_output = &out;
+}
+
+// Migration API: exclusive producer on output 0 (Mega II weight 0, SS/VOC weight 1).
 void video_system_t::register_frame_processor(int weight, FrameHandler handler) {
-    frame_handlers.insert({weight, handler});
+    if (!outputs.empty() && outputs[0]) {
+        add_exclusive(*outputs[0], weight, std::move(handler));
+    }
 }
 
 void video_system_t::register_card_picture(int weight, const char *window_title, FrameHandler handler) {
+    unbind_card_exclusive();
     card_picture_handler = std::move(handler);
     card_picture_title = window_title && window_title[0] ? window_title : "GSSquared - Card Monitor";
-    if (!card_picture_processor_registered) {
-        register_frame_processor(weight, [this](bool force_full_frame) -> bool {
-            if (card_output) {
-                return false;
-            }
-            return run_card_picture(force_full_frame);
-        });
-        card_picture_processor_registered = true;
-    }
+    card_picture_weight = weight;
     sync_card_monitor_output();
 }
 
 void video_system_t::unregister_card_picture() {
+    unbind_card_exclusive();
     card_picture_handler = {};
     sync_card_monitor_output();
 }
 
-bool video_system_t::run_card_picture(bool force_full_frame) {
-    if (!card_picture_handler) {
-        return false;
-    }
-    return card_picture_handler(force_full_frame);
-}
-
 video_output_t *video_system_t::active_compose_output() {
-    if (compose_output) {
-        return compose_output;
+    if (composing) {
+        return composing;
     }
     if (!outputs.empty()) {
         return outputs[0].get();
@@ -1052,21 +1081,32 @@ void video_system_t::sync_card_monitor_output() {
             card_output = add_output(card_picture_title.c_str(), nom_w, nom_h, [this]() {
                 SystemSettings::instance().set_card_monitor_separate(false);
                 card_output = nullptr;
+                if (card_picture_handler && !outputs.empty() && outputs[0]) {
+                    bind_card_exclusive(*outputs[0]);
+                }
             });
-            if (card_output) {
-                card_output->draw = [this](bool force_full_frame) {
-                    compose_output = card_output;
-                    run_card_picture(force_full_frame);
-                    compose_output = nullptr;
-                };
-            }
         }
-    } else if (card_output) {
-        card_output->draw = {};
-        card_output->on_close = {};
-        video_output_t *out = card_output;
-        card_output = nullptr;
-        remove_output(out);
+        if (card_output) {
+            bind_card_exclusive(*card_output);
+        } else if (!outputs.empty() && outputs[0]) {
+            bind_card_exclusive(*outputs[0]);
+        }
+    } else {
+        if (card_output) {
+            card_output->on_close = {};
+            video_output_t *out = card_output;
+            card_output = nullptr;
+            if (card_picture_handler && !outputs.empty() && outputs[0]) {
+                bind_card_exclusive(*outputs[0]);
+            } else {
+                unbind_card_exclusive();
+            }
+            remove_output(out);
+        } else if (card_picture_handler && !outputs.empty() && outputs[0]) {
+            bind_card_exclusive(*outputs[0]);
+        } else {
+            unbind_card_exclusive();
+        }
     }
 }
 
@@ -1125,8 +1165,34 @@ void video_system_t::clear_host_overlays() {
     host_overlays.clear();
 }
 
-// One video tick: compose Mega II on output 0, CRT+OSD+present primary, then
-// extra outputs (clear, out.draw, CRT, present).
+// Clear, run exclusive producers (first true wins), leave the swapchain bound.
+void video_system_t::compose_output(video_output_t &out, bool force_full_frame) {
+    if (!out.renderer) {
+        return;
+    }
+    const bool use_scene = crt_shader_enabled && out.crt_pass.ok() && out.scene_target;
+    if (use_scene) {
+        SDL_SetRenderTarget(out.renderer, out.scene_target);
+    } else {
+        SDL_SetRenderTarget(out.renderer, nullptr);
+    }
+    SDL_SetRenderDrawColor(out.renderer, 0, 0, 0, 255);
+    SDL_RenderClear(out.renderer);
+
+    composing = &out;
+    for (const auto &pair : out.exclusives) {
+        if (pair.second.handler && pair.second.handler(force_full_frame)) {
+            break;
+        }
+    }
+    composing = nullptr;
+
+    if (use_scene) {
+        SDL_SetRenderTarget(out.renderer, nullptr);
+    }
+}
+
+// One video tick: compose+CRT+OSD+present output 0, then the same for extras.
 void video_system_t::frame(bool force_full_frame) {
     sync_card_monitor_output();
     update_display(force_full_frame);
@@ -1153,50 +1219,21 @@ void video_system_t::frame(bool force_full_frame) {
 
     present();
 
-    // Extra video outputs: videosystem clears; the card draws; CRT + present.
     for (size_t i = 1; i < outputs.size(); ++i) {
         video_output_t *out = outputs[i].get();
         if (!out || !out->renderer) continue;
-        const bool use_scene = crt_shader_enabled && out->crt_pass.ok() && out->scene_target;
-        if (use_scene) {
-            SDL_SetRenderTarget(out->renderer, out->scene_target);
-        } else {
-            SDL_SetRenderTarget(out->renderer, nullptr);
-        }
-        SDL_SetRenderDrawColor(out->renderer, 0, 0, 0, 255);
-        SDL_RenderClear(out->renderer);
-        if (out->draw) {
-            out->draw(force_full_frame);
-        }
-        if (use_scene) {
-            SDL_SetRenderTarget(out->renderer, nullptr);
+        compose_output(*out, force_full_frame);
+        if (crt_shader_enabled && out->crt_pass.ok() && out->scene_target) {
             present_output(*out);
         }
         SDL_RenderPresent(out->renderer);
     }
 }
 
-// Run the exclusive primary frame_handlers into scene_target (CRT on) or the
-// swapchain (CRT off). Does not present. Mega II is still the weight-0 handler.
+// Compose output 0 only (no present). Step-into scanner drain in gs2.cpp.
 void video_system_t::update_display(bool force_full_frame) {
-    // When the CRT shader is active, draw the emulator frame into the offscreen
-    // scene_target so it can be post-processed during present_scene(). Otherwise
-    // draw straight to the swapchain exactly as before.
-    bool use_scene = crt_shader_enabled && crt_pass.ok() && scene_target;
-    if (use_scene) {
-        SDL_SetRenderTarget(renderer, scene_target);
-    }
-
-    clear(); // clear the current render target (scene_target or swapchain).
-
-    for (const auto& pair : frame_handlers) {
-        if (pair.second(force_full_frame)) {
-            break; // Stop processing if handler returns true
-        }
-    }
-
-    if (use_scene) {
-        SDL_SetRenderTarget(renderer, nullptr);
+    if (!outputs.empty() && outputs[0]) {
+        compose_output(*outputs[0], force_full_frame);
     }
 }
 

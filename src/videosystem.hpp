@@ -95,8 +95,12 @@ struct video_output_t {
     int upload_h = 0;
 
     std::function<void()> on_close;
-    // Extra outputs only: guest blit after videosystem clears this output.
-    std::function<void(bool force_full_frame)> draw;
+    // Exclusive producers on this output (first true wins, highest weight first).
+    struct exclusive_producer_t {
+        uint64_t id = 0;
+        std::function<bool(bool)> handler;
+    };
+    std::multimap<int, exclusive_producer_t, std::greater<int>> exclusives;
     bool primary = false;
 };
 
@@ -105,7 +109,6 @@ struct video_system_t {
     using FrameHandler = std::function<bool(bool)>;
     using HostOverlayHandler = std::function<void()>;
 
-    std::multimap<int, FrameHandler, std::greater<int>> frame_handlers;
     std::vector<HostOverlayHandler> host_overlays;
     // Output 0 is always the primary Apple window; additional outputs are
     // registered via add_output() / remove_output() (card-monitor extra, later VOC).
@@ -208,7 +211,12 @@ protected:
     void sync_card_monitor_output();
     video_output_t *active_compose_output();
     bool ensure_upload_texture(video_output_t &out, int w, int h);
-    bool run_card_picture(bool force_full_frame);
+    // Clear, run this output's exclusive producers, restore the swapchain target.
+    void compose_output(video_output_t &out, bool force_full_frame);
+    uint64_t add_exclusive(video_output_t &out, int weight, FrameHandler handler);
+    void remove_exclusive(video_output_t &out, uint64_t id);
+    void bind_card_exclusive(video_output_t &out);
+    void unbind_card_exclusive();
 
 public:
     video_system_t(computer_t *computer);
@@ -267,6 +275,7 @@ public:
     bool get_crt_shader_enabled() const { return crt_shader_enabled; }
     void set_crt_shader_enabled(bool enabled, bool show_message = false);
     void toggle_crt_shader();
+    // Migration API: exclusive producer on output 0 (Mega II weight 0, SS/VOC weight 1).
     void register_frame_processor(int weight, FrameHandler handler);
     // Register a host UI overlay (e.g. OSD) drawn last on the primary window
     // in window-point coordinates, after guest composition and Shadow Mask.
@@ -290,9 +299,8 @@ public:
     void register_card_picture(int weight, const char *window_title, FrameHandler handler);
     void unregister_card_picture();
     bool has_card_output() const { return static_cast<bool>(card_picture_handler); }
-    // True while the card-picture handler is running on the extra window
-    // (Separate). False for Primary exclusive compose on output 0.
-    bool composing_extra_output() const { return compose_output != nullptr; }
+    // True while composing a non-primary output (Videx AN0+TEXT is Primary-only).
+    bool composing_extra_output() const { return composing != nullptr && !composing->primary; }
     // Upload CPU pixels onto the output currently being composed (card extra
     // in Separate, primary otherwise). Tint is SDL color-mod (Videx phosphor).
     void render_rgba(const void *pixels, int width, int height, SDL_FRect *dstadj,
@@ -301,8 +309,11 @@ public:
 private:
     FrameHandler card_picture_handler;
     std::string card_picture_title;
-    bool card_picture_processor_registered = false;
+    int card_picture_weight = 1;
+    uint64_t card_exclusive_id = 0;
+    video_output_t *card_exclusive_output = nullptr;
+    uint64_t next_exclusive_id = 1;
     video_output_t *card_output = nullptr;
-    // Non-null while a card-picture handler is running on an extra output.
-    video_output_t *compose_output = nullptr;
+    // Output currently inside compose_output(); nullptr between composes.
+    video_output_t *composing = nullptr;
 };
