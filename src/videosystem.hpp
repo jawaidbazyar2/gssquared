@@ -80,7 +80,9 @@ struct video_output_t {
 
     // Per-renderer CRT pass. Bound to this output's gpu_device; not shared.
     GpuFragmentPass crt_pass;
-    // Source geometry of the last guest blit, for CRT uniforms.
+    // Last guest blit (producer-owned texture; videosystem does not destroy it).
+    SDL_Texture *last_texture = nullptr;
+    // Source geometry of the last guest blit, for CRT uniforms and capture.
     SDL_FRect last_srcrect = { 0.0f, 0.0f, 0.0f, 0.0f };
     // Apple Mega II: one texture row per two displayed lines. VGA/Videx: 1:1.
     bool double_scanlines = false;
@@ -122,8 +124,7 @@ struct video_system_t {
     // User toggle for the CRT post-process shader. Only takes effect when the
     // GPU renderer + shader are available (crt_pass.ok()).
     bool crt_shader_enabled = false;
-    SDL_Texture *screencap_texture = nullptr;
-    
+
     display_fullscreen_mode_t display_fullscreen_mode = DISPLAY_WINDOWED_MODE;
     display_color_engine_t display_color_engine = DM_ENGINE_NTSC;
     // Set by the display for IIgs platforms; F2 skips GS Composite otherwise.
@@ -153,9 +154,6 @@ struct video_system_t {
     bool old_mouse_captured = false;
     // True while the OSD control panel or a modal dialog needs the host cursor visible.
     bool osd_control_panel_open = false;
-    
-    SDL_Texture *last_texture = nullptr;
-    SDL_FRect last_srcrect = { 0.0f, 0.0f, 0.0f, 0.0f };
 
     RGBA_t mono_color_table[DM_NUM_MONO_MODES] = {
         RGBA_t::make(0xFF, 0xFF, 0xFF), // white
@@ -174,6 +172,8 @@ protected:
     void destroy_output(video_output_t &out);
     void sync_primary_aliases();
     video_output_t *find_output_by_window_id(SDL_WindowID id) const;
+    // Focused video window, or primary if none (debugger is not a video output).
+    video_output_t *focused_video_output() const;
     void calculate_target_rect(video_output_t &out, int new_w, int new_h);
     void calculate_target_rect(int new_w, int new_h);
     // Create the CRT fragment shader and its GPU render state on this output.
@@ -187,8 +187,8 @@ protected:
     void ensure_scene_target(video_output_t &out, int w, int h);
     void ensure_scene_target(int w, int h);
     void show_crt_shader_unavailable();
-    // GPU readback of the last presented guest frame (+ borders). Caller owns the surface.
-    SDL_Surface *capture_screen_surface();
+    // GPU readback of this output's last guest blit. Caller owns the surface.
+    SDL_Surface *capture_output_surface(video_output_t &out);
     // When the CRT shader is active, blit this output's scene_target onto its
     // swapchain (through that output's shader). No-op otherwise.
     void present_output(video_output_t &out);

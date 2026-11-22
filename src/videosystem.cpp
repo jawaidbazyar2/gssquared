@@ -98,6 +98,7 @@ void video_system_t::destroy_output(video_output_t &out) {
         out.scene_target_w = 0;
         out.scene_target_h = 0;
     }
+    out.last_texture = nullptr;
     out.crt_pass.destroy(out.gpu_device);
     if (out.renderer) {
         SDL_DestroyRenderer(out.renderer);
@@ -146,6 +147,19 @@ video_output_t *video_system_t::find_output_by_window_id(SDL_WindowID id) const 
         if (out && out->window && SDL_GetWindowID(out->window) == id) {
             return out.get();
         }
+    }
+    return nullptr;
+}
+
+// Focused video window, or primary if none (debugger is not a video output).
+video_output_t *video_system_t::focused_video_output() const {
+    for (const auto &out : outputs) {
+        if (out && out->window && (SDL_GetWindowFlags(out->window) & SDL_WINDOW_INPUT_FOCUS) != 0) {
+            return out.get();
+        }
+    }
+    if (!outputs.empty()) {
+        return outputs[0].get();
     }
     return nullptr;
 }
@@ -263,13 +277,6 @@ video_system_t::video_system_t(computer_t *computer) {
 
     init_ntsc_gpu();
     init_gscomposite_gpu();
-
-    screencap_texture = SDL_CreateTexture(renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, 910, 263);
-    if (!screencap_texture) {
-        printf("Failed to create txt_shr\n");
-        printf("SDL Error: %s\n", SDL_GetError());
-        system_failure("Failed to create screencap texture");
-    }
 
     SDL_RaiseWindow(window);
 
@@ -554,10 +561,9 @@ void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_
     }
 
     SDL_RenderTexture(renderer, texture, srcrect, &adj_target);
-    last_texture = texture;
-    last_srcrect = *srcrect;
     if (!outputs.empty() && outputs[0]) {
-        outputs[0]->last_srcrect = last_srcrect;
+        outputs[0]->last_texture = texture;
+        outputs[0]->last_srcrect = *srcrect;
         outputs[0]->double_scanlines = true;
     }
 }
@@ -593,11 +599,10 @@ void video_system_t::render_frame_vga(SDL_Texture *texture, SDL_FRect *srcrect,
 
     SDL_RenderTexture(renderer, texture, srcrect, &dest);
     content = dest;
-    last_texture = texture;
-    last_srcrect = *srcrect;
     if (!outputs.empty() && outputs[0]) {
         outputs[0]->content = content;
-        outputs[0]->last_srcrect = last_srcrect;
+        outputs[0]->last_texture = texture;
+        outputs[0]->last_srcrect = *srcrect;
         outputs[0]->double_scanlines = false;
     }
 }
@@ -912,29 +917,41 @@ void video_system_t::toggle_crt_shader() {
     set_crt_shader_enabled(!crt_shader_enabled, true);
 }
 
-// GPU readback of the last primary guest blit (still global last_texture).
-// Per-output capture is Flex item 4; this path is Apple-window only.
-SDL_Surface *video_system_t::capture_screen_surface() {
-    if (!last_texture || !screencap_texture) {
+// GPU readback of this output's last guest blit (not Shadow Mask). Caller owns the surface.
+SDL_Surface *video_system_t::capture_output_surface(video_output_t &out) {
+    if (!out.last_texture || !out.renderer) {
         return nullptr;
     }
-    SDL_Rect srect = { (int)last_srcrect.x, (int)last_srcrect.y, (int)last_srcrect.w, (int)last_srcrect.h };
-    SDL_FRect trect = { last_srcrect.x, last_srcrect.y, last_srcrect.w, last_srcrect.h };
-    SDL_SetRenderTarget(renderer, screencap_texture);
-    SDL_SetTextureBlendMode(last_texture, SDL_BLENDMODE_NONE);
-    SDL_RenderTexture(renderer, last_texture, &trect, &trect); // ensure no scaling.
-    SDL_Surface *surface = SDL_RenderReadPixels(renderer, &srect);
-    SDL_SetRenderTarget(renderer, nullptr);
+    const int w = static_cast<int>(out.last_srcrect.w);
+    const int h = static_cast<int>(out.last_srcrect.h);
+    if (w <= 0 || h <= 0) {
+        return nullptr;
+    }
+
+    SDL_Texture *staging = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
+    if (!staging) {
+        return nullptr;
+    }
+    SDL_SetTextureBlendMode(out.last_texture, SDL_BLENDMODE_NONE);
+    SDL_SetRenderTarget(out.renderer, staging);
+    SDL_RenderTexture(out.renderer, out.last_texture, &out.last_srcrect, nullptr);
+    SDL_Surface *surface = SDL_RenderReadPixels(out.renderer, nullptr);
+    SDL_SetRenderTarget(out.renderer, nullptr);
+    SDL_DestroyTexture(staging);
     return surface;
 }
 
-// Copy Screen: last primary guest frame onto the clipboard.
+// Copy Screen: focused video output's last guest frame onto the clipboard.
 void video_system_t::copy_screen() {
-    SDL_Surface *surface = capture_screen_surface();
+    video_output_t *out = focused_video_output();
+    if (!out || !clip) {
+        return;
+    }
+    SDL_Surface *surface = capture_output_surface(*out);
     if (!surface) {
         return;
     }
-    clip->Clip(surface);
+    clip->Clip(surface, out->double_scanlines);
     SDL_DestroySurface(surface);
 }
 
@@ -947,13 +964,18 @@ void video_system_t::save_screenshot() {
         event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "Screenshot busy"));
         return;
     }
-    SDL_Surface *surface = capture_screen_surface();
+    video_output_t *out = focused_video_output();
+    if (!out) {
+        event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "Screenshot capture failed"));
+        return;
+    }
+    SDL_Surface *surface = capture_output_surface(*out);
     if (!surface) {
         event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "Screenshot capture failed"));
         return;
     }
     const std::string path = Paths::make_screenshot_path();
-    if (!screenshot_writer->try_submit(surface, path)) {
+    if (!screenshot_writer->try_submit(surface, path, out->double_scanlines)) {
         event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "Screenshot busy"));
     }
     SDL_DestroySurface(surface);
