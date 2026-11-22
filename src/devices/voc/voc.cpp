@@ -163,7 +163,8 @@ bool voc_frame(voc_data *d, bool /*force_full_frame*/) {
     SDL_Texture *tex = d->frame->get_texture();
     if (tex && d->computer->video_system) {
         SDL_FRect src = {0.0f, 0.0f, 640.0f, 400.0f};
-        d->computer->video_system->render_frame(tex, &src, nullptr);
+        static SDL_FRect dstadj = { 0.0f, 0.0f, (float)BORDER_WIDTH, (float)BORDER_HEIGHT };
+        d->computer->video_system->render_frame(tex, &src, &dstadj);
     }
 
     d->field_parity = !d->field_parity;
