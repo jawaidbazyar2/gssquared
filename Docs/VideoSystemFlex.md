@@ -1,6 +1,39 @@
 # Video system as compositor (proposal)
 
-Status: **proposal**. Not implemented. Written against `ss-prs` after reviewing GitHub PR #239 (`card_monitor`), which this is meant to replace rather than extend.
+Status: **partially implemented (native).** Track progress in the checklist below. Written against `ss-prs` after reviewing GitHub PR #239 (`card_monitor`), which this is meant to replace rather than extend.
+
+## Completion checklist
+
+Checked items match the tree as of the compositor work in `src/videosystem.hpp` / `src/videosystem.cpp`. Unchecked lines are still open or intentionally deferred (see §9).
+
+| | Task |
+|:---:|:---|
+| [x] | **§10.1** Video loop owned by videosystem: `run_one_frame()` calls `video_system->frame()`; no `frame_video_update()` |
+| [ ] | **§10.1** Step-into video scanner catch-up lives in the Mega II layer only (not the `gs2.cpp` `video_cycle()` pump) |
+| [x] | **§10.2** Output registry: primary output 0 plus `add_output()` / `remove_output()` |
+| [x] | **§10.2** Per-output 4:3 aspect pin, letterbox (`calculate_target_rect`), resize routed by window ID |
+| [x] | **§10.2** Focus, pause-when-minimized, screensaver: any video output counts (`any_video_output_focused`) |
+| [x] | **§10.2** Relative mouse capture applied to every video output |
+| [x] | **§10.3** Compose layers per output; Shadow Mask (`present_output`) on each presented window |
+| [x] | **§10.3** OSD / menu on primary only, after guest present and CRT pass |
+| [x] | **§10.4** Copy Screen / Save Screenshot use focused output capture (not global primary `last_texture`) |
+| [x] | **§10.4** Per-output source geometry: `last_srcrect`, `last_dstrect`, `double_scanlines` |
+| [x] | **§10.5** **Case B (Videx / VOC):** second window with Apple on primary (`register_card_picture`, Display → Card Monitor → Separate) |
+| [ ] | **§10.5** **Case B (Second Sight):** separate monitor output with Mega II on primary |
+| [ ] | **§10.5** Cards own extra outputs via `add_output()` + `add_layer()` directly (today: centralized `register_card_picture` + user setting) |
+| [x] | **§10.6** **Case C:** primary `base` + `overlay` layers (VOC camera base, Mega II overlay) |
+| [x] | **§10.6** VOC chroma-key / dissolve in the compositor path (`overlay_chroma_blit`, `voc` GPU pass) |
+| [ ] | **§10.6** VOC camera base on web (`__EMSCRIPTEN__`) |
+| [x] | **Case A:** exclusive layers on primary (weight / z; first active exclusive wins) |
+| [x] | **Case D:** capture follows focused video window |
+| [x] | **Case E:** same Shadow Mask user toggle when any video output is presented |
+| [x] | **§3** Secondary window close → owner `on_close` / unregister; primary close stays quit |
+| [ ] | **§7** Optional per-output event filter (e.g. mouse on card monitor remapped to primary `content`) |
+| [ ] | **§3 / web** Second SDL video output on web (native-only `add_output` today) |
+| [ ] | **§9** Web: two guest layers side-by-side on one canvas (`beside` layout) |
+| [x] | **§9** Debugger remains a separate window (not a video output) |
+| [ ] | **§8** `register_frame_processor(weight)` kept as migration API (removed; layers only) |
+| [x] | **§8** Retire PR #239 `card_monitor` draw / CRT bypass / `card_picture_shown` |
 
 `video_system_t` today is a thin wrapper around **one** SDL window and renderer, plus a first-true-wins frame-processor list. That list is the right tool for “one picture in the Apple window.” It is the wrong tool for a second monitor, for VOC-style overlay, for Copy Screen of the focused picture, and for applying Shadow Mask to every guest video window.
 

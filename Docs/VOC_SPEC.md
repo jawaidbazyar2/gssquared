@@ -645,3 +645,8 @@ or Second Sight signatures.
 - Apple IIgs Technical Note #70 (Fast Graphics Hints) — VOC video timing independence
 - Apple II Video Overlay Card product description (discontinued Apple hardware)
 - KEGS `doc/README.kegs.txt`, `doc/CHANGES.txt`
+
+## 11. Todo List
+
+- Build the shader on windows and linux
+- Need UI for selecting the video source to overlay/mix
