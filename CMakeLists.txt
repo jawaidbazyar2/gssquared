@@ -823,6 +823,8 @@ if(NOT EMSCRIPTEN)
 
     add_subdirectory(apps/cpu816test)
 
+    add_subdirectory(apps/cpuperftest)
+
     add_subdirectory(apps/ui)
 
     add_subdirectory(apps/rtctest)

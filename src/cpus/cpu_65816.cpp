@@ -21,50 +21,22 @@
 
 class CPU65816 : public BaseCPU {
 private:
-    std::unique_ptr<BaseCPU> emulation_core;
-    std::unique_ptr<BaseCPU> native_8_8_core;
-    std::unique_ptr<BaseCPU> native_16_8_core;
-    std::unique_ptr<BaseCPU> native_8_16_core;
-    std::unique_ptr<BaseCPU> native_16_16_core;
-
+    // Native: index = _M<<1 | _X  (0=16/16, 1=16/8, 2=8/16, 3=8/8). E=1 is index 4.
+    std::unique_ptr<BaseCPU> cores[5];
     BaseCPU *current_core;
 
-    // Helper method to update current CPU based on processor state
     inline void update_current_core_if_needed(cpu_state* cpu) {
-        BaseCPU *old_core = current_core;
-
-        if (cpu->E == 1) {    // Check emulation mode flag (E flag)
-            current_core = emulation_core.get();
-            
-        } else {
-            // Native mode - check M and X flags
-            bool m_flag = cpu->_M; // M flag: 1 = 8-bit A, 0 = 16-bit A
-            bool x_flag = cpu->_X; // X flag: 1 = 8-bit X/Y, 0 = 16-bit X/Y
-            
-            if (!m_flag && !x_flag) {
-                current_core = native_16_16_core.get(); // 16-bit A, 16-bit X/Y
-            } else if (!m_flag && x_flag) {
-                current_core = native_16_8_core.get();  // 16-bit A, 8-bit X/Y
-            } else if (m_flag && !x_flag) {
-                current_core = native_8_16_core.get();  // 8-bit A, 16-bit X/Y
-            } else {
-                current_core = native_8_8_core.get();   // 8-bit A, 8-bit X/Y
-            }
-        }
-        /* if (old_core != current_core) {
-            printf("Switching to core: %s\n", current_core->get_name());
-        } */
+        current_core = cores[cpu->E ? 4 : ((cpu->_M << 1) | cpu->_X)].get();
     }
 
 public:
     CPU65816(NClock *clock) : BaseCPU(clock) {
-        emulation_core = std::make_unique<CPU6502Core<CPU65816_E_8_8_Traits>>(clock);
-        native_8_8_core = std::make_unique<CPU6502Core<CPU65816_N_8_8_Traits>>(clock);
-        native_16_8_core = std::make_unique<CPU6502Core<CPU65816_N_16_8_Traits>>(clock);
-        native_8_16_core = std::make_unique<CPU6502Core<CPU65816_N_8_16_Traits>>(clock);
-        native_16_16_core = std::make_unique<CPU6502Core<CPU65816_N_16_16_Traits>>(clock);
-        
-        current_core = emulation_core.get(); // Start in emulation mode
+        cores[0] = std::make_unique<CPU6502Core<CPU65816_N_16_16_Traits>>(clock);
+        cores[1] = std::make_unique<CPU6502Core<CPU65816_N_16_8_Traits>>(clock);
+        cores[2] = std::make_unique<CPU6502Core<CPU65816_N_8_16_Traits>>(clock);
+        cores[3] = std::make_unique<CPU6502Core<CPU65816_N_8_8_Traits>>(clock);
+        cores[4] = std::make_unique<CPU6502Core<CPU65816_E_8_8_Traits>>(clock);
+        current_core = cores[4].get();
     }
 
     int execute_next(cpu_state* cpu) override {
