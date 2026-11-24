@@ -344,8 +344,10 @@ int main(int argc, char **argv) {
 
     std::printf("65816 CPU performance  payload %s  (%zu bytes, %zu LoROM banks)\n",
                 opt.rom_path.c_str(), h.rom.size(), h.rom.size() / kLoromBankBytes);
-    std::printf("warmup %d, timed runs %d, repeat %d  (trace off, no SNES display)\n", opt.warmup,
-                opt.runs, opt.repeat);
+    std::printf("warmup %d, timed runs %d, repeat %d  (cpu->trace off, no SNES display)\n",
+                opt.warmup, opt.runs, opt.repeat);
+    std::printf("TraceRequested::trace_enabled = %d\n",
+                TraceRequested::trace_enabled ? 1 : 0);
 
     for (int i = 0; i < opt.warmup; i++) {
         const RunScore s = h.run_once(opt.repeat);

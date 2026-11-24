@@ -336,6 +336,11 @@ target_include_directories(gs2_headers
 target_compile_definitions(gs2_headers INTERFACE
     $<$<CONFIG:Debug>:GS2_DEBUG_BUILD>
 )
+# -DGS2_TRACE_REQUESTED=0 compiles CPU cores without TRACE() stores (perf).
+# Default is native on, Emscripten off (see TraceRequested in cpu_traits.hpp).
+if(DEFINED GS2_TRACE_REQUESTED)
+    target_compile_definitions(gs2_headers INTERFACE GS2_TRACE_REQUESTED=${GS2_TRACE_REQUESTED})
+endif()
 
 # all following targets will link to SDL3
 link_libraries(gs2_headers ${GS2_SDL3} ${GS2_SDL3_NET})

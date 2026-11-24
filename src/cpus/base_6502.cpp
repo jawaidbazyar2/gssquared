@@ -57,7 +57,7 @@
         } \
     }
 
-template<typename CPUTraits, typename TraceTraits = TraceEnabled>
+template<typename CPUTraits, typename TraceTraits = TraceRequested>
 class CPU6502Core : public BaseCPU {
 public:
     CPU6502Core(NClock *clock) : BaseCPU(clock) {
