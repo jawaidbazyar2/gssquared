@@ -120,11 +120,7 @@ void HoverControls_t::update() {
     }
 
     const int speed = getMenuInterface()->getCurrentSpeed();
-    if (speed == CLOCK_FREE_RUN) {
-        hov_speed->show_image(MHzInfinityButton);
-    } else {
-        hov_speed->show_text(speed_button_label(speed));
-    }
+    hov_speed->show_text(speed_button_label(speed));
     hov_display->set_accent(monitor_accent(getMenuInterface()->getCurrentMonitor()));
 }
 

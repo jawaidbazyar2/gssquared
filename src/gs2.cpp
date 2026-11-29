@@ -432,6 +432,9 @@ bool run_one_frame(computer_t *computer) {
         return true;
     }
 
+    if (computer->speed_shift && computer->appletini_speed.select_while_locked(computer->speed_new)) {
+        computer->speed_shift = false;
+    }
     if (computer->speed_shift) {
         computer->speed_shift = false;
 
@@ -567,7 +570,7 @@ bool run_one_frame(computer_t *computer) {
             uint64_t cpf = clock->get_cycles_per_frame();
             uint32_t n0 = (cpf > 0) ? (uint32_t)(dc / cpf) : LUDICROUS_CPU_PER_14M_MIN;
             if (n0 < LUDICROUS_CPU_PER_14M_MIN) n0 = LUDICROUS_CPU_PER_14M_MIN;
-            if (n0 > LUDICROUS_CPU_PER_14M_MAX) n0 = LUDICROUS_CPU_PER_14M_MAX;
+            if (n0 > clock->get_cpu_per_14m_limit()) n0 = clock->get_cpu_per_14m_limit();
             clock->set_cpu_per_14m(n0);
             computer->ludicrous_cal_state = LS_CAL_DROPPING;
             computer->ludicrous_slip_streak = 0;

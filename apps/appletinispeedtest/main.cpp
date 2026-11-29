@@ -137,6 +137,45 @@ void test_ludicrous_speed() {
            "$00 restores the calibrated unlimited-speed multiplier");
 }
 
+void test_select_while_locked() {
+    AppletiniSpeedControl speed;
+    expect(!speed.select_while_locked(CLOCK_FREE_RUN), "unlocked selection proceeds immediately");
+    speed.write(1, CLOCK_33_3MHZ, 1);
+    expect(speed.select_while_locked(CLOCK_FREE_RUN) && speed.slow_locked(),
+           "selecting TURBO leaves the guest locked to 1 MHz");
+    expect(speed.selected_mode(CLOCK_1_024MHZ) == CLOCK_FREE_RUN,
+           "F9 uses the selected speed during the guest lock");
+    auto release = speed.write(0, CLOCK_1_024MHZ, 1);
+    expect(release.mode == CLOCK_FREE_RUN && !release.restore_cpu_per_14m,
+           "first TURBO selection during a guest lock requests calibration");
+
+    speed.write(1, CLOCK_FREE_RUN, 37);
+    speed.select_while_locked(CLOCK_FREE_RUN);
+    release = speed.write(0, CLOCK_1_024MHZ, 1);
+    expect(release.restore_cpu_per_14m && release.cpu_per_14m == 37,
+           "reselecting TURBO preserves the current probe result");
+}
+
+void test_turbo_probe() {
+    NClockII clock(CLOCK_SET_US, CLOCK_FREE_RUN);
+    auto ceiling = clock.get_cpu_per_14m_limit();
+    const uint64_t base = clock.get_cycles_per_frame();
+    expect(AppletiniSpeedControl::next_probe_ceiling(20, ceiling, 20 * base, base) == 20,
+           "stock machines keep their original Ludicrous ceiling");
+    clock.enable_appletini_turbo();
+    ceiling = clock.get_cpu_per_14m_limit();
+    expect(AppletiniSpeedControl::next_probe_ceiling(20, ceiling, 20 * base, base) == 40,
+           "TURBO can probe beyond the stock multiplier");
+    expect(AppletiniSpeedControl::next_probe_ceiling(40, ceiling, 2 * base, base) == 40,
+           "an I/O-bound workload cannot trigger large speculative trials");
+    expect(AppletiniSpeedControl::next_probe_ceiling(ceiling - 1, ceiling,
+                                                      uint64_t(ceiling) * base, base) == ceiling,
+           "upper bound is safe to double");
+    clock.set_cpu_per_14m(40);
+    tick(clock, 40 * base);
+    expect(clock.get_c14m() == base, "TURBO preserves the peripheral clock above the legacy ceiling");
+}
+
 void test_unhandled_value() {
     AppletiniSpeedControl speed;
     const AppletiniSpeedTransition transition = speed.write(
@@ -154,6 +193,8 @@ int main() {
     test_iigs_sync_bypasses_fixed_33();
     test_fixed_33_toggle_order();
     test_ludicrous_speed();
+    test_select_while_locked();
+    test_turbo_probe();
     test_unhandled_value();
 
     if (failures != 0) {

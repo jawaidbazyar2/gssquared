@@ -449,49 +449,12 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
     containers.push_back(speed_con);
     SelectButton_t *speed_btns[6] = {};
     populate_speed_selector(speed_con, &ui_ctx, CB, speed_btns);
-    speed_btn_10 = speed_btns[0];
-    speed_btn_28 = speed_btns[1];
-    speed_btn_71 = speed_btns[2];
-    speed_btn_14 = speed_btns[3];
-    speed_btn_33 = speed_btns[4];
-    speed_btn_8 = speed_btns[5];
-    speed_btn_10->on_click([this](const SDL_Event&) -> bool {
-        this->clock->set_clock_mode(CLOCK_1_024MHZ);
-        display_state_t *ds = (display_state_t *)this->computer->get_module_state(MODULE_DISPLAY);
-        if (ds) display_update_video_scanner(ds);
-        return true;
-    });
-    speed_btn_28->on_click([this](const SDL_Event&) -> bool {
-        this->clock->set_clock_mode(CLOCK_2_8MHZ);
-        display_state_t *ds = (display_state_t *)this->computer->get_module_state(MODULE_DISPLAY);
-        if (ds) display_update_video_scanner(ds);
-        return true;
-    });
-    speed_btn_71->on_click([this](const SDL_Event&) -> bool {
-        this->clock->set_clock_mode(CLOCK_7_159MHZ);
-        display_state_t *ds = (display_state_t *)this->computer->get_module_state(MODULE_DISPLAY);
-        if (ds) display_update_video_scanner(ds);
-        return true;
-    });
-    speed_btn_14->on_click([this](const SDL_Event&) -> bool {
-        this->clock->set_clock_mode(CLOCK_14_3MHZ);
-        display_state_t *ds = (display_state_t *)this->computer->get_module_state(MODULE_DISPLAY);
-        if (ds) display_update_video_scanner(ds);
-        return true;
-    });
-    speed_btn_33->on_click([this](const SDL_Event&) -> bool {
-        this->clock->set_clock_mode(CLOCK_33_3MHZ);
-        display_state_t *ds = (display_state_t *)this->computer->get_module_state(MODULE_DISPLAY);
-        if (ds) display_update_video_scanner(ds);
-        return true;
-    });
-    speed_btn_8->on_click([this](const SDL_Event&) -> bool {
-        this->clock->set_clock_mode(CLOCK_FREE_RUN);
-        this->computer->begin_ludicrous_calibration();
-        display_state_t *ds = (display_state_t *)this->computer->get_module_state(MODULE_DISPLAY);
-        if (ds) display_update_video_scanner(ds);
-        return true;
-    });
+    for (SelectButton_t *button : speed_btns) {
+        button->on_click([this, button](const SDL_Event&) {
+            this->computer->request_clock_mode(static_cast<clock_mode_t>(button->value()));
+            return true;
+        });
+    }
 
     // Create text buttons for the disk save dialog
     Style_t TextButtonCfg;

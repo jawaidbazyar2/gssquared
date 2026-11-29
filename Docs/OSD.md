@@ -21,7 +21,7 @@ NTSC, RGB, and three colors of monochrome. On an Apple IIgs, **Display → Monit
 
 ### Speed
 
-1 MHz, 2.8 MHz, 7.1 MHz, 14.3 MHz, 33.3 MHz, and Ludicrous speed. Ludicrous speed still ties into the normal 1 MHz video system so speaker, Ensoniq, and disk devices keep running (if ludicrously).
+1 MHz, 2.8 MHz, 7.1 MHz, 14.3 MHz, 33.3 MHz, and TURBO (Ludicrous). TURBO uses the host-calibrated CPU rate. Video, audio, and disk timing continue to follow the normal emulated clocks. On Appletini, software can write `$01` to `$C074` to lock the CPU to 1 MHz and `$00` to restore the selected speed.
 
 ### Slots
 
@@ -55,7 +55,7 @@ When the mouse is over the main window and is **not** captured, a strip of face 
 | **RESET** | Same as Machine → Reset (Ctrl-Reset) |
 | **Capture** | Capture the mouse for guest pointer software |
 | **Debug** | Open the debugger window (same as **F10**) |
-| **Speed** | Shows the current throttle (`1.0`, `2.8`, `7.1`, `14.3`, or an infinity glyph for Ludicrous). Click to open a picker. |
+| **Speed** | Shows the current throttle (`1.0`, `2.8`, `7.1`, `14.3`, `33.3`, or `TURBO`). Click to open a picker. |
 | **Display** | Opens a picker for Composite / RGB / mono. The button accent follows the current monitor. **GS Composite** is on the Display menu / **F2**, not this picker. |
 
 The strip hides automatically when **Capture Mouse** is on, so you do not click buttons while using mouse-aware software. There is no Display → Hover Enable menu; the strip appears whenever hover is possible.

@@ -30,7 +30,6 @@
 #include "mmus/mmu_iie2.hpp"
 #include "devices/pdblock3/AppletiniMemoryApi.hpp"
 #include "devices/pdblock3/AppletiniRamWorksConfig.hpp"
-#include "devices/pdblock3/AppletiniSpeedControl.hpp"
 #include "devices/pdblock3/pdblock3.hpp"
 #include "util/media.hpp"
 #include "util/ResourceFile.hpp"
@@ -46,7 +45,6 @@ struct pdblock3_data: public SlotData {
     MMU_II *megaii;
     PDBlock3 *pdb;
     computer_t *computer = nullptr;
-    AppletiniSpeedControl appletini_speed;
 };
 
 class PDBlock3 : public StorageDevice {
@@ -1134,13 +1132,16 @@ void appletini_write_C074(void *context, uint32_t addr, uint8_t data) {
     computer_t *computer = pdblock_d->computer;
     NClockII *clock = computer->clock;
 
-    const AppletiniSpeedTransition transition = pdblock_d->appletini_speed.write(
+    if (data == 0x01 && computer->temp_speed_saved) computer->end_temp_speed_boost();
+    const AppletiniSpeedTransition transition = computer->appletini_speed.write(
         data, clock->get_clock_mode(), clock->get_cpu_per_14m());
     if (!transition.apply) return;
 
     clock->set_clock_mode(transition.mode);
     if (transition.restore_cpu_per_14m) {
         clock->set_cpu_per_14m(transition.cpu_per_14m);
+    } else if (transition.mode == CLOCK_FREE_RUN) {
+        computer->begin_ludicrous_calibration();
     }
 
     display_state_t *display = (display_state_t *)computer->get_module_state(MODULE_DISPLAY);
@@ -1237,6 +1238,7 @@ void init_pdblock3(computer_t *computer, SlotType_t slot)
 
 void init_appletini(computer_t *computer, SlotType_t slot)
 {
+    computer->clock->enable_appletini_turbo();
     if (DEBUG(DEBUG_PD_BLOCK)) std::cout << "Initializing Appletini slot " << slot << std::endl;
     pdblock3_data * pdblock_d = new pdblock3_data;
     pdblock_d->id = DEVICE_ID_APPLETINI;

@@ -35,6 +35,7 @@
 #include "util/mount.hpp"
 
 void computer_t::begin_temp_speed_boost() {
+    if (appletini_speed.slow_locked()) return;
     old_speed = this->clock->get_clock_mode();
     if (old_speed == CLOCK_FREE_RUN) {
         ludicrous_saved_n = this->clock->get_cpu_per_14m();
@@ -145,13 +146,8 @@ computer_t::computer_t(NClockII *clock) {
         int key = event.key.key;
         SDL_Keymod mod = event.key.mod;
         if (key == SDLK_F9) { 
-            this->speed_shift = true;
-            if (mod & SDL_KMOD_SHIFT) {
-                this->speed_new = this->clock->toggle(-1);
-            } else {
-                this->speed_new = this->clock->toggle(1);
-            }
-            send_clock_mode_message(speed_new);
+            const int direction = (mod & SDL_KMOD_SHIFT) ? -1 : 1;
+            request_clock_mode(NClock::toggle_from(selected_clock_mode(), direction));
             return true; 
         } else if (key == SDLK_INSERT) {
             if (event.key.mod & SDL_KMOD_SHIFT) return false; // Shift+Insert is paste (keyboard / KeyGloo)
@@ -178,25 +174,13 @@ computer_t::computer_t(NClockII *clock) {
             case MENU_MACHINE_CAPTURE_MOUSE:
                 video_system->display_capture_mouse_message(true);
                 return true;
+            case MENU_SPEED_TURBO:
             case MENU_SPEED_1_0:
-                speed_new = CLOCK_1_024MHZ; speed_shift = true;
-                send_clock_mode_message(speed_new);
-                return true;
             case MENU_SPEED_2_8:
-                speed_new = CLOCK_2_8MHZ; speed_shift = true;
-                send_clock_mode_message(speed_new);
-                return true;
             case MENU_SPEED_7_1:
-                speed_new = CLOCK_7_159MHZ; speed_shift = true;
-                send_clock_mode_message(speed_new);
-                return true;
             case MENU_SPEED_14_3:
-                speed_new = CLOCK_14_3MHZ; speed_shift = true;
-                send_clock_mode_message(speed_new);
-                return true;
             case MENU_SPEED_33_3:
-                speed_new = CLOCK_33_3MHZ; speed_shift = true;
-                send_clock_mode_message(speed_new);
+                request_clock_mode(static_cast<clock_mode_t>(event.user.code - MENU_SPEED_TURBO));
                 return true;
             case MENU_MONITOR_COMPOSITE:
                 video_system->set_display_engine(DM_ENGINE_NTSC);
@@ -463,7 +447,18 @@ bool computer_t::start_keyboard_paste(std::string text) {
     return false;
 }
 
-// TODO: should live inside a reconstituted clock class.
+clock_mode_t computer_t::selected_clock_mode() const {
+    return speed_shift ? speed_new : appletini_speed.selected_mode(clock->get_clock_mode());
+}
+
+void computer_t::request_clock_mode(clock_mode_t mode) {
+    if (selected_clock_mode() == mode) return;
+    temp_speed_saved = false;
+    speed_new = mode;
+    speed_shift = true;
+    send_clock_mode_message(mode);
+}
+
 void computer_t::send_clock_mode_message(clock_mode_t clock_mode) {
     static char buffer[256];
 
@@ -478,6 +473,7 @@ void computer_t::begin_ludicrous_calibration() {
 #ifdef LUDICROUS_BINARY_SEARCH_PROBE
     ludicrous_search_low = LUDICROUS_CPU_PER_14M_MIN;
     ludicrous_search_high = LUDICROUS_CPU_PER_14M_MAX;
+    ludicrous_search_ceiling = ludicrous_search_high;
     ludicrous_search_best = LUDICROUS_CPU_PER_14M_MIN;
     ludicrous_search_samples = 0;
     ludicrous_search_idle_sum = 0.0f;
@@ -495,6 +491,7 @@ void computer_t::begin_ludicrous_calibration() {
 
 void computer_t::update_ludicrous_calibration(
     bool modal_tracking, uint64_t cpu_cycles_this_frame) {
+    if (appletini_speed.slow_locked()) return;
     if (clock->get_clock_mode() != CLOCK_FREE_RUN) {
         if (ludicrous_cal_state != LS_CAL_IDLE) {
             ludicrous_cal_state = LS_CAL_IDLE;
@@ -603,6 +600,12 @@ void computer_t::update_ludicrous_calibration(
             if (fits) {
                 ludicrous_search_best = candidate;
                 ludicrous_search_low = candidate + 1;
+                if (candidate == ludicrous_search_ceiling) {
+                    ludicrous_search_ceiling = AppletiniSpeedControl::next_probe_ceiling(
+                        candidate, clock->get_cpu_per_14m_limit(),
+                        average_cycles, clock->get_cycles_per_frame());
+                    ludicrous_search_high = ludicrous_search_ceiling;
+                }
             } else {
                 ludicrous_search_high =
                     (candidate > LUDICROUS_CPU_PER_14M_MIN)

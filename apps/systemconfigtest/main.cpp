@@ -84,6 +84,8 @@ static bool test_speed_display() {
     CHECK(config.config().clock_mode == CLOCK_7_159MHZ, "speed 7.159mhz");
     CHECK(parse_speed(speed_name(CLOCK_33_3MHZ), error) == CLOCK_33_3MHZ,
           "33.3 MHz speed roundtrip");
+    CHECK(parse_speed("TURBO", error) == CLOCK_FREE_RUN, "TURBO speed alias");
+    CHECK(parse_speed("ludicrous", error) == CLOCK_FREE_RUN, "existing Ludicrous speed alias");
     CHECK(config.config().display_monitor == DISPLAY_MONITOR_RGB, "display rgb");
 
     const auto tmp = std::filesystem::temp_directory_path() / "gssquared_speed_display_roundtrip.gs2";
@@ -355,6 +357,18 @@ static bool test_appletini_availability() {
     CHECK(machine.boot_clock_mode(CLOCK_1_024MHZ) == CLOCK_33_3MHZ, "Appletini boot default");
     machine.clock_mode = CLOCK_2_8MHZ;
     CHECK(machine.boot_clock_mode(CLOCK_1_024MHZ) == CLOCK_2_8MHZ, "explicit Appletini boot speed");
+
+    const auto tmp = std::filesystem::temp_directory_path() / "gs2_appletini_turbo.gs2";
+    auto turbo_machine = machine;
+    turbo_machine.clock_mode = CLOCK_FREE_RUN;
+    SystemConfig turbo;
+    turbo.set_from_parts(turbo_machine, {}, {});
+    CHECK(turbo.save(tmp.string(), error), "save TURBO profile: " << error);
+    CHECK(read_test_file(tmp).find("speed = \"turbo\"") != std::string::npos, "saved TURBO spelling");
+    SystemConfig reloaded;
+    CHECK(reloaded.load(tmp.string(), error), "reload TURBO profile: " << error);
+    CHECK(reloaded.config().boot_clock_mode(CLOCK_1_024MHZ) == CLOCK_FREE_RUN, "TURBO boot speed");
+    std::filesystem::remove(tmp);
 
     ConfigDraft draft;
     draft.reset_for_platform(PLATFORM_APPLE_IIE_ENHANCED);

@@ -503,7 +503,7 @@ std::optional<clock_mode_t> parse_speed(const std::string& value, std::string& e
     if (lower == "7.159mhz") return CLOCK_7_159MHZ;
     if (lower == "14.3mhz") return CLOCK_14_3MHZ;
     if (lower == "33.3mhz") return CLOCK_33_3MHZ;
-    if (lower == "ludicrous") return CLOCK_FREE_RUN;
+    if (lower == "ludicrous" || lower == "turbo") return CLOCK_FREE_RUN;
     error_out = "Unknown speed: " + value;
     return std::nullopt;
 }
@@ -733,7 +733,10 @@ bool SystemConfig::save(const std::string& path, std::string& error_out) {
     out << "clock = \"" << clock_name(config_data_.clock_set) << "\"\n";
     out << "scanner = \"" << scanner_name(config_data_.scanner_type) << "\"\n";
     if (config_data_.clock_mode != INVALID_CLOCK_MODE) {
-        out << "speed = \"" << speed_name(config_data_.clock_mode) << "\"\n";
+        const bool appletini_turbo = config_data_.slot_devices[SLOT_7] == DEVICE_ID_APPLETINI
+                                    && config_data_.clock_mode == CLOCK_FREE_RUN;
+        out << "speed = \"" << (appletini_turbo ? "turbo" : speed_name(config_data_.clock_mode))
+            << "\"\n";
     }
     if (config_data_.display_monitor != DISPLAY_MONITOR_UNSET) {
         out << "display = \"" << display_name(config_data_.display_monitor) << "\"\n";

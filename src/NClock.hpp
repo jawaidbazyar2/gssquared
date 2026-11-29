@@ -25,7 +25,7 @@
 #include "util/DebugFormatter.hpp"
 #include <functional>
 
-// Max CPU cycles per 14M tick in ludicrous (auto) mode (~229 MHz).
+// The ordinary Ludicrous probe searches up to 20 CPU cycles per 14M tick.
 static constexpr uint32_t LUDICROUS_CPU_PER_14M_MAX = 20;
 static constexpr uint32_t LUDICROUS_CPU_PER_14M_MIN = 2;
 
@@ -91,7 +91,7 @@ protected:
         //     { 14'250'450,14250450,  284232, 1, 0, 912, 284544, 19967369, 19967370, 14'219'199 } // it was this which didn't work..
     };
     const char *clock_mode_names[NUM_CLOCK_MODES] = {
-        "Ludicrous Speed",
+        "TURBO (Ludicrous Speed)",
         "1.0205 MHz",
         "2.8 MHz",
         "7.1435 MHz",
@@ -124,6 +124,7 @@ protected:
     // Ludicrous (CLOCK_FREE_RUN): N CPU fast-cycles per one 14M tick.
     // Other modes keep this at 1. Calibrator on computer_t sets N.
     uint32_t cpu_per_14m = 1;
+    uint32_t cpu_per_14m_limit = LUDICROUS_CPU_PER_14M_MAX;
     uint32_t cpu_div = 0;
 
     // Appletini MAX is not an integer multiple of the Apple 14M clock.
@@ -190,10 +191,13 @@ public:
         return current.hz_rate;
     }
     inline uint32_t get_cpu_per_14m() const { return cpu_per_14m; }
+    inline uint32_t get_cpu_per_14m_limit() const { return cpu_per_14m_limit; }
+    // Leave space for doubling a trial multiplier and for binary-search arithmetic.
+    void enable_appletini_turbo() { cpu_per_14m_limit = UINT32_MAX / 2; }
     inline uint32_t get_cpu_div() const { return cpu_div; }
     inline void set_cpu_per_14m(uint32_t n) {
         if (n < 1) n = 1;
-        if (n > LUDICROUS_CPU_PER_14M_MAX) n = LUDICROUS_CPU_PER_14M_MAX;
+        if (n > cpu_per_14m_limit) n = cpu_per_14m_limit;
         cpu_per_14m = n;
         cpu_div = 0;
     }
@@ -260,8 +264,10 @@ public:
         return &current;
     }
 
-    clock_mode_t toggle(int direction) {
-        int new_mode = (int)clock_mode + direction;
+    clock_mode_t toggle(int direction) const { return toggle_from(clock_mode, direction); }
+
+    static clock_mode_t toggle_from(clock_mode_t from, int direction) {
+        int new_mode = (int)from + direction;
         
         if (new_mode < 0) {
             new_mode = (NUM_CLOCK_MODES - 1);

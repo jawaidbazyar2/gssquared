@@ -81,13 +81,6 @@ protected:
     SerialPortsOSD_t *serial_ports_container = nullptr;
 
     Container_t *speed_con = nullptr;
-    SelectButton_t *speed_btn_10 = nullptr;
-    SelectButton_t *speed_btn_28 = nullptr;
-    SelectButton_t *speed_btn_71 = nullptr;
-    SelectButton_t *speed_btn_8 = nullptr;
-    SelectButton_t *speed_btn_14 = nullptr;
-    SelectButton_t *speed_btn_33 = nullptr;
-
     Container_t *mon_color_con = nullptr;
 
     Button_t *save_btn = nullptr;
