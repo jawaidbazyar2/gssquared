@@ -438,7 +438,10 @@ The card sums the panned AY channels and speech for each output, then clips
 each sum to signed 16-bit PCM. Both channels pass through the card's tone
 controls, fixed +8 warmth setting and soft knee. GSSquared computes the
 tone-filter response at the sample boundary. The FPGA time-multiplexes those
-filters on the fabric clock. Each Phasor card has its own mix settings.
+filters on the fabric clock. The RTL test holds each input sample for one
+48 kHz interval. Before tone processing, the digital mix matches exactly.
+With the default +8 warmth, the peak difference in that test is 23 counts
+in signed 16-bit PCM. Each Phasor card has its own mix settings.
 [Phasor mixer fields in `.gs2`](../../../Docs/SystemConfigTOML.md#phasor-mixer)
 
 The exact 48 kHz synthesis stream is independent of the host audio device
