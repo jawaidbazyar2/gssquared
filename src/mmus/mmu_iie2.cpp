@@ -325,11 +325,12 @@ MMU_IIe2::~MMU_IIe2() {
     aux_extra = nullptr;
 }
 
-void MMU_IIe2::install_ramworks() {
+void MMU_IIe2::install_ramworks(RamWorksSize size) {
     if (aux_extra != nullptr) {
         return;
     }
-    const uint32_t extra = static_cast<uint32_t>(kRamWorksBankCount - 1) * kAuxBankBytes;
+    highest_aux_bank_ = static_cast<uint8_t>(size);
+    const uint32_t extra = extra_aux_bytes();
     aux_extra = new uint8_t[extra];
     for (uint32_t i = 0; i < extra; i += 4) {
         aux_extra[i] = 0xCC;
@@ -341,9 +342,12 @@ void MMU_IIe2::install_ramworks() {
 }
 
 void MMU_IIe2::set_aux_bank(uint8_t bank) {
-    bank &= 0x7F;
     if (aux_extra == nullptr) {
         bank = 0;
+    } else if (highest_aux_bank_ == static_cast<uint8_t>(RamWorksSize::Aux8MB)) {
+        bank &= 0x7F;
+    } else if (bank > highest_aux_bank_) {
+        return;
     }
     aux_bank = bank;
     if (bank == 0) {

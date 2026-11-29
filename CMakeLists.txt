@@ -835,6 +835,7 @@ if(NOT EMSCRIPTEN)
     add_subdirectory(apps/systemconfigtest)
     add_subdirectory(apps/appletinivideotest)
     add_subdirectory(apps/appletinispeedtest)
+    add_subdirectory(apps/appletiniamemtest)
     add_subdirectory(apps/gs2packtest)
 
     add_subdirectory(apps/ssgputexttest)

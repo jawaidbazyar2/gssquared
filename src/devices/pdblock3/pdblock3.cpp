@@ -28,6 +28,7 @@
 #include "debug.hpp"
 #include "display/display.hpp"
 #include "mmus/mmu_iie2.hpp"
+#include "devices/pdblock3/AppletiniMemoryApi.hpp"
 #include "devices/pdblock3/AppletiniRamWorksConfig.hpp"
 #include "devices/pdblock3/AppletiniSpeedControl.hpp"
 #include "devices/pdblock3/pdblock3.hpp"
@@ -69,6 +70,18 @@ private:
     std::vector<uint8_t> appletini_command;
     std::deque<uint8_t> appletini_response;
     bool appletini_ready = false;
+
+    /* The ROM's block writes first send a preflight (family | $80) with the
+       command's prefix, so that vTW may fetch the payload from shadow RAM.
+       GSSquared never offers that direct source: it saves the prefix, and
+       the ROM then streams the 512 bytes and repeats the family without
+       the preflight bit, as smartport_service.c handles it. */
+    uint8_t appletini_preflight_family = 0;
+    std::vector<uint8_t> appletini_preflight_prefix;
+
+    // Physical memory accessible to Appletini SmartPort unit 0, selector $80.
+    AppletiniMemoryApi appletini_amem;
+    AppletiniMemoryApi::Memory appletini_memory;
 
     std::unordered_map<storage_key_t, key_info_t> key_info;
 
@@ -139,8 +152,23 @@ public:
         if (!appletini_response.empty()) appletini_response.pop_front();
     }
 
+    /* {ready, direct, fast, 0}: GSSquared's CPU is Appletini's vTW core,
+       so the fast-port marker (bit 5) is always set, as the card shows it
+       to vTW reads. Direct (bit 6) is never set: payloads always pass
+       through the FIFO. */
     uint8_t appletini_ctrl_read() const {
-        return appletini_ready ? 0x80 : 0x00;
+        return (appletini_ready ? 0x80 : 0x00) | 0x20;
+    }
+
+    void set_appletini_memory(const AppletiniMemoryApi::Memory &memory) {
+        appletini_memory = memory;
+    }
+
+    void appletini_reset_transport() {
+        appletini_command.clear();
+        appletini_response.clear();
+        appletini_ready = false;
+        appletini_preflight_prefix.clear();
     }
 
 private:
@@ -216,11 +244,14 @@ private:
     }
 
     void appletini_push_smartport_status(uint8_t unit, uint8_t status_code) {
-        uint8_t payload[29] = {};
+        uint8_t payload[AppletiniMemoryApi::STATUS_SIZE] = {};
         size_t payload_size = 0;
 
         if (unit == 0) {
-            if (status_code == 0x00) {
+            if (status_code == AppletiniMemoryApi::SELECTOR) {
+                appletini_amem.status(payload, appletini_memory);
+                payload_size = AppletiniMemoryApi::STATUS_SIZE;
+            } else if (status_code == 0x00) {
                 payload[0] = appletini_present_count();
                 payload_size = 8;
             } else if (status_code == 0x03) {
@@ -348,15 +379,58 @@ private:
                     appletini_command.size() >= 10 ? appletini_command.size() - 10 : 0));
         } else if (command == 0x03) {
             appletini_response_push(APPLETINI_NOWRITE);
+        } else if (command == 0x04 && unit == 0 &&
+                   appletini_command[5] == AppletiniMemoryApi::SELECTOR) {
+            appletini_response_push(appletini_amem.control_frame(
+                appletini_command.data(), appletini_command.size(),
+                appletini_memory));
         } else {
             appletini_response_push(APPLETINI_BADCTL);
         }
     }
 
+    void appletini_execute_preflight(uint8_t family) {
+        size_t prefix_size = 0;
+        bool write_command = false;
+        if (family == 0x01 && appletini_command.size() >= 6) {
+            prefix_size = 6;
+            write_command = appletini_command[0] == 0x02;
+        } else if (family == 0x02 && appletini_command.size() >= 10) {
+            prefix_size = 10;
+            write_command = appletini_command[0] == 0x02;
+        }
+
+        appletini_preflight_prefix.clear();
+        if (!write_command) {
+            appletini_response_push(APPLETINI_BADCTL);
+            return;
+        }
+        appletini_preflight_family = family;
+        appletini_preflight_prefix.assign(
+            appletini_command.begin(), appletini_command.begin() + prefix_size);
+        appletini_response_push(APPLETINI_OK);
+    }
+
 public:
-    void appletini_ctrl_write(uint8_t family) {
+    void appletini_ctrl_write(uint8_t raw_family) {
         appletini_ready = false;
         appletini_response.clear();
+
+        const uint8_t family = raw_family & 0x7F;
+        if (raw_family & 0x80) {
+            appletini_execute_preflight(family);
+            appletini_command.clear();
+            appletini_ready = true;
+            return;
+        }
+        if (!appletini_preflight_prefix.empty()) {
+            if (appletini_preflight_family == family) {
+                appletini_command.insert(appletini_command.begin(),
+                                         appletini_preflight_prefix.begin(),
+                                         appletini_preflight_prefix.end());
+            }
+            appletini_preflight_prefix.clear();
+        }
 
         if (family == 0x01) {
             appletini_execute_prodos();
@@ -1051,8 +1125,7 @@ void appletini_write_CFxx(void *context, uint32_t addr, uint8_t data) {
 }
 
 static void appletini_select_aux_bank(void *context, uint32_t, uint8_t bank) {
-    // The Appletini accepts banks 0..127. Bit 7 inhibits the write.
-    if (bank < 128) static_cast<MMU_IIe2 *>(context)->set_aux_bank(bank);
+    static_cast<MMU_IIe2 *>(context)->set_aux_bank(bank);
 }
 
 void appletini_write_C074(void *context, uint32_t addr, uint8_t data) {
@@ -1193,12 +1266,24 @@ void init_appletini(computer_t *computer, SlotType_t slot)
     register_smartport_drives(computer, slot, pdblock_d);
 
     const SystemConfig_t *config = computer->get_system();
-    if (config != nullptr && should_enable_appletini_ramworks(*config)) {
+    if (computer->platform->mmu_type == MMU_MMU_IIE) {
         auto *mmu = static_cast<MMU_IIe2 *>(computer->mmu);
-        mmu->install_ramworks();
-        mmu->set_C0XX_write_handler(0xC071, { appletini_select_aux_bank, mmu });
-        mmu->set_C0XX_write_handler(0xC073, { appletini_select_aux_bank, mmu });
+        AppletiniMemoryApi::Memory memory;
+        memory.main = mmu->get_memory_base();
+        memory.aux = memory.main + MMU_IIe2::kAuxBankBytes;
+        if (config != nullptr && should_enable_appletini_ramworks(*config)) {
+            mmu->install_ramworks(MMU_IIe2::RamWorksSize::Appletini16MB);
+            mmu->set_C0XX_write_handler(0xC071, { appletini_select_aux_bank, mmu });
+            mmu->set_C0XX_write_handler(0xC073, { appletini_select_aux_bank, mmu });
+            memory.ramworks = mmu->aux_extra;
+            memory.ramworks_size = mmu->extra_aux_bytes();
+        }
+        pdblock_d->pdb->set_appletini_memory(memory);
     }
+    computer->register_reset_handler([pdblock_d](bool) {
+        pdblock_d->pdb->appletini_reset_transport();
+        return true;
+    });
 
     computer->mmu->set_C0XX_write_handler(
         0xC074, { appletini_write_C074, pdblock_d });

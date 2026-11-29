@@ -36,6 +36,7 @@ class MMU_IIe2 : public MMU_II {
         bool m_all_w = false;
 
         bool install_memory_switches_ = true;
+        uint8_t highest_aux_bank_ = 0;
         MessageBus *mbus = nullptr;
 
         void power_on_randomize(uint8_t *ram, int ram_size) override;
@@ -75,20 +76,22 @@ class MMU_IIe2 : public MMU_II {
 
         /** CPU's current auxiliary 64K. AUX 0 is main_ram + 0x10000. */
         uint8_t *cpu_aux = nullptr;
-        /** AUX 1..127. Null until a RamWorks card calls install_ramworks(). */
+        /** Extended AUX banks. Bank 1 starts here; AUX 0 stays in main_ram. */
         uint8_t *aux_extra = nullptr;
         uint8_t aux_bank = 0;
 
-        static constexpr int kRamWorksBankCount = 128;
+        enum class RamWorksSize : uint8_t {
+            Aux8MB = 127,       // 128 AUX banks including base AUX
+            Appletini16MB = 254 // 256 physical banks including MAIN and base AUX
+        };
         static constexpr uint32_t kAuxBankBytes = 0x10000;
 
         uint8_t *cpu_aux_base() const { return cpu_aux; }
         uint8_t get_aux_bank() const { return aux_bank; }
         bool ramworks_installed() const { return aux_extra != nullptr; }
-        /** Allocate AUX 1..127 beside the existing 128K block. AUX 0 stays put. */
-        void install_ramworks();
-        /** Mask to 0x7F. Bank 0 is AUX 0; bank k>0 is aux_extra + (k-1)*64K.
-         *  Recomposes only when memory switches are installed. */
+        uint32_t extra_aux_bytes() const { return highest_aux_bank_ * kAuxBankBytes; }
+        void install_ramworks(RamWorksSize size = RamWorksSize::Aux8MB);
+        /** Standalone RamWorks masks bit 7. Appletini accepts 0..254 and ignores $FF. */
         void set_aux_bank(uint8_t bank);
 
         void set_default_C8xx_map() override;

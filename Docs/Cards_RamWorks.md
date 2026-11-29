@@ -31,6 +31,24 @@ Boot software that expects RamWorks (or a compatible AE auxiliary card) and writ
 
 GSSquared always maps **video** from bank 0, matching the real card: changing the bank does not change what you see on the composite/RGB screen. Programs that draw 80-column or double-hi-res keep the bank at 0 while they draw.
 
+## Appletini slot 7
+
+On the Apple //e and enhanced //e, the slot-7 Appletini supplies the F1.3.11
+16 MB memory configuration when the machine has neither a separate RamWorks
+card nor a Slinky card. This gives 256 physical banks of 64 KiB. MAIN uses
+the first bank. The remaining 255 banks are AUX 0 through AUX 254.
+
+Write a logical AUX bank number to `$C071` or `$C073`. Writing `$FF` keeps
+the current bank. Reset selects AUX 0. The video scanner always reads base AUX.
+
+Slot 7 also implements SmartPort copy/fill API 1.0. Call STATUS on unit 0,
+selector `$80`, for the 32-byte `AMEM` capability block. Its highest AUX bank
+is 254. CONTROL on the same unit and selector executes up to 16 copy/fill
+descriptors covering `$0200` through `$BFFF` in each bank. The addresses are
+physical and the selected CPU bank stays in place. Set the PRIVATE flag for
+writes to MAIN or base AUX. With the Appletini expansion disabled on the //e,
+MAIN and base AUX remain available and extended-AUX requests return `$60`.
+
 ## Related
 
 - [Creating Custom System Configs](ConfigEditor.md)
