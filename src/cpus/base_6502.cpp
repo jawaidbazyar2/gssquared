@@ -60,12 +60,15 @@
 #if defined(__GNUC__) || defined(__clang__)
 #define GS2_FORCE_INLINE __attribute__((always_inline)) inline
 #define GS2_NOINLINE __attribute__((noinline))
+#define GS2_COLD __attribute__((noinline, cold))
 #elif defined(_MSC_VER)
 #define GS2_FORCE_INLINE __forceinline
 #define GS2_NOINLINE __declspec(noinline)
+#define GS2_COLD __declspec(noinline)
 #else
 #define GS2_FORCE_INLINE inline
 #define GS2_NOINLINE
+#define GS2_COLD
 #endif
 
 template<typename CPUTraits, typename TraceTraits = TraceRequested, typename FetchCacheTraits = FetchCacheRequested>
@@ -88,8 +91,8 @@ private:
         uint16_t y;          // full 16-bit Y (hi byte always 0 when x_16 == false)
         uint16_t d;          // full 16-bit direct page register
         uint8_t  p;          // processor status flags (plain byte, no bitfields)
-        uint8_t  E;          // emulation mode flag (0 or 1)
         uint8_t  irq_pipe;
+        uint32_t fast_cycles_rem; // local down-counter synced to clk on slow-path/I/O/exit
 
         MMU *mmu;
         NClock *clk;
@@ -109,7 +112,6 @@ private:
             y = s->y;
             d = s->d;
             p = s->p;
-            E = s->E;
             irq_pipe = s->irq_pipe;
         }
 
@@ -125,12 +127,12 @@ private:
             s->y = y;
             s->d = d;
             s->p = p;
-            s->E = E;
             s->irq_pipe = irq_pipe;
         }
 
         GS2_FORCE_INLINE ExecCtx(cpu_state *s, NClock *c)
-            : mmu(s->mmu),
+            : fast_cycles_rem(c->begin_fast_cycles()),
+              mmu(s->mmu),
               clk(c),
               state(s),
               trace_entry(s->trace_entry) {
@@ -169,33 +171,64 @@ private:
     struct FetchRefill {
         const uint8_t *ptr;
         uint32_t epoch;
+        uint32_t fast_rem;
         uint8_t byte;
     };
 
+    struct BusReadIO {
+        uint8_t data;
+        uint32_t fast_rem;
+    };
+
     // Kept out-of-line so the cold virtual MMU call isn't duplicated at every
-    // fetch_pc() site in the opcode switch, and takes only MMU* so &ctx never escapes.
-    GS2_NOINLINE
-    static FetchRefill fetch_pc_slow(MMU *mmu, uint32_t fpc) {
+    // fetch_pc() site in the opcode switch, and takes only scalars/pointers so
+    // &ctx never escapes.
+    GS2_COLD
+    static FetchRefill fetch_pc_slow(MMU *mmu, NClock *clk, uint32_t fpc, uint32_t fast_rem) {
         const uint8_t *ptr = mmu->get_fetch_page(fpc);
         if (ptr != nullptr) {
             uint32_t epoch = 0;
             if constexpr (FetchCacheTraits::check_epoch) {
                 epoch = mmu->get_read_map_epoch();
             }
-            return {ptr, epoch, ptr[fpc & 0xFF]};
+            return {ptr, epoch, fast_rem, ptr[fpc & 0xFF]};
         }
-        return {nullptr, 0, mmu->read(fpc)};
+        clk->commit_fast_cycles(fast_rem);
+        uint8_t b = mmu->read(fpc);
+        return {nullptr, 0, clk->begin_fast_cycles(), b};
+    }
+
+    GS2_COLD
+    static uint32_t clock_slow_tick(NClock *clk) {
+        return clk->slow_tick_fast_cycles();
+    }
+
+    GS2_COLD
+    static uint64_t clock_get_cycles(const NClock *clk, uint32_t fast_rem) {
+        return clk->get_cycles_with_rem(fast_rem);
+    }
+
+    GS2_COLD
+    static BusReadIO bus_read_io_slow(MMU *mmu, NClock *clk, uint32_t addr, uint32_t fast_rem) {
+        clk->commit_fast_cycles(fast_rem);
+        uint8_t data = mmu->read(addr);
+        return {data, clk->begin_fast_cycles()};
+    }
+
+    GS2_COLD
+    static uint32_t bus_write_io_slow(MMU *mmu, NClock *clk, uint32_t addr, uint8_t data, uint32_t fast_rem) {
+        clk->commit_fast_cycles(fast_rem);
+        mmu->write(addr, data);
+        return clk->begin_fast_cycles();
     }
 
     static GS2_FORCE_INLINE bool mode_mismatch(const ExecCtx *cpu) {
-        if constexpr (!CPUTraits::has_65816_ops) {
+        if constexpr (!CPUTraits::has_65816_ops || CPUTraits::e_mode) {
             return false;
-        } else if constexpr (CPUTraits::e_mode) {
-            return cpu->E == 0;
         } else {
             constexpr uint8_t expected_mx =
                 (CPUTraits::m_16 ? 0 : FLAG_M_BIT) | (CPUTraits::x_16 ? 0 : FLAG_X_BIT);
-            return (cpu->E != 0) || ((cpu->p & (FLAG_M_BIT | FLAG_X_BIT)) != expected_mx);
+            return (cpu->p & (FLAG_M_BIT | FLAG_X_BIT)) != expected_mx;
         }
     }
 
@@ -206,12 +239,9 @@ public:
     GS2_FORCE_INLINE void incr_cycles(ExecCtx *cpu) { 
         // this has the loss down to 13emhz.
         cpu->irq_pipe = static_cast<uint8_t>((cpu->irq_pipe << 1) | ((!cpu->get_I()) & cpu->state->irq_asserted)); // T2: Test IRQ and I penultimate
-        //cpu->irq_pipe = (cpu->irq_pipe << 1) | (cpu->irq_asserted); // T1: only test IRQ penultimate
-        // These two lines cost us 20 eMHz!
-        /* cpu->irq_sample1 = cpu->irq_sample0;
-        cpu->irq_sample0 = (!cpu->I) ? cpu->irq_asserted : 0; */
-        //printf(">> [%llu] [%llu %llu]\n", this->clock->get_cycles(), cpu->irq_sample1, cpu->irq_sample0);
-        cpu->clk->incr_cycles(); 
+        if (__builtin_expect(--cpu->fast_cycles_rem == 0, 0)) {
+            cpu->fast_cycles_rem = clock_slow_tick(cpu->clk);
+        }
     }
 
     void reset(cpu_state* cpu) override {
@@ -260,12 +290,25 @@ GS2_FORCE_INLINE word_t word(uint8_t lo, uint8_t hi) { return lo | (hi << 8); }
  So bake those two things here together.
 */
 GS2_FORCE_INLINE uint8_t bus_read(ExecCtx *cpu, uint32_t addr) {
-    uint8_t data = cpu->mmu->read(addr & 0xFFFFFF);
+    uint32_t a = addr & 0xFFFFFFu;
+    uint8_t data;
+    if (__builtin_expect((a & 0xF000u) == 0xC000u, 0)) {
+        BusReadIO r = bus_read_io_slow(cpu->mmu, cpu->clk, a, cpu->fast_cycles_rem);
+        data = r.data;
+        cpu->fast_cycles_rem = r.fast_rem;
+    } else {
+        data = cpu->mmu->read(a);
+    }
     incr_cycles(cpu);
     return data;
 }
 GS2_FORCE_INLINE void bus_write(ExecCtx *cpu, uint32_t addr, uint8_t data) {
-    cpu->mmu->write(addr & 0xFFFFFF, data);
+    uint32_t a = addr & 0xFFFFFFu;
+    if (__builtin_expect((a & 0xF000u) == 0xC000u, 0)) {
+        cpu->fast_cycles_rem = bus_write_io_slow(cpu->mmu, cpu->clk, a, data, cpu->fast_cycles_rem);
+    } else {
+        cpu->mmu->write(a, data);
+    }
     incr_cycles(cpu);
 }
 
@@ -283,30 +326,30 @@ GS2_FORCE_INLINE uint8_t vp_read(ExecCtx *cpu, uint32_t addr) {
  */
 // Normal phantom read - always performs
 GS2_FORCE_INLINE void phantom_read(ExecCtx *cpu, uint32_t address) {
-    cpu->mmu->read(address);
-    incr_cycles(cpu);
+    bus_read(cpu, address);
 }
 
 // Phantom read - only performs if full_phantom_reads is true. This is used for PRs that just re-read program counter etc and can't affect I/O in Apple II..
 GS2_FORCE_INLINE void phantom_read_ign(ExecCtx *cpu, uint32_t address) {
     if constexpr (CPUTraits::full_phantom_reads) {
-        cpu->mmu->read(address);
+        bus_read(cpu, address);
+    } else {
+        incr_cycles(cpu);
     }
-    incr_cycles(cpu);
 }
 
 // Phantom write - always performs
 GS2_FORCE_INLINE void phantom_write(ExecCtx *cpu, uint32_t address, uint8_t value) {
-    cpu->mmu->write(address, value);
-    incr_cycles(cpu);
+    bus_write(cpu, address, value);
 }
 
 // Ignorable phantom write. (Not sure this ever happens..)
 GS2_FORCE_INLINE void phantom_write_ign(ExecCtx *cpu, uint32_t address, uint8_t value) {
     if constexpr (CPUTraits::full_phantom_reads) {
-        cpu->mmu->write(address, value);
+        bus_write(cpu, address, value);
+    } else {
+        incr_cycles(cpu);
     }
-    incr_cycles(cpu);
 }
 
 /*** Data Memory Accessors */
@@ -366,10 +409,8 @@ GS2_FORCE_INLINE word_t read_word(ExecCtx *cpu, uint16_t address) {
 /* Used to write a word to a 16-bit address plus data bank */
 GS2_FORCE_INLINE void write_word(ExecCtx *cpu, uint16_t address, word_t value) {
     uint32_t eaddr = make_address_long(cpu, address);
-    cpu->mmu->write(eaddr, word_lo(value));
-    incr_cycles(cpu);
-    cpu->mmu->write(eaddr + 1, word_hi(value));
-    incr_cycles(cpu);
+    bus_write(cpu, eaddr, word_lo(value));
+    bus_write(cpu, eaddr + 1, word_hi(value));
     TRACE(cpu->trace_entry.eaddr = eaddr; cpu->trace_entry.data = value;)
 }
 
@@ -579,7 +620,8 @@ GS2_FORCE_INLINE uint8_t fetch_pc(ExecCtx *cpu) {
         if (__builtin_expect(hit, 1)) {
             b = cpu->icache_ptr[fpc & 0xFF];
         } else {
-            FetchRefill r = fetch_pc_slow(cpu->mmu, fpc);
+            FetchRefill r = fetch_pc_slow(cpu->mmu, cpu->clk, fpc, cpu->fast_cycles_rem);
+            cpu->fast_cycles_rem = r.fast_rem;
             if (r.ptr != nullptr) {
                 cpu->icache_ptr = r.ptr;
                 cpu->icache_page = page;
@@ -592,7 +634,13 @@ GS2_FORCE_INLINE uint8_t fetch_pc(ExecCtx *cpu) {
             b = r.byte;
         }
     } else {
-        b = cpu->mmu->read(fpc);
+        if (__builtin_expect((fpc & 0xF000u) == 0xC000u, 0)) {
+            BusReadIO r = bus_read_io_slow(cpu->mmu, cpu->clk, fpc, cpu->fast_cycles_rem);
+            b = r.data;
+            cpu->fast_cycles_rem = r.fast_rem;
+        } else {
+            b = cpu->mmu->read(fpc);
+        }
     }
     incr_cycles(cpu);
     cpu->pc++;
@@ -2327,19 +2375,19 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
     ExecCtx *cpu = &ctx;
     system_trace_entry_t *tb = &ext_cpu->trace_entry;
     BatchExit reason = BatchExit::Limit;
-    int executed = 0;
+    int rem = max_insns;
 
-    while (executed < max_insns) {
+    while (rem > 0) {
     if (cpu->state->clock_stopped) { // clock stopped.
         incr_cycles(cpu);
-        executed++;
+        rem--;
         reason = BatchExit::Stopped;
         break;
     }
 
     if (cpu->state->reset_asserted) {
         incr_cycles(cpu);
-        executed++;
+        rem--;
         reason = BatchExit::Stopped;
         break;
     }
@@ -2347,7 +2395,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
     // Clear access flags every insn so DATA/IO breakpoints see a fresh f_write.
     tb->flags = 0;
     if (cpu->state->trace) {
-        tb->cycle = cpu->clk->get_cycles();
+        tb->cycle = clock_get_cycles(cpu->clk, cpu->fast_cycles_rem);
         tb->pc = cpu->pc;
         tb->a = cpu->a;
         tb->x = cpu->x;
@@ -2378,7 +2426,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         // pull vector - cycles 6-7
         cpu->pc = read_word_bank0(cpu, RESET_VECTOR);
-        executed++;
+        rem--;
         continue;
     }
 
@@ -2422,7 +2470,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         TRACE ( tb->eaddr = cpu->pc; tb->f_irq = 1;);
         TRACE(if (cpu->state->trace) cpu->state->trace_buffer->add_entry(cpu->trace_entry);)
-        executed++;
+        rem--;
         continue;
     }
 
@@ -2431,7 +2479,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             cpu->state->rdy = false;
         } else {
             incr_cycles(cpu);
-            executed++;
+            rem--;
             reason = BatchExit::Stopped;
             break;
         }
@@ -2446,7 +2494,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
     //opcode_t opcode = read_byte_from_pc(cpu);
     opcode_t opcode = fetch_pc(cpu);
-    tb->opcode = opcode;
+    TRACE(tb->opcode = opcode;)
 
     switch (opcode) {
 
@@ -4284,7 +4332,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 byte_t N;
                 read_imm(cpu, N);
                 cpu->p &= ~N;
-                if (cpu->E) {
+                if constexpr (CPUTraits::e_mode) {
                     cpu->p |= 0x30; // "if e flag is 1 m and x flags are forced to 1". this will not change register width.
                     cpu->force_sp_page1();
                 }
@@ -4305,7 +4353,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 read_imm(cpu, N);
 
                 cpu->p |= N;
-                if (cpu->E) {
+                if constexpr (CPUTraits::e_mode) {
                     cpu->p |= 0x30; // "if e flag is 1 m and x flags are forced to 1". this will not change register width.
                 } else {
                     if (cpu->get_X_flag()) { // when switch to 8-bit index registers, x/y hi are forced to 0.
@@ -4898,16 +4946,17 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INOP_FB: /* OP_XCE_IMP */
             if constexpr (CPUTraits::has_65816_ops) {
-                bool old_E = cpu->E != 0;
-                cpu->E = cpu->get_C();
+                const bool old_E = CPUTraits::e_mode;
+                const uint8_t new_E = cpu->get_C();
                 cpu->set_C(old_E);
-                if (cpu->E) {
+                if (new_E) {
                     cpu->clear_xy_hi();
                     cpu->force_sp_page1();
                     cpu->p |= (FLAG_M_BIT | FLAG_X_BIT);
                 }
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
-                if (mode_mismatch(cpu)) {
+                if (new_E != static_cast<uint8_t>(CPUTraits::e_mode)) {
+                    cpu->state->E = new_E;
                     reason = BatchExit::ModeChange;
                 }
             } else if constexpr (CPUTraits::has_65c02_ops) { // invalid opcode
@@ -4924,7 +4973,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
     }
 
     TRACE(if (cpu->state->trace) cpu->state->trace_buffer->add_entry(cpu->trace_entry);)
-    executed++;
+    rem--;
     if constexpr (CPUTraits::has_65816_ops) {
         if (reason != BatchExit::Limit) {
             break;
@@ -4932,11 +4981,12 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
     }
     }
 
+    ctx.clk->commit_fast_cycles(ctx.fast_cycles_rem);
     ctx.store_back(ext_cpu);
     if (exit_reason) {
         *exit_reason = reason;
     }
-    return executed;
+    return max_insns - rem;
 }
 
 };

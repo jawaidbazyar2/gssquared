@@ -1,5 +1,6 @@
 add_executable(cpuperftest
     main.cpp
+    cpu_65816_variants.cpp
 )
 
 target_link_libraries(cpuperftest PRIVATE

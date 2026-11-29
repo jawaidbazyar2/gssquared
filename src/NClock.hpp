@@ -135,6 +135,9 @@ protected:
     // Down-counter checked inline in incr_cycles() before entering virtual
     // slow_incr_cycles(). Placed adjacent to `cpu` so both share a cache line.
     uint32_t fast_cycles_rem = 0xFFFFFFFFu;
+    // Snapshot of fast_cycles_rem at batch entry/reload so CPU cores holding
+    // fast_cycles_rem in a local register compute elapsed = fast_cycles_base - local_rem.
+    uint32_t fast_cycles_base = 0xFFFFFFFFu;
 
 public:
     CpuRail cpu;
@@ -262,6 +265,33 @@ public:
             return;
         }
         slow_incr_cycles();
+    }
+
+    // Batched fast-cycle helpers for CPU cores holding fast_cycles_rem in a
+    // local register across instructions (syncing on slow-path / I/O / batch exit).
+    inline uint32_t begin_fast_cycles() {
+        fast_cycles_base = fast_cycles_rem;
+        return fast_cycles_rem;
+    }
+
+    inline void commit_fast_cycles(uint32_t local_rem) {
+        cpu.add(static_cast<uint32_t>(fast_cycles_base - local_rem));
+        if (fast_cycles_rem == fast_cycles_base) {
+            fast_cycles_rem = local_rem;
+        }
+        fast_cycles_base = fast_cycles_rem;
+    }
+
+    inline uint32_t slow_tick_fast_cycles() {
+        cpu.add(fast_cycles_base);
+        fast_cycles_rem = 0;
+        slow_incr_cycles();
+        fast_cycles_base = fast_cycles_rem;
+        return fast_cycles_rem;
+    }
+
+    inline uint64_t get_cycles_with_rem(uint32_t local_rem) const {
+        return cpu.now().v + static_cast<uint64_t>(static_cast<uint32_t>(fast_cycles_base - local_rem));
     }
 
     virtual DebugFormatter *debug() {

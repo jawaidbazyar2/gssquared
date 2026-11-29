@@ -1,5 +1,6 @@
 #pragma once
 
+#include <type_traits>
 #include "NClock.hpp"
 
 struct cpu_state;
@@ -170,15 +171,13 @@ struct TraceDisabled {
 // Build default: web has no debugger, so leave TRACE() stores out of the cores.
 // Native keeps them so runtime cpu->trace still records. Override per core with
 // TraceEnabled / TraceDisabled.
-struct TraceRequested {
 #if defined(GS2_TRACE_REQUESTED)
-    static constexpr bool trace_enabled = (GS2_TRACE_REQUESTED != 0);
+using TraceRequested = std::conditional_t<(GS2_TRACE_REQUESTED != 0), TraceEnabled, TraceDisabled>;
 #elif defined(__EMSCRIPTEN__)
-    static constexpr bool trace_enabled = false;
+using TraceRequested = TraceDisabled;
 #else
-    static constexpr bool trace_enabled = true;
+using TraceRequested = TraceEnabled;
 #endif
-};
 
 // Traits for 256-byte instruction fetch page caching.
 // FetchCacheNone:   always calls mmu->read() per byte.

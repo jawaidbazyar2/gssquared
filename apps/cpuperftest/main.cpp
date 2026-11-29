@@ -49,6 +49,9 @@
 
 uint64_t debug_level = 0;
 
+extern std::unique_ptr<BaseCPU> create65816_traced(NClock *clock);
+extern std::unique_ptr<BaseCPU> create65816_untraced(NClock *clock);
+
 namespace {
 
 constexpr uint32_t kMemBytes = 16u * 1024u * 1024u;
@@ -331,9 +334,13 @@ struct Harness {
         }
         clock = std::make_unique<NClock>();
         cpu = std::make_unique<cpu_state>(PROCESSOR_65816, 1);
-        cpu->cpun = createCPU(PROCESSOR_65816, clock.get());
+        select_trace_variant(true);
+    }
+
+    void select_trace_variant(bool trace_enabled) {
+        cpu->cpun = trace_enabled ? create65816_traced(clock.get()) : create65816_untraced(clock.get());
         if (!cpu->cpun) {
-            std::fprintf(stderr, "createCPU(65816) failed\n");
+            std::fprintf(stderr, "create65816(%s) failed\n", trace_enabled ? "traced" : "untraced");
             std::exit(1);
         }
         cpu->core = cpu->cpun.get();
@@ -454,9 +461,21 @@ static std::string format_timestamp() {
     return buf;
 }
 
-static bool append_log(const Options &opt, double mean_mhz, double sd_mhz, double mean_nsc,
-                       double sd_nsc, double mean_ms, double sd_ms, uint64_t cycles,
-                       bool cycles_match) {
+struct SuiteResult {
+    bool ok = false;
+    bool trace_enabled = false;
+    bool cycles_match = false;
+    uint64_t cycles = 0;
+    uint16_t test_num = 0;
+    double mean_ms = 0;
+    double sd_ms = 0;
+    double mean_nsc = 0;
+    double sd_nsc = 0;
+    double mean_mhz = 0;
+    double sd_mhz = 0;
+};
+
+static bool append_log(const Options &opt, const SuiteResult &res) {
     std::ofstream out(opt.log_path, std::ios::app | std::ios::ate);
     if (!out) {
         std::fprintf(stderr, "failed to open log file %s\n", opt.log_path.c_str());
@@ -469,16 +488,16 @@ static bool append_log(const Options &opt, double mean_mhz, double sd_mhz, doubl
 
     char cfg[48];
     std::snprintf(cfg, sizeof(cfg), "%d/%d/%d/b=%d/t=%d/fc=%s", opt.warmup, opt.runs, opt.repeat,
-                  opt.batch, TraceRequested::trace_enabled ? 1 : 0, FetchCacheRequested::mode_name);
+                  opt.batch, res.trace_enabled ? 1 : 0, FetchCacheRequested::mode_name);
 
     char line[512];
     std::snprintf(line, sizeof(line),
                   "%s | %8.3f +/- %7.3f | %8.3f +/- %7.3f | %10.3f +/- %8.3f | %-26s | %12llu | ",
-                  format_timestamp().c_str(), mean_mhz, sd_mhz, mean_nsc, sd_nsc, mean_ms, sd_ms,
-                  cfg, static_cast<unsigned long long>(cycles));
+                  format_timestamp().c_str(), res.mean_mhz, res.sd_mhz, res.mean_nsc, res.sd_nsc,
+                  res.mean_ms, res.sd_ms, cfg, static_cast<unsigned long long>(res.cycles));
 
     out << line << opt.description;
-    if (!cycles_match) {
+    if (!res.cycles_match) {
         out << " [CYCLES MISMATCH]";
     }
     out << '\n';
@@ -488,6 +507,86 @@ static bool append_log(const Options &opt, double mean_mhz, double sd_mhz, doubl
         return false;
     }
     return true;
+}
+
+static SuiteResult run_suite(Harness &h, const Options &opt, bool trace_enabled) {
+    SuiteResult res;
+    res.trace_enabled = trace_enabled;
+    h.select_trace_variant(trace_enabled);
+
+    const char *variant_name = trace_enabled ? "TraceEnabled (t=1)" : "TraceDisabled (t=0)";
+    std::printf("\n=== %s ===\n", variant_name);
+
+    for (int i = 0; i < opt.warmup; i++) {
+        const RunScore s = h.run_once(opt.repeat, opt.batch);
+        print_run("warmup", s, nullptr);
+        if (s.outcome != Outcome::Pass) {
+            std::fprintf(stderr, "%s warmup did not pass; aborting\n", variant_name);
+            return res;
+        }
+    }
+
+    std::vector<RunScore> scores;
+    scores.reserve(static_cast<size_t>(opt.runs));
+    for (int i = 0; i < opt.runs; i++) {
+        const RunScore s = h.run_once(opt.repeat, opt.batch);
+        scores.push_back(s);
+        if (s.outcome != Outcome::Pass) {
+            char label[16];
+            std::snprintf(label, sizeof(label), "%d", i + 1);
+            print_run(label, s, nullptr);
+            std::fprintf(stderr, "%s run %d did not pass; aborting\n", variant_name, i + 1);
+            return res;
+        }
+    }
+
+    std::vector<double> ms, nsc, mhz;
+    ms.reserve(scores.size());
+    nsc.reserve(scores.size());
+    mhz.reserve(scores.size());
+    for (const RunScore &s : scores) {
+        ms.push_back(s.ns / 1.0e6);
+        nsc.push_back(ns_per_cyc(s));
+        mhz.push_back(mhz_of(s));
+    }
+    res.mean_ms = mean_of(ms);
+    res.mean_nsc = mean_of(nsc);
+    res.mean_mhz = mean_of(mhz);
+    res.sd_ms = sample_stddev(ms, res.mean_ms);
+    res.sd_nsc = sample_stddev(nsc, res.mean_nsc);
+    res.sd_mhz = sample_stddev(mhz, res.mean_mhz);
+
+    std::printf("\n");
+    std::printf("%-12s  %-4s  %10s    %12s  %8s        %8s   delta MHz\n", "run", "stat", "duration",
+                "cycles", "ns/cyc", "MHz");
+    for (size_t i = 0; i < scores.size(); i++) {
+        char label[16];
+        std::snprintf(label, sizeof(label), "%zu", i + 1);
+        print_run(label, scores[i], &res.mean_mhz);
+    }
+
+    const uint64_t cycles0 = scores.front().cycles;
+    bool cycles_match = true;
+    for (const RunScore &s : scores) {
+        if (s.cycles != cycles0) {
+            cycles_match = false;
+            break;
+        }
+    }
+    res.cycles = cycles0;
+    res.cycles_match = cycles_match;
+    res.test_num = scores.front().test_num;
+    res.ok = true;
+
+    std::printf("\n");
+    std::printf("last test_num %04X  cycles %llu  %s\n", res.test_num,
+                static_cast<unsigned long long>(res.cycles),
+                res.cycles_match ? "identical across runs" : "WARNING: cycle counts differ");
+    std::printf("average   %10.3f ms                  %8.3f ns/cyc  %8.3f MHz\n", res.mean_ms,
+                res.mean_nsc, res.mean_mhz);
+    std::printf("stddev    %10.3f ms                  %8.3f ns/cyc  %8.3f MHz\n", res.sd_ms,
+                res.sd_nsc, res.sd_mhz);
+    return res;
 }
 
 } // namespace
@@ -513,80 +612,33 @@ int main(int argc, char **argv) {
     std::printf("description: %s\n", opt.description.c_str());
     std::printf("warmup %d, timed runs %d, repeat %d, batch %d  (cpu->trace off, no SNES display)\n",
                 opt.warmup, opt.runs, opt.repeat, opt.batch);
-    std::printf("TraceRequested::trace_enabled = %d, FetchCacheRequested::mode = %s\n",
-                TraceRequested::trace_enabled ? 1 : 0, FetchCacheRequested::mode_name);
+    std::printf("variants: TraceEnabled (t=1) & TraceDisabled (t=0), FetchCacheRequested::mode = %s\n",
+                FetchCacheRequested::mode_name);
 
-    for (int i = 0; i < opt.warmup; i++) {
-        const RunScore s = h.run_once(opt.repeat, opt.batch);
-        char label[16];
-        std::snprintf(label, sizeof(label), "warmup");
-        print_run(label, s, nullptr);
-        if (s.outcome != Outcome::Pass) {
-            std::fprintf(stderr, "warmup did not pass; aborting\n");
-            return 1;
-        }
-    }
-
-    std::vector<RunScore> scores;
-    scores.reserve(static_cast<size_t>(opt.runs));
-    for (int i = 0; i < opt.runs; i++) {
-        const RunScore s = h.run_once(opt.repeat, opt.batch);
-        scores.push_back(s);
-        if (s.outcome != Outcome::Pass) {
-            char label[16];
-            std::snprintf(label, sizeof(label), "%d", i + 1);
-            print_run(label, s, nullptr);
-            std::fprintf(stderr, "run %d did not pass; aborting\n", i + 1);
-            return 1;
-        }
-    }
-
-    std::vector<double> ms, nsc, mhz;
-    ms.reserve(scores.size());
-    nsc.reserve(scores.size());
-    mhz.reserve(scores.size());
-    for (const RunScore &s : scores) {
-        ms.push_back(s.ns / 1.0e6);
-        nsc.push_back(ns_per_cyc(s));
-        mhz.push_back(mhz_of(s));
-    }
-    const double mean_ms = mean_of(ms);
-    const double mean_nsc = mean_of(nsc);
-    const double mean_mhz = mean_of(mhz);
-    const double sd_ms = sample_stddev(ms, mean_ms);
-    const double sd_nsc = sample_stddev(nsc, mean_nsc);
-    const double sd_mhz = sample_stddev(mhz, mean_mhz);
-
-    std::printf("\n");
-    std::printf("%-12s  %-4s  %10s    %12s  %8s        %8s   delta MHz\n", "run", "stat", "duration",
-                "cycles", "ns/cyc", "MHz");
-    for (size_t i = 0; i < scores.size(); i++) {
-        char label[16];
-        std::snprintf(label, sizeof(label), "%zu", i + 1);
-        print_run(label, scores[i], &mean_mhz);
-    }
-
-    const uint64_t cycles0 = scores.front().cycles;
-    bool cycles_match = true;
-    for (const RunScore &s : scores) {
-        if (s.cycles != cycles0) {
-            cycles_match = false;
-            break;
-        }
-    }
-    std::printf("\n");
-    std::printf("last test_num %04X  cycles %llu  %s\n", scores.front().test_num,
-                static_cast<unsigned long long>(cycles0),
-                cycles_match ? "identical across runs" : "WARNING: cycle counts differ");
-    std::printf("average   %10.3f ms                  %8.3f ns/cyc  %8.3f MHz\n", mean_ms, mean_nsc,
-                mean_mhz);
-    std::printf("stddev    %10.3f ms                  %8.3f ns/cyc  %8.3f MHz\n", sd_ms, sd_nsc,
-                sd_mhz);
-
-    if (!append_log(opt, mean_mhz, sd_mhz, mean_nsc, sd_nsc, mean_ms, sd_ms, cycles0,
-                    cycles_match)) {
+    const SuiteResult traced = run_suite(h, opt, true);
+    if (!traced.ok) {
         return 1;
     }
-    std::printf("logged to %s\n", opt.log_path.c_str());
+    const SuiteResult untraced = run_suite(h, opt, false);
+    if (!untraced.ok) {
+        return 1;
+    }
+
+    const double delta_mhz = untraced.mean_mhz - traced.mean_mhz;
+    const double pct = traced.mean_mhz > 0.0 ? (delta_mhz / traced.mean_mhz) * 100.0 : 0.0;
+    const bool parity = (traced.cycles == untraced.cycles) && (traced.test_num == untraced.test_num);
+
+    std::printf("\n=== Summary (TraceEnabled vs TraceDisabled) ===\n");
+    std::printf("TraceEnabled  (t=1): %8.3f +/- %6.3f MHz  (%7.3f ns/cyc, %8.3f ms)\n",
+                traced.mean_mhz, traced.sd_mhz, traced.mean_nsc, traced.mean_ms);
+    std::printf("TraceDisabled (t=0): %8.3f +/- %6.3f MHz  (%7.3f ns/cyc, %8.3f ms)\n",
+                untraced.mean_mhz, untraced.sd_mhz, untraced.mean_nsc, untraced.mean_ms);
+    std::printf("TraceDisabled delta: %+8.3f MHz (%+.2f%%)  cycles %s\n",
+                delta_mhz, pct, parity ? "match" : "WARNING: MISMATCH");
+
+    if (!append_log(opt, traced) || !append_log(opt, untraced)) {
+        return 1;
+    }
+    std::printf("logged both variants to %s\n", opt.log_path.c_str());
     return 0;
 }
