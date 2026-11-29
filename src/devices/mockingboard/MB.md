@@ -515,16 +515,16 @@ writes. For a steady inflection code `I`, the pitch period is
 The emulated sockets follow the production native SSI-263/SC-02 engine in
 Appletini F1.3.11. The reference revision is
 [`d225b751`](https://github.com/hasseily/appletini-one/tree/d225b7512e7b1fdf7162a1d90a55e4ef2927ad9d).
-Henri Asseily licenses his original Appletini speech engine and mixer code
-contributed to GSSquared under the GNU General Public License, version 3
-or (at your option) any later version. Portions of the earlier implementation
-in `SSI263.cpp` also carry Olivier Galibert's BSD-3-Clause notice and conditions.
+For this GSSquared port, Henri Asseily licenses his Appletini speech engine and mixer code
+and his transcription of the 512-byte SSI-263A parameter table under the
+GNU General Public License, version 3 or (at your option) any later version.
+Portions of the earlier implementation in `SSI263.cpp` also carry
+Olivier Galibert's BSD-3-Clause notice and conditions.
 The [GPL version 3 text](PhasorSpeech.LICENSE) accompanies the port.
 
-Each socket reads the same 512-byte SSI-263A parameter table for 64 phones.
+Each socket reads the same [parameter table](PhasorSpeechRom.hpp) for 64 phones.
 Henri Asseily transcribed the values from photographs of the chip die and
-then verified them against other sources. The [table](PhasorSpeechRom.hpp)
-is stored separately from the implementation covered by the grant above.
+then verified them against other sources.
 
 ROM scan, selector latches and pitch transitions drive the native voice and
 noise sources. The tract stores charge for five formants and reconstructs

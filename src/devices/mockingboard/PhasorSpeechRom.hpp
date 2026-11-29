@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Henri Asseily transcribed this 512-byte SSI-263A parameter table from
 // photographs of the chip die, then verified the values against other sources.
+// He licenses his transcription under GPL-3.0-or-later.
 
 #pragma once
 
