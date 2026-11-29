@@ -1,8 +1,5 @@
-// SSI-263A chip parameter data. The 512 bytes below come from a supplied
-// ssi263a.bin whose maker is unknown. The Appletini implementation grant
-// covers the emulator code only. The distribution terms for this table
-// have not been established.
-// https://github.com/hasseily/appletini-one/blob/d225b7512e7b1fdf7162a1d90a55e4ef2927ad9d/docs/SSI263_SC02_ROM_FORMAT.md#scope
+// Henri Asseily transcribed this 512-byte SSI-263A parameter table from
+// photographs of the chip die, then verified the values against other sources.
 
 #pragma once
 
@@ -12,8 +9,8 @@
 namespace PhasorSpeech {
 
 // Native SSI-263A parameter ROM. Each 64-bit row contains selector bytes
-// 7..0. These are the active first 512 bytes of the verified SC-02 dump
-// (SHA-256 101d129a5f104e6190f2eca518bbf9ef65bf4ff92684d29eba56d9641aa02b0).
+// 7..0. Table SHA-256:
+// 101d129a5f104e6190f2eca518bbf9ef65bf4ff92684d29eba56d9641aa02b0a
 constexpr std::array<uint64_t, 64> kSsi263ParameterRom = {
     0x00000000C00A9070ULL, 0x0000C000E00EE120ULL,
     0x0000A000D00EE150ULL, 0x0000B000E00ED110ULL,

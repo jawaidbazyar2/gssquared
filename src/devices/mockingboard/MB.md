@@ -521,10 +521,10 @@ or (at your option) any later version. Portions of the earlier implementation
 in `SSI263.cpp` also carry Olivier Galibert's BSD-3-Clause notice and conditions.
 The [GPL version 3 text](PhasorSpeech.LICENSE) accompanies the port.
 
-Each socket reads the 512-byte SSI-263A parameter table for 64 phones.
-The [table](PhasorSpeechRom.hpp) comes from a supplied `ssi263a.bin` whose
-maker is unknown. The grant above applies to the implementation. Redistribution
-terms for the ROM data remain unverified. See the [firmware provenance record](https://github.com/hasseily/appletini-one/blob/d225b7512e7b1fdf7162a1d90a55e4ef2927ad9d/docs/SSI263_SC02_ROM_FORMAT.md#scope).
+Each socket reads the same 512-byte SSI-263A parameter table for 64 phones.
+Henri Asseily transcribed the values from photographs of the chip die and
+then verified them against other sources. The [table](PhasorSpeechRom.hpp)
+is stored separately from the implementation covered by the grant above.
 
 ROM scan, selector latches and pitch transitions drive the native voice and
 noise sources. The tract stores charge for five formants and reconstructs
