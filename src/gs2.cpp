@@ -546,9 +546,10 @@ bool run_one_frame(computer_t *computer) {
                         computer->instructions_left = 0;
                         break;
                     }
-                    // Keep frame counters aligned if we run past end during probe.
+                    // Mouse VBL scheduling uses the start of the current frame.
                     if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
                         clock->next_frame();
+                        computer->set_frame_start_cycle();
                     }
                 }
             } else {
@@ -557,6 +558,7 @@ bool run_one_frame(computer_t *computer) {
                     (cpu->cpun->execute_next)(cpu);
                     if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
                         clock->next_frame();
+                        computer->set_frame_start_cycle();
                     }
                 }
             }
