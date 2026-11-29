@@ -2,10 +2,9 @@
 #include "ConfigSelectors.hpp"
 #include "NClock.hpp"
 #include "computer.hpp"
-#include "display/display.hpp"
 
 SpeedSelect_t::SpeedSelect_t(UIContext *ctx, const Style_t& initial_style, computer_t *computer)
-    : Container_t(ctx, initial_style), computer(computer), clock(computer ? computer->clock : nullptr) {
+    : Container_t(ctx, initial_style), computer(computer) {
     Style_t CB = {
         .background_color = 0x00000000,
         .border_color = 0x000000FF,
@@ -25,14 +24,7 @@ SpeedSelect_t::SpeedSelect_t(UIContext *ctx, const Style_t& initial_style, compu
         tile->on_click([this,tile](const SDL_Event& event) -> bool {
             this->selected_value(tile->value());
             clock_mode_t mode = (clock_mode_t)tile->value();
-            this->clock->set_clock_mode(mode);
-            if (mode == CLOCK_FREE_RUN && this->computer) {
-                this->computer->begin_ludicrous_calibration();
-            }
-            if (this->computer) {
-                display_state_t *ds = (display_state_t *)this->computer->get_module_state(MODULE_DISPLAY);
-                if (ds) display_update_video_scanner(ds);
-            }
+            this->computer->request_clock_mode(mode);
             this->set_visible(false);
             return true;
         });
@@ -45,7 +37,7 @@ SpeedSelect_t::SpeedSelect_t(UIContext *ctx, const Style_t& initial_style, compu
 void SpeedSelect_t::set_visible(bool visible) {
     Container_t::set_visible(visible);
     if (visible) {
-        this->selected_value(this->clock->get_clock_mode());
+        this->selected_value(this->computer->selected_clock_mode());
     }
 }
 

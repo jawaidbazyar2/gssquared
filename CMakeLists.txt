@@ -352,6 +352,7 @@ add_library(gs2_util_audio src/devices/speaker/LowPass.cpp src/devices/speaker/S
 add_library(gs2_devices_pdblock2 src/devices/pdblock2/pdblock2.cpp )
 
 add_library(gs2_devices_pdblock3 src/devices/pdblock3/pdblock3.cpp )
+add_library(gs2_devices_appletini src/devices/appletini/appletini.cpp)
 
 add_library(gs2_devices_prodos_clock src/devices/prodos_clock/prodos_clock.cpp )
 
@@ -554,7 +555,8 @@ add_library(gs2_ui src/ui/AssetAtlas.cpp src/ui/Container.cpp src/ui/DiskII_Butt
 
 add_library(gs2_displaypp src/devices/displaypp/frame/frame_bit.cpp src/devices/displaypp/frame/frame_byte.cpp
     src/devices/displaypp/CharRom.cpp src/devices/displaypp/AppleIIgsColors.cpp
-    src/devices/displaypp/generate/AppleII.cpp)
+    src/devices/displaypp/generate/AppleII.cpp
+    src/devices/displaypp/generate/AppletiniVideo.cpp)
 
 add_library(gs2_ntsc
     src/display/ntsc.cpp
@@ -609,6 +611,7 @@ set(GS2_DEVICE_REGISTRY_LIBS
     gs2_devices_videx
     gs2_devices_pdblock2
     gs2_devices_pdblock3
+    gs2_devices_appletini
     gs2_devices_mockingboard
     gs2_devices_ensoniq
     gs2_devices_scc8530
@@ -742,6 +745,7 @@ target_link_libraries(GSSquared
     gs2_devices_videx
     gs2_devices_pdblock2
     gs2_devices_pdblock3
+    gs2_devices_appletini
     gs2_devices_mockingboard
     gs2_devices_ensoniq
     gs2_devices_scc8530
@@ -832,6 +836,9 @@ if(NOT EMSCRIPTEN)
     add_subdirectory(apps/mousebugtest)
 
     add_subdirectory(apps/systemconfigtest)
+    add_subdirectory(apps/appletinivideotest)
+    add_subdirectory(apps/appletinispeedtest)
+    add_subdirectory(apps/appletiniamemtest)
     add_subdirectory(apps/gs2packtest)
 
     add_subdirectory(apps/ssgputexttest)

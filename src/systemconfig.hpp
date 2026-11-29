@@ -48,6 +48,11 @@ struct SystemConfig_t {
     device_id slot_devices[NUM_SLOTS];
     clock_mode_t clock_mode = INVALID_CLOCK_MODE; // host speed; unset → platform default
     int display_monitor = DISPLAY_MONITOR_UNSET;  // unset → NTSC, or RGB on IIgs
+
+    clock_mode_t boot_clock_mode(clock_mode_t platform_default) const {
+        if (clock_mode != INVALID_CLOCK_MODE) return clock_mode;
+        return slot_devices[SLOT_7] == DEVICE_ID_APPLETINI ? CLOCK_33_3MHZ : platform_default;
+    }
 };
 
 extern SystemConfig_t BuiltinSystemConfigs[];

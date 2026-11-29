@@ -29,6 +29,7 @@
 #include "devices/thunderclock_plus/thunderclockplus.hpp"
 #include "devices/pdblock2/pdblock2.hpp"
 #include "devices/pdblock3/pdblock3.hpp"
+#include "devices/appletini/appletini.hpp"
 #include "devices/parallel/parallel.hpp"
 #include "devices/videx/videx.hpp"
 #include "devices/mockingboard/mb2.hpp"
@@ -107,6 +108,7 @@ Device_t Devices[NUM_DEVICE_IDS] = {
     make_device(DEVICE_ID_SUPER_SERIAL, init_slot_ssc, NULL),
     make_device(DEVICE_ID_VOC, init_voc, NULL),
     make_device(DEVICE_ID_RAMWORKS, init_slot_ramworks, NULL),
+    make_device(DEVICE_ID_APPLETINI, init_appletini, NULL),
 };
 
 Device_t *get_device(device_id id) {

@@ -8,7 +8,6 @@ struct computer_t;
 class SpeedSelect_t : public Container_t {
 protected:
     computer_t *computer = nullptr;
-    NClock *clock = nullptr;
 public:
     SpeedSelect_t(UIContext *ctx, const Style_t& initial_style = Style_t(), computer_t *computer = nullptr);
     ~SpeedSelect_t();

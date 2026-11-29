@@ -432,6 +432,9 @@ bool run_one_frame(computer_t *computer) {
         return true;
     }
 
+    if (computer->speed_shift && computer->appletini_speed.select_while_locked(computer->speed_new)) {
+        computer->speed_shift = false;
+    }
     if (computer->speed_shift) {
         computer->speed_shift = false;
 
@@ -546,9 +549,10 @@ bool run_one_frame(computer_t *computer) {
                         computer->instructions_left = 0;
                         break;
                     }
-                    // Keep frame counters aligned if we run past end during probe.
+                    // Mouse VBL scheduling uses the start of the current frame.
                     if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
                         clock->next_frame();
+                        computer->set_frame_start_cycle();
                     }
                 }
             } else {
@@ -557,6 +561,7 @@ bool run_one_frame(computer_t *computer) {
                     (cpu->cpun->execute_next)(cpu);
                     if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
                         clock->next_frame();
+                        computer->set_frame_start_cycle();
                     }
                 }
             }
@@ -565,7 +570,7 @@ bool run_one_frame(computer_t *computer) {
             uint64_t cpf = clock->get_cycles_per_frame();
             uint32_t n0 = (cpf > 0) ? (uint32_t)(dc / cpf) : LUDICROUS_CPU_PER_14M_MIN;
             if (n0 < LUDICROUS_CPU_PER_14M_MIN) n0 = LUDICROUS_CPU_PER_14M_MIN;
-            if (n0 > LUDICROUS_CPU_PER_14M_MAX) n0 = LUDICROUS_CPU_PER_14M_MAX;
+            if (n0 > clock->get_cpu_per_14m_limit()) n0 = clock->get_cpu_per_14m_limit();
             clock->set_cpu_per_14m(n0);
             computer->ludicrous_cal_state = LS_CAL_DROPPING;
             computer->ludicrous_slip_streak = 0;
@@ -1115,10 +1120,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
 
     computer->cpu->set_processor(platform->cpu_type);
     // important to do this before setting up the rest of the computer.
-    clock_mode_t boot_speed = system_config->clock_mode;
-    if (boot_speed == INVALID_CLOCK_MODE) {
-        boot_speed = platform->default_clock_mode;
-    }
+    clock_mode_t boot_speed = system_config->boot_clock_mode(platform->default_clock_mode);
     NClockII *nclock = NClockFactory::create_clock(platform->id, system_config->clock_set, boot_speed);
     computer->set_clock(nclock);
     if (boot_speed == CLOCK_FREE_RUN) {

@@ -124,6 +124,39 @@ static void check_ramworks() {
     mmu->read(0xC080);
     require_ptr(page_read(mmu, 0xD0), mmu->cpu_aux_base() + 0xC000,
                 "ALTZP language-card bank 2 is not at cpu_aux+$C000");
+
+    mmu->set_aux_bank(0xFF);
+    require_ptr(mmu->cpu_aux_base(), mmu->aux_extra + 126 * MMU_IIe2::kAuxBankBytes,
+                "standalone RamWorks no longer masks bit 7");
+}
+
+static void check_appletini_ramworks() {
+    Fixture f;
+    auto *mmu = f.mmu;
+    mmu->install_ramworks(MMU_IIe2::RamWorksSize::Appletini16MB);
+    mmu->write(0xC003, 0); // RAMRD
+    mmu->write(0xC005, 0); // RAMWRT
+    for (int bank = 0; bank <= 254; ++bank) {
+        mmu->set_aux_bank(static_cast<uint8_t>(bank));
+        mmu->write(0x2000, static_cast<uint8_t>(bank));
+    }
+    mmu->set_aux_bank(0xFF);
+    if (mmu->get_aux_bank() != 254 || mmu->read(0x2000) != 254) {
+        std::fprintf(stderr, "Appletini bank $FF changed the bank latch\n");
+        std::exit(1);
+    }
+    for (int bank = 0; bank <= 254; ++bank) {
+        mmu->set_aux_bank(static_cast<uint8_t>(bank));
+        if (mmu->read(0x2000) != bank) {
+            std::fprintf(stderr, "Appletini AUX bank %d aliases another bank\n", bank);
+            std::exit(1);
+        }
+    }
+    require_ptr(mmu->cpu_aux_base(), mmu->aux_extra + 253 * MMU_IIe2::kAuxBankBytes,
+                "AUX 254 must use physical bank 255");
+    mmu->reset(false);
+    require_ptr(mmu->cpu_aux_base(), f.main() + MMU_IIe2::kAuxBankBytes,
+                "reset must restore base AUX");
 }
 
 // 10M reads through MMU*, addresses in $0000-$BFFF. One warmup, five timed passes.
@@ -175,5 +208,6 @@ int main(int argc, char **argv) {
     }
     check_setters();
     check_ramworks();
+    check_appletini_ramworks();
     return 0;
 }

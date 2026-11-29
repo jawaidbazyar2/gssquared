@@ -13,7 +13,6 @@
 
 /**
  * Drawn key face with the ordinary centered button label on top.
- * Ludicrous / infinite keeps the atlas image instead of a numeric legend.
  */
 class FaceButton : public SelectButton_t {
 public:
@@ -31,5 +30,5 @@ private:
     void draw_face();
 };
 
-/** Short legend for a numeric clock mode ("1.0", "2.8", "7.1", "14.3"). */
+/** Short legend for a clock mode. */
 const char *speed_button_label(int clock_mode);

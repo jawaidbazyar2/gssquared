@@ -214,6 +214,7 @@ std::optional<device_id> parse_card_type(const std::string& value, std::string& 
         {"super_serial", DEVICE_ID_SUPER_SERIAL},
         {"voc", DEVICE_ID_VOC},
         {"ramworks", DEVICE_ID_RAMWORKS},
+        {"appletini", DEVICE_ID_APPLETINI},
     };
     const std::string canonical = canonical_card_name(value);
     const auto it = map.find(canonical);
@@ -475,6 +476,7 @@ const char* speed_name(clock_mode_t mode) {
         case CLOCK_2_8MHZ: return "2.8mhz";
         case CLOCK_7_159MHZ: return "7.159mhz";
         case CLOCK_14_3MHZ: return "14.3mhz";
+        case CLOCK_33_3MHZ: return "33.3mhz";
         case CLOCK_FREE_RUN: return "ludicrous";
         default: return "unknown";
     }
@@ -500,7 +502,8 @@ std::optional<clock_mode_t> parse_speed(const std::string& value, std::string& e
     if (lower == "2.8mhz") return CLOCK_2_8MHZ;
     if (lower == "7.159mhz") return CLOCK_7_159MHZ;
     if (lower == "14.3mhz") return CLOCK_14_3MHZ;
-    if (lower == "ludicrous") return CLOCK_FREE_RUN;
+    if (lower == "33.3mhz") return CLOCK_33_3MHZ;
+    if (lower == "ludicrous" || lower == "turbo") return CLOCK_FREE_RUN;
     error_out = "Unknown speed: " + value;
     return std::nullopt;
 }
@@ -559,6 +562,7 @@ const char* card_type_name(device_id id) {
         case DEVICE_ID_SUPER_SERIAL: return "super_serial";
         case DEVICE_ID_VOC: return "voc";
         case DEVICE_ID_RAMWORKS: return "ramworks";
+        case DEVICE_ID_APPLETINI: return "appletini";
         default: return "none";
     }
 }
@@ -583,6 +587,7 @@ static const char* card_display_name(device_id id) {
         case DEVICE_ID_SUPER_SERIAL: return "Super Serial Card";
         case DEVICE_ID_VOC: return "Video Overlay Card";
         case DEVICE_ID_RAMWORKS: return "RamWorks";
+        case DEVICE_ID_APPLETINI: return "Appletini";
         default: return "None";
     }
 }
@@ -728,7 +733,10 @@ bool SystemConfig::save(const std::string& path, std::string& error_out) {
     out << "clock = \"" << clock_name(config_data_.clock_set) << "\"\n";
     out << "scanner = \"" << scanner_name(config_data_.scanner_type) << "\"\n";
     if (config_data_.clock_mode != INVALID_CLOCK_MODE) {
-        out << "speed = \"" << speed_name(config_data_.clock_mode) << "\"\n";
+        const bool appletini_turbo = config_data_.slot_devices[SLOT_7] == DEVICE_ID_APPLETINI
+                                    && config_data_.clock_mode == CLOCK_FREE_RUN;
+        out << "speed = \"" << (appletini_turbo ? "turbo" : speed_name(config_data_.clock_mode))
+            << "\"\n";
     }
     if (config_data_.display_monitor != DISPLAY_MONITOR_UNSET) {
         out << "display = \"" << display_name(config_data_.display_monitor) << "\"\n";

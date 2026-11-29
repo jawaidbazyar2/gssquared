@@ -31,6 +31,8 @@ void MenuInterface::setSpeed(int speed_id) {
 		case SPEED_2_8:  pushMenuEvent(MENU_SPEED_2_8); break;
 		case SPEED_7_1:  pushMenuEvent(MENU_SPEED_7_1); break;
 		case SPEED_14_3: pushMenuEvent(MENU_SPEED_14_3); break;
+		case SPEED_33_3: pushMenuEvent(MENU_SPEED_33_3); break;
+		case SPEED_FREE_RUN: pushMenuEvent(MENU_SPEED_TURBO); break;
 	}
 }
 
@@ -133,7 +135,7 @@ void MenuInterface::toggleSsTextMode() {
 
 int MenuInterface::getCurrentSpeed() {
 	if (!computer_ || !computer_->clock) return -1;
-	return (int)computer_->clock->get_clock_mode();
+	return (int)computer_->selected_clock_mode();
 }
 
 int MenuInterface::getCurrentMonitor() {

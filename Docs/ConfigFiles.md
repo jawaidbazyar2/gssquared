@@ -84,7 +84,7 @@ These go at the start of the file (before any `[[cards]]` blocks).
 | `description` | No | Subtitle or tooltip text. |
 | `clock` | No | `"ntsc"` (default) or `"pal"`. Not valid on IIgs. |
 | `scanner` | No | Video timing. Usually omitted — GS2 picks a sensible default from `platform` and `clock`. |
-| `speed` | No | Host CPU speed at boot: `"1.024mhz"`, `"2.8mhz"`, `"7.159mhz"`, `"14.3mhz"`, `"ludicrous"`. Omitted: 1.024 MHz (II/IIe) or 2.8 MHz (IIgs). F9 / OSD changes are session-only. |
+| `speed` | No | Host CPU speed at boot: `"1.024mhz"`, `"2.8mhz"`, `"7.159mhz"`, `"14.3mhz"`, `"33.3mhz"`, `"turbo"` (also `"ludicrous"`). Appletini starts at a fixed 33.333 MHz by default. TURBO calibrates CPU throughput to the host while keeping video and peripherals on their normal clock. Other II/IIe systems start at 1.024 MHz and IIgs systems at 2.8 MHz. F9 / OSD changes are session-only. |
 | `display` | No | Monitor: `"composite"`, `"rgb"`, `"green"`, `"amber"`, `"white"`. Omitted: composite, or RGB on IIgs. |
 
 ### Platforms
@@ -159,6 +159,7 @@ Rules that bite people:
 | `"prodos_block"` | Deprecated - do not use; prefer `"bazfast3"` |
 | `"prodos_block2"` | Deprecated - do not use; prefer `"bazfast3"` |
 | `"bazfast3"` | SmartPort / hard-disk controller (also accepts `"smartport"` or `"pdblock3"`) |
+| `"appletini"` | Appletini SmartPort / video card (slot 7 only, all platforms) |
 | `"vidhd"` | [VIDHD](Cards_VIDHD.md) (65816 //e only) |
 | `"second_sight"` | [Second Sight](Cards_SecondSight.md) (IIgs only) |
 | `"voc"` | [Video Overlay Card](Cards_VOC.md) (IIgs only, slot 3) |
@@ -208,6 +209,7 @@ Supported image types include `.po`, `.dsk`, `.woz`, `.2mg`, `.hdv`, and others 
 |----------|----------------|----------------|
 | Disk II card | `6` (often) | `1`, `2` |
 | SmartPort / BazFast (`bazfast3`) | card slot (often `7`) | `1`–`6` |
+| Appletini (`appletini`) | `7` | `1`–`6` |
 | IIgs built-in 3.5" (IWM) | `5` | `1`, `2` |
 | IIgs built-in 5.25" (IWM) | `6` | `1`, `2` |
 

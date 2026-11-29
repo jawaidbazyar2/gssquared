@@ -53,12 +53,7 @@ void push_port(std::vector<connection_port_spec_t>& out, int slot, const std::st
     out.push_back(std::move(spec));
 }
 
-void seed_speed_display(SystemConfig_t& config) {
-    if (config.clock_mode == INVALID_CLOCK_MODE) {
-        config.clock_mode = platform_is_iigs(config.platform_id)
-                                ? CLOCK_2_8MHZ
-                                : CLOCK_1_024MHZ;
-    }
+void seed_display(SystemConfig_t& config) {
     if (config.display_monitor == DISPLAY_MONITOR_UNSET) {
         config.display_monitor = platform_is_iigs(config.platform_id)
                                      ? DISPLAY_MONITOR_RGB
@@ -104,6 +99,7 @@ std::vector<drive_spec_t> derive_drives_from_config(PlatformId_t platform_id,
                 push_drive(out, static_cast<uint16_t>(slot), 1, DRIVE_TYPE_DISKII);
                 break;
             case DEVICE_ID_PD_BLOCK3:
+            case DEVICE_ID_APPLETINI:
                 for (uint16_t d = 0; d < 6; ++d) {
                     push_drive(out, static_cast<uint16_t>(slot), d, DRIVE_TYPE_PRODOS_BLOCK);
                 }
@@ -178,7 +174,7 @@ void ConfigDraft::reset_for_platform(PlatformId_t platform_id) {
     config_.builtin = false;
     config_.clock_set = CLOCK_SET_US;
     config_.scanner_type = draft_derive_scanner(platform_id, config_.clock_set);
-    seed_speed_display(config_);
+    seed_display(config_);
 
     name_ = std::string("New ") + platform_name(platform_id);
     description_ = "Custom system configuration";
@@ -210,7 +206,7 @@ void ConfigDraft::load_from(const SystemConfig& config) {
         bram_.reset();
     }
     prune_orphan_connections();
-    seed_speed_display(config_);
+    seed_display(config_);
     sync_pointers();
 }
 
@@ -224,7 +220,7 @@ void ConfigDraft::load_from_builtin(const SystemConfig_t& config) {
     mounts_.clear();
     connections_.clear();
     bram_.reset();
-    seed_speed_display(config_);
+    seed_display(config_);
     sync_pointers();
 }
 
@@ -255,7 +251,7 @@ void ConfigDraft::set_platform(PlatformId_t platform_id) {
     config_.scanner_type = draft_derive_scanner(platform_id, config_.clock_set);
     config_.clock_mode = INVALID_CLOCK_MODE;
     config_.display_monitor = DISPLAY_MONITOR_UNSET;
-    seed_speed_display(config_);
+    seed_display(config_);
 
     for (int slot = 0; slot < NUM_SLOTS; ++slot) {
         device_id id = config_.slot_devices[slot];

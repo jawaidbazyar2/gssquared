@@ -231,7 +231,7 @@ EditSystem::EditSystem(video_system_t *vs, AssetAtlas_t *aa)
     clear_sel.padding = 2;
     speed_con = new Container_t(&ui_ctx, clear_sel);
     speed_con->set_position(30 + layout_dx, 480 + body_dy);
-    speed_con->size(290, 58);
+    speed_con->size(348, 58);
     populate_speed_selector(speed_con, &ui_ctx, CB);
     for (size_t i = 0; i < speed_con->count(); i++) {
         Tile_t *tile = speed_con->get_tile(i);
@@ -440,7 +440,7 @@ void EditSystem::rebuild_ui_from_draft() {
         serial_ports_panel->rebuild(draft.port_specs());
     }
     platform_con->selected_value(draft.config().platform_id);
-    speed_con->selected_value(draft.config().clock_mode);
+    speed_con->selected_value(draft.boot_clock_mode());
     display_con->selected_value(draft.config().display_monitor);
     refresh_badge();
     sync_save_buttons();
@@ -562,7 +562,10 @@ bool EditSystem::write_draft_to_path(const std::string& path) {
         draft.set_id(generate_uuid_v4());
     }
     SystemConfig writer;
-    writer.set_from_parts(draft.config(), draft.mounts(), draft.connections());
+    // Keep an unspecified speed tied to the selected hardware while editing.
+    SystemConfig_t machine = draft.config();
+    machine.clock_mode = draft.boot_clock_mode();
+    writer.set_from_parts(machine, draft.mounts(), draft.connections());
     if (draft.has_bram()) {
         writer.set_bram(draft.bram_data(), 256);
     }

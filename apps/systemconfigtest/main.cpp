@@ -9,10 +9,13 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "devices/appletini/AppletiniRamWorksConfig.hpp"
 #include "paths.hpp"
+#include "util/ConfigDraft.hpp"
 #include "util/SystemConfig.hpp"
 
 uint64_t debug_level = 0;
@@ -27,6 +30,12 @@ static std::filesystem::path fixture_dir() {
     static const std::filesystem::path dir =
         std::filesystem::path(__FILE__).parent_path() / "fixtures";
     return dir;
+}
+
+static std::string read_test_file(const std::filesystem::path& path) {
+    std::ifstream input(path);
+    if (!input) throw std::runtime_error("Cannot read test file " + path.string());
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
 static bool load_and_check(const std::filesystem::path& path, bool quiet) {
@@ -73,14 +82,16 @@ static bool test_speed_display() {
     std::string error;
     CHECK(config.load(path.string(), error), "SpeedDisplay load: " << error);
     CHECK(config.config().clock_mode == CLOCK_7_159MHZ, "speed 7.159mhz");
+    CHECK(parse_speed(speed_name(CLOCK_33_3MHZ), error) == CLOCK_33_3MHZ,
+          "33.3 MHz speed roundtrip");
+    CHECK(parse_speed("TURBO", error) == CLOCK_FREE_RUN, "TURBO speed alias");
+    CHECK(parse_speed("ludicrous", error) == CLOCK_FREE_RUN, "existing Ludicrous speed alias");
     CHECK(config.config().display_monitor == DISPLAY_MONITOR_RGB, "display rgb");
 
     const auto tmp = std::filesystem::temp_directory_path() / "gssquared_speed_display_roundtrip.gs2";
     CHECK(config.save(tmp.string(), error), "save: " << error);
 
-    std::ifstream in(tmp);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_test_file(tmp);
     CHECK(contents.find("speed = \"7.159mhz\"") != std::string::npos, "wrote speed");
     CHECK(contents.find("display = \"rgb\"") != std::string::npos, "wrote display");
 
@@ -100,9 +111,7 @@ static bool test_save_omits_unset_speed_display() {
 
     const auto tmp = std::filesystem::temp_directory_path() / "gssquared_omit_speed_display.gs2";
     CHECK(config.save(tmp.string(), error), "save: " << error);
-    std::ifstream in(tmp);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_test_file(tmp);
     CHECK(contents.find("speed") == std::string::npos, "did not invent speed");
     CHECK(contents.find("display") == std::string::npos, "did not invent display");
     std::filesystem::remove(tmp);
@@ -160,9 +169,7 @@ static bool test_save_relative_paths() {
     std::string error;
     CHECK(config.save(gs2.string(), error), "save same-dir relative: " << error);
 
-    std::ifstream in(gs2);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_test_file(gs2);
     CHECK(contents.find("image = \"disks/game.woz\"") != std::string::npos,
           "saved relative image, got:\n" << contents);
 
@@ -175,9 +182,7 @@ static bool test_save_relative_paths() {
     mount.filename = sibling.string();
     config.set_from_parts(sc, {mount}, {});
     CHECK(config.save(gs2.string(), error), "save parent-relative: " << error);
-    std::ifstream in2(gs2);
-    const std::string contents2((std::istreambuf_iterator<char>(in2)),
-                                std::istreambuf_iterator<char>());
+    const std::string contents2 = read_test_file(gs2);
     CHECK(contents2.find("image = \"../gssquared_relpath_other/vol.po\"") != std::string::npos,
           "saved ../ relative image, got:\n" << contents2);
 
@@ -209,9 +214,7 @@ static bool test_bram_roundtrip() {
     std::string error;
     CHECK(config.save(tmp.string(), error), "save bram: " << error);
 
-    std::ifstream in(tmp);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_test_file(tmp);
     const auto bram_at = contents.find("bram = \"");
     const auto cards_at = contents.find("[[cards]]");
     CHECK(bram_at != std::string::npos, "wrote bram field");
@@ -289,6 +292,126 @@ static bool test_aliases() {
           "disabled pdblock2 alias must be rejected");
     CHECK(error.find("prodos_block2") != std::string::npos &&
           error.find("not allowed") != std::string::npos, "pdblock2 alias policy: " << error);
+    return true;
+}
+
+static bool test_appletini_availability() {
+    static const PlatformId_t platforms[] = {
+        PLATFORM_APPLE_II,
+        PLATFORM_APPLE_II_PLUS,
+        PLATFORM_APPLE_IIE,
+        PLATFORM_APPLE_IIE_ENHANCED,
+        PLATFORM_APPLE_IIE_65816,
+        PLATFORM_APPLE_IIGS,
+        PLATFORM_APPLE_IIGS_ROM3,
+    };
+
+    for (const PlatformId_t platform : platforms) {
+        bool bazfast_in_slot5 = false;
+        for (int slot = 0; slot < 7; ++slot) {
+            for (const auto& choice : cards_allowed_for_slot(platform, slot)) {
+                CHECK(choice.id != DEVICE_ID_APPLETINI,
+                      "Appletini must not be offered outside slot 7");
+                if (slot == 5 && choice.id == DEVICE_ID_PD_BLOCK3) {
+                    bazfast_in_slot5 = true;
+                }
+            }
+        }
+        CHECK(bazfast_in_slot5, "BazFast must remain offered outside slot 7");
+
+        bool found_appletini = false;
+        bool found_bazfast = false;
+        for (const auto& choice : cards_allowed_for_slot(platform, 7)) {
+            if (choice.id == DEVICE_ID_APPLETINI) {
+                CHECK(std::string(choice.toml_name) == "appletini", "canonical Appletini name");
+                CHECK(std::string(choice.display_name) == "Appletini", "Appletini display name");
+                found_appletini = true;
+            } else if (choice.id == DEVICE_ID_PD_BLOCK3) {
+                CHECK(std::string(choice.toml_name) == "bazfast3", "canonical BazFast name");
+                CHECK(std::string(choice.display_name) == "BazFast 3", "BazFast display name");
+                found_bazfast = true;
+            }
+        }
+        CHECK(found_appletini, "Appletini must be offered in slot 7 on every platform");
+        CHECK(found_bazfast, "BazFast must remain offered in slot 7 on every platform");
+    }
+
+    SystemConfig_t invalid{};
+    invalid.platform_id = PLATFORM_APPLE_II;
+    invalid.slot_devices[6] = DEVICE_ID_APPLETINI;
+    std::string error;
+    CHECK(!validate_slot_devices(invalid, error), "Appletini in slot 6 must be rejected");
+    CHECK(error.find("slot 6") != std::string::npos, "invalid Appletini slot error");
+
+    SystemConfig_t both{};
+    both.platform_id = PLATFORM_APPLE_II;
+    both.slot_devices[5] = DEVICE_ID_PD_BLOCK3;
+    both.slot_devices[7] = DEVICE_ID_APPLETINI;
+    CHECK(validate_slot_devices(both, error), "BazFast and Appletini must coexist");
+
+    const auto path = fixture_dir() / "Appletini.gs2";
+    SystemConfig config;
+    CHECK(config.load(path.string(), error), "Appletini config load: " << error);
+    CHECK(config.config().slot_devices[7] == DEVICE_ID_APPLETINI, "Appletini card parse");
+    SystemConfig_t machine = config.config();
+    CHECK(machine.boot_clock_mode(CLOCK_1_024MHZ) == CLOCK_33_3MHZ, "Appletini boot default");
+    machine.clock_mode = CLOCK_2_8MHZ;
+    CHECK(machine.boot_clock_mode(CLOCK_1_024MHZ) == CLOCK_2_8MHZ, "explicit Appletini boot speed");
+
+    const auto tmp = std::filesystem::temp_directory_path() / "gs2_appletini_turbo.gs2";
+    auto turbo_machine = machine;
+    turbo_machine.clock_mode = CLOCK_FREE_RUN;
+    SystemConfig turbo;
+    turbo.set_from_parts(turbo_machine, {}, {});
+    CHECK(turbo.save(tmp.string(), error), "save TURBO profile: " << error);
+    CHECK(read_test_file(tmp).find("speed = \"turbo\"") != std::string::npos, "saved TURBO spelling");
+    SystemConfig reloaded;
+    CHECK(reloaded.load(tmp.string(), error), "reload TURBO profile: " << error);
+    CHECK(reloaded.config().boot_clock_mode(CLOCK_1_024MHZ) == CLOCK_FREE_RUN, "TURBO boot speed");
+    std::filesystem::remove(tmp);
+
+    ConfigDraft draft;
+    draft.reset_for_platform(PLATFORM_APPLE_IIE_ENHANCED);
+    CHECK(draft.boot_clock_mode() == CLOCK_1_024MHZ, "stock IIe draft speed");
+    draft.set_slot_device(SLOT_7, DEVICE_ID_APPLETINI);
+    CHECK(draft.boot_clock_mode() == CLOCK_33_3MHZ, "installing Appletini selects MAX by default");
+    draft.load_from_builtin(machine);
+    CHECK(draft.boot_clock_mode() == CLOCK_2_8MHZ, "editing preserves an explicit Appletini speed");
+    return true;
+}
+
+static bool test_appletini_ramworks_policy() {
+    SystemConfig_t config{};
+    config.slot_devices[SLOT_7] = DEVICE_ID_APPLETINI;
+
+    config.platform_id = PLATFORM_APPLE_IIE;
+    CHECK(should_enable_appletini_ramworks(config),
+          "Appletini must provide RamWorks on a IIe");
+
+    config.platform_id = PLATFORM_APPLE_IIE_ENHANCED;
+    CHECK(should_enable_appletini_ramworks(config),
+          "Appletini must provide RamWorks on an enhanced IIe");
+
+    config.slot_devices[SLOT_2] = DEVICE_ID_MEM_EXPANSION;
+    CHECK(!should_enable_appletini_ramworks(config),
+          "a separately configured memory expansion must suppress Appletini RamWorks");
+    config.slot_devices[SLOT_2] = DEVICE_ID_NONE;
+    config.slot_devices[SLOT_0] = DEVICE_ID_RAMWORKS;
+    CHECK(!should_enable_appletini_ramworks(config),
+          "the auxiliary-slot RamWorks card owns the bank registers");
+    config.slot_devices[SLOT_0] = DEVICE_ID_NONE;
+
+    config.platform_id = PLATFORM_APPLE_IIE_65816;
+    CHECK(!should_enable_appletini_ramworks(config),
+          "the IIe 65816 platform is outside the Appletini RamWorks policy");
+    config.platform_id = PLATFORM_APPLE_II_PLUS;
+    CHECK(!should_enable_appletini_ramworks(config),
+          "Apple II Plus must not receive the IIe auxiliary expansion");
+
+    config.platform_id = PLATFORM_APPLE_IIE;
+    config.slot_devices[SLOT_7] = DEVICE_ID_PD_BLOCK3;
+    CHECK(!should_enable_appletini_ramworks(config),
+          "BazFast must not enable Appletini RamWorks");
     return true;
 }
 
@@ -562,6 +685,8 @@ static bool run_self_tests() {
         {"speed_display", test_speed_display},
         {"save_omits_unset_speed_display", test_save_omits_unset_speed_display},
         {"aliases", test_aliases},
+        {"appletini_availability", test_appletini_availability},
+        {"appletini_ramworks_policy", test_appletini_ramworks_policy},
         {"dual_mockingboard", test_dual_mockingboard},
         {"storage_multivolume", test_storage_multivolume},
         {"parallel_output", test_parallel_output},

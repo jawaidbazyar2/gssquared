@@ -1256,7 +1256,7 @@ void debug_window_t::render_pane_memory() {
 void debug_window_t::render() {
     char buffer[256];
 
-    if (!renderer || !window_open) {
+    if (!window_open || !window || !renderer) {
         return;
     }
 
@@ -1461,11 +1461,8 @@ void debug_window_t::trace_scroll(float y) {
 }
 bool debug_window_t::handle_event(SDL_Event &event) {
 #if defined(__EMSCRIPTEN__)
-    // Emscripten supports only one window, so the debugger has no separate OS
-    // window of its own. Its window_id collides with the main window's events
-    // (and with focusless windowID==0 events), which would swallow every
-    // keystroke meant for the emulator. The debugger isn't usable on the web
-    // anyway, so disable its event handling entirely here.
+    // The debugger's desktop UI is not created on the web. Leave browser input
+    // for the emulator, including focusless events with windowID == 0.
     (void)event;
     return false;
 #else
@@ -1628,7 +1625,7 @@ bool debug_window_t::is_open() {
 }
 
 void debug_window_t::set_open() {
-    if (!window) { // no debugger window on the web
+    if (!window || !renderer) {
         return;
     }
     disasm = new Disassembler(mmu, cpu->cpu_type); // used in monitor pane

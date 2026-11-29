@@ -25,6 +25,7 @@
 #include "util/SoundEffect.hpp"
 #include "util/StorageDevice.hpp"
 #include "systemconfig.hpp"
+#include "devices/appletini/AppletiniSpeedControl.hpp"
 #include "device_reset_id.hpp"
 
 class SlotManager_t; // forward declare.
@@ -101,6 +102,9 @@ struct computer_t {
     // handle speed shift requests (between frames)
     bool speed_shift = false;
     clock_mode_t speed_new = CLOCK_1_024MHZ;
+    AppletiniSpeedControl appletini_speed;
+    clock_mode_t selected_clock_mode() const;
+    void request_clock_mode(clock_mode_t mode);
 
     EventDispatcher *sys_event = nullptr;
     EventDispatcher *dispatch = nullptr;
@@ -170,6 +174,7 @@ struct computer_t {
 #ifdef LUDICROUS_BINARY_SEARCH_PROBE
     uint32_t ludicrous_search_low = LUDICROUS_CPU_PER_14M_MIN;
     uint32_t ludicrous_search_high = LUDICROUS_CPU_PER_14M_MAX;
+    uint32_t ludicrous_search_ceiling = LUDICROUS_CPU_PER_14M_MAX;
     uint32_t ludicrous_search_best = LUDICROUS_CPU_PER_14M_MIN;
     uint32_t ludicrous_search_samples = 0;
     float ludicrous_search_idle_sum = 0.0f;

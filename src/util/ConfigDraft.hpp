@@ -62,6 +62,10 @@ public:
     /** Copy from a builtin SystemConfig_t (optional starting point). */
     void load_from_builtin(const SystemConfig_t& config);
 
+    clock_mode_t boot_clock_mode() const {
+        return config_.boot_clock_mode(platform_is_iigs(config_.platform_id) ? CLOCK_2_8MHZ : CLOCK_1_024MHZ);
+    }
+
     const SystemConfig_t& config() const { return config_; }
     SystemConfig_t& config() { return config_; }
     const std::vector<disk_mount_t>& mounts() const { return mounts_; }
