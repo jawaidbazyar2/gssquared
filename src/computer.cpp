@@ -538,7 +538,7 @@ void computer_t::update_ludicrous_calibration(
     ludicrous_idle_sum = 0.0f;
 
     const uint32_t n = clock->get_cpu_per_14m();
-    if (avg_idle < 5.0f && n > LUDICROUS_CPU_PER_14M_MIN) {
+    if (avg_idle < 10.0f && n > LUDICROUS_CPU_PER_14M_MIN) {
         const uint32_t next_n = n - 1;
         clock->set_cpu_per_14m(next_n);
         ludicrous_cal_state = LS_CAL_DROPPING;
@@ -546,7 +546,7 @@ void computer_t::update_ludicrous_calibration(
         fprintf(stdout, "Ludicrous: N=%u -> %u (low avg idle %.1f%%)\n", n, next_n, avg_idle);
         return;
     }
-    if (avg_idle > 10.0f && n < LUDICROUS_CPU_PER_14M_MAX) {
+    if (avg_idle > 15.0f && n < LUDICROUS_CPU_PER_14M_MAX) {
         const uint32_t next_n = n + 1;
         clock->set_cpu_per_14m(next_n);
         ludicrous_cal_state = LS_CAL_DROPPING;

@@ -189,10 +189,13 @@ void EmitAssemblyPostamble(AsmFile *a) {
 int liveTest(const MMUTest::Test& test, MMU_IIgs *mmu_iigs) {
     int testnum = test.number;
     int failures = 0;
+    uint32_t cache_page = 0xFFFFFFFFu;
+    uint32_t cache_epoch = 0;
+    const uint8_t *cache_ptr = nullptr;
     printf("Running: %d - %s\n", testnum, test.description.c_str());
     
     for (const auto& op : test.operations) {
-        std::visit([mmu_iigs, &failures](auto&& operation) {
+        std::visit([mmu_iigs, &failures, &cache_page, &cache_epoch, &cache_ptr](auto&& operation) {
             using T = std::decay_t<decltype(operation)>;
             if constexpr (std::is_same_v<T, MMUTest::WriteOp>) {
                 // Handle write
@@ -248,6 +251,30 @@ int liveTest(const MMUTest::Test& test, MMU_IIgs *mmu_iigs) {
                             val);
                     } else {
                         printf("     good: %06X = %02X\n", address, val);
+                    }
+                    // Verify fetch-page fast path agrees with read() and epoch invalidates stale entries.
+                    const uint32_t page = address >> 8;
+                    const uint32_t epoch = mmu_iigs->get_read_map_epoch();
+                    const uint8_t *cached = (page == cache_page && epoch == cache_epoch) ? cache_ptr : nullptr;
+                    if (cached != nullptr && cached[address & 0xFF] != val) {
+                        failures++;
+                        printf("    failed: (stale fetch cache at %06X: cached %02X, read %02X, epoch %u)\n",
+                            address, cached[address & 0xFF], val, epoch);
+                    }
+                    const uint8_t *fp = mmu_iigs->get_fetch_page(address);
+                    if (fp != nullptr) {
+                        if (fp[address & 0xFF] != val) {
+                            failures++;
+                            printf("    failed: (get_fetch_page mismatch at %06X: fp %02X, read %02X)\n",
+                                address, fp[address & 0xFF], val);
+                        }
+                        cache_page = page;
+                        cache_epoch = epoch;
+                        cache_ptr = fp;
+                    } else if (page == cache_page && epoch == cache_epoch) {
+                        failures++;
+                        printf("    failed: (stale fetch cache not invalidated at %06X, epoch %u)\n",
+                            address, epoch);
                     }
                     address++;
                 }

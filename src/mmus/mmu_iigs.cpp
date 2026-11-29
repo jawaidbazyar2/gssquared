@@ -394,7 +394,11 @@ void MMU_IIgs::megaii_compose_map() {
     auto pack = [](bool zp, bool text, bool hires, bool all) -> uint8_t {
         return static_cast<uint8_t>((zp ? kZp : 0) | (text ? kText : 0) | (hires ? kHires : 0) | (all ? kAll : 0));
     };
-    aux_read_flags = pack(n_zp, n_text1_r, n_hires1_r, n_all_r);
+    const uint8_t new_aux_read = pack(n_zp, n_text1_r, n_hires1_r, n_all_r);
+    if (new_aux_read != aux_read_flags) {
+        aux_read_flags = new_aux_read;
+        invalidate_fetch_cache();
+    }
     aux_write_flags = pack(n_zp, n_text1_w, n_hires1_w, n_all_w);
 }
 
@@ -447,6 +451,8 @@ void MMU_IIgs::bsr_map_memory() {
             megaii->map_page_write(i+0xE0, nullptr, "NONE"); // much simpler actually.. no write enable means null write pointer.
         }
     }
+
+    invalidate_fetch_cache();
 
     /* if (DEBUG(DEBUG_LANGCARD)) {
         lc->mmu->dump_page_table(0xD0, 0xD0);
@@ -842,7 +848,7 @@ void MMU_IIgs::reset(bool cold_start) {
     // on RESET, set:
     set_slot_register(0x00);
     set_speed_register(cold_start && is_rom03 ? 0xC0u : 0x80u); // bit 7 slow; ROM03 bit 6 = power-on on cold start
-    reg_shadow = 0x08;
+    set_shadow_register(0x08);
     set_state_register(0x0C); // KEGS does 0x0D - enable ROM RD, 
     set_intcxrom(g_intcxrom); // this is needed to set the C1-CF map correctly.
     // TODO: uh should I reset the LC state here? (or am I doing it via the state register above?)
@@ -856,6 +862,7 @@ void MMU_IIgs::reset(bool cold_start) {
         // don't do this here.
         //megaii->write(0xC054, 0x00);    
     }
+    invalidate_fetch_cache();
 }
 
 void MMU_IIgs::debug_dump(DebugFormatter *df) {

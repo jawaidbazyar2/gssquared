@@ -125,7 +125,30 @@ class MMU_IIgs : public MMU {
 
         const uint8_t *get_fetch_page(uint32_t address) override {
             if (address >= ROM_SPACE_BASE) return nullptr; // preserve CYCLE_TYPE_FAST_ROM timing
-            return MMU::get_fetch_page(address);
+            const uint32_t bank = address >> 16;
+            assert(bank < static_cast<uint32_t>(num_pages));
+            uint8_t *p = read_p[bank];
+            if (p != nullptr) {
+                return p + ((address & 0xFFFFu) & ~0xFFu);
+            }
+            // Shadowed fast RAM banks ($00/$01, or $00..ram_banks-1 when SPEED_SHADOW_ALL).
+            // Banks $E0/$E1 are Mega II (CYCLE_TYPE_SYNC) and unpopulated banks float.
+            if (bank >= ram_banks || bank == 0xE0u || bank == 0xE1u) return nullptr;
+
+            uint32_t eff = address;
+            const uint32_t page = (eff >> 8) & 0xFFu;
+            if (is_iolc_shadowed()) {
+                if (page >= 0xC0u && page <= 0xCFu) return nullptr; // I/O: side effects + CYCLE_TYPE_SYNC
+                if (page >= 0xD0u) {
+                    if (!is_lc_read_enable()) return nullptr; // LC ROM: preserve CYCLE_TYPE_FAST_ROM
+                    if (!is_lc_bank1() && page <= 0xDFu) {
+                        eff -= 0x1000u; // bank 2 lives at $C000
+                    }
+                }
+            }
+            eff += calc_aux_read(eff);
+            if (eff >= get_memory_size()) return nullptr;
+            return main_ram + (eff & ~0xFFu);
         }
 
         /* Odd $2000-$3FFF: (HGR1 clear AND AUXHGR clear) OR SHR clear.
@@ -202,7 +225,11 @@ class MMU_IIgs : public MMU {
             return 0x1'0000 | a16;
         }
 
-        inline void set_shadow_register(uint8_t value) { if (DEBUG(DEBUG_MMUGS)) printf("setting shadow register: %02X\n", value); reg_shadow = value; }
+        inline void set_shadow_register(uint8_t value) {
+            if (DEBUG(DEBUG_MMUGS)) printf("setting shadow register: %02X\n", value);
+            if ((reg_shadow ^ value) & SHADOW_INH_IOLC) invalidate_fetch_cache();
+            reg_shadow = value;
+        }
         inline void set_speed_register(uint8_t value) { 
             if (DEBUG(DEBUG_MMUGS)) printf("setting speed register: %02X\n", value); 
             reg_speed = value;
@@ -214,6 +241,7 @@ class MMU_IIgs : public MMU {
             reg_state = value; 
             ll.FF_READ_ENABLE = !g_rdrom; // sync LC state with state reg 
             ll.FF_BANK_1 = !g_lcbnk2; // this was missing.. 
+            if (changed != 0) invalidate_fetch_cache();
             if (!map_initialized) return;
             // ROM 03 keeps ROMBANK in this register and does not rebuild ROM for it.
             if (is_rom03 && (changed & ~0x02) == 0) return;
@@ -233,9 +261,17 @@ class MMU_IIgs : public MMU {
         void set_ram_shadow_banks();
         //void shadow_register(uint16_t address, bool rw); // track accesses to softswitches the FPI also tracks.
         inline bool is_lc_bank1() { return ll.FF_BANK_1 == 1; }
-        inline void set_lc_bank1(bool value) { ll.FF_BANK_1 = value; g_lcbnk2 = !value; }
+        inline void set_lc_bank1(bool value) {
+            if (ll.FF_BANK_1 != value || g_lcbnk2 != !value) invalidate_fetch_cache();
+            ll.FF_BANK_1 = value;
+            g_lcbnk2 = !value;
+        }
         inline bool is_lc_read_enable() { return ll.FF_READ_ENABLE == 1; }
-        inline void set_lc_read_enable(bool value) { ll.FF_READ_ENABLE = value; g_rdrom = !value; }
+        inline void set_lc_read_enable(bool value) {
+            if (ll.FF_READ_ENABLE != value || g_rdrom != !value) invalidate_fetch_cache();
+            ll.FF_READ_ENABLE = value;
+            g_rdrom = !value;
+        }
         inline bool is_lc_pre_write() { return ll.FF_PRE_WRITE == 1; }
         inline void set_lc_pre_write(bool value) { ll.FF_PRE_WRITE = value; }
         inline bool is_lc_write_enable() { return ll._FF_WRITE_ENABLE == 0; } // reverse sense since this is active low
