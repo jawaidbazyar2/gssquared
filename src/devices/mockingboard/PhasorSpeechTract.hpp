@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Adapted from Henri Asseily's Appletini-One F1.3.11 reference renderer,
 // scripts/ssi263_host/prototype_tract.{h,cpp}, d225b7512e7b1fdf7162a1d90a55e4ef2927ad9d.
 // https://github.com/hasseily/appletini-one

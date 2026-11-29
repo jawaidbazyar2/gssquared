@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-or-later AND BSD-3-Clause
 // SSI-263AP bus and speech model for the Phasor card. The native controller,
 // pitch dividers, source and tract implement Appletini-One F1.3.11.
 
