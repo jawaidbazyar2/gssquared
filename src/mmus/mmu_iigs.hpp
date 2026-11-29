@@ -123,6 +123,11 @@ class MMU_IIgs : public MMU {
             MMU::write(address, value);
         }
 
+        const uint8_t *get_fetch_page(uint32_t address) override {
+            if (address >= ROM_SPACE_BASE) return nullptr; // preserve CYCLE_TYPE_FAST_ROM timing
+            return MMU::get_fetch_page(address);
+        }
+
         /* Odd $2000-$3FFF: (HGR1 clear AND AUXHGR clear) OR SHR clear.
            Odd $4000-$5FFF: (HGR2 clear AND AUXHGR clear) OR SHR clear. */
         inline bool shadow_is_enabled(uint32_t address) {

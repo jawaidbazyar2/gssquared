@@ -67,6 +67,7 @@ class MMU {
         uint32_t page_size = 0;
         uint32_t page_size_bits = 0;
         uint32_t page_size_mask = 0;
+        uint32_t read_map_epoch = 1;
 
         /* static constexpr uint32_t PAGE_SIZE_BITS = __builtin_ctz(PAGE_SIZE);
         static constexpr uint32_t PAGE_MASK = PAGE_SIZE - 1; */
@@ -179,6 +180,21 @@ class MMU {
             return read(address);
         }
 
+        // Monotonic generation counter bumped whenever read mappings change.
+        inline uint32_t get_read_map_epoch() const { return read_map_epoch; }
+        inline void invalidate_fetch_cache() { ++read_map_epoch; }
+
+        // Returns a pointer to the 256-byte host page containing `address` if all
+        // 256 bytes can be read directly with no side effects and default cycle
+        // timing; otherwise returns nullptr and the caller falls back to read().
+        virtual const uint8_t *get_fetch_page(uint32_t address) {
+            uint32_t page = address >> page_size_bits;
+            assert(page < static_cast<uint32_t>(num_pages));
+            uint8_t *p = read_p[page];
+            if (p == nullptr) return nullptr;
+            return p + ((address & page_size_mask) & ~0xFFu);
+        }
+
         void set_floating_bus(uint8_t val) { floating_bus_val = val; }
     
         uint8_t floating_bus_read() { return floating_bus_val; }
@@ -198,6 +214,7 @@ class MMU {
             write_h[page] = {nullptr, nullptr};
             this->read_d[page] = read_d;
             write_d[page] = read_d;
+            ++read_map_epoch;
         }
 
         // map page to read only
@@ -209,6 +226,7 @@ class MMU {
             write_p[page] = nullptr;
             this->read_d[page] = read_d;
             write_d[page] = nullptr;
+            ++read_map_epoch;
         }
 
         void map_page_read(page_t page, uint8_t *data, const char *read_d) {
@@ -217,6 +235,7 @@ class MMU {
             }
             read_p[page] = data;
             this->read_d[page] = read_d;
+            ++read_map_epoch;
         }
 
         void map_page_write(page_t page, uint8_t *data, const char *write_d) {
@@ -256,6 +275,7 @@ class MMU {
         void set_page_read_h(page_t page, read_handler_t handler, const char *read_d) {
             read_h[page] = handler;
             this->read_d[page] = read_d;
+            ++read_map_epoch;
         }
 
         void set_page_write_h(page_t page, write_handler_t handler, const char *write_d) {
@@ -347,6 +367,7 @@ class MMU {
             shadow_h[page] = pte->shadow_h;
             read_d[page] = pte->read_d;
             write_d[page] = pte->write_d;
+            ++read_map_epoch;
         }
 
 };

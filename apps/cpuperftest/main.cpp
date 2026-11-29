@@ -464,16 +464,16 @@ static bool append_log(const Options &opt, double mean_mhz, double sd_mhz, doubl
     }
 
     if (out.tellp() == std::streampos(0)) {
-        out << "# timestamp         |    MHz (mean +/- sd) | ns/cyc (mean +/- sd) |       ms (mean +/- sd)  | w/r/rep/b/tr     |       cycles | description\n";
+        out << "# timestamp         |    MHz (mean +/- sd) | ns/cyc (mean +/- sd) |       ms (mean +/- sd)  | w/r/rep/b/tr/fc            |       cycles | description\n";
     }
 
-    char cfg[40];
-    std::snprintf(cfg, sizeof(cfg), "%d/%d/%d/b=%d/t=%d", opt.warmup, opt.runs, opt.repeat,
-                  opt.batch, TraceRequested::trace_enabled ? 1 : 0);
+    char cfg[48];
+    std::snprintf(cfg, sizeof(cfg), "%d/%d/%d/b=%d/t=%d/fc=%s", opt.warmup, opt.runs, opt.repeat,
+                  opt.batch, TraceRequested::trace_enabled ? 1 : 0, FetchCacheRequested::mode_name);
 
     char line[512];
     std::snprintf(line, sizeof(line),
-                  "%s | %8.3f +/- %7.3f | %8.3f +/- %7.3f | %10.3f +/- %8.3f | %-16s | %12llu | ",
+                  "%s | %8.3f +/- %7.3f | %8.3f +/- %7.3f | %10.3f +/- %8.3f | %-26s | %12llu | ",
                   format_timestamp().c_str(), mean_mhz, sd_mhz, mean_nsc, sd_nsc, mean_ms, sd_ms,
                   cfg, static_cast<unsigned long long>(cycles));
 
@@ -513,8 +513,8 @@ int main(int argc, char **argv) {
     std::printf("description: %s\n", opt.description.c_str());
     std::printf("warmup %d, timed runs %d, repeat %d, batch %d  (cpu->trace off, no SNES display)\n",
                 opt.warmup, opt.runs, opt.repeat, opt.batch);
-    std::printf("TraceRequested::trace_enabled = %d\n",
-                TraceRequested::trace_enabled ? 1 : 0);
+    std::printf("TraceRequested::trace_enabled = %d, FetchCacheRequested::mode = %s\n",
+                TraceRequested::trace_enabled ? 1 : 0, FetchCacheRequested::mode_name);
 
     for (int i = 0; i < opt.warmup; i++) {
         const RunScore s = h.run_once(opt.repeat, opt.batch);

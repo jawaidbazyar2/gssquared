@@ -341,6 +341,10 @@ target_compile_definitions(gs2_headers INTERFACE
 if(DEFINED GS2_TRACE_REQUESTED)
     target_compile_definitions(gs2_headers INTERFACE GS2_TRACE_REQUESTED=${GS2_TRACE_REQUESTED})
 endif()
+# -DGS2_FETCH_CACHE_MODE=0|1|2 selects FetchCacheNone / FetchCacheStatic / FetchCacheEpoch.
+if(DEFINED GS2_FETCH_CACHE_MODE)
+    target_compile_definitions(gs2_headers INTERFACE GS2_FETCH_CACHE_MODE=${GS2_FETCH_CACHE_MODE})
+endif()
 
 # all following targets will link to SDL3
 link_libraries(gs2_headers ${GS2_SDL3} ${GS2_SDL3_NET})

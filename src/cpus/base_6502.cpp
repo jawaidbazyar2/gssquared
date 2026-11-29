@@ -57,7 +57,7 @@
         } \
     }
 
-template<typename CPUTraits, typename TraceTraits = TraceRequested>
+template<typename CPUTraits, typename TraceTraits = TraceRequested, typename FetchCacheTraits = FetchCacheRequested>
 class CPU6502Core : public BaseCPU {
 private:
     // Non-escaping stack snapshot of architectural registers + cached pointers.
@@ -68,6 +68,9 @@ private:
         NClock *clk;
         cpu_state *state;
         system_trace_entry_t &trace_entry;
+        const uint8_t *icache_ptr = nullptr;
+        uint32_t icache_page = 0xFFFFFFFFu;
+        uint32_t icache_epoch = 0;
 
         ExecCtx(cpu_state *s, NClock *c)
             : cpu_regs(*static_cast<const cpu_regs *>(s)),
@@ -76,6 +79,27 @@ private:
               state(s),
               trace_entry(s->trace_entry) {}
     };
+
+    struct FetchRefill {
+        const uint8_t *ptr;
+        uint32_t epoch;
+        uint8_t byte;
+    };
+
+    // Kept out-of-line so the cold virtual MMU call isn't duplicated at every
+    // fetch_pc() site in the opcode switch, and takes only MMU* so &ctx never escapes.
+    __attribute__((noinline))
+    static FetchRefill fetch_pc_slow(MMU *mmu, uint32_t fpc) {
+        const uint8_t *ptr = mmu->get_fetch_page(fpc);
+        if (ptr != nullptr) {
+            uint32_t epoch = 0;
+            if constexpr (FetchCacheTraits::check_epoch) {
+                epoch = mmu->get_read_map_epoch();
+            }
+            return {ptr, epoch, ptr[fpc & 0xFF]};
+        }
+        return {nullptr, 0, mmu->read(fpc)};
+    }
 
     static inline bool mode_mismatch(const ExecCtx *cpu) {
         if constexpr (!CPUTraits::has_65816_ops) {
@@ -427,7 +451,32 @@ inline uint32_t _PC(ExecCtx *cpu) {
 }
 
 inline uint8_t fetch_pc(ExecCtx *cpu) {
-    uint8_t b = cpu->mmu->read(_PC(cpu));
+    uint32_t fpc = _PC(cpu);
+    uint8_t b;
+    if constexpr (FetchCacheTraits::enabled) {
+        uint32_t page = fpc >> 8;
+        bool hit = (page == cpu->icache_page);
+        if constexpr (FetchCacheTraits::check_epoch) {
+            hit = hit && (cpu->mmu->get_read_map_epoch() == cpu->icache_epoch);
+        }
+        if (__builtin_expect(hit, 1)) {
+            b = cpu->icache_ptr[fpc & 0xFF];
+        } else {
+            FetchRefill r = fetch_pc_slow(cpu->mmu, fpc);
+            if (r.ptr != nullptr) {
+                cpu->icache_ptr = r.ptr;
+                cpu->icache_page = page;
+                if constexpr (FetchCacheTraits::check_epoch) {
+                    cpu->icache_epoch = r.epoch;
+                }
+            } else {
+                cpu->icache_page = 0xFFFFFFFFu;
+            }
+            b = r.byte;
+        }
+    } else {
+        b = cpu->mmu->read(fpc);
+    }
     incr_cycles(cpu);
     cpu->pc++;
     return b;
@@ -4089,6 +4138,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                     *static_cast<cpu_regs *>(cpu->state) = static_cast<const cpu_regs &>(*cpu);
                     wdm.handler(cpu->state, wdm.context);
                     static_cast<cpu_regs &>(*cpu) = *static_cast<const cpu_regs *>(cpu->state);
+                    cpu->mmu = cpu->state->mmu;
+                    if constexpr (FetchCacheTraits::enabled) {
+                        cpu->icache_page = 0xFFFFFFFFu;
+                    }
                     if (mode_mismatch(cpu)) {
                         reason = BatchExit::ModeChange;
                     }

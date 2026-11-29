@@ -37,6 +37,11 @@ class MMU_II : public MMU {
         virtual ~MMU_II();
         uint8_t read(uint32_t address) override;
         void write(uint32_t address, uint8_t value) override;
+        const uint8_t *get_fetch_page(uint32_t address) override {
+            uint16_t eaddress = address & 0xFFFF;
+            if ((eaddress >> 12) == 0xC) return nullptr;
+            return MMU::get_fetch_page(eaddress);
+        }
         
         virtual void set_C8xx_handler(SlotType_t slot, void (*handler)(void *context, SlotType_t slot), void *context);
         virtual void set_C0XX_read_handler(uint16_t address, read_handler_t handler);
