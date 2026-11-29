@@ -107,6 +107,7 @@ Device_t Devices[NUM_DEVICE_IDS] = {
     make_device(DEVICE_ID_SUPER_SERIAL, init_slot_ssc, NULL),
     make_device(DEVICE_ID_VOC, init_voc, NULL),
     make_device(DEVICE_ID_RAMWORKS, init_slot_ramworks, NULL),
+    make_device(DEVICE_ID_PHASOR, init_slot_phasor, NULL),
 };
 
 Device_t *get_device(device_id id) {

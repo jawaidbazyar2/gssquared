@@ -374,6 +374,8 @@ add_library(gs2_devices_videx     src/devices/videx/videx.cpp src/devices/videx/
 
 add_library(gs2_devices_mockingboard
     src/devices/mockingboard/mb2.cpp
+    src/devices/mockingboard/phasor.cpp
+    src/devices/mockingboard/SSI263.cpp
     src/devices/mockingboard/ssi263/ssi263.c
     src/devices/mockingboard/ssi263/ssi263dsp.c
 )
