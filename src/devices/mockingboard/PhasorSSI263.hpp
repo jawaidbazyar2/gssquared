@@ -15,16 +15,10 @@
 
 #include "PhasorAudio.hpp"
 
-// SSI-263A register interface and formant speech synthesizer.
-//
-// Audio is synthesized in real time from a glottal source and an LFSR noise
-// source passed through the SC-01A/SSI-263 vocal-tract topology. No recorded
-// phoneme samples are used.
+// SSI-263AP register interface and native SC-02 switched-capacitor tract
+// from Appletini-One F1.3.11.
 class SSI263 {
 public:
-    // Appletini's verified formant coefficient set and audio pipeline run at
-    // 48 kHz. Keep the host implementation on that same timebase so the
-    // fixed-point filters are evaluating the identical transfer functions.
     static constexpr uint32_t kSampleRate = PhasorAudio::kSampleRate;
     static constexpr uint32_t kXckRate = 1000000;
 
@@ -60,9 +54,8 @@ public:
     // Registers 0..4 are DURPHON, INFLECT, RATEINF, CTTRAMP and FILFREQ.
     // The chip decodes registers 4..7 as aliases of FILFREQ.
     void write(uint8_t reg, uint8_t value);
-    // Timestamped production writes distinguish Appletini's FILFREQ-dependent
-    // sample commit from an effective-XCK boundary at accelerated
-    // CPU speeds. The timestamp is in NClock's absolute c14M units.
+    // The caller orders writes and effective XCK edges on the emulated
+    // timeline. A register write takes effect before the next edge.
     void writeTimed(uint8_t reg, uint8_t value, uint64_t c14m_now,
                     uint64_t c14m_rate);
     uint8_t read(uint8_t reg) const;
@@ -85,13 +78,6 @@ public:
     // driven exclusively by clockXck().
     float renderSample();
     float renderSampleTimed(uint64_t c14m_now, uint64_t c14m_rate);
-
-    // The tract passes (0, 1 or 2, from FILFREQ) of the sample the last
-    // renderSample() returned, the one computed from the previous tick. On
-    // Appletini that sample reaches the card mixer 9, 151 or 293 fabric
-    // clocks after that tick; the Phasor's warmth stage takes it with the
-    // sample (PhasorAudio::WarmthChannel).
-    uint8_t renderedSamplePasses() const;
 
     // Mix mono speech into an interleaved stereo Mockingboard frame.
     void mixSamples(std::vector<float> &stereo, uint32_t sample_count);
