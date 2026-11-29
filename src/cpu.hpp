@@ -56,7 +56,7 @@ struct wdm_handler_t {
     void *context = nullptr;
 };
 
-struct cpu_state {
+struct cpu_regs {
     union {
         struct {
             #if SDL_BYTEORDER == SDL_LIL_ENDIAN
@@ -187,13 +187,15 @@ struct cpu_state {
         uint8_t p;  /* Processor Status Register */
     };
     uint8_t E : 1;  /* Emulation Flag */
+    uint8_t irq_pipe = 0;
+};
 
+struct cpu_state : public cpu_regs {
     bool clock_stopped = false; /* if set, the clock is stopped */
 
     uint8_t halt = 0; /* == 1 is HLT instruction halt; == 2 is user halt */
 
     bool irq_asserted = 0; /** bits 0-7 correspond to various IRQ sources */
-    uint8_t irq_pipe = 0;
     uint64_t reset_asserted = 0; /** bits 0-10 correspond to various RESET sources. */
     bool _reset_pending = false; /* if set, the CPU is in the process of resetting */
 

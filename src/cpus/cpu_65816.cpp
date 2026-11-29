@@ -41,13 +41,30 @@ public:
 
     int execute_next(cpu_state* cpu) override {
         // Check for mode changes (REP/SEP instructions, CLC/XCE)
-        update_current_core_if_needed(cpu); // these should be done inside the cores in REP/SEP/XCE somehow rather than impact every instruction.
+        update_current_core_if_needed(cpu);
         return current_core->execute_next(cpu);
     }
+
+    int execute_batch(cpu_state* cpu, int max_insns) override {
+        update_current_core_if_needed(cpu);
+        int executed = 0;
+        while (executed < max_insns) {
+            BatchExit reason = BatchExit::Limit;
+            executed += current_core->execute_batch_core(cpu, max_insns - executed, &reason);
+            if (reason == BatchExit::ModeChange) {
+                update_current_core_if_needed(cpu);
+                continue;
+            }
+            break;
+        }
+        return executed;
+    }
+
     void reset(cpu_state* cpu) override {
         cpu->clock_stopped = false;
         // fill in with register reset logic.
         current_core->reset(cpu);
+        update_current_core_if_needed(cpu);
     }
 
     const char *get_name() override { return current_core->get_name(); }

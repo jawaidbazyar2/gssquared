@@ -4,6 +4,12 @@
 
 struct cpu_state;
 
+enum class BatchExit {
+    Limit,
+    ModeChange,
+    Stopped,
+};
+
 // Base interface for all CPU implementations
 class BaseCPU {
 private:
@@ -15,6 +21,19 @@ public:
     BaseCPU(NClock *clock) { this->clock = clock; }
     virtual ~BaseCPU() = default;
     virtual int execute_next(cpu_state *cpu) = 0;
+    virtual int execute_batch(cpu_state *cpu, int max_insns) {
+        int executed = 0;
+        while (executed < max_insns) {
+            execute_next(cpu);
+            executed++;
+        }
+        return executed;
+    }
+    virtual int execute_batch_core(cpu_state *cpu, int max_insns, BatchExit *exit_reason) {
+        int executed = execute_batch(cpu, max_insns);
+        if (exit_reason) *exit_reason = BatchExit::Limit;
+        return executed;
+    }
     virtual void reset(cpu_state *cpu) = 0;
     virtual const char *get_name() = 0;
     virtual void set_clock(NClock *clock) { this->clock = clock; }

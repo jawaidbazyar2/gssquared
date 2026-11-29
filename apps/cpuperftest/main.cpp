@@ -21,9 +21,11 @@
  * Payload is the snes-tests cputest suite with SNES PPU/display code
  * stripped (apps/cpuperftest/payload). One warmup, then N timed runs.
  * Prints each run's score and its delta from the mean MHz, then the
- * average and sample standard deviation (n-1) across timed runs.
+ * average and sample standard deviation (n-1) across timed runs, and
+ * appends a summary line to the persistent log file.
  *
- *   ./build/cpuperftest [--runs N] [--warmup N] [--repeat N] [--rom PATH]
+ *   ./build/cpuperftest [options] <description>
+ *   ./build/cpuperftest [--runs N] [--warmup N] [--repeat N] [--rom PATH] [--log PATH] -m <description>
  */
 
 #include "cpu.hpp"
@@ -32,12 +34,14 @@
 #include "NClock.hpp"
 #include "memoryspecs.hpp"
 
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -59,11 +63,16 @@ constexpr uint64_t kInsnCap = 2'000'000'000ull;
 #define CPUPERFTEST_DEFAULT_ROM ""
 #endif
 
+constexpr const char *kDefaultLogPath = "/Users/bazyar/Documents/cpuperftest.log";
+
 struct Options {
     int runs = 5;
     int warmup = 1;
     int repeat = 100;
+    int batch = 128;
     std::string rom_path = CPUPERFTEST_DEFAULT_ROM;
+    std::string log_path = kDefaultLogPath;
+    std::string description;
 };
 
 enum class Outcome { Pass, Fail, Cap };
@@ -77,16 +86,44 @@ struct RunScore {
     double ns = 0;
 };
 
+static std::string sanitize_description(const std::string &raw) {
+    std::string s;
+    s.reserve(raw.size());
+    for (unsigned char ch : raw) {
+        if (ch == '\r' || ch == '\n' || ch == '\t') {
+            s.push_back(' ');
+        } else {
+            s.push_back(static_cast<char>(ch));
+        }
+    }
+    size_t start = 0;
+    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) {
+        start++;
+    }
+    size_t end = s.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) {
+        end--;
+    }
+    return s.substr(start, end - start);
+}
+
 static void usage(const char *argv0) {
     std::fprintf(stderr,
-                 "usage: %s [--runs N] [--warmup N] [--repeat N] [--rom PATH]\n"
-                 "  --runs    timed runs (default 5)\n"
-                 "  --warmup  untimed warmup runs (default 1)\n"
-                 "  --repeat  payload iterations per run (default 100)\n",
-                 argv0);
+                 "usage: %s [options] <description>\n"
+                 "       %s [options] -m <description>\n"
+                 "  -m, --desc TEXT   short description of what is being tested (required)\n"
+                 "  --runs N          timed runs (default 5)\n"
+                 "  --warmup N        untimed warmup runs (default 1)\n"
+                 "  --repeat N        payload iterations per run (default 100)\n"
+                 "  --batch N         instructions per execute_batch call (default 64; 1 uses execute_next)\n"
+                 "  --rom PATH        path to test ROM\n"
+                 "  --log PATH        persistent log file (default %s)\n",
+                 argv0, argv0, kDefaultLogPath);
 }
 
 static bool parse_args(int argc, char **argv, Options *opt) {
+    bool has_desc = false;
+    bool positional_only = false;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         auto need = [&](const char *flag) -> const char * {
@@ -96,38 +133,81 @@ static bool parse_args(int argc, char **argv, Options *opt) {
             }
             return argv[++i];
         };
-        if (std::strcmp(a, "--runs") == 0) {
+        if (!positional_only && std::strcmp(a, "--") == 0) {
+            positional_only = true;
+            continue;
+        }
+        if (!positional_only && std::strcmp(a, "--runs") == 0) {
             const char *v = need(a);
             if (!v) {
                 return false;
             }
             opt->runs = std::atoi(v);
-        } else if (std::strcmp(a, "--warmup") == 0) {
+        } else if (!positional_only && std::strcmp(a, "--warmup") == 0) {
             const char *v = need(a);
             if (!v) {
                 return false;
             }
             opt->warmup = std::atoi(v);
-        } else if (std::strcmp(a, "--repeat") == 0) {
+        } else if (!positional_only && std::strcmp(a, "--repeat") == 0) {
             const char *v = need(a);
             if (!v) {
                 return false;
             }
             opt->repeat = std::atoi(v);
-        } else if (std::strcmp(a, "--rom") == 0) {
+        } else if (!positional_only && std::strcmp(a, "--batch") == 0) {
+            const char *v = need(a);
+            if (!v) {
+                return false;
+            }
+            opt->batch = std::atoi(v);
+        } else if (!positional_only && std::strcmp(a, "--rom") == 0) {
             const char *v = need(a);
             if (!v) {
                 return false;
             }
             opt->rom_path = v;
-        } else if (std::strcmp(a, "-h") == 0 || std::strcmp(a, "--help") == 0) {
+        } else if (!positional_only && std::strcmp(a, "--log") == 0) {
+            const char *v = need(a);
+            if (!v) {
+                return false;
+            }
+            opt->log_path = v;
+        } else if (!positional_only &&
+                   (std::strcmp(a, "-m") == 0 || std::strcmp(a, "--desc") == 0 ||
+                    std::strcmp(a, "--description") == 0)) {
+            const char *v = need(a);
+            if (!v) {
+                return false;
+            }
+            if (has_desc) {
+                std::fprintf(stderr, "description specified more than once\n");
+                usage(argv[0]);
+                return false;
+            }
+            opt->description = sanitize_description(v);
+            has_desc = true;
+        } else if (!positional_only && (std::strcmp(a, "-h") == 0 || std::strcmp(a, "--help") == 0)) {
             usage(argv[0]);
             return false;
-        } else {
+        } else if (!positional_only && a[0] == '-') {
             std::fprintf(stderr, "unknown argument: %s\n", a);
             usage(argv[0]);
             return false;
+        } else {
+            if (has_desc) {
+                std::fprintf(stderr, "unexpected extra argument: %s (quote multi-word descriptions)\n", a);
+                usage(argv[0]);
+                return false;
+            }
+            opt->description = sanitize_description(a);
+            has_desc = true;
         }
+    }
+    if (!has_desc || opt->description.empty()) {
+        std::fprintf(stderr, "a non-empty short description is required\n");
+        usage(argv[0]);
+        return false;
     }
     if (opt->runs < 1) {
         std::fprintf(stderr, "--runs must be >= 1\n");
@@ -141,8 +221,16 @@ static bool parse_args(int argc, char **argv, Options *opt) {
         std::fprintf(stderr, "--repeat must be >= 1\n");
         return false;
     }
+    if (opt->batch < 1) {
+        std::fprintf(stderr, "--batch must be >= 1\n");
+        return false;
+    }
     if (opt->rom_path.empty()) {
         std::fprintf(stderr, "no ROM path (pass --rom)\n");
+        return false;
+    }
+    if (opt->log_path.empty()) {
+        std::fprintf(stderr, "--log path must not be empty\n");
         return false;
     }
     return true;
@@ -265,25 +353,52 @@ struct Harness {
         cpu->reset();
     }
 
-    Outcome execute_until_halt(uint64_t *insns) {
+    Outcome execute_until_halt(uint64_t *insns, int batch_size) {
+        if (batch_size <= 1) {
+            while (*insns < kInsnCap) {
+                const uint32_t opc = cpu->full_pc & 0x00FFFFFFu;
+                const uint8_t op = memory[opc];
+                cpu->core->execute_next(cpu.get());
+                (*insns)++;
+
+                if (cpu->clock_stopped) {
+                    return passed(memory.get()) ? Outcome::Pass : Outcome::Fail;
+                }
+                const uint32_t pc = cpu->full_pc & 0x00FFFFFFu;
+                if (pc == opc && op != kOpMVN && op != kOpMVP) {
+                    return passed(memory.get()) ? Outcome::Pass : Outcome::Fail;
+                }
+            }
+            return Outcome::Cap;
+        }
+
         while (*insns < kInsnCap) {
             const uint32_t opc = cpu->full_pc & 0x00FFFFFFu;
-            const uint8_t op = memory[opc];
-            cpu->core->execute_next(cpu.get());
-            (*insns)++;
+            const int executed = cpu->core->execute_batch(cpu.get(), batch_size);
+            *insns += static_cast<uint64_t>(executed);
 
             if (cpu->clock_stopped) {
                 return passed(memory.get()) ? Outcome::Pass : Outcome::Fail;
             }
             const uint32_t pc = cpu->full_pc & 0x00FFFFFFu;
-            if (pc == opc && op != kOpMVN && op != kOpMVP) {
-                return passed(memory.get()) ? Outcome::Pass : Outcome::Fail;
+            if (pc == opc) {
+                const uint8_t op = memory[pc];
+                if (op != kOpMVN && op != kOpMVP) {
+                    cpu->core->execute_next(cpu.get());
+                    (*insns)++;
+                    if (cpu->clock_stopped) {
+                        return passed(memory.get()) ? Outcome::Pass : Outcome::Fail;
+                    }
+                    if ((cpu->full_pc & 0x00FFFFFFu) == pc) {
+                        return passed(memory.get()) ? Outcome::Pass : Outcome::Fail;
+                    }
+                }
             }
         }
         return Outcome::Cap;
     }
 
-    RunScore run_once(int repeat) {
+    RunScore run_once(int repeat, int batch_size) {
         RunScore s;
         uint64_t insns = 0;
         double ns = 0;
@@ -292,7 +407,7 @@ struct Harness {
             reload();
             const uint64_t c0 = clock->get_cycles();
             const auto t0 = std::chrono::steady_clock::now();
-            s.outcome = execute_until_halt(&insns);
+            s.outcome = execute_until_halt(&insns, batch_size);
             const auto t1 = std::chrono::steady_clock::now();
             ns += std::chrono::duration<double, std::nano>(t1 - t0).count();
             cycles += clock->get_cycles() - c0;
@@ -324,6 +439,57 @@ static void print_run(const char *label, const RunScore &s, const double *mhz_me
     std::printf("\n");
 }
 
+static std::string format_timestamp() {
+    const std::time_t now = std::time(nullptr);
+    std::tm tm_buf{};
+#ifdef _WIN32
+    localtime_s(&tm_buf, &now);
+#else
+    localtime_r(&now, &tm_buf);
+#endif
+    char buf[32];
+    if (std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_buf) == 0) {
+        return "0000-00-00 00:00:00";
+    }
+    return buf;
+}
+
+static bool append_log(const Options &opt, double mean_mhz, double sd_mhz, double mean_nsc,
+                       double sd_nsc, double mean_ms, double sd_ms, uint64_t cycles,
+                       bool cycles_match) {
+    std::ofstream out(opt.log_path, std::ios::app | std::ios::ate);
+    if (!out) {
+        std::fprintf(stderr, "failed to open log file %s\n", opt.log_path.c_str());
+        return false;
+    }
+
+    if (out.tellp() == std::streampos(0)) {
+        out << "# timestamp         |    MHz (mean +/- sd) | ns/cyc (mean +/- sd) |       ms (mean +/- sd)  | w/r/rep/b/tr     |       cycles | description\n";
+    }
+
+    char cfg[40];
+    std::snprintf(cfg, sizeof(cfg), "%d/%d/%d/b=%d/t=%d", opt.warmup, opt.runs, opt.repeat,
+                  opt.batch, TraceRequested::trace_enabled ? 1 : 0);
+
+    char line[512];
+    std::snprintf(line, sizeof(line),
+                  "%s | %8.3f +/- %7.3f | %8.3f +/- %7.3f | %10.3f +/- %8.3f | %-16s | %12llu | ",
+                  format_timestamp().c_str(), mean_mhz, sd_mhz, mean_nsc, sd_nsc, mean_ms, sd_ms,
+                  cfg, static_cast<unsigned long long>(cycles));
+
+    out << line << opt.description;
+    if (!cycles_match) {
+        out << " [CYCLES MISMATCH]";
+    }
+    out << '\n';
+    out.flush();
+    if (!out) {
+        std::fprintf(stderr, "failed to write to log file %s\n", opt.log_path.c_str());
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -344,13 +510,14 @@ int main(int argc, char **argv) {
 
     std::printf("65816 CPU performance  payload %s  (%zu bytes, %zu LoROM banks)\n",
                 opt.rom_path.c_str(), h.rom.size(), h.rom.size() / kLoromBankBytes);
-    std::printf("warmup %d, timed runs %d, repeat %d  (cpu->trace off, no SNES display)\n",
-                opt.warmup, opt.runs, opt.repeat);
+    std::printf("description: %s\n", opt.description.c_str());
+    std::printf("warmup %d, timed runs %d, repeat %d, batch %d  (cpu->trace off, no SNES display)\n",
+                opt.warmup, opt.runs, opt.repeat, opt.batch);
     std::printf("TraceRequested::trace_enabled = %d\n",
                 TraceRequested::trace_enabled ? 1 : 0);
 
     for (int i = 0; i < opt.warmup; i++) {
-        const RunScore s = h.run_once(opt.repeat);
+        const RunScore s = h.run_once(opt.repeat, opt.batch);
         char label[16];
         std::snprintf(label, sizeof(label), "warmup");
         print_run(label, s, nullptr);
@@ -363,7 +530,7 @@ int main(int argc, char **argv) {
     std::vector<RunScore> scores;
     scores.reserve(static_cast<size_t>(opt.runs));
     for (int i = 0; i < opt.runs; i++) {
-        const RunScore s = h.run_once(opt.repeat);
+        const RunScore s = h.run_once(opt.repeat, opt.batch);
         scores.push_back(s);
         if (s.outcome != Outcome::Pass) {
             char label[16];
@@ -415,5 +582,11 @@ int main(int argc, char **argv) {
                 mean_mhz);
     std::printf("stddev    %10.3f ms                  %8.3f ns/cyc  %8.3f MHz\n", sd_ms, sd_nsc,
                 sd_mhz);
+
+    if (!append_log(opt, mean_mhz, sd_mhz, mean_nsc, sd_nsc, mean_ms, sd_ms, cycles0,
+                    cycles_match)) {
+        return 1;
+    }
+    std::printf("logged to %s\n", opt.log_path.c_str());
     return 0;
 }
