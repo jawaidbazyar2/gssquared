@@ -2,7 +2,7 @@
 #include <cstring>
 #include <vector>
 
-#include "devices/pdblock3/AppletiniMemoryApi.hpp"
+#include "devices/appletini/AppletiniMemoryApi.hpp"
 
 namespace {
 

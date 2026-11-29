@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "devices/pdblock3/AppletiniRamWorksConfig.hpp"
+#include "devices/appletini/AppletiniRamWorksConfig.hpp"
 #include "paths.hpp"
 #include "util/ConfigDraft.hpp"
 #include "util/SystemConfig.hpp"

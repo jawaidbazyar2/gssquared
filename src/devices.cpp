@@ -29,6 +29,7 @@
 #include "devices/thunderclock_plus/thunderclockplus.hpp"
 #include "devices/pdblock2/pdblock2.hpp"
 #include "devices/pdblock3/pdblock3.hpp"
+#include "devices/appletini/appletini.hpp"
 #include "devices/parallel/parallel.hpp"
 #include "devices/videx/videx.hpp"
 #include "devices/mockingboard/mb2.hpp"

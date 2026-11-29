@@ -25,7 +25,7 @@
 #include "util/SoundEffect.hpp"
 #include "util/StorageDevice.hpp"
 #include "systemconfig.hpp"
-#include "devices/pdblock3/AppletiniSpeedControl.hpp"
+#include "devices/appletini/AppletiniSpeedControl.hpp"
 #include "device_reset_id.hpp"
 
 class SlotManager_t; // forward declare.

@@ -1,6 +1,6 @@
 #include <cstdio>
 
-#include "devices/pdblock3/AppletiniSpeedControl.hpp"
+#include "devices/appletini/AppletiniSpeedControl.hpp"
 
 uint64_t debug_level = 0;
 
