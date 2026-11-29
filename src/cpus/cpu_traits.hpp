@@ -9,6 +9,7 @@ enum class BatchExit {
     Limit,
     ModeChange,
     Stopped,
+    EventChanged,
 };
 
 // Base interface for all CPU implementations

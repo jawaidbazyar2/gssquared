@@ -92,6 +92,7 @@ private:
         uint16_t d;          // full 16-bit direct page register
         uint8_t  p;          // processor status flags (plain byte, no bitfields)
         uint8_t  irq_pipe;
+        BatchExit reason = BatchExit::Limit;
         uint32_t fast_cycles_rem; // local down-counter synced to clk on slow-path/I/O/exit
 
         MMU *mmu;
@@ -176,8 +177,14 @@ private:
     };
 
     struct BusReadIO {
-        uint8_t data;
         uint32_t fast_rem;
+        uint8_t data;
+        bool event_changed;
+    };
+
+    struct BusWriteIO {
+        uint32_t fast_rem;
+        bool event_changed;
     };
 
     // Kept out-of-line so the cold virtual MMU call isn't duplicated at every
@@ -211,15 +218,29 @@ private:
     GS2_COLD
     static BusReadIO bus_read_io_slow(MMU *mmu, NClock *clk, uint32_t addr, uint32_t fast_rem) {
         clk->commit_fast_cycles(fast_rem);
+        const uint64_t prev_c14m = clk->c14m.next_event().v;
+        const uint64_t prev_vid  = clk->vid.next_event().v;
+        const uint64_t prev_cpu  = clk->cpu.next_event().v;
         uint8_t data = mmu->read(addr);
-        return {data, clk->begin_fast_cycles()};
+        const bool event_changed =
+            (clk->c14m.next_event().v < prev_c14m) ||
+            (clk->vid.next_event().v  < prev_vid)  ||
+            (clk->cpu.next_event().v  < prev_cpu);
+        return {clk->begin_fast_cycles(), data, event_changed};
     }
 
     GS2_COLD
-    static uint32_t bus_write_io_slow(MMU *mmu, NClock *clk, uint32_t addr, uint8_t data, uint32_t fast_rem) {
+    static BusWriteIO bus_write_io_slow(MMU *mmu, NClock *clk, uint32_t addr, uint8_t data, uint32_t fast_rem) {
         clk->commit_fast_cycles(fast_rem);
+        const uint64_t prev_c14m = clk->c14m.next_event().v;
+        const uint64_t prev_vid  = clk->vid.next_event().v;
+        const uint64_t prev_cpu  = clk->cpu.next_event().v;
         mmu->write(addr, data);
-        return clk->begin_fast_cycles();
+        const bool event_changed =
+            (clk->c14m.next_event().v < prev_c14m) ||
+            (clk->vid.next_event().v  < prev_vid)  ||
+            (clk->cpu.next_event().v  < prev_cpu);
+        return {clk->begin_fast_cycles(), event_changed};
     }
 
     static GS2_FORCE_INLINE bool mode_mismatch(const ExecCtx *cpu) {
@@ -296,6 +317,9 @@ GS2_FORCE_INLINE uint8_t bus_read(ExecCtx *cpu, uint32_t addr) {
         BusReadIO r = bus_read_io_slow(cpu->mmu, cpu->clk, a, cpu->fast_cycles_rem);
         data = r.data;
         cpu->fast_cycles_rem = r.fast_rem;
+        if (__builtin_expect(r.event_changed, 0)) {
+            cpu->reason = BatchExit::EventChanged;
+        }
     } else {
         data = cpu->mmu->read(a);
     }
@@ -305,7 +329,11 @@ GS2_FORCE_INLINE uint8_t bus_read(ExecCtx *cpu, uint32_t addr) {
 GS2_FORCE_INLINE void bus_write(ExecCtx *cpu, uint32_t addr, uint8_t data) {
     uint32_t a = addr & 0xFFFFFFu;
     if (__builtin_expect((a & 0xF000u) == 0xC000u, 0)) {
-        cpu->fast_cycles_rem = bus_write_io_slow(cpu->mmu, cpu->clk, a, data, cpu->fast_cycles_rem);
+        BusWriteIO r = bus_write_io_slow(cpu->mmu, cpu->clk, a, data, cpu->fast_cycles_rem);
+        cpu->fast_cycles_rem = r.fast_rem;
+        if (__builtin_expect(r.event_changed, 0)) {
+            cpu->reason = BatchExit::EventChanged;
+        }
     } else {
         cpu->mmu->write(a, data);
     }
@@ -638,6 +666,9 @@ GS2_FORCE_INLINE uint8_t fetch_pc(ExecCtx *cpu) {
             BusReadIO r = bus_read_io_slow(cpu->mmu, cpu->clk, fpc, cpu->fast_cycles_rem);
             b = r.data;
             cpu->fast_cycles_rem = r.fast_rem;
+            if (__builtin_expect(r.event_changed, 0)) {
+                cpu->reason = BatchExit::EventChanged;
+            }
         } else {
             b = cpu->mmu->read(fpc);
         }
@@ -2374,21 +2405,20 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
     ExecCtx ctx(ext_cpu, this->clock);
     ExecCtx *cpu = &ctx;
     system_trace_entry_t *tb = &ext_cpu->trace_entry;
-    BatchExit reason = BatchExit::Limit;
     int rem = max_insns;
 
     while (rem > 0) {
     if (cpu->state->clock_stopped) { // clock stopped.
         incr_cycles(cpu);
         rem--;
-        reason = BatchExit::Stopped;
+        cpu->reason = BatchExit::Stopped;
         break;
     }
 
     if (cpu->state->reset_asserted) {
         incr_cycles(cpu);
         rem--;
-        reason = BatchExit::Stopped;
+        cpu->reason = BatchExit::Stopped;
         break;
     }
     TRACE(
@@ -2480,7 +2510,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         } else {
             incr_cycles(cpu);
             rem--;
-            reason = BatchExit::Stopped;
+            cpu->reason = BatchExit::Stopped;
             break;
         }
     }
@@ -3589,7 +3619,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                         cpu->clear_xy_hi();
                     }
                     if (mode_mismatch(cpu)) {
-                        reason = BatchExit::ModeChange;
+                        cpu->reason = BatchExit::ModeChange;
                     }
                 } else if constexpr (CPUTraits::has_65816_ops && CPUTraits::e_mode) {
                     // when e flag=1, m/x are forced to 1, so after plp, both flags will still be 1 no matter what is pulled from stack.
@@ -4097,7 +4127,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                     if constexpr (!CPUTraits::e_mode) {
                         cpu->set_pb(pop_byte(cpu));
                         if (mode_mismatch(cpu)) {
-                            reason = BatchExit::ModeChange;
+                            cpu->reason = BatchExit::ModeChange;
                         }
                     }
                 } else {
@@ -4286,15 +4316,17 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 TRACE(cpu->trace_entry.operand = N; cpu->trace_entry.f_data_sz = 1;)
                 wdm_handler_t &wdm = cpu->state->wdm_handlers[N];
                 if (wdm.handler) {
+                    cpu->clk->commit_fast_cycles(cpu->fast_cycles_rem);
                     cpu->store_back(cpu->state);
                     wdm.handler(cpu->state, wdm.context);
                     cpu->load_from(cpu->state);
                     cpu->mmu = cpu->state->mmu;
+                    cpu->fast_cycles_rem = cpu->clk->begin_fast_cycles();
                     if constexpr (FetchCacheTraits::enabled) {
                         cpu->icache_page = 0xFFFFFFFFu;
                     }
-                    if (mode_mismatch(cpu)) {
-                        reason = BatchExit::ModeChange;
+                    if ((cpu->state->E != static_cast<uint8_t>(CPUTraits::e_mode)) || mode_mismatch(cpu)) {
+                        cpu->reason = BatchExit::ModeChange;
                     }
                 }
             } else if constexpr (CPUTraits::has_65c02_ops) {
@@ -4339,7 +4371,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc)); // 2a
                 if constexpr (!CPUTraits::e_mode) {
                     if (mode_mismatch(cpu)) {
-                        reason = BatchExit::ModeChange;
+                        cpu->reason = BatchExit::ModeChange;
                     }
                 }
             } else if constexpr (CPUTraits::has_65c02_ops) {
@@ -4363,7 +4395,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc)); // 2a
                 if constexpr (!CPUTraits::e_mode) {
                     if (mode_mismatch(cpu)) {
-                        reason = BatchExit::ModeChange;
+                        cpu->reason = BatchExit::ModeChange;
                     }
                 }
             } else if constexpr (CPUTraits::has_65c02_ops) {
@@ -4914,7 +4946,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 incr_cycles(cpu); // ticks 2 cycles past the opcode.
                 incr_cycles(cpu);
                 if (cpu->state->rdy) {
-                    reason = BatchExit::Stopped;
+                    cpu->reason = BatchExit::Stopped;
                 }
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
@@ -4927,7 +4959,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 cpu->state->clock_stopped = true;
                 incr_cycles(cpu); // ticks 2 cycles past the opcode.
                 incr_cycles(cpu);
-                reason = BatchExit::Stopped;
+                cpu->reason = BatchExit::Stopped;
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4957,7 +4989,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
                 if (new_E != static_cast<uint8_t>(CPUTraits::e_mode)) {
                     cpu->state->E = new_E;
-                    reason = BatchExit::ModeChange;
+                    cpu->reason = BatchExit::ModeChange;
                 }
             } else if constexpr (CPUTraits::has_65c02_ops) { // invalid opcode
                 invalid_nop(cpu, 1, 1);
@@ -4974,17 +5006,15 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
     TRACE(if (cpu->state->trace) cpu->state->trace_buffer->add_entry(cpu->trace_entry);)
     rem--;
-    if constexpr (CPUTraits::has_65816_ops) {
-        if (reason != BatchExit::Limit) {
-            break;
-        }
+    if (cpu->reason != BatchExit::Limit) {
+        break;
     }
     }
 
     ctx.clk->commit_fast_cycles(ctx.fast_cycles_rem);
     ctx.store_back(ext_cpu);
     if (exit_reason) {
-        *exit_reason = reason;
+        *exit_reason = ctx.reason;
     }
     return max_insns - rem;
 }

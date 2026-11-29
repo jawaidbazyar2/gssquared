@@ -25,9 +25,9 @@
 #include "util/DebugFormatter.hpp"
 #include <functional>
 
-// Max CPU cycles per 14M tick in ludicrous (auto) mode (~229 MHz).
-static constexpr uint32_t LUDICROUS_CPU_PER_14M_MAX = 20;
-static constexpr uint32_t LUDICROUS_CPU_PER_14M_MIN = 2;
+// Max CPU cycles per 14M tick in ludicrous (auto) mode (~430 MHz).
+static constexpr uint32_t LUDICROUS_CPU_PER_14M_MAX = 30;
+static constexpr uint32_t LUDICROUS_CPU_PER_14M_MIN = 1;
 
 typedef enum {
     CLOCK_FREE_RUN = 0,
@@ -169,6 +169,43 @@ public:
         c14m.process_due();
         vid.process_due();
         cpu.process_due();
+    }
+
+    // Maximum instructions safe to run in one execute_batch() without
+    // overshooting any scheduled ClockRail event or frame_end_c14M.
+    // Conservative worst-case per 8-cycle 65816 instruction:
+    //   cpu <= 8 cycles (>> 3), vid <= 16 (>> 4; actual max 9),
+    //   c14m <= 128 (>> 7; actual max 127 incl. IIgs SYNC + scanline stretch).
+    inline int max_safe_batch_insns(int cap) const {
+        uint64_t c14m_limit = frame_end_c14M;
+        const uint64_t c14m_evt = c14m.next_event().v;
+        if (c14m_evt < c14m_limit) c14m_limit = c14m_evt;
+
+        const uint64_t c14m_now = c14m.now().v;
+        if (c14m_now >= c14m_limit) return 1;
+        uint64_t n = (c14m_limit - c14m_now) >> 7;
+        if (n <= 1) return 1;
+        if (n > static_cast<uint64_t>(cap)) n = static_cast<uint64_t>(cap);
+
+        const uint64_t vid_evt = vid.next_event().v;
+        if (vid_evt != UINT64_MAX) {
+            const uint64_t vid_now = vid.now().v;
+            if (vid_now >= vid_evt) return 1;
+            const uint64_t nv = (vid_evt - vid_now) >> 4;
+            if (nv <= 1) return 1;
+            if (nv < n) n = nv;
+        }
+
+        const uint64_t cpu_evt = cpu.next_event().v;
+        if (cpu_evt != UINT64_MAX) {
+            const uint64_t cpu_now = cpu.now().v;
+            if (cpu_now >= cpu_evt) return 1;
+            const uint64_t nc = (cpu_evt - cpu_now) >> 3;
+            if (nc <= 1) return 1;
+            if (nc < n) n = nc;
+        }
+
+        return static_cast<int>(n);
     }
     inline uint64_t get_hz_rate() {
         if (clock_mode == CLOCK_FREE_RUN) {
