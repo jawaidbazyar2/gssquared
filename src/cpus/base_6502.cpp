@@ -57,13 +57,40 @@
         } \
     }
 
+#if defined(__GNUC__) || defined(__clang__)
+#define GS2_FORCE_INLINE __attribute__((always_inline)) inline
+#define GS2_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define GS2_FORCE_INLINE __forceinline
+#define GS2_NOINLINE __declspec(noinline)
+#else
+#define GS2_FORCE_INLINE inline
+#define GS2_NOINLINE
+#endif
+
 template<typename CPUTraits, typename TraceTraits = TraceRequested, typename FetchCacheTraits = FetchCacheRequested>
 class CPU6502Core : public BaseCPU {
 private:
+    static constexpr uint8_t FLAG_X_BIT = FLAG_B;       // 0x10 (65816 X / 6502 B)
+    static constexpr uint8_t FLAG_M_BIT = FLAG_UNUSED;  // 0x20 (65816 M / 6502 unused)
+
     // Non-escaping stack snapshot of architectural registers + cached pointers.
-    // Because &ctx never escapes execute_batch_core(), the compiler can keep
-    // register fields in host registers across virtual MMU/clock calls.
-    struct ExecCtx : public cpu_regs {
+    // Stored as plain non-union integer scalars (NOT inheriting cpu_regs) so LLVM
+    // SROA keeps each register in a single SSA scalar instead of splitting union
+    // halves and bitfields across the 256-case switch.
+    struct ExecCtx {
+        uint32_t pb_24;      // (pb << 16), bits 16..23 only
+        uint32_t db_24;      // (db << 16), bits 16..23 only
+        uint16_t pc;         // 16-bit program counter
+        uint16_t sp;         // full 16-bit stack pointer
+        uint16_t a;          // full 16-bit accumulator C (B:A)
+        uint16_t x;          // full 16-bit X (hi byte always 0 when x_16 == false)
+        uint16_t y;          // full 16-bit Y (hi byte always 0 when x_16 == false)
+        uint16_t d;          // full 16-bit direct page register
+        uint8_t  p;          // processor status flags (plain byte, no bitfields)
+        uint8_t  E;          // emulation mode flag (0 or 1)
+        uint8_t  irq_pipe;
+
         MMU *mmu;
         NClock *clk;
         cpu_state *state;
@@ -72,12 +99,71 @@ private:
         uint32_t icache_page = 0xFFFFFFFFu;
         uint32_t icache_epoch = 0;
 
-        ExecCtx(cpu_state *s, NClock *c)
-            : cpu_regs(*static_cast<const cpu_regs *>(s)),
-              mmu(s->mmu),
+        GS2_FORCE_INLINE void load_from(const cpu_state *s) {
+            pb_24 = static_cast<uint32_t>(s->pb) << 16;
+            db_24 = static_cast<uint32_t>(s->db) << 16;
+            pc = s->pc;
+            sp = s->sp;
+            a = s->a;
+            x = s->x;
+            y = s->y;
+            d = s->d;
+            p = s->p;
+            E = s->E;
+            irq_pipe = s->irq_pipe;
+        }
+
+        GS2_FORCE_INLINE void store_back(cpu_state *s) const {
+            s->full_pc = 0;
+            s->pc = pc;
+            s->pb = static_cast<uint8_t>(pb_24 >> 16);
+            s->full_db = 0;
+            s->db = static_cast<uint8_t>(db_24 >> 16);
+            s->sp = sp;
+            s->a = a;
+            s->x = x;
+            s->y = y;
+            s->d = d;
+            s->p = p;
+            s->E = E;
+            s->irq_pipe = irq_pipe;
+        }
+
+        GS2_FORCE_INLINE ExecCtx(cpu_state *s, NClock *c)
+            : mmu(s->mmu),
               clk(c),
               state(s),
-              trace_entry(s->trace_entry) {}
+              trace_entry(s->trace_entry) {
+            load_from(s);
+        }
+
+        GS2_FORCE_INLINE uint8_t get_C() const { return p & FLAG_C; }
+        GS2_FORCE_INLINE bool    get_Z() const { return (p & FLAG_Z) != 0; }
+        GS2_FORCE_INLINE bool    get_I() const { return (p & FLAG_I) != 0; }
+        GS2_FORCE_INLINE bool    get_D() const { return (p & FLAG_D) != 0; }
+        GS2_FORCE_INLINE bool    get_V() const { return (p & FLAG_V) != 0; }
+        GS2_FORCE_INLINE bool    get_N() const { return (p & FLAG_N) != 0; }
+        GS2_FORCE_INLINE bool    get_X_flag() const { return (p & FLAG_X_BIT) != 0; }
+        GS2_FORCE_INLINE bool    get_M_flag() const { return (p & FLAG_M_BIT) != 0; }
+
+        GS2_FORCE_INLINE void set_C(bool v) { p = v ? static_cast<uint8_t>(p | FLAG_C) : static_cast<uint8_t>(p & ~FLAG_C); }
+        GS2_FORCE_INLINE void set_Z(bool v) { p = v ? static_cast<uint8_t>(p | FLAG_Z) : static_cast<uint8_t>(p & ~FLAG_Z); }
+        GS2_FORCE_INLINE void set_I(bool v) { p = v ? static_cast<uint8_t>(p | FLAG_I) : static_cast<uint8_t>(p & ~FLAG_I); }
+        GS2_FORCE_INLINE void set_D(bool v) { p = v ? static_cast<uint8_t>(p | FLAG_D) : static_cast<uint8_t>(p & ~FLAG_D); }
+        GS2_FORCE_INLINE void set_V(bool v) { p = v ? static_cast<uint8_t>(p | FLAG_V) : static_cast<uint8_t>(p & ~FLAG_V); }
+        GS2_FORCE_INLINE void set_N(bool v) { p = v ? static_cast<uint8_t>(p | FLAG_N) : static_cast<uint8_t>(p & ~FLAG_N); }
+
+        GS2_FORCE_INLINE uint8_t get_pb() const { return static_cast<uint8_t>(pb_24 >> 16); }
+        GS2_FORCE_INLINE void    set_pb(uint8_t v) { pb_24 = static_cast<uint32_t>(v) << 16; }
+        GS2_FORCE_INLINE uint8_t get_db() const { return static_cast<uint8_t>(db_24 >> 16); }
+        GS2_FORCE_INLINE void    set_db(uint8_t v) { db_24 = static_cast<uint32_t>(v) << 16; }
+
+        GS2_FORCE_INLINE uint8_t get_a_lo() const { return static_cast<uint8_t>(a); }
+        GS2_FORCE_INLINE void    set_a_lo(uint8_t v) { a = static_cast<uint16_t>((a & 0xFF00u) | v); }
+        GS2_FORCE_INLINE uint8_t get_sp_lo() const { return static_cast<uint8_t>(sp); }
+        GS2_FORCE_INLINE void    set_sp_lo(uint8_t v) { sp = static_cast<uint16_t>((sp & 0xFF00u) | v); }
+        GS2_FORCE_INLINE void    force_sp_page1() { sp = static_cast<uint16_t>(0x0100u | (sp & 0x00FFu)); }
+        GS2_FORCE_INLINE void    clear_xy_hi() { x &= 0x00FFu; y &= 0x00FFu; }
     };
 
     struct FetchRefill {
@@ -88,7 +174,7 @@ private:
 
     // Kept out-of-line so the cold virtual MMU call isn't duplicated at every
     // fetch_pc() site in the opcode switch, and takes only MMU* so &ctx never escapes.
-    __attribute__((noinline))
+    GS2_NOINLINE
     static FetchRefill fetch_pc_slow(MMU *mmu, uint32_t fpc) {
         const uint8_t *ptr = mmu->get_fetch_page(fpc);
         if (ptr != nullptr) {
@@ -101,15 +187,15 @@ private:
         return {nullptr, 0, mmu->read(fpc)};
     }
 
-    static inline bool mode_mismatch(const ExecCtx *cpu) {
+    static GS2_FORCE_INLINE bool mode_mismatch(const ExecCtx *cpu) {
         if constexpr (!CPUTraits::has_65816_ops) {
             return false;
         } else if constexpr (CPUTraits::e_mode) {
             return cpu->E == 0;
         } else {
-            constexpr uint8_t expected_m = CPUTraits::m_16 ? 0 : 1;
-            constexpr uint8_t expected_x = CPUTraits::x_16 ? 0 : 1;
-            return (cpu->E != 0) || (cpu->_M != expected_m) || (cpu->_X != expected_x);
+            constexpr uint8_t expected_mx =
+                (CPUTraits::m_16 ? 0 : FLAG_M_BIT) | (CPUTraits::x_16 ? 0 : FLAG_X_BIT);
+            return (cpu->E != 0) || ((cpu->p & (FLAG_M_BIT | FLAG_X_BIT)) != expected_mx);
         }
     }
 
@@ -117,9 +203,9 @@ public:
     CPU6502Core(NClock *clock) : BaseCPU(clock) {
     }
 
-    inline void incr_cycles(ExecCtx *cpu) { 
+    GS2_FORCE_INLINE void incr_cycles(ExecCtx *cpu) { 
         // this has the loss down to 13emhz.
-        cpu->irq_pipe = (cpu->irq_pipe << 1) | ((!cpu->I & cpu->state->irq_asserted)); // T2: Test IRQ and I penultimate
+        cpu->irq_pipe = static_cast<uint8_t>((cpu->irq_pipe << 1) | ((!cpu->get_I()) & cpu->state->irq_asserted)); // T2: Test IRQ and I penultimate
         //cpu->irq_pipe = (cpu->irq_pipe << 1) | (cpu->irq_asserted); // T1: only test IRQ penultimate
         // These two lines cost us 20 eMHz!
         /* cpu->irq_sample1 = cpu->irq_sample0;
@@ -164,26 +250,26 @@ private:
 
     const alu_t zero = 0;
 
-inline uint8_t word_lo(word_t w) { return w & 0xFF; }
-inline uint8_t word_hi(word_t w) { return (w >> 8) & 0xFF; }
-inline word_t word(uint8_t lo, uint8_t hi) { return lo | (hi << 8); }
+GS2_FORCE_INLINE uint8_t word_lo(word_t w) { return w & 0xFF; }
+GS2_FORCE_INLINE uint8_t word_hi(word_t w) { return (w >> 8) & 0xFF; }
+GS2_FORCE_INLINE word_t word(uint8_t lo, uint8_t hi) { return lo | (hi << 8); }
 
 /* Memory Bus Routines */
 /*
  We (almost) universally need to access bus followed by incr_cycles.
  So bake those two things here together.
 */
-inline uint8_t bus_read(ExecCtx *cpu, uint32_t addr) {
+GS2_FORCE_INLINE uint8_t bus_read(ExecCtx *cpu, uint32_t addr) {
     uint8_t data = cpu->mmu->read(addr & 0xFFFFFF);
     incr_cycles(cpu);
     return data;
 }
-inline void bus_write(ExecCtx *cpu, uint32_t addr, uint8_t data) {
+GS2_FORCE_INLINE void bus_write(ExecCtx *cpu, uint32_t addr, uint8_t data) {
     cpu->mmu->write(addr & 0xFFFFFF, data);
     incr_cycles(cpu);
 }
 
-inline uint8_t vp_read(ExecCtx *cpu, uint32_t addr) {
+GS2_FORCE_INLINE uint8_t vp_read(ExecCtx *cpu, uint32_t addr) {
     uint8_t data = cpu->mmu->vp_read(addr);
     incr_cycles(cpu);
     return data;
@@ -196,13 +282,13 @@ inline uint8_t vp_read(ExecCtx *cpu, uint32_t addr) {
  access, if not needed in an Apple II. (typically, a phantom read of the PC).
  */
 // Normal phantom read - always performs
-inline void phantom_read(ExecCtx *cpu, uint32_t address) {
+GS2_FORCE_INLINE void phantom_read(ExecCtx *cpu, uint32_t address) {
     cpu->mmu->read(address);
     incr_cycles(cpu);
 }
 
 // Phantom read - only performs if full_phantom_reads is true. This is used for PRs that just re-read program counter etc and can't affect I/O in Apple II..
-inline void phantom_read_ign(ExecCtx *cpu, uint32_t address) {
+GS2_FORCE_INLINE void phantom_read_ign(ExecCtx *cpu, uint32_t address) {
     if constexpr (CPUTraits::full_phantom_reads) {
         cpu->mmu->read(address);
     }
@@ -210,13 +296,13 @@ inline void phantom_read_ign(ExecCtx *cpu, uint32_t address) {
 }
 
 // Phantom write - always performs
-inline void phantom_write(ExecCtx *cpu, uint32_t address, uint8_t value) {
+GS2_FORCE_INLINE void phantom_write(ExecCtx *cpu, uint32_t address, uint8_t value) {
     cpu->mmu->write(address, value);
     incr_cycles(cpu);
 }
 
 // Ignorable phantom write. (Not sure this ever happens..)
-inline void phantom_write_ign(ExecCtx *cpu, uint32_t address, uint8_t value) {
+GS2_FORCE_INLINE void phantom_write_ign(ExecCtx *cpu, uint32_t address, uint8_t value) {
     if constexpr (CPUTraits::full_phantom_reads) {
         cpu->mmu->write(address, value);
     }
@@ -234,7 +320,7 @@ inline void phantom_write_ign(ExecCtx *cpu, uint32_t address, uint8_t value) {
 
 /** word accessor. in emul mode, wraps. In native mode, does not wrap. */
 
-inline uint32_t make_direct_long(ExecCtx *cpu, uint8_t address) {
+GS2_FORCE_INLINE uint32_t make_direct_long(ExecCtx *cpu, uint8_t address) {
     if constexpr (CPUTraits::has_65816_ops) {
         if constexpr (CPUTraits::e_mode) {
             if ((cpu->d & 0xFF) == 0) {
@@ -246,9 +332,9 @@ inline uint32_t make_direct_long(ExecCtx *cpu, uint8_t address) {
 }
 
 /** Calculate Data Access address from a 16-bit address */
-inline uint32_t make_address_long(ExecCtx *cpu, uint16_t address) {
+GS2_FORCE_INLINE uint32_t make_address_long(ExecCtx *cpu, uint16_t address) {
     if constexpr (CPUTraits::has_65816_ops && !CPUTraits::e_mode)
-        return (cpu->full_db | address);
+        return (cpu->db_24 | address);
     else return address;
 }
 
@@ -268,7 +354,7 @@ inline uint32_t make_address_long(ExecCtx *cpu, uint16_t address) {
 } */
 
 /* Used to read a word from a 16-bit address plus data bank */
-inline word_t read_word(ExecCtx *cpu, uint16_t address) {
+GS2_FORCE_INLINE word_t read_word(ExecCtx *cpu, uint16_t address) {
     uint32_t eaddr = make_address_long(cpu, address);
     byte_t vl = bus_read(cpu, eaddr);
     byte_t vh = bus_read(cpu, make_address_long(cpu, address + 1));
@@ -278,7 +364,7 @@ inline word_t read_word(ExecCtx *cpu, uint16_t address) {
 }
 
 /* Used to write a word to a 16-bit address plus data bank */
-inline void write_word(ExecCtx *cpu, uint16_t address, word_t value) {
+GS2_FORCE_INLINE void write_word(ExecCtx *cpu, uint16_t address, word_t value) {
     uint32_t eaddr = make_address_long(cpu, address);
     cpu->mmu->write(eaddr, word_lo(value));
     incr_cycles(cpu);
@@ -290,9 +376,9 @@ inline void write_word(ExecCtx *cpu, uint16_t address, word_t value) {
 /*** Program Counter Memory Accessors ***/
 
 /** Calculate Program Fetch address from a 16-bit address */
-inline uint32_t make_pc_long(ExecCtx *cpu, uint16_t address) {
+GS2_FORCE_INLINE uint32_t make_pc_long(ExecCtx *cpu, uint16_t address) {
     if constexpr (CPUTraits::has_65816_ops && !CPUTraits::e_mode) {
-        return (cpu->pb << 16) | address;
+        return cpu->pb_24 | address;
     } else return address;
 }
 
@@ -304,7 +390,7 @@ inline uint32_t make_pc_long(ExecCtx *cpu, uint16_t address) {
 } */
 
 /** consume a word value from the program counter, and increment the PC accordingly. */
-inline uint16_t read_word_from_pc(ExecCtx *cpu) {
+GS2_FORCE_INLINE uint16_t read_word_from_pc(ExecCtx *cpu) {
     // make sure this is read lo-byte first.
     byte_t al = bus_read(cpu, make_pc_long(cpu, cpu->pc));
     cpu->pc++;
@@ -315,7 +401,7 @@ inline uint16_t read_word_from_pc(ExecCtx *cpu) {
 }
 
 // Vector pull - read word using vector pull
-inline word_t read_word_bank0(ExecCtx *cpu, uint16_t address) {
+GS2_FORCE_INLINE word_t read_word_bank0(ExecCtx *cpu, uint16_t address) {
     byte_t vl = vp_read(cpu, (uint16_t)(address));
     byte_t vh = vp_read(cpu, (uint16_t)(address + 1));
     word_t value = word(vl, vh);
@@ -331,26 +417,26 @@ The data operated upon has a width of alu_t (which is determined by the m_16 tra
 */
 
 struct IncrementOp {
-    void operator()(ExecCtx* cpu, alu_t& N) {
+    GS2_FORCE_INLINE void operator()(ExecCtx* cpu, alu_t& N) {
         N++;
         set_n_z_flags(cpu, N);
     }
 };
 
 struct DecrementOp {
-    void operator()(ExecCtx* cpu, alu_t& N) {
+    GS2_FORCE_INLINE void operator()(ExecCtx* cpu, alu_t& N) {
         N--;
         set_n_z_flags(cpu, N);
     }
 };
 
 struct ArithmeticShiftLeftOp {
-    void operator()(ExecCtx* cpu, alu_t& N) {
+    GS2_FORCE_INLINE void operator()(ExecCtx* cpu, alu_t& N) {
         if constexpr (is_byte<alu_t>) {
-            cpu->C = (N & 0x80) >> 7;
+            cpu->set_C((N & 0x80) != 0);
             N = N << 1;
         } else {
-            cpu->C = (N & 0x8000) >> 15;
+            cpu->set_C((N & 0x8000) != 0);
             N = N << 1;
         }
         set_n_z_flags(cpu, N);
@@ -359,57 +445,59 @@ struct ArithmeticShiftLeftOp {
 };
 
 struct LogicalShiftRightOp {
-    void operator()(ExecCtx* cpu, alu_t& N) {
-        cpu->C = N & 0x01;
+    GS2_FORCE_INLINE void operator()(ExecCtx* cpu, alu_t& N) {
+        cpu->set_C((N & 0x01) != 0);
         N = N >> 1;
         set_n_z_flags(cpu, N);
     }
 };
 
 struct RotateLeftOp {
-    void operator()(ExecCtx* cpu, alu_t& N) {
+    GS2_FORCE_INLINE void operator()(ExecCtx* cpu, alu_t& N) {
         if constexpr (is_byte<alu_t>) {
-            uint8_t C = ((N & 0x80) != 0);
+            bool C = ((N & 0x80) != 0);
             N = N << 1;
-            N |= cpu->C;
-            cpu->C = C;
+            N |= cpu->get_C();
+            cpu->set_C(C);
             set_n_z_flags(cpu, N);
         } else {
-            uint16_t C = ((N & 0x8000) != 0);
+            bool C = ((N & 0x8000) != 0);
             N = N << 1;
-            N |= cpu->C;
-            cpu->C = C;
+            N |= cpu->get_C();
+            cpu->set_C(C);
             set_n_z_flags(cpu, N);
         }
     }
 };
 
 struct RotateRightOp {
-    void operator()(ExecCtx* cpu, alu_t& N) {
-        uint8_t C = N & 0x01;
+    GS2_FORCE_INLINE void operator()(ExecCtx* cpu, alu_t& N) {
+        bool C = (N & 0x01) != 0;
         N = N >> 1;
 
-        if constexpr (is_byte<alu_t>) N |= (cpu->C << 7);
-        else N |= (cpu->C << 15);
+        if constexpr (is_byte<alu_t>) N |= (cpu->get_C() << 7);
+        else N |= (static_cast<uint16_t>(cpu->get_C()) << 15);
 
-        cpu->C = C;
+        cpu->set_C(C);
         set_n_z_flags(cpu, N);
     }
 };
 
 struct TestResetBitsOp {
-    void operator()(ExecCtx* cpu, alu_t& N) {
-        alu_t T = _A(cpu) & N;
+    GS2_FORCE_INLINE void operator()(ExecCtx* cpu, alu_t& N) {
+        alu_t a = get_A(cpu);
+        alu_t T = a & N;
         set_z_flag(cpu, T);
-        N &= ~ _A(cpu);
+        N &= ~a;
     }   
 };
 
 struct TestSetBitsOp {
-    void operator()(ExecCtx* cpu, alu_t& N) {
-        alu_t T = _A(cpu) & N;
+    GS2_FORCE_INLINE void operator()(ExecCtx* cpu, alu_t& N) {
+        alu_t a = get_A(cpu);
+        alu_t T = a & N;
         set_z_flag(cpu, T);
-        N |= _A(cpu);
+        N |= a;
     }   
 };
 
@@ -424,33 +512,62 @@ static constexpr bool is_byte = sizeof(T) == 1;
 template<typename T>
 static constexpr bool is_word = sizeof(T) == 2;
 
-static auto& _A(ExecCtx* cpu) {
-    if constexpr (CPUTraits::m_16) return cpu->a;      // 16-bit A
-    else return cpu->a_lo;                             // 8-bit A
+static GS2_FORCE_INLINE alu_t get_A(const ExecCtx* cpu) {
+    if constexpr (CPUTraits::m_16) return cpu->a;
+    else return static_cast<uint8_t>(cpu->a);
 }
 
-// X register accessor - uses X flag (x_16 trait) 
-static auto& _X(ExecCtx* cpu) {
-    if constexpr (CPUTraits::x_16) return cpu->x;      // 16-bit X
-    else return cpu->x_lo;                             // 8-bit X
+static GS2_FORCE_INLINE void set_A(ExecCtx* cpu, alu_t v) {
+    if constexpr (CPUTraits::m_16) cpu->a = v;
+    else if constexpr (!CPUTraits::has_65816_ops) cpu->a = v;
+    else cpu->a = static_cast<uint16_t>((cpu->a & 0xFF00u) | v);
 }
 
-// Y register accessor - uses X flag (x_16 trait)
-static auto& _Y(ExecCtx* cpu) {
-    if constexpr (CPUTraits::x_16) return cpu->y;      // 16-bit Y  
-    else return cpu->y_lo;                             // 8-bit Y
+static GS2_FORCE_INLINE index_t get_X(const ExecCtx* cpu) {
+    if constexpr (CPUTraits::x_16) return cpu->x;
+    else return static_cast<uint8_t>(cpu->x);
 }
 
-inline uint32_t _PC(ExecCtx *cpu) {
+static GS2_FORCE_INLINE void set_X(ExecCtx* cpu, index_t v) {
+    cpu->x = v; // In 8-bit X mode (and 6502/65C02), x_hi is always 0
+}
+
+static GS2_FORCE_INLINE index_t get_Y(const ExecCtx* cpu) {
+    if constexpr (CPUTraits::x_16) return cpu->y;
+    else return static_cast<uint8_t>(cpu->y);
+}
+
+static GS2_FORCE_INLINE void set_Y(ExecCtx* cpu, index_t v) {
+    cpu->y = v; // In 8-bit X mode (and 6502/65C02), y_hi is always 0
+}
+
+static GS2_FORCE_INLINE void alu_and(ExecCtx* cpu, alu_t N) {
+    alu_t res = get_A(cpu) & N;
+    set_A(cpu, res);
+    set_n_z_flags(cpu, res);
+}
+
+static GS2_FORCE_INLINE void alu_ora(ExecCtx* cpu, alu_t N) {
+    alu_t res = get_A(cpu) | N;
+    set_A(cpu, res);
+    set_n_z_flags(cpu, res);
+}
+
+static GS2_FORCE_INLINE void alu_eor(ExecCtx* cpu, alu_t N) {
+    alu_t res = get_A(cpu) ^ N;
+    set_A(cpu, res);
+    set_n_z_flags(cpu, res);
+}
+
+GS2_FORCE_INLINE uint32_t _PC(ExecCtx *cpu) {
     if constexpr (CPUTraits::has_65816_ops) {
-        //return (cpu->pb << 16) | cpu->pc;
-        return cpu->full_pc;
+        return cpu->pb_24 | cpu->pc;
     } else {
         return cpu->pc;
     }
 }
 
-inline uint8_t fetch_pc(ExecCtx *cpu) {
+GS2_FORCE_INLINE uint8_t fetch_pc(ExecCtx *cpu) {
     uint32_t fpc = _PC(cpu);
     uint8_t b;
     if constexpr (FetchCacheTraits::enabled) {
@@ -486,7 +603,7 @@ inline uint8_t fetch_pc(ExecCtx *cpu) {
 
 /* read_data - read either 1 or 2 bytes from memory depending on width of the type T. */
 template<typename T>
-inline void read_data(ExecCtx *cpu, uint32_t eaddr, T &reg) {
+GS2_FORCE_INLINE void read_data(ExecCtx *cpu, uint32_t eaddr, T &reg) {
     TRACE(cpu->trace_entry.f_write = 0;)
     if constexpr (is_byte<T>) {
         reg = bus_read(cpu, eaddr);
@@ -500,7 +617,7 @@ inline void read_data(ExecCtx *cpu, uint32_t eaddr, T &reg) {
 
 /* write_data - write either 1 or 2 bytes to memory depending on width of the type T. */
 template<typename T>
-inline void write_data(ExecCtx *cpu, uint32_t eaddr, T &reg) {
+GS2_FORCE_INLINE void write_data(ExecCtx *cpu, uint32_t eaddr, T reg) {
     TRACE(cpu->trace_entry.f_write = 1;)
     if constexpr (is_byte<T>) {
         bus_write(cpu, eaddr, reg);
@@ -515,7 +632,7 @@ inline void write_data(ExecCtx *cpu, uint32_t eaddr, T &reg) {
 
 /* Same as write_data but writes hi byte first then lo byte - used by rmw */
 template<typename T>
-inline void write_tada(ExecCtx *cpu, uint32_t eaddr, T &reg) {
+GS2_FORCE_INLINE void write_tada(ExecCtx *cpu, uint32_t eaddr, T reg) {
     TRACE(cpu->trace_entry.f_write = 1;)
     if constexpr (is_byte<T>) {
         bus_write(cpu, eaddr, reg);
@@ -528,7 +645,7 @@ inline void write_tada(ExecCtx *cpu, uint32_t eaddr, T &reg) {
 
 /** Direct Mode Helpers */
 template<typename T>
-inline void read_data_direct(ExecCtx *cpu, uint16_t eaddr_16, T &reg) {
+GS2_FORCE_INLINE void read_data_direct(ExecCtx *cpu, uint16_t eaddr_16, T &reg) {
     TRACE(cpu->trace_entry.f_write = 0;)
     if constexpr (is_byte<T>) {
         reg = bus_read(cpu, eaddr_16);  // cycle 4
@@ -541,7 +658,7 @@ inline void read_data_direct(ExecCtx *cpu, uint16_t eaddr_16, T &reg) {
 }
 
 template<typename T>
-inline void write_data_direct(ExecCtx *cpu, uint16_t eaddr_16, T &reg) {
+GS2_FORCE_INLINE void write_data_direct(ExecCtx *cpu, uint16_t eaddr_16, T reg) {
     TRACE(cpu->trace_entry.f_write = 1;)
     if constexpr (is_byte<T>) {
         bus_write(cpu, eaddr_16, reg); // cycle 4
@@ -554,7 +671,7 @@ inline void write_data_direct(ExecCtx *cpu, uint16_t eaddr_16, T &reg) {
 }
 
 template<typename T>
-inline void write_tada_direct(ExecCtx *cpu, uint16_t eaddr_16, T &reg) {
+GS2_FORCE_INLINE void write_tada_direct(ExecCtx *cpu, uint16_t eaddr_16, T reg) {
     TRACE(cpu->trace_entry.f_write = 1;)
     if constexpr (is_byte<T>) {
         bus_write(cpu, eaddr_16, reg); // cycle 4
@@ -568,16 +685,18 @@ inline void write_tada_direct(ExecCtx *cpu, uint16_t eaddr_16, T &reg) {
 
 /** 8. Accumulator A mode.  */
 template<typename T, typename Operation>
-inline void rmw_acc(ExecCtx *cpu, Operation operation) {
+GS2_FORCE_INLINE void rmw_acc(ExecCtx *cpu, Operation operation) {
     // phantom
     phantom_read_ign(cpu, _PC(cpu));
 
-    operation(cpu, _A(cpu));
+    alu_t v = get_A(cpu);
+    operation(cpu, v);
+    set_A(cpu, v);
 }
 
 /** 18. Immediate mode. */
 template<typename T>
-inline void read_imm(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void read_imm(ExecCtx *cpu, T &reg) {
     if constexpr (is_byte<T>) {
         reg = fetch_pc(cpu);
     } else if constexpr (is_word<T>) {
@@ -590,7 +709,7 @@ inline void read_imm(ExecCtx *cpu, T &reg) {
 
 /* 1. Absolute mode. */
 
-inline uint16_t address_abs (ExecCtx *cpu) {
+GS2_FORCE_INLINE uint16_t address_abs (ExecCtx *cpu) {
     uint16_t eaddr = fetch_pc(cpu);
     eaddr |= fetch_pc(cpu) << 8;
 
@@ -599,11 +718,11 @@ inline uint16_t address_abs (ExecCtx *cpu) {
 }
 
 template<typename T>
-inline void read_abs(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void read_abs(ExecCtx *cpu, T &reg) {
     uint32_t eaddr = address_abs(cpu);
 
     if constexpr (CPUTraits::has_65816_ops)
-        eaddr |= (cpu->full_db);
+        eaddr |= (cpu->db_24);
 
     read_data(cpu, eaddr, reg);
 
@@ -611,11 +730,11 @@ inline void read_abs(ExecCtx *cpu, T &reg) {
 }
 
 template<typename T>
-inline void write_abs(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void write_abs(ExecCtx *cpu, T reg) {
     uint32_t eaddr = address_abs(cpu);
 
     if constexpr (CPUTraits::has_65816_ops)
-        eaddr |= (cpu->full_db);
+        eaddr |= (cpu->db_24);
 
     write_data(cpu, eaddr, reg);
 
@@ -624,12 +743,12 @@ inline void write_abs(ExecCtx *cpu, T &reg) {
 
 /** 1d. Absolute (R-M-W) a */
 template<typename T, typename Operation>
-inline void rmw_abs(ExecCtx *cpu, Operation operation) {
+GS2_FORCE_INLINE void rmw_abs(ExecCtx *cpu, Operation operation) {
     uint32_t eaddr = address_abs(cpu);
     alu_t reg;
 
     if constexpr (CPUTraits::has_65816_ops)
-        eaddr |= (cpu->full_db);
+        eaddr |= (cpu->db_24);
 
     read_data(cpu, eaddr, reg);
 
@@ -662,7 +781,7 @@ inline void rmw_abs(ExecCtx *cpu, Operation operation) {
 
 /* 4. Absolute Long Address Modes */
 
-inline uint32_t address_long (ExecCtx *cpu) {
+GS2_FORCE_INLINE uint32_t address_long (ExecCtx *cpu) {
     uint32_t eaddr = fetch_pc(cpu);
     eaddr |= fetch_pc(cpu) << 8;
     eaddr |= fetch_pc(cpu) << 16;
@@ -672,7 +791,7 @@ inline uint32_t address_long (ExecCtx *cpu) {
 }
 
 template<typename T>
-inline void read_long(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void read_long(ExecCtx *cpu, T &reg) {
     uint32_t eaddr = address_long(cpu);
 
     read_data(cpu, eaddr, reg);
@@ -681,7 +800,7 @@ inline void read_long(ExecCtx *cpu, T &reg) {
 }
 
 template<typename T>
-inline void write_long(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void write_long(ExecCtx *cpu, T reg) {
     uint32_t eaddr = address_long(cpu);
 
     write_data(cpu, eaddr, reg);
@@ -692,7 +811,7 @@ inline void write_long(ExecCtx *cpu, T &reg) {
 /* 5 . Absolute Long, X al,x */
 
 template<typename T>
-inline uint32_t address_long_x (ExecCtx *cpu, T &index) {
+GS2_FORCE_INLINE uint32_t address_long_x (ExecCtx *cpu, T index) {
     uint32_t base = fetch_pc(cpu);
     base |= fetch_pc(cpu) << 8;
     base |= fetch_pc(cpu) << 16;
@@ -703,7 +822,7 @@ inline uint32_t address_long_x (ExecCtx *cpu, T &index) {
 }
 
 template<typename T, typename U>
-inline void read_long_x(ExecCtx *cpu, T &reg, U &index) {
+GS2_FORCE_INLINE void read_long_x(ExecCtx *cpu, T &reg, U index) {
     uint32_t eaddr = address_long_x(cpu, index);
 
     read_data(cpu, eaddr, reg);
@@ -712,7 +831,7 @@ inline void read_long_x(ExecCtx *cpu, T &reg, U &index) {
 }
 
 template<typename T, typename U>
-inline void write_long_x(ExecCtx *cpu, T &reg, U &index) {
+GS2_FORCE_INLINE void write_long_x(ExecCtx *cpu, T reg, U index) {
     uint32_t eaddr = address_long_x(cpu, index);
 
     write_data(cpu, eaddr, reg);
@@ -728,13 +847,13 @@ When X=1 or in the emulation mode, this cycle contains invalid addresses:
  (i.e. it's a partial addition that effectively wraps on the same page)
 */
 
-inline uint32_t address_abs_x(ExecCtx *cpu, uint32_t index) {
+GS2_FORCE_INLINE uint32_t address_abs_x(ExecCtx *cpu, uint32_t index) {
     uint32_t base;
     uint32_t eaddr;
 
     if constexpr (CPUTraits::has_65816_ops) {
         base = address_abs(cpu);
-        base = (cpu->full_db | base);
+        base = (cpu->db_24 | base);
         eaddr = base + index;
 
         if constexpr ((CPUTraits::e_mode) || (!CPUTraits::x_16)) {
@@ -755,13 +874,13 @@ inline uint32_t address_abs_x(ExecCtx *cpu, uint32_t index) {
 }
 
 /** Same as above, except on a write, we always have the phantom read cycle. */
-inline uint32_t address_abs_x_write(ExecCtx *cpu, uint32_t index) {
+GS2_FORCE_INLINE uint32_t address_abs_x_write(ExecCtx *cpu, uint32_t index) {
     uint32_t base;
     uint32_t eaddr;
 
     if constexpr (CPUTraits::has_65816_ops) {
         base = address_abs(cpu);
-        base = (cpu->full_db | base);
+        base = (cpu->db_24 | base);
         eaddr = base + index;
 
         if constexpr ((CPUTraits::e_mode) || (!CPUTraits::x_16)) {
@@ -778,7 +897,7 @@ inline uint32_t address_abs_x_write(ExecCtx *cpu, uint32_t index) {
 }
 
 template<typename T, typename U>
-inline void read_abs_x(ExecCtx *cpu, T &reg, U &index) {
+GS2_FORCE_INLINE void read_abs_x(ExecCtx *cpu, T &reg, U index) {
     uint32_t eaddr = address_abs_x(cpu, index);
 
     read_data(cpu, eaddr, reg);
@@ -787,7 +906,7 @@ inline void read_abs_x(ExecCtx *cpu, T &reg, U &index) {
 }
 
 template<typename T, typename U>
-inline void write_abs_x(ExecCtx *cpu, T &reg, U &index) {
+GS2_FORCE_INLINE void write_abs_x(ExecCtx *cpu, T reg, U index) {
     uint32_t eaddr = address_abs_x_write(cpu, index);
 
     write_data(cpu, eaddr, reg);
@@ -795,13 +914,13 @@ inline void write_abs_x(ExecCtx *cpu, T &reg, U &index) {
     TRACE(cpu->trace_entry.eaddr = eaddr; cpu->trace_entry.data = reg; cpu->trace_entry.f_data_sz = sizeof(T)-1;)
 }
 
-inline uint32_t address_rmw_abs_x(ExecCtx *cpu, uint32_t index) {
+GS2_FORCE_INLINE uint32_t address_rmw_abs_x(ExecCtx *cpu, uint32_t index) {
     uint32_t base;
     uint32_t eaddr;
 
     if constexpr (CPUTraits::has_65816_ops) {
         base = address_abs(cpu);
-        base = (cpu->full_db | base);
+        base = (cpu->db_24 | base);
         eaddr = base + index;
 
         if constexpr ((CPUTraits::e_mode) || (!CPUTraits::x_16)) {
@@ -818,11 +937,11 @@ inline uint32_t address_rmw_abs_x(ExecCtx *cpu, uint32_t index) {
 }
 
 template<typename T, typename Operation>
-inline void rmw_abs_x(ExecCtx *cpu, Operation operation) {
+GS2_FORCE_INLINE void rmw_abs_x(ExecCtx *cpu, Operation operation) {
     alu_t reg;
 
     // I think it needs the phantom every time, not just on page cross
-    uint32_t eaddr = address_rmw_abs_x(cpu, _X(cpu)); // cycles 2,3,4
+    uint32_t eaddr = address_rmw_abs_x(cpu, get_X(cpu)); // cycles 2,3,4
 
     read_data(cpu, eaddr, reg);
 
@@ -850,7 +969,7 @@ inline void rmw_abs_x(ExecCtx *cpu, Operation operation) {
 
 /* 10a. Direct Mode - Zero Page Mode */
 
-inline uint16_t address_direct (ExecCtx *cpu) {
+GS2_FORCE_INLINE uint16_t address_direct (ExecCtx *cpu) {
     uint8_t operand = fetch_pc(cpu); // cycle 2
     TRACE(cpu->trace_entry.operand = operand; )
     // conditions:
@@ -881,7 +1000,7 @@ inline uint16_t address_direct (ExecCtx *cpu) {
 
 /** Address Mode: 10a. Direct d (Read) */
 template<typename T>
-inline void read_direct(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void read_direct(ExecCtx *cpu, T &reg) {
 
     uint16_t eaddr_16 = address_direct(cpu);
 
@@ -892,7 +1011,7 @@ inline void read_direct(ExecCtx *cpu, T &reg) {
 
 /** Address Mode: 10a. Direct d (Write) */
 template<typename T>
-inline void write_direct(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void write_direct(ExecCtx *cpu, T reg) {
 
     uint16_t eaddr_16 = address_direct(cpu);
 
@@ -903,7 +1022,7 @@ inline void write_direct(ExecCtx *cpu, T &reg) {
 
 /** Address Mode: 10b. Direct d (RMW) */
 template<typename T, typename Operation>
-inline void rmw_direct(ExecCtx *cpu, Operation operation) {
+GS2_FORCE_INLINE void rmw_direct(ExecCtx *cpu, Operation operation) {
     uint16_t eaddr_16 = address_direct(cpu); // cycle 2 and perhaps 2a
     alu_t reg;
 
@@ -919,7 +1038,7 @@ inline void rmw_direct(ExecCtx *cpu, Operation operation) {
 }
 
 /** 16a. Direct, X */
-inline uint16_t address_direct_x (ExecCtx *cpu, uint32_t index) {
+GS2_FORCE_INLINE uint16_t address_direct_x (ExecCtx *cpu, uint32_t index) {
     uint8_t operand = fetch_pc(cpu); // cycle 2
     TRACE(cpu->trace_entry.operand = operand; )
     // conditions:
@@ -953,7 +1072,7 @@ inline uint16_t address_direct_x (ExecCtx *cpu, uint32_t index) {
 
 /** Address Mode: 16a. Direct d, X (Read) */
 template<typename T, typename U>
-inline void read_direct_x(ExecCtx *cpu, T &reg, U &index ) {
+GS2_FORCE_INLINE void read_direct_x(ExecCtx *cpu, T &reg, U index ) {
 
     uint16_t eaddr_16 = address_direct_x(cpu, index);
 
@@ -964,7 +1083,7 @@ inline void read_direct_x(ExecCtx *cpu, T &reg, U &index ) {
 
 /** Address Mode: 16a. Direct d, X (Write) */
 template<typename T, typename U>
-inline void write_direct_x(ExecCtx *cpu, T &reg, U &index ) {
+GS2_FORCE_INLINE void write_direct_x(ExecCtx *cpu, T reg, U index ) {
 
     uint16_t eaddr_16 = address_direct_x(cpu, index); // cycle 2
 
@@ -975,8 +1094,8 @@ inline void write_direct_x(ExecCtx *cpu, T &reg, U &index ) {
 
 /** Address Mode: 16b. Direct, X (RMW) */
 template<typename T,typename Operation>
-inline void rmw_direct_x(ExecCtx *cpu, Operation operation) {
-    uint16_t eaddr_16 = address_direct_x(cpu, _X(cpu)); // these are only X here..
+GS2_FORCE_INLINE void rmw_direct_x(ExecCtx *cpu, Operation operation) {
+    uint16_t eaddr_16 = address_direct_x(cpu, get_X(cpu)); // these are only X here..
     alu_t reg;
 
     read_data_direct(cpu, eaddr_16, reg);
@@ -1004,7 +1123,7 @@ inline void rmw_direct_x(ExecCtx *cpu, Operation operation) {
 /** 11. Direct Indexed Indirect (d,x) */
 
 template<typename T, typename U>
-inline void read_direct_x_ind(ExecCtx *cpu, T &reg, U &index ) {
+GS2_FORCE_INLINE void read_direct_x_ind(ExecCtx *cpu, T &reg, U index ) {
     uint16_t eaddr_16 = address_direct_x(cpu, index);
     uint16_t temp;
     uint32_t eaddr;
@@ -1018,7 +1137,7 @@ inline void read_direct_x_ind(ExecCtx *cpu, T &reg, U &index ) {
         eaddr = bus_read(cpu, (uint16_t)(eaddr_16));
         eaddr |= bus_read(cpu, (uint16_t)(eaddr_16 & 0xFF00) | (uint8_t)((eaddr_16 & 0x00FF) + 1)) << 8;
     }
-    if constexpr (CPUTraits::has_65816_ops) eaddr = (cpu->full_db | eaddr); // add data bank
+    if constexpr (CPUTraits::has_65816_ops) eaddr = (cpu->db_24 | eaddr); // add data bank
 
     read_data(cpu, eaddr, reg);
 
@@ -1027,7 +1146,7 @@ inline void read_direct_x_ind(ExecCtx *cpu, T &reg, U &index ) {
 
 /** Address Mode: 11. Direct Indexed Indirect (d,x) (Write) */
 template<typename T, typename U>
-inline void write_direct_x_ind(ExecCtx *cpu, T &reg, U &index ) {
+GS2_FORCE_INLINE void write_direct_x_ind(ExecCtx *cpu, T reg, U index ) {
     uint16_t eaddr_16 = address_direct_x(cpu, index); // cycle 2
     uint16_t temp;
     uint32_t eaddr;
@@ -1040,7 +1159,7 @@ inline void write_direct_x_ind(ExecCtx *cpu, T &reg, U &index ) {
         eaddr = bus_read(cpu, (uint16_t)(eaddr_16));
         eaddr |= bus_read(cpu, (uint16_t)(eaddr_16 & 0xFF00) | (uint8_t)((eaddr_16 & 0x00FF) + 1)) << 8;
     }    
-    if constexpr (CPUTraits::has_65816_ops) eaddr = (cpu->full_db | eaddr); // add data bank
+    if constexpr (CPUTraits::has_65816_ops) eaddr = (cpu->db_24 | eaddr); // add data bank
 
     write_data(cpu, eaddr, reg);
 
@@ -1049,18 +1168,18 @@ inline void write_direct_x_ind(ExecCtx *cpu, T &reg, U &index ) {
 
 /** 12. Direct Indirect         (d) */
 
-uint32_t address_direct_indirect(ExecCtx *cpu) {
+GS2_FORCE_INLINE uint32_t address_direct_indirect(ExecCtx *cpu) {
     uint16_t eaddr_16 = address_direct(cpu); // cycle 2
 
     uint32_t eaddr = bus_read(cpu, (uint16_t)(eaddr_16)); // cycle 3
     eaddr |= bus_read(cpu, (uint16_t)(eaddr_16+1)) << 8; // cycle 4
-    if constexpr (CPUTraits::has_65816_ops) eaddr |= cpu->full_db; // cycle 5
+    if constexpr (CPUTraits::has_65816_ops) eaddr |= cpu->db_24; // cycle 5
     TRACE(cpu->trace_entry.eaddr = eaddr;)
     return eaddr;
 }
 
 template<typename T>
-inline void read_direct_indirect(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void read_direct_indirect(ExecCtx *cpu, T &reg) {
     uint32_t eaddr = address_direct_indirect(cpu); // cycle 2
 
     read_data(cpu, eaddr, reg);
@@ -1069,7 +1188,7 @@ inline void read_direct_indirect(ExecCtx *cpu, T &reg) {
 }
 
 template<typename T>
-inline void write_direct_indirect(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void write_direct_indirect(ExecCtx *cpu, T reg) {
     uint32_t eaddr = address_direct_indirect(cpu); // cycle 2
 
     write_data(cpu, eaddr, reg);
@@ -1084,7 +1203,7 @@ inline void write_direct_indirect(ExecCtx *cpu, T &reg) {
    When X=1 or in the emulation mode, this cycle contains invalid addresses (c)*/
 
 template<typename T, typename U>
-inline void read_direct_ind_x(ExecCtx *cpu, T &reg, U &index ) {
+GS2_FORCE_INLINE void read_direct_ind_x(ExecCtx *cpu, T &reg, U index ) {
 
     // Get operand from PC and load data word from that DP address
     uint16_t eaddr_16 = address_direct_indirect(cpu);
@@ -1094,7 +1213,7 @@ inline void read_direct_ind_x(ExecCtx *cpu, T &reg, U &index ) {
 
     //phantom_read needed here similar to address_abs_x
     if constexpr (CPUTraits::has_65816_ops) {
-        base = (cpu->full_db | eaddr_16); // add data bank
+        base = (cpu->db_24 | eaddr_16); // add data bank
         eaddr = /* eaddr_16 */ base + index; // calculate effective address
 
         if constexpr ((CPUTraits::e_mode) || (!CPUTraits::x_16)) { // (c)
@@ -1125,7 +1244,7 @@ inline void read_direct_ind_x(ExecCtx *cpu, T &reg, U &index ) {
 }
 
 template<typename T, typename U>
-inline void write_direct_ind_x(ExecCtx *cpu, T &reg, U &index ) {
+GS2_FORCE_INLINE void write_direct_ind_x(ExecCtx *cpu, T reg, U index ) {
 
     // Get operand from PC and load data word from that DP address
     uint16_t eaddr_16 = address_direct_indirect(cpu);
@@ -1137,7 +1256,7 @@ inline void write_direct_ind_x(ExecCtx *cpu, T &reg, U &index ) {
     // All 65816 traits also set has_65c02_ops, so 65C02-only behavior
     // must be else-if after has_65816_ops (same pattern as RMW).
     if constexpr (CPUTraits::has_65816_ops) {
-        base = cpu->full_db | eaddr_16; // add data bank
+        base = cpu->db_24 | eaddr_16; // add data bank
         eaddr = base + index; // calculate effective address
 
         if constexpr ((CPUTraits::e_mode) || (!CPUTraits::x_16)) { // (c)
@@ -1177,7 +1296,7 @@ inline void write_direct_ind_x(ExecCtx *cpu, T &reg, U &index ) {
 
 /** Address Mode: 14. Direct Indirect Indexed Long  [d],y  (Read) */
 template<typename T, typename U>
-inline void read_direct_ind_x_long(ExecCtx *cpu, T &reg, U &index ) {
+GS2_FORCE_INLINE void read_direct_ind_x_long(ExecCtx *cpu, T &reg, U index ) {
     uint32_t eaddr = address_direct_indirect_long(cpu);
     eaddr += index;
     read_data(cpu, eaddr, reg);
@@ -1185,7 +1304,7 @@ inline void read_direct_ind_x_long(ExecCtx *cpu, T &reg, U &index ) {
 }
 
 template<typename T, typename U>
-inline void write_direct_ind_x_long(ExecCtx *cpu, T &reg, U &index ) {
+GS2_FORCE_INLINE void write_direct_ind_x_long(ExecCtx *cpu, T reg, U index ) {
     uint32_t eaddr = address_direct_indirect_long(cpu);
     eaddr += index;
     write_data(cpu, eaddr, reg);
@@ -1194,7 +1313,7 @@ inline void write_direct_ind_x_long(ExecCtx *cpu, T &reg, U &index ) {
 
 /** 15. Direct Indirect Long    [d] */
 
-uint32_t address_direct_indirect_long(ExecCtx *cpu) {
+GS2_FORCE_INLINE uint32_t address_direct_indirect_long(ExecCtx *cpu) {
     uint16_t eaddr_16 = address_direct(cpu); // cycle 2
 
     uint32_t eaddr = bus_read(cpu, (uint16_t)(eaddr_16)); // cycle 3
@@ -1205,14 +1324,14 @@ uint32_t address_direct_indirect_long(ExecCtx *cpu) {
 }
 
 template<typename T>
-inline void read_direct_ind_long(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void read_direct_ind_long(ExecCtx *cpu, T &reg) {
     uint32_t eaddr = address_direct_indirect_long(cpu);
     read_data(cpu, eaddr, reg);
     TRACE(cpu->trace_entry.eaddr = eaddr; cpu->trace_entry.data = reg; cpu->trace_entry.f_data_sz = sizeof(T)-1;)
 }
 
 template<typename T>
-inline void write_direct_ind_long(ExecCtx *cpu, T &reg ) {
+GS2_FORCE_INLINE void write_direct_ind_long(ExecCtx *cpu, T reg ) {
     uint32_t eaddr = address_direct_indirect_long(cpu);
     write_data(cpu, eaddr, reg);
     TRACE(cpu->trace_entry.eaddr = eaddr; cpu->trace_entry.data = reg; cpu->trace_entry.f_data_sz = sizeof(T)-1;)
@@ -1220,7 +1339,7 @@ inline void write_direct_ind_long(ExecCtx *cpu, T &reg ) {
 
 /** 23. Stack Relative    d, s */
 
-inline uint16_t address_stack_relative(ExecCtx *cpu) {
+GS2_FORCE_INLINE uint16_t address_stack_relative(ExecCtx *cpu) {
     uint8_t offset = fetch_pc(cpu);
     uint16_t eaddr = cpu->sp + offset;
     phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc)); // cycle 3
@@ -1229,7 +1348,7 @@ inline uint16_t address_stack_relative(ExecCtx *cpu) {
 }
 
 template<typename T>
-inline void read_stack_relative(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void read_stack_relative(ExecCtx *cpu, T &reg) {
     uint16_t eaddr = address_stack_relative(cpu);
 
     if constexpr (is_byte<T>) {
@@ -1245,7 +1364,7 @@ inline void read_stack_relative(ExecCtx *cpu, T &reg) {
 }
 
 template<typename T>
-inline void write_stack_relative(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void write_stack_relative(ExecCtx *cpu, T reg) {
     uint16_t eaddr = address_stack_relative(cpu);
 
     if constexpr (is_byte<T>) {
@@ -1261,7 +1380,7 @@ inline void write_stack_relative(ExecCtx *cpu, T &reg) {
 }
 
 template<typename T>
-inline void read_stack_relative_y(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void read_stack_relative_y(ExecCtx *cpu, T &reg) {
     uint16_t addr = address_stack_relative(cpu); // cycle 1-3
 
     uint32_t base = bus_read(cpu, (uint16_t)(addr)); // cycle 4
@@ -1269,8 +1388,8 @@ inline void read_stack_relative_y(ExecCtx *cpu, T &reg) {
     
     phantom_read(cpu, cpu->sp); // cycle 6
 
-    base |= (cpu->full_db);
-    uint32_t eaddr = base + _Y(cpu);
+    base |= (cpu->db_24);
+    uint32_t eaddr = base + get_Y(cpu);
 
     if constexpr (is_byte<T>) {
         reg = bus_read(cpu, eaddr); // cycle 7
@@ -1284,7 +1403,7 @@ inline void read_stack_relative_y(ExecCtx *cpu, T &reg) {
 }
 
 template<typename T>
-inline void write_stack_relative_y(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void write_stack_relative_y(ExecCtx *cpu, T reg) {
     uint16_t addr = address_stack_relative(cpu); // cycle 1-3
 
     uint32_t base = bus_read(cpu, (uint16_t)(addr)); // cycle 4
@@ -1292,8 +1411,8 @@ inline void write_stack_relative_y(ExecCtx *cpu, T &reg) {
     
     phantom_read(cpu, cpu->sp); // cycle 6
 
-    base |= cpu->full_db;
-    uint32_t eaddr = base + _Y(cpu);
+    base |= cpu->db_24;
+    uint32_t eaddr = base + get_Y(cpu);
 
     if constexpr (is_byte<T>) {
         bus_write(cpu, eaddr, reg); // cycle 7
@@ -1311,26 +1430,24 @@ inline void write_stack_relative_y(ExecCtx *cpu, T &reg) {
 /** Stack Register Transfers */
 
 template<typename T>
-inline void transfer_x_s(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void transfer_x_s(ExecCtx *cpu, T reg) {
     if constexpr (CPUTraits::has_65816_ops) {
         if constexpr (CPUTraits::e_mode) {
-            cpu->sp_lo = word_lo(reg);
-            cpu->sp_hi = 0x01;
+            cpu->sp = static_cast<uint16_t>(0x0100u | word_lo(reg));
         } else {
             // if x is 8-bit:  top byte will be zero (8 bit extended to 16-bit)
             // if x is 16-bit, this will be a 16-bit transfer
             cpu->sp = reg; 
         }
     } else {
-        cpu->sp_lo = reg;
-        cpu->sp_hi = 0x01; // in 6502 this needs to stay 0 for now cuz push_byte and pop_byte relied on it..
+        cpu->sp = static_cast<uint16_t>(0x0100u | static_cast<uint8_t>(reg));
     }
     phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
 }
 
 template<typename T>
-inline void transfer_s_reg(ExecCtx *cpu, T &reg) {
-    reg = cpu->sp;
+GS2_FORCE_INLINE void transfer_s_reg(ExecCtx *cpu, T &reg) {
+    reg = static_cast<T>(cpu->sp);
     set_n_z_flags(cpu, reg);
 
     phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
@@ -1339,8 +1456,8 @@ inline void transfer_s_reg(ExecCtx *cpu, T &reg) {
 // TODO: transfer size is determined by destination register size.
 
 template<typename T, typename U>
-inline void transfer_reg_reg(ExecCtx *cpu, T &S, U &D) {
-    D = S;
+GS2_FORCE_INLINE void transfer_reg_reg(ExecCtx *cpu, T S, U &D) {
+    D = static_cast<U>(S);
     set_n_z_flags(cpu, D);
     phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
     TRACE(cpu->trace_entry.data = S;)
@@ -1356,31 +1473,31 @@ inline void transfer_reg_reg(ExecCtx *cpu, T &S, U &D) {
  * as load instructions.
  */
 template<typename T>
-static inline void set_n_z_flags(ExecCtx *cpu, T value) {
-    cpu->Z = (value == 0);
+static GS2_FORCE_INLINE void set_n_z_flags(ExecCtx *cpu, T value) {
+    uint8_t nz = (value == 0) ? FLAG_Z : 0;
     if constexpr (is_word<T>) {
-        cpu->N = (value & 0x8000) != 0; // 16-bit: check bit 15
+        nz |= static_cast<uint8_t>((value >> 8) & FLAG_N);
     } else {
-        cpu->N = (value & 0x80) != 0;   // 8-bit: check bit 7
+        nz |= static_cast<uint8_t>(value & FLAG_N);
     }
+    cpu->p = static_cast<uint8_t>((cpu->p & ~(FLAG_N | FLAG_Z)) | nz);
 }
 
 template<typename T>
-static inline void set_n_z_v_flags(ExecCtx *cpu, T value, T N) {
-    cpu->Z = (value == 0); // is A & M zero?
+static GS2_FORCE_INLINE void set_n_z_v_flags(ExecCtx *cpu, T value, T N) {
+    uint8_t flags = (value == 0) ? FLAG_Z : 0;
     if constexpr (is_word<T>) {
-        cpu->N = (N & 0x8000) != 0; // 16-bit: check bit 15
-        cpu->V = (N & 0x4000) != 0; // 16-bit: check bit 14
+        flags |= static_cast<uint8_t>((N >> 8) & (FLAG_N | FLAG_V));
     } else {
-        cpu->N = (N & 0x80) != 0;   // 8-bit: check bit 7
-        cpu->V = (N & 0x40) != 0;   // 8-bit: check bit 6
+        flags |= static_cast<uint8_t>(N & (FLAG_N | FLAG_V));
     }
+    cpu->p = static_cast<uint8_t>((cpu->p & ~(FLAG_N | FLAG_V | FLAG_Z)) | flags);
 }
 
 /* only set Z flag - used by some 65c02 instructions */
 template<typename T>
-static inline void set_z_flag(ExecCtx *cpu, T value) {
-    cpu->Z = (value == 0);
+static GS2_FORCE_INLINE void set_z_flag(ExecCtx *cpu, T value) {
+    cpu->set_Z(value == 0);
 }
 
 /**
@@ -1418,69 +1535,51 @@ inline word_t int_to_bcd16(word_t n) {
  * cpu: cpu flag
  * N: number being added to accumulator
  */
-inline void add_and_set_flags(ExecCtx *cpu, uint8_t N) {
-    if (cpu->D == 0) {  // binary mode
-        uint8_t M = cpu->a_lo;
-        uint32_t S = M + N + (cpu->C);
+GS2_FORCE_INLINE void add_and_set_flags(ExecCtx *cpu, uint8_t N) {
+    if (!cpu->get_D()) {  // binary mode
+        uint8_t M = cpu->get_a_lo();
+        uint32_t S = M + N + cpu->get_C();
         uint8_t S8 = (uint8_t) S;
-        cpu->a_lo = S8;
-        cpu->C = (S & 0x0100) >> 8;
-        cpu->V =  !((M ^ N) & 0x80) && ((M ^ S8) & 0x80); // from 6502.org article https://www.righto.com/2012/12/the-6502-overflow-flag-explained.html?m=1
-        set_n_z_flags(cpu, cpu->a_lo);
+        cpu->set_a_lo(S8);
+        uint8_t flags = ((S & 0x0100) ? FLAG_C : 0)
+            | ((!((M ^ N) & 0x80) && ((M ^ S8) & 0x80)) ? FLAG_V : 0)
+            | ((S8 == 0) ? FLAG_Z : 0)
+            | (S8 & FLAG_N);
+        cpu->p = static_cast<uint8_t>((cpu->p & ~(FLAG_N | FLAG_V | FLAG_Z | FLAG_C)) | flags);
     } else {              // decimal mode
-#if 0        
-        uint8_t M = bcd_to_int(cpu->a_lo);
-        uint8_t N1 = bcd_to_int(N);
-        uint8_t S8 = M + N1 + cpu->C;
-        cpu->a_lo = int_to_bcd(S8);
-        cpu->C = (S8 > 99);
-        if constexpr (CPUTraits::has_65c02_ops) {
-            // TODO: handle V flag
-            cpu->V =  !((M ^ N) & 0x80) && ((M ^ S8) & 0x80); // from 6502.org article https://www.righto.com/2012/12/the-6502-overflow-flag-explained.html?m=1
-            incr_cycles(cpu);
-        }
-        set_n_z_flags(cpu, cpu->a_lo);
-#else
-        add_bcd_8_set_flags(cpu, cpu->a_lo, N);
-#endif
+        add_bcd_8_set_flags(cpu, N);
     }
 }
 
-inline void add_and_set_flags(ExecCtx *cpu, word_t N) {
-    if (cpu->D == 0) {  // binary mode
-        word_t M = _A(cpu);
-        uint32_t S = M + N + (cpu->C);
+GS2_FORCE_INLINE void add_and_set_flags(ExecCtx *cpu, word_t N) {
+    if (!cpu->get_D()) {  // binary mode
+        word_t M = cpu->a;
+        uint32_t S = M + N + cpu->get_C();
         word_t S16 = (word_t) S;
-        _A(cpu) = S16;
-        cpu->C = (S & 0x1'0000) >> 16;
-        cpu->V =  !((M ^ N) & 0x8000) && ((M ^ S16) & 0x8000); // from 6502.org article https://www.righto.com/2012/12/the-6502-overflow-flag-explained.html?m=1
-        set_n_z_flags(cpu, S16);
-    } else {              // TODO: need to 16 bit-ify this decimal mode
-#if 0
-        uint16_t bcd_a = _A(cpu);
-
-        uint16_t M = bcd_to_int(_A(cpu));
-        uint16_t N1 = bcd_to_int(N);
-        // to detect V, we need this to be 32-bit int.
-        uint32_t S16 = M + N1 + cpu->C;
-        _A(cpu) = int_to_bcd16((uint16_t)S16);
-        cpu->C = (S16 > 9999);
-        uint16_t bcd_s = _A(cpu);
-        // TODO: handle V flag - must be done on actual values not intermediate representation
-        cpu->V = cpu->V =  !((bcd_a ^ N) & 0x8000) && ((bcd_a ^ bcd_s) & 0x8000);
-
-        // 816 takes no additional cycles here.       
-        set_n_z_flags(cpu, _A(cpu));
-#else
+        cpu->a = S16;
+        uint8_t flags = ((S & 0x1'0000) ? FLAG_C : 0)
+            | ((!((M ^ N) & 0x8000) && ((M ^ S16) & 0x8000)) ? FLAG_V : 0)
+            | ((S16 == 0) ? FLAG_Z : 0)
+            | static_cast<uint8_t>((S16 >> 8) & FLAG_N);
+        cpu->p = static_cast<uint8_t>((cpu->p & ~(FLAG_N | FLAG_V | FLAG_Z | FLAG_C)) | flags);
+    } else {
         add_bcd_16_set_flags(cpu, N);
-#endif
     }
 }
 
-inline void add_bcd_8_set_flags(ExecCtx *cpu, uint8_t &a, uint8_t b) {
-    int16_t binary_sum=a+b;
+struct BcdResult {
+    uint16_t res;
+    uint8_t c;
+    uint8_t z;
+    uint8_t v;
+    uint8_t n;
+};
 
-    uint16_t AL = (a & 0x0F) + (b & 0x0F) + cpu->C;
+GS2_NOINLINE
+static BcdResult add_bcd_8_pure(uint8_t a, uint8_t b, uint8_t carry) {
+    int16_t binary_sum = a + b;
+
+    uint16_t AL = (a & 0x0F) + (b & 0x0F) + carry;
 
     if (AL >= 0x0A) AL = ((AL + 0x06) & 0x0F) + 0x10;
 
@@ -1488,79 +1587,91 @@ inline void add_bcd_8_set_flags(ExecCtx *cpu, uint8_t &a, uint8_t b) {
     if (UA >= 0xA0) UA += 0x60;
 
     int16_t SA = (int8_t)(a & 0xF0) + (int8_t)(b & 0xF0) + (int16_t)AL;
-    
-    //printf("UA: %04X  SA: %04X\n", UA, SA);
-    
-    //printf("Result: %02X + %02X = %02X\n", a, b, UA);
-    
-    a = UA & 0xFF;
-    cpu->C = (UA >= 0x100);
-    if constexpr (CPUTraits::has_65c02_ops==false) {
-        cpu->Z = ((binary_sum & 0xFF) == 0); // NMOS 6502 
-    } else cpu->Z = (a == 0);
-    cpu->V = (SA < -128 || SA > 127);
-    cpu->N = (UA & 0x80) != 0;
-    //printf("P: %02X C: %d  Z: %d  V: %d N: %d\n", cpu.P, cpu.c, cpu.z, cpu.v, cpu.n);
 
+    uint8_t res = UA & 0xFF;
+    uint8_t c = (UA >= 0x100);
+    uint8_t z;
+    if constexpr (CPUTraits::has_65c02_ops == false) {
+        z = ((binary_sum & 0xFF) == 0); // NMOS 6502
+    } else {
+        z = (res == 0);
+    }
+    uint8_t v = (SA < -128 || SA > 127);
+    uint8_t n = (UA & 0x80) != 0;
+    return {res, c, z, v, n};
 }
 
-inline void add_bcd_16_set_flags(ExecCtx *cpu, word_t b) {
-    uint8_t r_lo = word_lo(_A(cpu));
-    uint8_t r_hi = word_hi(_A(cpu));
-    add_bcd_8_set_flags(cpu, r_lo,  word_lo(b));
-    add_bcd_8_set_flags(cpu, r_hi, word_hi(b));
-
-    _A(cpu) = r_hi << 8 | r_lo;
-    cpu->Z = (_A(cpu) == 0); // 16-bit zero?
-
+GS2_NOINLINE
+static BcdResult add_bcd_16_pure(uint16_t a, uint16_t b, uint8_t carry) {
+    BcdResult lo = add_bcd_8_pure(a & 0xFF, b & 0xFF, carry);
+    BcdResult hi = add_bcd_8_pure((a >> 8) & 0xFF, (b >> 8) & 0xFF, lo.c);
+    uint16_t res = (uint16_t)((hi.res << 8) | lo.res);
+    return {res, hi.c, (uint8_t)(res == 0), hi.v, hi.n};
 }
 
-inline void sub_bcd_8_set_flags( ExecCtx *cpu, uint8_t &a, uint8_t b) {
-    int16_t binary_sum=a-b+cpu->C;
+GS2_NOINLINE
+static BcdResult sub_bcd_8_pure(uint8_t a, uint8_t b, uint8_t carry) {
+    int16_t binary_sum = a - b + carry;
 
     uint8_t N1 = b ^ 0xFF;
 
-    int16_t AL = (a & 0x0F) - (b & 0x0F) + cpu->C - 1;
+    int16_t AL = (a & 0x0F) - (b & 0x0F) + carry - 1;
 
     if (AL < 0) AL = ((AL - 0x06) & 0x0F) - 0x10;
 
-    int16_t UA = (a & 0xF0) - (b & 0xF0) + AL;   
-    
-    // set based on intermediate result before final correction?
-    cpu->V = !((a ^ N1) & 0x80) && ((a ^ UA) & 0x80);
+    int16_t UA = (a & 0xF0) - (b & 0xF0) + AL;
 
-    if (UA < 0 ) UA -= 0x60;
+    uint8_t v = !((a ^ N1) & 0x80) && ((a ^ UA) & 0x80);
 
-    //printf("UA: %04X  \n", UA);
-    
-    //printf("Result: %02X - %02X = %02X\n", a, b, UA);
+    if (UA < 0) UA -= 0x60;
 
-    a = UA & 0xFF;
-    
-    cpu->C = !(UA < 0);
-    if constexpr (CPUTraits::has_65c02_ops==false) {
-        cpu->Z = ((binary_sum & 0xFF) == 0); // NMOS 6502 
-    } else cpu->Z = (a == 0);
-    
-    cpu->N = (UA & 0x80) != 0;
-    //printf("P: %02X C: %d  Z: %d  V: %d N: %d\n", cpu.P, cpu.c, cpu.z, cpu.v, cpu.n);
+    uint8_t res = UA & 0xFF;
+    uint8_t c = !(UA < 0);
+    uint8_t z;
+    if constexpr (CPUTraits::has_65c02_ops == false) {
+        z = ((binary_sum & 0xFF) == 0); // NMOS 6502
+    } else {
+        z = (res == 0);
+    }
+    uint8_t n = (UA & 0x80) != 0;
+    return {res, c, z, v, n};
 }
 
-inline void sub_bcd_16_set_flags( ExecCtx *cpu, uint16_t b) {
-    uint8_t r_lo = word_lo(_A(cpu));
-    uint8_t r_hi = word_hi(_A(cpu));
+GS2_NOINLINE
+static BcdResult sub_bcd_16_pure(uint16_t a, uint16_t b, uint8_t carry) {
+    BcdResult lo = sub_bcd_8_pure(a & 0xFF, b & 0xFF, carry);
+    BcdResult hi = sub_bcd_8_pure((a >> 8) & 0xFF, (b >> 8) & 0xFF, lo.c);
+    uint16_t res = (uint16_t)((hi.res << 8) | lo.res);
+    return {res, hi.c, (uint8_t)(res == 0), hi.v, hi.n};
+}
 
-    sub_bcd_8_set_flags(cpu, r_lo, word_lo(b));
-    sub_bcd_8_set_flags(cpu, r_hi, word_hi(b));
-    _A(cpu) = r_hi << 8 | r_lo;
+GS2_FORCE_INLINE void apply_bcd_flags(ExecCtx *cpu, const BcdResult &r) {
+    uint8_t flags = (r.c ? FLAG_C : 0) | (r.z ? FLAG_Z : 0) | (r.v ? FLAG_V : 0) | (r.n ? FLAG_N : 0);
+    cpu->p = static_cast<uint8_t>((cpu->p & ~(FLAG_N | FLAG_V | FLAG_Z | FLAG_C)) | flags);
+}
 
-    cpu->Z = (_A(cpu) == 0); // 16-bit zero?
+GS2_FORCE_INLINE void add_bcd_8_set_flags(ExecCtx *cpu, uint8_t b) {
+    BcdResult r = add_bcd_8_pure(cpu->get_a_lo(), b, cpu->get_C());
+    cpu->set_a_lo((uint8_t)r.res);
+    apply_bcd_flags(cpu, r);
+}
 
-    //cpu.v = (b > a);
-    //cpu.v = !((a ^ N1) & 0x8000) && ((a ^ result) & 0x8000);
-    //printf("Result: %04X - %04X = %04X\n", a, b, result);
+GS2_FORCE_INLINE void add_bcd_16_set_flags(ExecCtx *cpu, word_t b) {
+    BcdResult r = add_bcd_16_pure(cpu->a, b, cpu->get_C());
+    cpu->a = r.res;
+    apply_bcd_flags(cpu, r);
+}
 
-    //printf("P: %02X C: %d  Z: %d  V: %d N: %d\n", cpu.P, cpu.c, cpu.z, cpu.v, cpu.n);
+GS2_FORCE_INLINE void sub_bcd_8_set_flags(ExecCtx *cpu, uint8_t b) {
+    BcdResult r = sub_bcd_8_pure(cpu->get_a_lo(), b, cpu->get_C());
+    cpu->set_a_lo((uint8_t)r.res);
+    apply_bcd_flags(cpu, r);
+}
+
+GS2_FORCE_INLINE void sub_bcd_16_set_flags(ExecCtx *cpu, uint16_t b) {
+    BcdResult r = sub_bcd_16_pure(cpu->a, b, cpu->get_C());
+    cpu->a = r.res;
+    apply_bcd_flags(cpu, r);
 }
 
 // see https://www.righto.com/2012/12/the-6502-overflow-flag-explained.html?m=1
@@ -1581,78 +1692,44 @@ inline void sub_bcd_16_set_flags( ExecCtx *cpu, uint16_t b) {
     return S8;
 } */
 
-inline void subtract_and_set_flags(ExecCtx *cpu, uint8_t N) {
-    uint8_t C = cpu->C;
+GS2_FORCE_INLINE void subtract_and_set_flags(ExecCtx *cpu, uint8_t N) {
+    uint8_t C = cpu->get_C();
 
-    if (cpu->D == 0) {
-        uint8_t M = cpu->a_lo;
+    if (!cpu->get_D()) {
+        uint8_t M = cpu->get_a_lo();
 
         uint8_t N1 = N ^ 0xFF;
         uint32_t S = M + N1 + C;
         uint8_t S8 = (uint8_t) S;
-        // cpu->C = (S & 0x0100) >> 8; // awkward
-        cpu->C = (S & 0x0100) != 0; // might be faster.
-        cpu->V =  !((M ^ N1) & 0x80) && ((M ^ S8) & 0x80);
-        cpu->a_lo = S8; // store the result in the accumulator. I accidentally deleted this before.
-        set_n_z_flags(cpu, S8);
+        cpu->set_a_lo(S8);
+        uint8_t flags = ((S & 0x0100) ? FLAG_C : 0)
+            | ((!((M ^ N1) & 0x80) && ((M ^ S8) & 0x80)) ? FLAG_V : 0)
+            | ((S8 == 0) ? FLAG_Z : 0)
+            | (S8 & FLAG_N);
+        cpu->p = static_cast<uint8_t>((cpu->p & ~(FLAG_N | FLAG_V | FLAG_Z | FLAG_C)) | flags);
     } else {
-#if 0
-        uint8_t M = bcd_to_int(cpu->a_lo);
-        uint8_t N1 = bcd_to_int(N);
-        int8_t S8 = M - N1 - !C;
-        if (S8 < 0) {
-            S8 += 100;
-            cpu->C = 0; // c = 0 indicates a borrow in subtraction
-        } else {
-            cpu->C = 1;
-        }
-        cpu->a_lo = int_to_bcd(S8);
-        if constexpr (CPUTraits::has_65c02_ops) {
-            // TODO: handle V flag
-            incr_cycles(cpu);
-        }
-        set_n_z_flags(cpu, cpu->a_lo);
-#else
-        sub_bcd_8_set_flags(cpu, cpu->a_lo, N);
-#endif
+        sub_bcd_8_set_flags(cpu, N);
     }
 }
 
 // subtract from 16-bit accumulator
-inline void subtract_and_set_flags(ExecCtx *cpu, word_t N) {
-    byte_t C = cpu->C;
+GS2_FORCE_INLINE void subtract_and_set_flags(ExecCtx *cpu, word_t N) {
+    byte_t C = cpu->get_C();
 
-    if (cpu->D == 0) {
-        word_t M = _A(cpu);
+    if (!cpu->get_D()) {
+        word_t M = cpu->a;
 
         word_t N1 = N ^ 0xFFFF;
         uint32_t S = M + N1 + C;
         word_t S16 = (word_t) S;
-        //cpu->C = (S & 0x1'0000) >> 16;
-        cpu->C = (S & 0x1'0000) != 0;
-        cpu->V =  !((M ^ N1) & 0x8000) && ((M ^ S16) & 0x8000);
-        _A(cpu) = S16; 
-        set_n_z_flags(cpu, S16);
-    } else { // TODO: needs to be 16bit-ified
-#if 0
-        uint8_t M = bcd_to_int(cpu->a_lo);
-        uint8_t N1 = bcd_to_int(N);
-        int8_t S8 = M - N1 - !C;
-        if (S8 < 0) {
-            S8 += 100;
-            cpu->C = 0; // c = 0 indicates a borrow in subtraction
-        } else {
-            cpu->C = 1;
-        }
-        cpu->a_lo = int_to_bcd(S8);
-        if constexpr (CPUTraits::has_65c02_ops) {
-            // TODO: handle V flag
-            incr_cycles(cpu);
-        }
-        set_n_z_flags(cpu, cpu->a_lo);
-#else
+        cpu->a = S16;
+        uint8_t flags = ((S & 0x1'0000) ? FLAG_C : 0)
+            | ((!((M ^ N1) & 0x8000) && ((M ^ S16) & 0x8000)) ? FLAG_V : 0)
+            | ((S16 == 0) ? FLAG_Z : 0)
+            | static_cast<uint8_t>((S16 >> 8) & FLAG_N);
+        cpu->p = static_cast<uint8_t>((cpu->p & ~(FLAG_N | FLAG_V | FLAG_Z | FLAG_C)) | flags);
+    } else {
         sub_bcd_16_set_flags(cpu, N);
-#endif
     }
 }
 
@@ -1661,31 +1738,33 @@ inline void subtract_and_set_flags(ExecCtx *cpu, word_t N) {
  * does not store the result in the accumulator
  * ALSO DOES NOT SET the V flag
  */
-inline void compare_and_set_flags(ExecCtx *cpu, uint8_t M, uint8_t N) {
+GS2_FORCE_INLINE void compare_and_set_flags(ExecCtx *cpu, uint8_t M, uint8_t N) {
     uint8_t C = 1;
     uint8_t N1 = N ^ 0xFF;
     uint32_t S = M + N1 + C;
     uint8_t S8 = (uint8_t) S;
-    cpu->C = (S & 0x0100) >> 8;
-    //cpu->V =  !((M ^ N1) & 0x80) && ((M ^ S8) & 0x80);
-    set_n_z_flags(cpu, S8);
+    uint8_t flags = ((S & 0x0100) ? FLAG_C : 0)
+        | ((S8 == 0) ? FLAG_Z : 0)
+        | (S8 & FLAG_N);
+    cpu->p = static_cast<uint8_t>((cpu->p & ~(FLAG_N | FLAG_Z | FLAG_C)) | flags);
 }
 
-inline void compare_and_set_flags(ExecCtx *cpu, word_t M, word_t N) {
+GS2_FORCE_INLINE void compare_and_set_flags(ExecCtx *cpu, word_t M, word_t N) {
     uint8_t C = 1;
     word_t N1 = N ^ 0xFFFF;
     uint32_t S = M + N1 + C;
     word_t S16 = (word_t) S;
-    cpu->C = (S & 0x1'0000) >> 16;
-    //cpu->V =  !((M ^ N1) & 0x80) && ((M ^ S8) & 0x80);
-    set_n_z_flags(cpu, S16);
+    uint8_t flags = ((S & 0x1'0000) ? FLAG_C : 0)
+        | ((S16 == 0) ? FLAG_Z : 0)
+        | static_cast<uint8_t>((S16 >> 8) & FLAG_N);
+    cpu->p = static_cast<uint8_t>((cpu->p & ~(FLAG_N | FLAG_Z | FLAG_C)) | flags);
 }
 
 /**
  * Good discussion of branch instructions:
  * https://www.masswerk.at/6502/6502_instruction_set.html#BCC
  */
-inline void branch_if(ExecCtx *cpu, uint8_t N, bool condition) {
+GS2_FORCE_INLINE void branch_if(ExecCtx *cpu, uint8_t N, bool condition) {
     uint16_t oaddr = cpu->pc;
     uint16_t taddr = oaddr + (int8_t) N;
 
@@ -1734,22 +1813,22 @@ inline void branch_if(ExecCtx *cpu, uint8_t N, bool condition) {
     return taddr;
 } */
 
-inline absaddr_t get_operand_address_absolute_indirect(ExecCtx *cpu) {
+GS2_FORCE_INLINE absaddr_t get_operand_address_absolute_indirect(ExecCtx *cpu) {
     absaddr_t addr = read_word_from_pc(cpu);
     absaddr_t taddr = read_word(cpu,addr);
     TRACE(cpu->trace_entry.operand = addr; cpu->trace_entry.eaddr = taddr; )
     return taddr;
 }
 
-uint32_t make_pb_addr(ExecCtx *cpu, uint16_t addr) {
+GS2_FORCE_INLINE uint32_t make_pb_addr(ExecCtx *cpu, uint16_t addr) {
     if constexpr (CPUTraits::has_65816_ops) {
-        return (cpu->pb << 16) | addr;
+        return cpu->pb_24 | addr;
     } else {
         return addr;
     }
 }
 
-inline absaddr_t get_operand_address_absolute_indirect_x(ExecCtx *cpu) {
+GS2_FORCE_INLINE absaddr_t get_operand_address_absolute_indirect_x(ExecCtx *cpu) {
     uint16_t addr = fetch_pc(cpu);
     addr |= fetch_pc(cpu) << 8;
 
@@ -1764,12 +1843,12 @@ inline absaddr_t get_operand_address_absolute_indirect_x(ExecCtx *cpu) {
     absaddr_t taddr;
     if constexpr (CPUTraits::has_65816_ops) {
         // '816 pulls this from the Program Bank, not the Data Bank.
-        uint16_t base = addr + _X(cpu);
+        uint16_t base = addr + get_X(cpu);
 
         taddr = bus_read(cpu, make_pb_addr(cpu, (uint16_t) base));
         taddr |= bus_read(cpu, make_pb_addr(cpu, (uint16_t) base) + 1) << 8; 
     } else {
-        taddr = read_word(cpu,(uint16_t)(addr + cpu->x_lo));  
+        taddr = read_word(cpu,(uint16_t)(addr + get_X(cpu)));  
     }
 
     TRACE(cpu->trace_entry.operand = addr; cpu->trace_entry.eaddr = taddr; )
@@ -1839,7 +1918,7 @@ inline absaddr_t get_operand_address_absolute_indirect_x(ExecCtx *cpu) {
     return N;
 }
 
-inline void store_operand_zeropage_indirect_x(ExecCtx *cpu, byte_t N) {
+GS2_FORCE_INLINE void store_operand_zeropage_indirect_x(ExecCtx *cpu, byte_t N) {
     absaddr_t taddr = get_operand_address_indirect_x(cpu);
     write_byte(cpu,taddr, N);
     TRACE( cpu->trace_entry.data = N;)
@@ -1859,14 +1938,14 @@ inline void store_operand_zeropage_indirect_x(ExecCtx *cpu, byte_t N) {
     TRACE(cpu->trace_entry.data = N;)
 } */
 
-inline byte_t address_relative(ExecCtx *cpu) {
+GS2_FORCE_INLINE byte_t address_relative(ExecCtx *cpu) {
     //byte_t N = read_byte_from_pc(cpu);
     byte_t N = fetch_pc(cpu);
     TRACE(cpu->trace_entry.operand = N;)
     return N;
 }
 
-inline uint16_t address_relative_long(ExecCtx *cpu) {
+GS2_FORCE_INLINE uint16_t address_relative_long(ExecCtx *cpu) {
     uint16_t N = fetch_pc(cpu);
     N |= fetch_pc(cpu) << 8;
 
@@ -1905,10 +1984,10 @@ inline uint16_t address_relative_long(ExecCtx *cpu) {
     TRACE(cpu->trace_entry.data = N;)
 } */
 
-inline byte_t logical_shift_right(ExecCtx *cpu, byte_t N) {
-    uint8_t C = N & 0x01;
+GS2_FORCE_INLINE byte_t logical_shift_right(ExecCtx *cpu, byte_t N) {
+    bool C = (N & 0x01) != 0;
     N = N >> 1;
-    cpu->C = C;
+    cpu->set_C(C);
     set_n_z_flags(cpu, N);
     incr_cycles(cpu);
     return N;
@@ -1922,10 +2001,10 @@ inline byte_t logical_shift_right(ExecCtx *cpu, byte_t N) {
     return result;
 } */
 
-inline byte_t arithmetic_shift_left(ExecCtx *cpu, byte_t N) {
-    uint8_t C = (N & 0x80) >> 7;
+GS2_FORCE_INLINE byte_t arithmetic_shift_left(ExecCtx *cpu, byte_t N) {
+    bool C = (N & 0x80) != 0;
     N = N << 1;
-    cpu->C = C;
+    cpu->set_C(C);
     set_n_z_flags(cpu, N);
     incr_cycles(cpu);
     TRACE(cpu->trace_entry.data = N;)
@@ -1941,11 +2020,11 @@ inline byte_t arithmetic_shift_left(ExecCtx *cpu, byte_t N) {
 } */
 
 
-inline byte_t rotate_right(ExecCtx *cpu, byte_t N) {
-    uint8_t C = N & 0x01;
+GS2_FORCE_INLINE byte_t rotate_right(ExecCtx *cpu, byte_t N) {
+    bool C = (N & 0x01) != 0;
     N = N >> 1;
-    N |= (cpu->C << 7);
-    cpu->C = C;
+    N |= (cpu->get_C() << 7);
+    cpu->set_C(C);
     set_n_z_flags(cpu, N);
     incr_cycles(cpu);
     TRACE(cpu->trace_entry.data = N;)
@@ -1960,18 +2039,18 @@ inline byte_t rotate_right(ExecCtx *cpu, byte_t N) {
     return result;
 } */
 
-inline byte_t rotate_left(ExecCtx *cpu, byte_t N) {
-    uint8_t C = ((N & 0x80) != 0);
+GS2_FORCE_INLINE byte_t rotate_left(ExecCtx *cpu, byte_t N) {
+    bool C = ((N & 0x80) != 0);
     N = N << 1;
-    N |= cpu->C;
-    cpu->C = C;
+    N |= cpu->get_C();
+    cpu->set_C(C);
     set_n_z_flags(cpu, N);
     incr_cycles(cpu);
     TRACE(cpu->trace_entry.data = N;)
     return N;
 }
 /* 
-inline byte_t rotate_left_addr(ExecCtx *cpu, absaddr_t addr) {
+GS2_FORCE_INLINE byte_t rotate_left_addr(ExecCtx *cpu, absaddr_t addr) {
     byte_t N = read_byte(cpu,addr);
     byte_t result = rotate_left(cpu, N);
     write_byte(cpu,addr, result);
@@ -1980,65 +2059,68 @@ inline byte_t rotate_left_addr(ExecCtx *cpu, absaddr_t addr) {
 } */
 
 /** Stack Helpers */
-inline void push_byte(ExecCtx *cpu, byte_t N) {
+GS2_FORCE_INLINE void push_byte(ExecCtx *cpu, byte_t N) {
     if constexpr (CPUTraits::has_65816_ops) {
         if constexpr (CPUTraits::e_mode) { // in emulation mode sp_hi forced to 0x01
-            bus_write(cpu, (uint16_t)(0x0100 | cpu->sp_lo), N);
-            cpu->sp_lo = (uint8_t)(cpu->sp_lo - 1);
+            uint8_t spl = cpu->get_sp_lo();
+            bus_write(cpu, (uint16_t)(0x0100 | spl), N);
+            cpu->set_sp_lo((uint8_t)(spl - 1));
         } else { // in any native mode, sp is 16-bit.
             bus_write(cpu, cpu->sp, N);
             cpu->sp = cpu->sp - 1;
         }
     } else { // any 6502 mode, sp is just 8-bit.
-        bus_write(cpu,(uint16_t)(0x0100 | cpu->sp_lo), N);
+        bus_write(cpu,(uint16_t)(0x0100 | cpu->get_sp_lo()), N);
         cpu->sp = (uint8_t)(cpu->sp - 1);
     }
     //incr_cycles(cpu);
     TRACE(cpu->trace_entry.data = N;)
 }
 
-inline byte_t pop_byte(ExecCtx *cpu) {
+GS2_FORCE_INLINE byte_t pop_byte(ExecCtx *cpu) {
     byte_t N;
     if constexpr (CPUTraits::has_65816_ops) {
         if constexpr (CPUTraits::e_mode) {
-            cpu->sp_lo = (uint8_t)(cpu->sp_lo + 1);
-            N = bus_read(cpu,(uint16_t)(0x0100 | cpu->sp_lo));
+            uint8_t spl = (uint8_t)(cpu->get_sp_lo() + 1);
+            cpu->set_sp_lo(spl);
+            N = bus_read(cpu,(uint16_t)(0x0100 | spl));
         } else {
             cpu->sp = (uint16_t)(cpu->sp + 1);
             N = bus_read(cpu, cpu->sp);
         }
     } else {
         cpu->sp = (uint8_t)(cpu->sp + 1);
-        N = bus_read(cpu,(uint16_t)(0x0100 | cpu->sp_lo));
+        N = bus_read(cpu,(uint16_t)(0x0100 | cpu->get_sp_lo()));
     }
     //incr_cycles(cpu);
     TRACE(cpu->trace_entry.data = N;)
     return N;
 }
 
-inline byte_t pop_byte_nocycle(ExecCtx *cpu) {
+GS2_FORCE_INLINE byte_t pop_byte_nocycle(ExecCtx *cpu) {
     cpu->sp = (uint8_t)(cpu->sp + 1);
     //incr_cycles(cpu);
-    byte_t N = bus_read(cpu,(uint16_t)(0x0100 | cpu->sp_lo));
+    byte_t N = bus_read(cpu,(uint16_t)(0x0100 | cpu->get_sp_lo()));
     TRACE(cpu->trace_entry.data = N;)
     return N;
 }
 
-inline void push_word(ExecCtx *cpu, word_t N) {
+GS2_FORCE_INLINE void push_word(ExecCtx *cpu, word_t N) {
     // TODO: there are a couple cases (PEA?) where stack can go out of bounds even in emulation mode.
     if constexpr ((CPUTraits::has_65816_ops) && (!CPUTraits::e_mode)) {
         bus_write(cpu, (uint16_t) cpu->sp, (N & 0xFF00) >> 8);
         bus_write(cpu, (uint16_t) (cpu->sp - 1), N & 0x00FF);
         cpu->sp = cpu->sp - 2;
     } else {
-        bus_write(cpu,0x0100 | (uint8_t) cpu->sp_lo, (N & 0xFF00) >> 8);
-        bus_write(cpu,0x0100 | (uint8_t) (cpu->sp_lo - 1), N & 0x00FF);
-        cpu->sp_lo = (uint8_t)(cpu->sp_lo - 2); // only change sp_lo
+        uint8_t spl = cpu->get_sp_lo();
+        bus_write(cpu,0x0100 | spl, (N & 0xFF00) >> 8);
+        bus_write(cpu,0x0100 | (uint8_t) (spl - 1), N & 0x00FF);
+        cpu->set_sp_lo((uint8_t)(spl - 2)); // only change sp_lo
     }
     TRACE(cpu->trace_entry.data = N;)
 }
 
-inline void push_byte_new(ExecCtx *cpu, byte_t N) {
+GS2_FORCE_INLINE void push_byte_new(ExecCtx *cpu, byte_t N) {
     if constexpr (CPUTraits::has_65816_ops) {
         bus_write(cpu, cpu->sp, N);
         cpu->sp = cpu->sp - 1;
@@ -2050,7 +2132,7 @@ inline void push_byte_new(ExecCtx *cpu, byte_t N) {
     TRACE(cpu->trace_entry.data = N;)
 }
 
-inline void push_word_new(ExecCtx *cpu, word_t N) {
+GS2_FORCE_INLINE void push_word_new(ExecCtx *cpu, word_t N) {
     if constexpr (CPUTraits::has_65816_ops) {
         bus_write(cpu, cpu->sp, word_hi(N) );
         cpu->sp = cpu->sp - 1;
@@ -2064,7 +2146,7 @@ inline void push_word_new(ExecCtx *cpu, word_t N) {
     TRACE(cpu->trace_entry.data = N;)
 }
 
-inline byte_t pop_byte_new(ExecCtx *cpu) {
+GS2_FORCE_INLINE byte_t pop_byte_new(ExecCtx *cpu) {
     byte_t N;
     if constexpr (CPUTraits::has_65816_ops) {
         cpu->sp = (uint16_t)(cpu->sp + 1);
@@ -2077,7 +2159,7 @@ inline byte_t pop_byte_new(ExecCtx *cpu) {
     return N;
 }
 
-inline void pop_word_new(ExecCtx *cpu, word_t &N) {
+GS2_FORCE_INLINE void pop_word_new(ExecCtx *cpu, word_t &N) {
     if constexpr (CPUTraits::has_65816_ops) {
         cpu->sp = (uint16_t) (cpu->sp + 1);
         N = bus_read(cpu, cpu->sp );
@@ -2091,10 +2173,10 @@ inline void pop_word_new(ExecCtx *cpu, word_t &N) {
     TRACE(cpu->trace_entry.data = N;)
 }
 
-inline void stack_fix_new(ExecCtx *cpu) {
+GS2_FORCE_INLINE void stack_fix_new(ExecCtx *cpu) {
     if constexpr (CPUTraits::has_65816_ops) {
         if constexpr (CPUTraits::e_mode) {
-            cpu->sp_hi = 0x01;
+            cpu->force_sp_page1();
         }
     } else {
         // compile-time assert failure here.
@@ -2104,7 +2186,7 @@ inline void stack_fix_new(ExecCtx *cpu) {
 
 /* 22b. Stack s - pld, plb, plp, pla, plx, ply */
 template<typename T>
-inline void stack_pull(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void stack_pull(ExecCtx *cpu, T &reg) {
     phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
     phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
 
@@ -2118,7 +2200,7 @@ inline void stack_pull(ExecCtx *cpu, T &reg) {
 
 /* 22c. Stack s - pha, phb, php, pdh, phk, phx, phy */
 template<typename T>
-inline void stack_push(ExecCtx *cpu, T &reg) {
+GS2_FORCE_INLINE void stack_push(ExecCtx *cpu, T reg) {
     phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
     if constexpr (sizeof(T) == 1) {
         push_byte(cpu, reg);
@@ -2140,20 +2222,20 @@ inline void stack_rts(ExecCtx *cpu) {
 
 /* 22i. Stack s - rtl */
 
-inline void stack_rtl(ExecCtx *cpu) {
+GS2_FORCE_INLINE void stack_rtl(ExecCtx *cpu) {
     pop_word_new(cpu, cpu->pc);
-    cpu->pb = pop_byte_new(cpu);
+    cpu->set_pb(pop_byte_new(cpu));
     stack_fix_new(cpu);
 /*     stack_pull(cpu, cpu->pc);
     stack_pull(cpu, cpu->pb); */
 }
 
 /* 22j. Stack s - brk, cop */
-inline void brk_cop(ExecCtx *cpu, uint16_t vector) {
+GS2_FORCE_INLINE void brk_cop(ExecCtx *cpu, uint16_t vector) {
     uint8_t sign = fetch_pc(cpu); // ignore this, we don't need it.
 
     if constexpr ((CPUTraits::has_65816_ops)) {
-        if constexpr (!CPUTraits::e_mode) push_byte(cpu, cpu->pb);
+        if constexpr (!CPUTraits::e_mode) push_byte(cpu, cpu->get_pb());
         
         push_word(cpu, cpu->pc); // pc of BRK signature byte
         
@@ -2161,16 +2243,15 @@ inline void brk_cop(ExecCtx *cpu, uint16_t vector) {
         if constexpr (CPUTraits::e_mode) push_byte(cpu, cpu->p | FLAG_B | FLAG_UNUSED);
         else push_byte(cpu, cpu->p); 
         
-        cpu->I = 1; // interrupt disable flag set to 1.
-        cpu->D = 0; // turn off decimal mode on brk and interrupts
+        cpu->p = static_cast<uint8_t>((cpu->p | FLAG_I) & ~FLAG_D); // interrupt disable = 1, decimal = 0
         cpu->pc = read_word_bank0(cpu,vector);
-        cpu->pb = 0x00;
+        cpu->pb_24 = 0;
     } else {
         push_word(cpu, cpu->pc); // pc of BRK signature byte
         push_byte(cpu, cpu->p | FLAG_B | FLAG_UNUSED); // break flag and Unused bit set to 1.
-        cpu->I = 1; // interrupt disable flag set to 1.
+        cpu->set_I(true); // interrupt disable flag set to 1.
         if constexpr (CPUTraits::has_65c02_ops) {
-            cpu->D = 0; // turn off decimal mode on brk and interrupts
+            cpu->set_D(false); // turn off decimal mode on brk and interrupts
         }
         cpu->pc = read_word_bank0(cpu,vector);
     }
@@ -2180,7 +2261,7 @@ inline void brk_cop(ExecCtx *cpu, uint16_t vector) {
 
 /* older stack routines */
 
-inline absaddr_t pop_word(ExecCtx *cpu) {
+GS2_FORCE_INLINE absaddr_t pop_word(ExecCtx *cpu) {
     uint8_t w_l = pop_byte(cpu);
     uint8_t w_h = pop_byte(cpu);
     absaddr_t N = (w_h << 8) | w_l;
@@ -2191,30 +2272,35 @@ inline absaddr_t pop_word(ExecCtx *cpu) {
 
 /** --------------------------------- */
 
-inline void move_memory(ExecCtx *cpu) {
+GS2_FORCE_INLINE void move_memory(ExecCtx *cpu) {
     uint8_t DBA = fetch_pc(cpu); // cycle 2
     uint8_t SBA = fetch_pc(cpu); // cycle 3
 
-    cpu->db = SBA;
-    uint8_t N = bus_read(cpu, (cpu->full_db | _X(cpu))); // cycle 4
-    cpu->db = DBA;
-    bus_write(cpu, (cpu->full_db | _Y(cpu)), N); // cycle 5
+    cpu->set_db(SBA);
+    uint8_t N = bus_read(cpu, (cpu->db_24 | get_X(cpu))); // cycle 4
+    cpu->set_db(DBA);
+    bus_write(cpu, (cpu->db_24 | get_Y(cpu)), N); // cycle 5
 
-    phantom_read_ign(cpu, (cpu->full_db | _Y(cpu))); // cycle 6
-    phantom_read_ign(cpu, (cpu->full_db | _Y(cpu))); // cycle 7
+    phantom_read_ign(cpu, (cpu->db_24 | get_Y(cpu))); // cycle 6
+    phantom_read_ign(cpu, (cpu->db_24 | get_Y(cpu))); // cycle 7
     if (cpu->a--) { // uses full accumulator
         cpu->pc = cpu->pc - 3;
     };
     // TODO: put the address written into the trace eaddr. Eventually we need both.
-    TRACE(cpu->trace_entry.operand = (DBA << 8) | SBA; cpu->trace_entry.f_op_sz = 2; cpu->trace_entry.eaddr = (cpu->full_db | _Y(cpu));)
+    TRACE(cpu->trace_entry.operand = (DBA << 8) | SBA; cpu->trace_entry.f_op_sz = 2; cpu->trace_entry.eaddr = (cpu->db_24 | get_Y(cpu));)
 }
 
-inline void invalid_opcode(ExecCtx *cpu, opcode_t opcode) {
-    fprintf(stdout, "Unknown opcode: %04X: 0x%02X", cpu->pc-1, ((unsigned int)opcode) & 0xFF);
+GS2_NOINLINE
+static void invalid_opcode_slow(uint16_t pc_minus_1, opcode_t opcode) {
+    fprintf(stdout, "Unknown opcode: %04X: 0x%02X", pc_minus_1, ((unsigned int)opcode) & 0xFF);
+}
+
+GS2_FORCE_INLINE void invalid_opcode(ExecCtx *cpu, opcode_t opcode) {
+    invalid_opcode_slow(static_cast<uint16_t>(cpu->pc - 1), opcode);
     //cpu->halt = HLT_INSTRUCTION;
 }
 
-inline void invalid_nop(ExecCtx *cpu, int bytes, int cycles) {
+GS2_FORCE_INLINE void invalid_nop(ExecCtx *cpu, int bytes, int cycles) {
     cpu->pc += (bytes-1); // we already fetched the opcode, so just count bytes excl. that.
     for (uint16_t i = 0; i < cycles-1; i++) {
         incr_cycles(cpu);
@@ -2269,8 +2355,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         tb->sp = cpu->sp;
         tb->d = cpu->d;
         tb->p = cpu->p;
-        tb->db = cpu->db;
-        tb->pb = cpu->pb;
+        tb->db = cpu->get_db();
+        tb->pb = cpu->get_pb();
         tb->eaddr = 0;
         tb->unused = 0;
     }
@@ -2284,11 +2370,11 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         incr_cycles(cpu); // read fake BRK signature
 
         bus_read(cpu, cpu->sp);
-        cpu->sp_lo--;
+        cpu->set_sp_lo((uint8_t)(cpu->get_sp_lo() - 1));
         bus_read(cpu, cpu->sp);
-        cpu->sp_lo--;
+        cpu->set_sp_lo((uint8_t)(cpu->get_sp_lo() - 1));
         bus_read(cpu, cpu->sp);
-        cpu->sp_lo--;
+        cpu->set_sp_lo((uint8_t)(cpu->get_sp_lo() - 1));
 
         // pull vector - cycles 6-7
         cpu->pc = read_word_bank0(cpu, RESET_VECTOR);
@@ -2303,7 +2389,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             // Discarded opcode fetch: native IRQ is 8 cycles (incl. push PB),
             // e-mode is 7. Without this, both are one cycle short.
             phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
-            if constexpr (!CPUTraits::e_mode) push_byte(cpu, cpu->pb);
+            if constexpr (!CPUTraits::e_mode) push_byte(cpu, cpu->get_pb());
             push_word(cpu, cpu->pc); // push current PC
             
             // only set UNUSED FLAG IN EMULATION MODE.
@@ -2311,11 +2397,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::e_mode) push_byte(cpu, (cpu->p & ~FLAG_B) | FLAG_UNUSED); // break flag and Unused bit set to 1.
             else push_byte(cpu, cpu->p);
 
-            cpu->I = 1; // interrupt disable flag set to 1.
-            cpu->D = 0; // turn off decimal mode on brk and interrupts
+            cpu->p = static_cast<uint8_t>((cpu->p | FLAG_I) & ~FLAG_D); // interrupt disable = 1, decimal = 0
             if constexpr (!CPUTraits::e_mode) cpu->pc = read_word_bank0(cpu,N_IRQ_VECTOR);
             else cpu->pc = read_word_bank0(cpu,IRQ_VECTOR);
-            cpu->pb = 0x00;
+            cpu->pb_24 = 0;
             incr_cycles(cpu);
         } else {
             // 6502 IRQ is 7 cycles. push_word (2) + push_byte (1) + vector (2)
@@ -2324,9 +2409,9 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
             push_word(cpu, cpu->pc); // push current PC
             push_byte(cpu, (cpu->p & ~FLAG_B) | FLAG_UNUSED); // break flag = 0, Unused bit set to 1.
-            cpu->I = 1; // interrupt disable flag set to 1.
+            cpu->set_I(true); // interrupt disable flag set to 1.
             if constexpr (CPUTraits::has_65c02_ops) {
-                cpu->D = 0; // turn off decimal mode on brk and interrupts
+                cpu->set_D(false); // turn off decimal mode on brk and interrupts
             }
             cpu->pc = read_word_bank0(cpu,IRQ_VECTOR);
             incr_cycles(cpu);
@@ -2385,7 +2470,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_ADC_ZP_X: /* ADC ZP, X */
             {
                 alu_t N;
-                read_direct_x(cpu, N, _X(cpu));
+                read_direct_x(cpu, N, get_X(cpu));
                 add_and_set_flags(cpu, N);
             }
             break;
@@ -2411,7 +2496,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_ADC_ABS_X: /* ADC Absolute, X */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _X(cpu));
+                read_abs_x(cpu, N, get_X(cpu));
                 add_and_set_flags(cpu, N);
             }
             break;
@@ -2419,7 +2504,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_ADC_ABS_Y: /* ADC Absolute, Y */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _Y(cpu));
+                read_abs_x(cpu, N, get_Y(cpu));
                 add_and_set_flags(cpu, N);
             }
             break;
@@ -2427,7 +2512,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_ADC_IND_X: /* ADC (Indirect, X) */
             {
                 alu_t N;
-                read_direct_x_ind(cpu, N, _X(cpu));
+                read_direct_x_ind(cpu, N, get_X(cpu));
                 add_and_set_flags(cpu, N);
                 /* byte_t N = get_operand_zeropage_indirect_x(cpu);
                 add_and_set_flags(cpu, N); */
@@ -2438,7 +2523,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
 #if 1
                 alu_t N;
-                read_direct_ind_x(cpu, N, _Y(cpu));
+                read_direct_ind_x(cpu, N, get_Y(cpu));
                 add_and_set_flags(cpu, N);
 #else
                 byte_t N = get_operand_zeropage_indirect_y(cpu);
@@ -2453,8 +2538,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_imm(cpu, N);
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_and(cpu, N);
             }
             break;
 
@@ -2462,8 +2546,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_direct(cpu, N);
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_and(cpu, N);
             }
             break;
 
@@ -2471,8 +2554,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65c02_ops) {
                 alu_t N;
                 read_direct_indirect(cpu, N);
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_and(cpu, N);
                 /* absaddr_t addr = get_operand_address_zeropage_indirect(cpu);
                 cpu->a_lo &= read_byte(cpu,addr);
                 set_n_z_flags(cpu, cpu->a_lo);*/
@@ -2482,9 +2564,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_AND_ZP_X: /* AND Zero Page, X */
             {
                 alu_t N;
-                read_direct_x(cpu, N, _X(cpu));
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_x(cpu, N, get_X(cpu));
+                alu_and(cpu, N);
             }
             break;
 
@@ -2492,35 +2573,31 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_abs(cpu, N);
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_and(cpu, N);
             }
             break;
         
         case OP_AND_ABS_X: /* AND Absolute, X */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _X(cpu));
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_abs_x(cpu, N, get_X(cpu));
+                alu_and(cpu, N);
             }
             break;
 
         case OP_AND_ABS_Y: /* AND Absolute, Y */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _Y(cpu));
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_abs_x(cpu, N, get_Y(cpu));
+                alu_and(cpu, N);
             }
             break;
 
         case OP_AND_IND_X: /* AND (Indirect, X) */
             {
                 alu_t N;
-                read_direct_x_ind(cpu, N, _X(cpu));
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_x_ind(cpu, N, get_X(cpu));
+                alu_and(cpu, N);
                 /* byte_t N = get_operand_zeropage_indirect_x(cpu);
                 cpu->a_lo &= N;
                 set_n_z_flags(cpu, cpu->a_lo);*/
@@ -2530,9 +2607,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_AND_IND_Y: /* AND (Indirect), Y */
             {
                 alu_t N;
-                read_direct_ind_x(cpu, N, _Y(cpu));
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_ind_x(cpu, N, get_Y(cpu));
+                alu_and(cpu, N);
                 /* byte_t N = get_operand_zeropage_indirect_y(cpu);
                 cpu->a_lo &= N;
                 set_n_z_flags(cpu, cpu->a_lo); */
@@ -2578,8 +2654,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_long(cpu, N);
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_ora(cpu, N);
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2588,9 +2663,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_ORA_ABSL_X: /* ORA Long, X */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_long_x(cpu, N, _X(cpu));
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_long_x(cpu, N, get_X(cpu));
+                alu_ora(cpu, N);
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2600,8 +2674,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_long(cpu, N);
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_and(cpu, N);
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2610,9 +2683,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_AND_ABSL_X: /* AND Long, X */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_long_x(cpu, N, _X(cpu));
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_long_x(cpu, N, get_X(cpu));
+                alu_and(cpu, N);
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2622,8 +2694,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_long(cpu, N);
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_eor(cpu, N);
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2632,9 +2703,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_EOR_ABSL_X: /* EOR Long, X */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_long_x(cpu, N, _X(cpu));
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_long_x(cpu, N, get_X(cpu));
+                alu_eor(cpu, N);
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2653,7 +2723,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_ADC_ABSL_X: /* ADC Long, X */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_long_x(cpu, N, _X(cpu));
+                read_long_x(cpu, N, get_X(cpu));
                 add_and_set_flags(cpu, N);
             } else {
                 invalid_nop(cpu, 1, 1);
@@ -2662,7 +2732,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_STA_ABSL: /* STA Long */
             if constexpr (CPUTraits::has_65816_ops) {
-                write_long(cpu, _A(cpu));
+                write_long(cpu, get_A(cpu));
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2670,7 +2740,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_STA_ABSL_X: /* STA Long, X */
             if constexpr (CPUTraits::has_65816_ops) {
-                write_long_x(cpu, _A(cpu), _X(cpu));
+                write_long_x(cpu, get_A(cpu), get_X(cpu));
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2678,8 +2748,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_LDA_ABSL: /* LDA Long */
             if constexpr (CPUTraits::has_65816_ops) {
-                read_long(cpu, _A(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_long(cpu, N);
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2687,8 +2759,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_LDA_ABSL_X: /* LDA Long, X */
             if constexpr (CPUTraits::has_65816_ops) {
-                read_long_x(cpu, _A(cpu), _X(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_long_x(cpu, N, get_X(cpu));
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2698,7 +2772,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_long(cpu, N);
-                compare_and_set_flags(cpu, _A(cpu), N);
+                compare_and_set_flags(cpu, get_A(cpu), N);
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2707,8 +2781,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_CMP_ABSL_X: /* CMP Long, X */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_long_x(cpu, N, _X(cpu));
-                compare_and_set_flags(cpu, _A(cpu), N);
+                read_long_x(cpu, N, get_X(cpu));
+                compare_and_set_flags(cpu, get_A(cpu), N);
             } else {
                 invalid_nop(cpu, 1, 1);
             }
@@ -2727,7 +2801,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_SBC_ABSL_X: /* SBC Long, X */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_long_x(cpu, N, _X(cpu));
+                read_long_x(cpu, N, get_X(cpu));
                 subtract_and_set_flags(cpu, N);
             } else {
                 invalid_nop(cpu, 1, 1);
@@ -2739,42 +2813,42 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_BCC_REL: /* BCC Relative */
             {
                 byte_t N = address_relative(cpu);
-                branch_if(cpu, N, cpu->C == 0);
+                branch_if(cpu, N, cpu->get_C() == 0);
             }
             break;
 
         case OP_BCS_REL: /* BCS Relative */
             {
                 byte_t N = address_relative(cpu);
-                branch_if(cpu, N, cpu->C == 1);
+                branch_if(cpu, N, cpu->get_C() != 0);
             }
             break;
 
         case OP_BEQ_REL: /* BEQ Relative */
             {
                 byte_t N = address_relative(cpu);
-                branch_if(cpu, N, cpu->Z == 1);
+                branch_if(cpu, N, cpu->get_Z());
             }
             break;
 
         case OP_BNE_REL: /* BNE Relative */
             {
                 byte_t N = address_relative(cpu);
-                branch_if(cpu, N, cpu->Z == 0);
+                branch_if(cpu, N, !cpu->get_Z());
             }
             break;
 
         case OP_BMI_REL: /* BMI Relative */
             {
                 byte_t N = address_relative(cpu);
-                branch_if(cpu, N, cpu->N == 1);
+                branch_if(cpu, N, cpu->get_N());
             }
             break;
 
         case OP_BPL_REL: /* BPL Relative */
             {
                 byte_t N = address_relative(cpu);
-                branch_if(cpu, N, cpu->N == 0);
+                branch_if(cpu, N, !cpu->get_N());
             }
             break;
 
@@ -2788,14 +2862,14 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_BVC_REL: /* BVC Relative */
             {
                 uint8_t N = address_relative(cpu);
-                branch_if(cpu, N, cpu->V == 0);
+                branch_if(cpu, N, !cpu->get_V());
             }
             break;
 
         case OP_BVS_REL: /* BVS Relative */
             {
                 byte_t N = address_relative(cpu);
-                branch_if(cpu, N, cpu->V == 1);
+                branch_if(cpu, N, cpu->get_V());
             }
             break;
 
@@ -2804,7 +2878,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_imm(cpu, N);
-                compare_and_set_flags(cpu, _A(cpu), N);
+                compare_and_set_flags(cpu, get_A(cpu), N);
             }
             break;
 
@@ -2812,7 +2886,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65c02_ops) {
                 alu_t N;
                 read_direct_indirect(cpu, N);
-                compare_and_set_flags(cpu, _A(cpu), N);
+                compare_and_set_flags(cpu, get_A(cpu), N);
                 /* absaddr_t addr = get_operand_address_zeropage_indirect(cpu);
                 compare_and_set_flags(cpu, cpu->a_lo, read_byte(cpu,addr)); */
             } else invalid_opcode(cpu, opcode);
@@ -2822,15 +2896,15 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_direct(cpu, N);
-                compare_and_set_flags(cpu, _A(cpu), N);
+                compare_and_set_flags(cpu, get_A(cpu), N);
             }
             break;
 
         case OP_CMP_ZP_X: /* CMP Zero Page, X */
             {
                 alu_t N;
-                read_direct_x(cpu, N, _X(cpu));
-                compare_and_set_flags(cpu, _A(cpu), N);
+                read_direct_x(cpu, N, get_X(cpu));
+                compare_and_set_flags(cpu, get_A(cpu), N);
             }
             break;
 
@@ -2838,31 +2912,31 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_abs(cpu, N);
-                compare_and_set_flags(cpu, _A(cpu), N);
+                compare_and_set_flags(cpu, get_A(cpu), N);
             }
             break;
 
         case OP_CMP_ABS_X: /* CMP Absolute, X */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _X(cpu));
-                compare_and_set_flags(cpu, _A(cpu), N);
+                read_abs_x(cpu, N, get_X(cpu));
+                compare_and_set_flags(cpu, get_A(cpu), N);
             }
             break;
 
         case OP_CMP_ABS_Y: /* CMP Absolute, Y */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _Y(cpu));
-                compare_and_set_flags(cpu, _A(cpu), N);
+                read_abs_x(cpu, N, get_Y(cpu));
+                compare_and_set_flags(cpu, get_A(cpu), N);
             }
             break;
 
         case OP_CMP_IND_X: /* CMP (Indirect, X) */
             {
                 alu_t N;
-                read_direct_x_ind(cpu, N, _X(cpu));
-                compare_and_set_flags(cpu, _A(cpu), N);
+                read_direct_x_ind(cpu, N, get_X(cpu));
+                compare_and_set_flags(cpu, get_A(cpu), N);
                 /* byte_t N = get_operand_zeropage_indirect_x(cpu);
                 compare_and_set_flags(cpu, cpu->a_lo, N);*/
             }
@@ -2871,8 +2945,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_CMP_IND_Y: /* CMP (Indirect), Y */
             {
                 alu_t N;
-                read_direct_ind_x(cpu, N, _Y(cpu));
-                compare_and_set_flags(cpu, _A(cpu), N);
+                read_direct_ind_x(cpu, N, get_Y(cpu));
+                compare_and_set_flags(cpu, get_A(cpu), N);
                 /* byte_t N = get_operand_zeropage_indirect_y(cpu);
                 compare_and_set_flags(cpu, cpu->a_lo, N); */
             }
@@ -2883,7 +2957,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 index_t N;
                 read_imm(cpu, N);
-                compare_and_set_flags(cpu, _X(cpu), N);
+                compare_and_set_flags(cpu, get_X(cpu), N);
             }
             break;
 
@@ -2891,7 +2965,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 index_t N;
                 read_direct(cpu, N);
-                compare_and_set_flags(cpu, _X(cpu), N);
+                compare_and_set_flags(cpu, get_X(cpu), N);
             }
             break;
 
@@ -2899,7 +2973,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 index_t N;
                 read_abs(cpu, N);
-                compare_and_set_flags(cpu, _X(cpu), N);
+                compare_and_set_flags(cpu, get_X(cpu), N);
             }
             break;
 
@@ -2908,7 +2982,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 index_t N;
                 read_imm(cpu, N);
-                compare_and_set_flags(cpu, _Y(cpu), N);
+                compare_and_set_flags(cpu, get_Y(cpu), N);
             }
             break;
 
@@ -2916,7 +2990,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 index_t N;
                 read_direct(cpu, N);
-                compare_and_set_flags(cpu, _Y(cpu), N);
+                compare_and_set_flags(cpu, get_Y(cpu), N);
             }
             break;
 
@@ -2924,7 +2998,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 index_t N;
                 read_abs(cpu, N);
-                compare_and_set_flags(cpu, _Y(cpu), N);
+                compare_and_set_flags(cpu, get_Y(cpu), N);
             }
             break;
 
@@ -2958,16 +3032,18 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
     /* DE(xy) --------------------------------- */
         case OP_DEX_IMP: /* DEX Implied */
             {
-                _X(cpu) --;
-                set_n_z_flags(cpu, _X(cpu));
+                index_t v = static_cast<index_t>(get_X(cpu) - 1);
+                set_X(cpu, v);
+                set_n_z_flags(cpu, v);
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
             }
             break;
 
         case OP_DEY_IMP: /* DEY Implied */
             {
-                _Y(cpu) --;
-                set_n_z_flags(cpu, _Y(cpu));
+                index_t v = static_cast<index_t>(get_Y(cpu) - 1);
+                set_Y(cpu, v);
+                set_n_z_flags(cpu, v);
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
             }
             break;
@@ -2979,8 +3055,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_imm(cpu, N);
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_eor(cpu, N);
             }
             break;
 
@@ -2988,8 +3063,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65c02_ops) {
                 alu_t N;
                 read_direct_indirect(cpu, N);
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_eor(cpu, N);
                 /* absaddr_t addr = get_operand_address_zeropage_indirect(cpu);
                 cpu->a_lo ^= read_byte(cpu,addr);
                 set_n_z_flags(cpu, cpu->a_lo); */
@@ -3000,17 +3074,15 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_direct(cpu, N);
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_eor(cpu, N);
             }
             break;
 
         case OP_EOR_ZP_X: /* EOR Zero Page, X */
             {
                 alu_t N;
-                read_direct_x(cpu, N, _X(cpu));
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_x(cpu, N, get_X(cpu));
+                alu_eor(cpu, N);
             }
             break;
 
@@ -3018,35 +3090,31 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_abs(cpu, N);
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_eor(cpu, N);
             }
             break;
         
         case OP_EOR_ABS_X: /* EOR Absolute, X */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _X(cpu));
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_abs_x(cpu, N, get_X(cpu));
+                alu_eor(cpu, N);
             }
             break;
 
         case OP_EOR_ABS_Y: /* EOR Absolute, Y */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _Y(cpu));
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_abs_x(cpu, N, get_Y(cpu));
+                alu_eor(cpu, N);
             }
             break;
 
         case OP_EOR_IND_X: /* EOR (Indirect, X) */
             {
                 alu_t N;
-                read_direct_x_ind(cpu, N, _X(cpu));
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_x_ind(cpu, N, get_X(cpu));
+                alu_eor(cpu, N);
                 /* byte_t N = get_operand_zeropage_indirect_x(cpu);
                 cpu->a_lo ^= N;
                 set_n_z_flags(cpu, cpu->a_lo);*/
@@ -3056,9 +3124,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_EOR_IND_Y: /* EOR (Indirect), Y */
             {
                 alu_t N;
-                read_direct_ind_x(cpu, N, _Y(cpu));
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_ind_x(cpu, N, get_Y(cpu));
+                alu_eor(cpu, N);
                 /* byte_t N = get_operand_zeropage_indirect_y(cpu);
                 cpu->a_lo ^= N;
                 set_n_z_flags(cpu, cpu->a_lo); */
@@ -3110,16 +3177,18 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INX_IMP: /* INX Implied */
             {
-                _X(cpu) ++;
-                set_n_z_flags(cpu, _X(cpu));
+                index_t v = static_cast<index_t>(get_X(cpu) + 1);
+                set_X(cpu, v);
+                set_n_z_flags(cpu, v);
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
             }
             break;
 
         case OP_INY_IMP: /* INY Implied */
             {
-                _Y(cpu) ++;
-                set_n_z_flags(cpu, _Y(cpu));
+                index_t v = static_cast<index_t>(get_Y(cpu) + 1);
+                set_Y(cpu, v);
+                set_n_z_flags(cpu, v);
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
             }
             break;
@@ -3128,50 +3197,64 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_LDA_IMM: /* LDA Immediate */
             {
-                read_imm(cpu, _A(cpu));            
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_imm(cpu, N);
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
         case OP_LDA_ZP: /* LDA Zero Page */
             {
-                read_direct(cpu, _A(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_direct(cpu, N);
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
         case OP_LDA_ZP_X: /* LDA Zero Page, X */
             {
-                read_direct_x(cpu, _A(cpu), _X(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_direct_x(cpu, N, get_X(cpu));
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
         case OP_LDA_ABS: /* LDA Absolute */
             {
-                read_abs(cpu, _A(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_abs(cpu, N);
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
         
         case OP_LDA_ABS_X: /* LDA Absolute, X */
             {
-                read_abs_x(cpu, _A(cpu), _X(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_abs_x(cpu, N, get_X(cpu));
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
         case OP_LDA_ABS_Y: /* LDA Absolute, Y */
             {
-                read_abs_x(cpu,_A(cpu), _Y(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_abs_x(cpu, N, get_Y(cpu));
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
         case OP_LDA_IND: /* LDA (Indirect) */
             if constexpr (CPUTraits::has_65c02_ops) {
-                read_direct_indirect(cpu, _A(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_direct_indirect(cpu, N);
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
                 /* absaddr_t addr = get_operand_address_zeropage_indirect(cpu);
                 cpu->a_lo = read_byte(cpu,addr);
                 set_n_z_flags(cpu, cpu->a_lo); */
@@ -3180,8 +3263,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_LDA_IND_X: /* LDA (Indirect, X) */
             {
-                read_direct_x_ind(cpu, _A(cpu), _X(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_direct_x_ind(cpu, N, get_X(cpu));
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
                 /* cpu->a_lo = get_operand_zeropage_indirect_x(cpu);
                 set_n_z_flags(cpu, cpu->a_lo);*/
             }
@@ -3189,8 +3274,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_LDA_IND_Y: /* LDA (Indirect), Y */
             {
-                read_direct_ind_x(cpu, _A(cpu), _Y(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_direct_ind_x(cpu, N, get_Y(cpu));
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
                 /* cpu->a_lo = get_operand_zeropage_indirect_y(cpu);
                 set_n_z_flags(cpu, cpu->a_lo); */
             }
@@ -3200,36 +3287,46 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_LDX_IMM: /* LDX Immediate */
             {
-                read_imm(cpu, _X(cpu));
-                set_n_z_flags(cpu, _X(cpu));
+                index_t N;
+                read_imm(cpu, N);
+                set_X(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
         case OP_LDX_ZP: /* LDX Zero Page */
             {
-                read_direct(cpu, _X(cpu));
-                set_n_z_flags(cpu, _X(cpu));
+                index_t N;
+                read_direct(cpu, N);
+                set_X(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
         case OP_LDX_ZP_Y: /* LDX Zero Page, Y */
             {
-                read_direct_x(cpu, _X(cpu), _Y(cpu));
-                set_n_z_flags(cpu, _X(cpu));
+                index_t N;
+                read_direct_x(cpu, N, get_Y(cpu));
+                set_X(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
         case OP_LDX_ABS: /* LDX Absolute */
             {
-                read_abs(cpu, _X(cpu));
-                set_n_z_flags(cpu, _X(cpu));
+                index_t N;
+                read_abs(cpu, N);
+                set_X(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
         case OP_LDX_ABS_Y: /* LDX Absolute, Y */
             {
-                read_abs_x(cpu, _X(cpu), _Y(cpu));
-                set_n_z_flags(cpu, _X(cpu));
+                index_t N;
+                read_abs_x(cpu, N, get_Y(cpu));
+                set_X(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
@@ -3237,35 +3334,45 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_LDY_IMM: /* LDY Immediate */
             {
-                read_imm(cpu, _Y(cpu));
-                set_n_z_flags(cpu, _Y(cpu));
+                index_t N;
+                read_imm(cpu, N);
+                set_Y(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
         
         case OP_LDY_ZP: /* LDY Zero Page */
             {
-                read_direct(cpu, _Y(cpu));
-                set_n_z_flags(cpu, _Y(cpu));
+                index_t N;
+                read_direct(cpu, N);
+                set_Y(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
         case OP_LDY_ZP_X: /* LDY Zero Page, X */
             {
-                read_direct_x(cpu, _Y(cpu), _X(cpu));
-                set_n_z_flags(cpu, _Y(cpu));
+                index_t N;
+                read_direct_x(cpu, N, get_X(cpu));
+                set_Y(cpu, N);
+                set_n_z_flags(cpu, N);
             }
             break;
 
         case OP_LDY_ABS: /* LDY Absolute */
             {
-                read_abs(cpu, _Y(cpu));
-                set_n_z_flags(cpu, _Y(cpu));            }
+                index_t N;
+                read_abs(cpu, N);
+                set_Y(cpu, N);
+                set_n_z_flags(cpu, N);            }
             break;
 
         case OP_LDY_ABS_X: /* LDY Absolute, X */
             {
-                read_abs_x(cpu, _Y(cpu), _X(cpu));
-                set_n_z_flags(cpu, _Y(cpu));            }
+                index_t N;
+                read_abs_x(cpu, N, get_X(cpu));
+                set_Y(cpu, N);
+                set_n_z_flags(cpu, N);            }
             break;
 
     /* LSR  --------------------------------- */
@@ -3309,8 +3416,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_imm(cpu, N);
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_ora(cpu, N);
             }
             break;
 
@@ -3318,8 +3424,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65c02_ops) {
                 alu_t N;
                 read_direct_indirect(cpu, N);
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_ora(cpu, N);
                 /* absaddr_t addr = get_operand_address_zeropage_indirect(cpu);
                 cpu->a_lo |= read_byte(cpu,addr);
                 set_n_z_flags(cpu, cpu->a_lo);*/
@@ -3330,17 +3435,15 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_direct(cpu, N);
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_ora(cpu, N);
             }
             break;
 
         case OP_ORA_ZP_X: /* AND Zero Page, X */
             {
                 alu_t N;
-                read_direct_x(cpu, N, _X(cpu));
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_x(cpu, N, get_X(cpu));
+                alu_ora(cpu, N);
             }
             break;
 
@@ -3348,35 +3451,31 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_abs(cpu, N);
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_ora(cpu, N);
             }
             break;
         
         case OP_ORA_ABS_X: /* AND Absolute, X */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _X(cpu));
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_abs_x(cpu, N, get_X(cpu));
+                alu_ora(cpu, N);
             }
             break;
 
         case OP_ORA_ABS_Y: /* AND Absolute, Y */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _Y(cpu));
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_abs_x(cpu, N, get_Y(cpu));
+                alu_ora(cpu, N);
             }
             break;
 
         case OP_ORA_IND_X: /* AND (Indirect, X) */
             {
                 alu_t N;
-                read_direct_x_ind(cpu, N, _X(cpu));
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_x_ind(cpu, N, get_X(cpu));
+                alu_ora(cpu, N);
                 /* byte_t N = get_operand_zeropage_indirect_x(cpu);
                 cpu->a_lo |= N;
                 set_n_z_flags(cpu, cpu->a_lo);*/
@@ -3386,9 +3485,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_ORA_IND_Y: /* AND (Indirect), Y */
             {
                 alu_t N;
-                read_direct_ind_x(cpu, N, _Y(cpu));
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_ind_x(cpu, N, get_Y(cpu));
+                alu_ora(cpu, N);
                 /* byte_t N = get_operand_zeropage_indirect_y(cpu);
                 cpu->a_lo |= N;
                 set_n_z_flags(cpu, cpu->a_lo); */
@@ -3399,7 +3497,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_PHA_IMP: /* PHA Implied */
             {
-                stack_push(cpu, _A(cpu));
+                stack_push(cpu, get_A(cpu));
                 /* push_byte(cpu, cpu->a_lo); */
             }
             break;
@@ -3417,7 +3515,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_PHX_IMP: /* PHX Implied */
             if constexpr (CPUTraits::has_65c02_ops) {
-                stack_push(cpu, _X(cpu));
+                stack_push(cpu, get_X(cpu));
                 //push_byte(cpu, cpu->x_lo);
             } else {
                 invalid_opcode(cpu, opcode);
@@ -3426,7 +3524,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_PHY_IMP: /* PHY Implied */
             if constexpr (CPUTraits::has_65c02_ops) {
-                stack_push(cpu, _Y(cpu));
+                stack_push(cpu, get_Y(cpu));
                 //push_byte(cpu, cpu->y_lo);
             } else {
                 invalid_opcode(cpu, opcode);
@@ -3439,9 +3537,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 if constexpr (CPUTraits::has_65816_ops && !CPUTraits::e_mode) {
                     stack_pull(cpu, cpu->p);
                     // TODO: perform x mode switch check here.
-                    if (cpu->_X == 1) {
-                        cpu->x_hi = 0;
-                        cpu->y_hi = 0;
+                    if (cpu->get_X_flag()) {
+                        cpu->clear_xy_hi();
                     }
                     if (mode_mismatch(cpu)) {
                         reason = BatchExit::ModeChange;
@@ -3449,8 +3546,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 } else if constexpr (CPUTraits::has_65816_ops && CPUTraits::e_mode) {
                     // when e flag=1, m/x are forced to 1, so after plp, both flags will still be 1 no matter what is pulled from stack.
                     stack_pull(cpu, cpu->p);
-                    cpu->_M = 1;
-                    cpu->_X = 1;
+                    cpu->p |= (FLAG_M_BIT | FLAG_X_BIT);
                     // XY should be $00nn here already if E=1
                 } else {
                     stack_pull(cpu, cpu->p);
@@ -3464,8 +3560,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_PLA_IMP: /* PLA Implied */
             {
-                stack_pull(cpu, _A(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                stack_pull(cpu, N);
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
                 /* cpu->a_lo = pop_byte(cpu);
                 set_n_z_flags(cpu, cpu->a_lo);
                 incr_cycles(cpu); */
@@ -3474,8 +3572,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_PLX_IMP: /* PLX Implied */  
             if constexpr (CPUTraits::has_65c02_ops) {
-                stack_pull(cpu, _X(cpu));
-                set_n_z_flags(cpu, _X(cpu));
+                index_t N;
+                stack_pull(cpu, N);
+                set_X(cpu, N);
+                set_n_z_flags(cpu, N);
                 /* cpu->x_lo = pop_byte(cpu);
                 set_n_z_flags(cpu, cpu->x_lo);
                 incr_cycles(cpu); */
@@ -3486,8 +3586,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_PLY_IMP: /* PLY Implied */
             if constexpr (CPUTraits::has_65c02_ops) {
-                stack_pull(cpu, _Y(cpu));
-                set_n_z_flags(cpu, _Y(cpu));
+                index_t N;
+                stack_pull(cpu, N);
+                set_Y(cpu, N);
+                set_n_z_flags(cpu, N);
                 /* cpu->y_lo = pop_byte(cpu);
                 set_n_z_flags(cpu, cpu->y_lo);
                 incr_cycles(cpu); */
@@ -3594,7 +3696,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_SBC_ZP_X: /* SBC Zero Page, X */
             {
                 alu_t N;
-                read_direct_x(cpu, N, _X(cpu));
+                read_direct_x(cpu, N, get_X(cpu));
                 subtract_and_set_flags(cpu, N);
             }
             break;
@@ -3610,7 +3712,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_SBC_ABS_X: /* SBC Absolute, X */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _X(cpu));
+                read_abs_x(cpu, N, get_X(cpu));
                 subtract_and_set_flags(cpu, N);
             }
             break;
@@ -3618,7 +3720,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_SBC_ABS_Y: /* SBC Absolute, Y */
             {
                 alu_t N;
-                read_abs_x(cpu, N, _Y(cpu));
+                read_abs_x(cpu, N, get_Y(cpu));
                 subtract_and_set_flags(cpu, N);
             }
             break;
@@ -3626,7 +3728,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_SBC_IND_X: /* SBC (Indirect, X) */
             {
                 alu_t N;
-                read_direct_x_ind(cpu, N, _X(cpu));
+                read_direct_x_ind(cpu, N, get_X(cpu));
                 subtract_and_set_flags(cpu, N);
                 /* byte_t N = get_operand_zeropage_indirect_x(cpu);
                 subtract_and_set_flags(cpu, N);*/
@@ -3636,7 +3738,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_SBC_IND_Y: /* SBC (Indirect), Y */
             {
                 alu_t N;
-                read_direct_ind_x(cpu, N, _Y(cpu));
+                read_direct_ind_x(cpu, N, get_Y(cpu));
                 subtract_and_set_flags(cpu, N);
                 /* byte_t N = get_operand_zeropage_indirect_y(cpu);
                 subtract_and_set_flags(cpu, N); */
@@ -3646,7 +3748,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         /* STA --------------------------------- */
         case OP_STA_IND: /* STA (Indirect) */
             if constexpr (CPUTraits::has_65c02_ops) {
-                write_direct_indirect(cpu, _A(cpu));
+                write_direct_indirect(cpu, get_A(cpu));
                 /* absaddr_t addr = get_operand_address_zeropage_indirect(cpu);
                 write_byte(cpu,addr, cpu->a_lo); */
                 // TODO: one clock too many (get_operand.. burns 4)
@@ -3655,44 +3757,44 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_STA_ZP: /* STA Zero Page */
             {
-                write_direct(cpu, _A(cpu));
+                write_direct(cpu, get_A(cpu));
             }
             break;
 
         case OP_STA_ZP_X: /* STA Zero Page, X */
             {
-                write_direct_x(cpu, _A(cpu), _X(cpu));
+                write_direct_x(cpu, get_A(cpu), get_X(cpu));
             }
             break;
 
         case OP_STA_ABS: /* STA Absolute */
             {
-                write_abs(cpu, _A(cpu));
+                write_abs(cpu, get_A(cpu));
             }
             break;
 
         case OP_STA_ABS_X: /* STA Absolute, X */
             {
-                write_abs_x(cpu, _A(cpu), _X(cpu));
+                write_abs_x(cpu, get_A(cpu), get_X(cpu));
             }
             break;
 
         case OP_STA_ABS_Y: /* STA Absolute, Y */
             {
-                write_abs_x(cpu, _A(cpu), _Y(cpu));
+                write_abs_x(cpu, get_A(cpu), get_Y(cpu));
             }
             break;
 
         case OP_STA_IND_X: /* STA (Indirect, X) */
             {
-                write_direct_x_ind(cpu, _A(cpu), _X(cpu));
+                write_direct_x_ind(cpu, get_A(cpu), get_X(cpu));
                 /* store_operand_zeropage_indirect_x(cpu, cpu->a_lo); */
             }
             break;
 
         case OP_STA_IND_Y: /* STA (Indirect), Y */
             {
-                write_direct_ind_x(cpu, _A(cpu), _Y(cpu));
+                write_direct_ind_x(cpu, get_A(cpu), get_Y(cpu));
                 /* store_operand_zeropage_indirect_y(cpu, cpu->a_lo); */
             }
             break;
@@ -3700,38 +3802,38 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         /* STX --------------------------------- */
         case OP_STX_ZP: /* STX Zero Page */
             {
-                write_direct(cpu, _X(cpu));
+                write_direct(cpu, get_X(cpu));
             }
             break;
 
         case OP_STX_ZP_Y: /* STX Zero Page, Y */
             {
-                write_direct_x(cpu, _X(cpu), _Y(cpu));
+                write_direct_x(cpu, get_X(cpu), get_Y(cpu));
             }
             break;
 
         case OP_STX_ABS: /* STX Absolute */
             {
-                write_abs(cpu, _X(cpu));
+                write_abs(cpu, get_X(cpu));
             }
             break;
 
     /* STY --------------------------------- */
         case OP_STY_ZP: /* STY Zero Page */
             {
-                write_direct(cpu, _Y(cpu));
+                write_direct(cpu, get_Y(cpu));
             }
             break;
 
         case OP_STY_ZP_X: /* STY Zero Page, X */
             {
-                write_direct_x(cpu, _Y(cpu), _X(cpu));
+                write_direct_x(cpu, get_Y(cpu), get_X(cpu));
             }
             break;
         
         case OP_STY_ABS: /* STY Absolute */
             {
-                write_abs(cpu, _Y(cpu));
+                write_abs(cpu, get_Y(cpu));
             }
             break;
 
@@ -3744,7 +3846,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_STZ_ZP_X: /* STZ Zero Page, X */
             if constexpr (CPUTraits::has_65c02_ops) {
-                write_direct_x(cpu, zero, _X(cpu));
+                write_direct_x(cpu, zero, get_X(cpu));
             } else invalid_opcode(cpu, opcode);
             break;
 
@@ -3756,7 +3858,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_STZ_ABS_X: /* STZ Absolute, X */
             if constexpr (CPUTraits::has_65c02_ops) {
-                write_abs_x(cpu, zero, _X(cpu));
+                write_abs_x(cpu, zero, get_X(cpu));
             } else invalid_opcode(cpu, opcode);
             break;
 
@@ -3765,37 +3867,37 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_TAX_IMP: /* TAX Implied */
             {
-                if constexpr (sizeof(_X(cpu)) == 2) cpu->x = cpu->a;
-                else cpu->x_lo = cpu->a_lo;
-                set_n_z_flags(cpu, _X(cpu));
+                index_t v = static_cast<index_t>(cpu->a);
+                set_X(cpu, v);
+                set_n_z_flags(cpu, v);
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
-                TRACE(cpu->trace_entry.data = _X(cpu);)
+                TRACE(cpu->trace_entry.data = v;)
 
-                //transfer_reg_reg(cpu, _A(cpu), _X(cpu));
+                //transfer_reg_reg(cpu, get_A(cpu), get_X(cpu));
             }
             break;
 
         case OP_TAY_IMP: /* TAY Implied */
             {
-                if constexpr (sizeof(_Y(cpu)) == 2) cpu->y = cpu->a;
-                else cpu->y_lo = cpu->a_lo;
-                set_n_z_flags(cpu, _Y(cpu));
+                index_t v = static_cast<index_t>(cpu->a);
+                set_Y(cpu, v);
+                set_n_z_flags(cpu, v);
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
-                TRACE(cpu->trace_entry.data = _Y(cpu);)
+                TRACE(cpu->trace_entry.data = v;)
 
-                //transfer_reg_reg(cpu, _A(cpu), _Y(cpu));
+                //transfer_reg_reg(cpu, get_A(cpu), get_Y(cpu));
             }
             break;
 
         case OP_TYA_IMP: /* TYA Implied */
             {
-                if constexpr (sizeof(_A(cpu)) == 2) cpu->a = cpu->y;
-                else cpu->a_lo = cpu->y_lo;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t v = static_cast<alu_t>(cpu->y);
+                set_A(cpu, v);
+                set_n_z_flags(cpu, v);
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
-                TRACE(cpu->trace_entry.data = _A(cpu);)
+                TRACE(cpu->trace_entry.data = v;)
             
-                //transfer_reg_reg(cpu, _Y(cpu), _A(cpu));
+                //transfer_reg_reg(cpu, get_Y(cpu), get_A(cpu));
             }
             break;
 
@@ -3836,24 +3938,26 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         /* TSX - transfer stack pointer to X */
         case OP_TSX_IMP: /* TSX Implied */
             {
-                transfer_s_reg(cpu, _X(cpu));
+                index_t v;
+                transfer_s_reg(cpu, v);
+                set_X(cpu, v);
             }
             break;
 
         case OP_TXA_IMP: /* TXA Implied */
             {
-                if constexpr (sizeof(_A(cpu)) == 2) cpu->a = cpu->x;
-                else cpu->a_lo = cpu->x_lo;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t v = static_cast<alu_t>(cpu->x);
+                set_A(cpu, v);
+                set_n_z_flags(cpu, v);
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
-                TRACE(cpu->trace_entry.data = _A(cpu);)
-                //transfer_reg_reg(cpu, _X(cpu), _A(cpu));
+                TRACE(cpu->trace_entry.data = v;)
+                //transfer_reg_reg(cpu, get_X(cpu), get_A(cpu));
             }
             break;
 
         case OP_TXS_IMP: /* TXS Implied */
             {
-                transfer_x_s(cpu, _X(cpu));
+                transfer_x_s(cpu, get_X(cpu));
             }
             break;
 
@@ -3938,13 +4042,12 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                         p = p & ~(FLAG_B | FLAG_UNUSED);
                         cpu->p = p | oldp;
                     }
-                    if (cpu->_X == 1) {
-                        cpu->x_hi = 0;
-                        cpu->y_hi = 0;
+                    if (cpu->get_X_flag()) {
+                        cpu->clear_xy_hi();
                     }
                     cpu->pc = pop_word(cpu);
                     if constexpr (!CPUTraits::e_mode) {
-                        cpu->pb = pop_byte(cpu);
+                        cpu->set_pb(pop_byte(cpu));
                         if (mode_mismatch(cpu)) {
                             reason = BatchExit::ModeChange;
                         }
@@ -3992,21 +4095,21 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_CLD_IMP: /* CLD Implied */
             {
-                cpu->D = 0;
+                cpu->set_D(false);
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
             }
             break;
 
         case OP_SED_IMP: /* SED Implied */
             {
-                cpu->D = 1;
+                cpu->set_D(true);
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
             }
             break;
 
         case OP_CLC_IMP: /* CLC Implied */
             {
-                cpu->C = 0;
+                cpu->set_C(false);
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
             }
             break;
@@ -4017,7 +4120,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 //if (cpu->I) cpu->skip_next_irq_check = 1; // TODO: this can be cpu->skip_next_irq_check = cpu->I; test after change.
                 
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
-                cpu->I = 0;
+                cpu->set_I(false);
                 /* if constexpr (CPUTraits::has_65816_ops) {
                     cpu->EFFI = cpu->I;
                 } */
@@ -4026,14 +4129,14 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_CLV_IMP: /* CLV */
             {
-                cpu->V = 0;
+                cpu->set_V(false);
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
             }
             break;
 
         case OP_SEC_IMP: /* SEC Implied */
             {
-                cpu->C = 1;
+                cpu->set_C(true);
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
             }
             break;
@@ -4042,7 +4145,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 //FI = cpu->I;
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
-                cpu->I = 1;
+                cpu->set_I(true);
                 /* if constexpr (CPUTraits::has_65816_ops) {
                     cpu->EFFI = cpu->I;
                 } */
@@ -4055,7 +4158,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_direct(cpu, N);
-                alu_t T = _A(cpu) & N;
+                alu_t T = get_A(cpu) & N;
                 set_n_z_v_flags(cpu, T, N);
             }
             break;
@@ -4064,7 +4167,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             {
                 alu_t N;
                 read_abs(cpu, N);
-                alu_t T = _A(cpu) & N;
+                alu_t T = get_A(cpu) & N;
                 set_n_z_v_flags(cpu, T, N);
             }
             break;
@@ -4074,15 +4177,15 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65c02_ops) {
                 alu_t N;
                 read_imm(cpu, N);
-                set_z_flag(cpu, _A(cpu) & N);
+                set_z_flag(cpu, get_A(cpu) & N);
             } else invalid_opcode(cpu, opcode);
             break;
 
         case OP_BIT_ZP_X: /* BIT Zero Page, X */
             if constexpr (CPUTraits::has_65c02_ops) {
                 alu_t N;
-                read_direct_x(cpu, N, _X(cpu));
-                alu_t T = _A(cpu) & N;
+                read_direct_x(cpu, N, get_X(cpu));
+                alu_t T = get_A(cpu) & N;
                 set_n_z_v_flags(cpu, T, N);
             } else invalid_opcode(cpu, opcode);
             break;
@@ -4090,8 +4193,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_BIT_ABS_X: /* BIT Absolute, X */
             if constexpr (CPUTraits::has_65c02_ops) {
                 alu_t N;
-                read_abs_x(cpu, N, _X(cpu));
-                alu_t T = _A(cpu) & N;
+                read_abs_x(cpu, N, get_X(cpu));
+                alu_t T = get_A(cpu) & N;
                 set_n_z_v_flags(cpu, T, N);
             } else invalid_opcode(cpu, opcode);
             break;
@@ -4114,15 +4217,15 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 uint16_t eaddr = fetch_pc(cpu); // cycle 2
                 eaddr |= fetch_pc(cpu) << 8; // cycle 3
-                push_byte_new(cpu, cpu->pb); // cycle 4
+                push_byte_new(cpu, cpu->get_pb()); // cycle 4
                 phantom_read(cpu, cpu->sp);
                 //incr_cycles(cpu); // TODO: replace with phantom_read (0,S) // cycle 5
                 uint16_t o_pc = cpu->pc;
-                cpu->pb = fetch_pc(cpu); // cycle 6
+                cpu->set_pb(fetch_pc(cpu)); // cycle 6
                 push_word_new(cpu, o_pc); // cycle 7 and 8
                 stack_fix_new(cpu);
                 cpu->pc = eaddr;
-                uint32_t eaddr_long = (cpu->pb << 16) | eaddr;
+                uint32_t eaddr_long = cpu->pb_24 | eaddr;
                 TRACE(cpu->trace_entry.operand = eaddr_long; cpu->trace_entry.eaddr = eaddr_long; )
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 2, 2);
@@ -4135,9 +4238,9 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 TRACE(cpu->trace_entry.operand = N; cpu->trace_entry.f_data_sz = 1;)
                 wdm_handler_t &wdm = cpu->state->wdm_handlers[N];
                 if (wdm.handler) {
-                    *static_cast<cpu_regs *>(cpu->state) = static_cast<const cpu_regs &>(*cpu);
+                    cpu->store_back(cpu->state);
                     wdm.handler(cpu->state, wdm.context);
-                    static_cast<cpu_regs &>(*cpu) = *static_cast<const cpu_regs *>(cpu->state);
+                    cpu->load_from(cpu->state);
                     cpu->mmu = cpu->state->mmu;
                     if constexpr (FetchCacheTraits::enabled) {
                         cpu->icache_page = 0xFFFFFFFFu;
@@ -4183,7 +4286,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 cpu->p &= ~N;
                 if (cpu->E) {
                     cpu->p |= 0x30; // "if e flag is 1 m and x flags are forced to 1". this will not change register width.
-                    cpu->sp_hi = 0x01;
+                    cpu->force_sp_page1();
                 }
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc)); // 2a
                 if constexpr (!CPUTraits::e_mode) {
@@ -4205,9 +4308,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 if (cpu->E) {
                     cpu->p |= 0x30; // "if e flag is 1 m and x flags are forced to 1". this will not change register width.
                 } else {
-                    if (cpu->_X == 1) { // when switch to 8-bit index registers, x/y hi are forced to 0.
-                        cpu->x_hi = 0;
-                        cpu->y_hi = 0;
+                    if (cpu->get_X_flag()) { // when switch to 8-bit index registers, x/y hi are forced to 0.
+                        cpu->clear_xy_hi();
                     }
                 }
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc)); // 2a
@@ -4224,8 +4326,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_44: /* INOP 44 */
             if constexpr (CPUTraits::has_65816_ops) {
                 move_memory(cpu);
-                _X(cpu)--;
-                _Y(cpu)--;
+                set_X(cpu, static_cast<index_t>(get_X(cpu) - 1));
+                set_Y(cpu, static_cast<index_t>(get_Y(cpu) - 1));
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 2, 3);
             } else invalid_opcode(cpu, opcode);
@@ -4234,8 +4336,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_54: /* INOP 54 */ /* OP_MVN_MOVE */
             if constexpr (CPUTraits::has_65816_ops) {
                 move_memory(cpu);
-                _X(cpu)++;
-                _Y(cpu)++;
+                set_X(cpu, static_cast<index_t>(get_X(cpu) + 1));
+                set_Y(cpu, static_cast<index_t>(get_Y(cpu) + 1));
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 2, 4);
             } else invalid_opcode(cpu, opcode);
@@ -4267,7 +4369,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 uint32_t addr = address_long(cpu);
                 cpu->pc = (uint16_t)addr;
-                cpu->pb = (uint8_t)(addr >> 16);
+                cpu->pb_24 = addr & 0x00FF0000u;
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 3, 8);
             } else invalid_opcode(cpu, opcode);
@@ -4282,7 +4384,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 // it's 'absolute'.
                 absaddr_t eaddr = bus_read(cpu, addr); // cycle 4
                 eaddr |= bus_read(cpu, (uint16_t) (addr + 1)) << 8; // cycle 5
-                cpu->pb = bus_read(cpu, (uint16_t) (addr + 2)); // cycle 6
+                cpu->set_pb(bus_read(cpu, (uint16_t) (addr + 2))); // cycle 6
                 cpu->pc = eaddr;
 
                 TRACE(cpu->trace_entry.operand = addr; cpu->trace_entry.eaddr = eaddr; )
@@ -4301,7 +4403,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 
                 phantom_read_ign(cpu, make_pc_long(cpu, cpu->pc));
 
-                absaddr_t indexed = base + _X(cpu);
+                absaddr_t indexed = base + get_X(cpu);
                 
                 absaddr_t indaddr = bus_read(cpu, make_pb_addr(cpu, (uint16_t) indexed));
                 indaddr |= bus_read(cpu, make_pb_addr(cpu, (uint16_t) indexed) + 1) << 8; 
@@ -4319,8 +4421,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_stack_relative(cpu, N);
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_ora(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4330,8 +4431,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_stack_relative_y(cpu, N);
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_ora(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4341,8 +4441,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_stack_relative(cpu, N);
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_and(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4352,8 +4451,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_stack_relative_y(cpu, N);
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_and(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4363,8 +4461,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_stack_relative(cpu, N);
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_eor(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4374,8 +4471,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_stack_relative_y(cpu, N);
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_eor(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4403,7 +4499,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INOP_83: /* INOP 83 */ /* OP_STA_S */
             if constexpr (CPUTraits::has_65816_ops) {
-                write_stack_relative(cpu, _A(cpu));
+                write_stack_relative(cpu, get_A(cpu));
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4411,7 +4507,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INOP_93: /* INOP 93 */ /* OP_STA_S_Y */
             if constexpr (CPUTraits::has_65816_ops) {
-                write_stack_relative_y(cpu, _A(cpu));
+                write_stack_relative_y(cpu, get_A(cpu));
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4420,8 +4516,9 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_A3: /* INOP A3 */ /* OP_LDA_S */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_stack_relative(cpu, _A(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                read_stack_relative(cpu, N);
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4430,8 +4527,9 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_B3: /* INOP B3 */ /* OP_LDA_S_Y */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_stack_relative_y(cpu, _A(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                read_stack_relative_y(cpu, N);
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4441,7 +4539,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_stack_relative(cpu, N);
-                compare_and_set_flags(cpu, _A(cpu), N);
+                compare_and_set_flags(cpu, get_A(cpu), N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4451,7 +4549,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_stack_relative_y(cpu, N);
-                compare_and_set_flags(cpu, _A(cpu), N);
+                compare_and_set_flags(cpu, get_A(cpu), N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4481,8 +4579,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_direct_ind_long(cpu, N);
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_ora(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4491,9 +4588,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_17: /* INOP 17 */ /* OP_ORA_IND_Y_LONG */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_direct_ind_x_long(cpu, N, _Y(cpu));
-                _A(cpu) |= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_ind_x_long(cpu, N, get_Y(cpu));
+                alu_ora(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4503,8 +4599,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_direct_ind_long(cpu, N);
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_and(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4513,9 +4608,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_37: /* INOP 37 */ /* OP_AND_IND_Y_LONG */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_direct_ind_x_long(cpu, N, _Y(cpu));
-                _A(cpu) &= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_ind_x_long(cpu, N, get_Y(cpu));
+                alu_and(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4525,8 +4619,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_direct_ind_long(cpu, N);
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                alu_eor(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4535,9 +4628,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_57: /* INOP 57 */ /* OP_EOR_IND_Y_LONG */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_direct_ind_x_long(cpu, N, _Y(cpu));
-                _A(cpu) ^= N;
-                set_n_z_flags(cpu, _A(cpu));
+                read_direct_ind_x_long(cpu, N, get_Y(cpu));
+                alu_eor(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4556,7 +4648,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_77: /* INOP 77 */ /* OP_ADC_IND_Y_LONG */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_direct_ind_x_long(cpu, N, _Y(cpu));
+                read_direct_ind_x_long(cpu, N, get_Y(cpu));
                 add_and_set_flags(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
@@ -4565,7 +4657,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INOP_87: /* INOP 87 */ /* OP_STA_IND_LONG */
             if constexpr (CPUTraits::has_65816_ops) {
-                write_direct_ind_long(cpu, _A(cpu));
+                write_direct_ind_long(cpu, get_A(cpu));
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4573,7 +4665,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INOP_97: /* INOP 97 */ /* OP_STA_IND_Y_LONG */
             if constexpr (CPUTraits::has_65816_ops) {
-                write_direct_ind_x_long(cpu, _A(cpu), _Y(cpu));
+                write_direct_ind_x_long(cpu, get_A(cpu), get_Y(cpu));
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4581,8 +4673,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INOP_A7: /* INOP A7 */ /* OP_LDA_IND_LONG */
             if constexpr (CPUTraits::has_65816_ops) {
-                read_direct_ind_long(cpu, _A(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_direct_ind_long(cpu, N);
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4590,8 +4684,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INOP_B7: /* INOP B7 */ /* OP_LDA_IND_Y_LONG */
             if constexpr (CPUTraits::has_65816_ops) {
-                read_direct_ind_x_long(cpu, _A(cpu), _Y(cpu));
-                set_n_z_flags(cpu, _A(cpu));
+                alu_t N;
+                read_direct_ind_x_long(cpu, N, get_Y(cpu));
+                set_A(cpu, N);
+                set_n_z_flags(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4601,7 +4697,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
                 read_direct_ind_long(cpu, N);
-                compare_and_set_flags(cpu, _A(cpu), N);
+                compare_and_set_flags(cpu, get_A(cpu), N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4610,8 +4706,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_D7: /* INOP D7 */ /* OP_CMP_IND_Y_LONG */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_direct_ind_x_long(cpu, N, _Y(cpu));
-                compare_and_set_flags(cpu, _A(cpu), N);
+                read_direct_ind_x_long(cpu, N, get_Y(cpu));
+                compare_and_set_flags(cpu, get_A(cpu), N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4630,7 +4726,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_F7: /* INOP F7 */ /* OP_SBC_IND_Y_LONG */
             if constexpr (CPUTraits::has_65816_ops) {
                 alu_t N;
-                read_direct_ind_x_long(cpu, N, _Y(cpu));
+                read_direct_ind_x_long(cpu, N, get_Y(cpu));
                 subtract_and_set_flags(cpu, N);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
@@ -4651,7 +4747,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 cpu->sp = cpu->a; // always 16-bit transfer.. 
                 if constexpr (CPUTraits::e_mode) { // but in e-mode hi byte of S is forced to 0x01.
-                    cpu->sp_hi = 0x01;
+                    cpu->force_sp_page1();
                 }
                 // we do not set flags on TCS
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
@@ -4683,7 +4779,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_4B: /* INOP 4B */ /* OP_PHK_S */
             if constexpr (CPUTraits::has_65816_ops) {
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu))); // cycle 2
-                push_byte_new(cpu, cpu->pb); // cycle 3
+                push_byte_new(cpu, cpu->get_pb()); // cycle 3
                 stack_fix_new(cpu);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
@@ -4720,7 +4816,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         case OP_INOP_8B: /* INOP 8B */ /* OP_PHB_S */
             if constexpr (CPUTraits::has_65816_ops) {
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu))); // cycle 2
-                push_byte_new(cpu, cpu->db); // cycle 3
+                push_byte_new(cpu, cpu->get_db()); // cycle 3
                 stack_fix_new(cpu);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
@@ -4729,7 +4825,9 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INOP_9B: /* INOP 9B */ /* OP_TXY_IMP */
             if constexpr (CPUTraits::has_65816_ops) {
-                transfer_reg_reg(cpu, _X(cpu), _Y(cpu));
+                index_t v;
+                transfer_reg_reg(cpu, get_X(cpu), v);
+                set_Y(cpu, v);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4740,9 +4838,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 // Two phantom cycles go here..
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
-                cpu->db = pop_byte_new(cpu); // "unsafe" pop.
+                uint8_t db_val = pop_byte_new(cpu); // "unsafe" pop.
+                cpu->set_db(db_val);
                 stack_fix_new(cpu);
-                set_n_z_flags(cpu, cpu->db);
+                set_n_z_flags(cpu, db_val);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4750,7 +4849,9 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INOP_BB: /* INOP BB */ /* OP_TYX_IMP */
             if constexpr (CPUTraits::has_65816_ops) {
-                transfer_reg_reg(cpu, _Y(cpu), _X(cpu));
+                index_t v;
+                transfer_reg_reg(cpu, get_Y(cpu), v);
+                set_X(cpu, v);
             } else if constexpr (CPUTraits::has_65c02_ops) {
                 invalid_nop(cpu, 1, 1);
             } else invalid_opcode(cpu, opcode);
@@ -4786,10 +4887,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INOP_EB: /* INOP EB */ /* OP_XBA_IMP */
             if constexpr (CPUTraits::has_65816_ops) {
-                uint8_t tmp = cpu->a_lo;
-                cpu->a_lo = cpu->a_hi;
-                cpu->a_hi = tmp;
-                set_n_z_flags(cpu, cpu->a_lo);
+                cpu->a = static_cast<uint16_t>((cpu->a >> 8) | (cpu->a << 8));
+                set_n_z_flags(cpu, cpu->get_a_lo());
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
             } else if constexpr (CPUTraits::has_65c02_ops) {
@@ -4799,15 +4898,13 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_INOP_FB: /* OP_XCE_IMP */
             if constexpr (CPUTraits::has_65816_ops) {
-                bool old_E = cpu->E;
-                cpu->E = cpu->C;
-                cpu->C = old_E;
+                bool old_E = cpu->E != 0;
+                cpu->E = cpu->get_C();
+                cpu->set_C(old_E);
                 if (cpu->E) {
-                    cpu->x_hi = 0;
-                    cpu->y_hi = 0;
-                    cpu->sp_hi = 0x01;
-                    cpu->_M = 1;
-                    cpu->_X = 1;
+                    cpu->clear_xy_hi();
+                    cpu->force_sp_page1();
+                    cpu->p |= (FLAG_M_BIT | FLAG_X_BIT);
                 }
                 phantom_read_ign(cpu, make_pc_long(cpu, _PC(cpu)));
                 if (mode_mismatch(cpu)) {
@@ -4835,7 +4932,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
     }
     }
 
-    *static_cast<cpu_regs *>(ext_cpu) = static_cast<const cpu_regs &>(ctx);
+    ctx.store_back(ext_cpu);
     if (exit_reason) {
         *exit_reason = reason;
     }
