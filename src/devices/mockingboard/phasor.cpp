@@ -28,6 +28,8 @@
 
 #include "PhasorAY8910.hpp"
 #include "PhasorAudio.hpp"
+#include "PhasorConfig.hpp"
+#include "util/AudioSystem.hpp"
 #include "PhasorLogic.hpp"
 #include "PhasorSSI263.hpp"
 #include "W6522.hpp"
@@ -53,7 +55,6 @@ private:
     SSI263 ssi_secondary;
     SDL_AudioStream *stream = nullptr;
     SDL_AudioStream *output_converter = nullptr;
-    uint64_t last_cycle;
     uint8_t slot;
     InterruptController *irq_control = nullptr;
     InterruptController *local_irq_control = nullptr;
@@ -67,25 +68,16 @@ private:
 
     NClock *clock;
 
-    // TODO: this is an undimensioned vector, which will be doing all kinds of memory allocation
     std::vector<float> audio_buffer;
-    std::vector<float> secondary_audio_buffer;
-    struct SpeechFrame {
-        float secondary;
-        float primary;
-        uint8_t secondary_passes;
-        uint8_t primary_passes;
-    };
-    std::vector<SpeechFrame> speech_frames;
     std::vector<float> output_audio_buffer;
-    uint64_t speech_sample_phase = 0;
+    uint64_t audio_sample_phase = 0;
     size_t max_frame_samples = 0;
-    // Appletini colors the physical L/R socket paths before GSSquared's
-    // requested speech centering.  A parallel AY-only path lets us extract
-    // the exact post-warmth contribution of each SSI without collapsing AY
-    // stereo or moving the card's nonlinear processing ahead of the sockets.
-    PhasorAudio::WarmthFilter physical_card_warmth_filter;
-    PhasorAudio::WarmthFilter ay_only_warmth_filter;
+    PhasorAudio::SpeechMixer speech_mixer;
+    PhasorAudio::ToneFilter tone_filter;
+    PhasorAudio::ToneControls tone_controls;
+    // Optional host mono-compatibility delay, applied after the complete card.
+    std::array<float, 256> right_delay{};
+    size_t right_delay_pos = 0;
     PhasorAudio::OutputClockRecovery output_clock_recovery;
     uint32_t output_sample_rate = PhasorAudio::kSampleRate;
     uint32_t output_callback_frames = 1024;
@@ -562,14 +554,12 @@ private:
         n6522[PhasorLogic::kViaHigh]->incr_cycle();
         n6522[PhasorLogic::kViaLow]->incr_cycle();
 
-        // Render speech on the emulated cycle timeline, before advancing the
-        // XCK state at this boundary. Bulk-rendering at the end of a video
-        // frame would incorrectly apply the final phone/closure state to all
-        // roughly 801 samples that came before it. The integer phase
-        // accumulator converts the actual video-cycle rate to exactly 48 kHz
-        // without accumulating floating-point drift.
+        // The effective Q3/2 edge precedes the audio tick in this cycle.
+        // The native engines publish the latest completed XCK job's sample.
+        ssi_primary.clockXck();
+        ssi_secondary.clockXck();
         if (PhasorLogic::advanceAudioSamplePhase(
-                speech_sample_phase, PhasorAY::OUTPUT_SAMPLE_RATE_INT,
+                audio_sample_phase, PhasorAY::OUTPUT_SAMPLE_RATE_INT,
                 vid_cycles_rate)) {
             const uint64_t c14m_now = clock->get_c14m();
             const uint64_t c14m_rate = clock->get_c14m_per_second();
@@ -577,27 +567,35 @@ private:
                 ssi_secondary.renderSampleTimed(c14m_now, c14m_rate);
             const float primary =
                 ssi_primary.renderSampleTimed(c14m_now, c14m_rate);
-            // Single-step mode can suppress frame delivery while cycle
-            // callbacks continue. Keep at most two frames of recent samples;
-            // delivery below discards any older, now-inaudible history.
-            if (max_frame_samples != 0 &&
-                speech_frames.size() >= max_frame_samples * 2) {
-                speech_frames.erase(speech_frames.begin(),
-                                    speech_frames.begin() + max_frame_samples);
+            speech_mixer.tick();
+            speech_mixer.setSamples(static_cast<int16_t>(secondary * 32768.0f),
+                                    static_cast<int16_t>(primary * 32768.0f));
+            const auto speech = speech_mixer.output();
+            const double time = static_cast<double>(clock->get_vid_cycles()) / vid_cycles_rate;
+            const auto first = ay_primary->sampleAt(time, echoPlus() ? 0x02 : 0x03);
+            const auto second = ay_secondary->sampleAt(time, phasorNative() ? 0x03 :
+                                                             (echoPlus() ? 0x02 : 0x00));
+            const auto output = tone_filter.process(
+                PhasorAudio::mixCardPcm(first.left + second.left, speech.left),
+                PhasorAudio::mixCardPcm(first.right + second.right, speech.right), tone_controls);
+
+            // A paused debugger can suppress delivery while device clocks
+            // continue. Bound queued history to two video frames.
+            if (audio_buffer.size() >= max_frame_samples * 4) {
+                audio_buffer.erase(audio_buffer.begin(), audio_buffer.begin() + max_frame_samples * 2);
             }
-            // Retain the two mono socket signals independently. The card
-            // mixer routes them after the AY banks have rendered: the
-            // secondary to the left channel, the primary to the right.
-            speech_frames.push_back({secondary, primary,
-                                     ssi_secondary.renderedSamplePasses(),
-                                     ssi_primary.renderedSamplePasses()});
+            float right = output.right / 32768.0f;
+            if (audio_system->get_decorrelation()) {
+                std::swap(right, right_delay[right_delay_pos]);
+                right_delay_pos = (right_delay_pos + 1) % right_delay.size();
+            }
+            audio_buffer.push_back(output.left / 32768.0f);
+            audio_buffer.push_back(right);
         }
 
         // NClock's video-cycle callback is the effective SSI XCK cadence
         // (~1.020484 MHz). Completion routing therefore happens at the exact
         // XCK boundary rather than being delayed until the next audio frame.
-        ssi_primary.clockXck();
-        ssi_secondary.clockXck();
         routeSpeechCompletion(ssi_primary, PhasorLogic::kViaHigh);
         routeSpeechCompletion(ssi_secondary, PhasorLogic::kViaLow);
         updateCardIrq();
@@ -621,6 +619,9 @@ private:
                                          static_cast<uint16_t>(addr));
         if (next_mode == phasor_mode) return;
 
+        const double time = static_cast<double>(clock->get_vid_cycles()) / vid_cycles_rate;
+        ay_primary->advanceTo(time);
+        ay_secondary->advanceTo(time);
         phasor_mode = next_mode;
         setAyClockRate();
         if (!phasorExtended()) clearAySelections();
@@ -639,7 +640,7 @@ private:
     }
 
     void ayBusCycle(uint8_t via) {
-        // AY8910s renders chip 0 on the left and chip 1 on the right. Map
+        // The RTL numbers its chips by address half. Map
         // $Cn00/VIA0 to chip 0 and $Cn80/VIA1 to chip 1 even though the
         // legacy N6522 array uses the opposite index order.
         const uint8_t ay_chip = PhasorLogic::ayChipForVia(via);
@@ -686,7 +687,8 @@ private:
     }
 
 public:
-    Phasor(NClock *clock, InterruptController *irq_control, AudioSystem *audio_system, uint8_t slot)
+    Phasor(NClock *clock, InterruptController *irq_control, AudioSystem *audio_system, uint8_t slot,
+           const PhasorConfig &config)
         : slot(slot), irq_control(irq_control),
           audio_system(audio_system), clock(clock) {
         // we need a local InterruptController to merge the IRQs from the two 6522 chips.
@@ -697,17 +699,20 @@ public:
         n6522[0] = new N6522("MB_6522 1 0x80", clock, local_irq_control, slot, 0);
         n6522[1] = new N6522("MB_6522 2 0x00", clock, local_irq_control, slot, 1);
 
-        ay_primary = new PhasorAY::AY8910s(&audio_buffer, audio_system);
-        ay_secondary = new PhasorAY::AY8910s(&secondary_audio_buffer, audio_system);
+        ay_primary = new PhasorAY::AY8910s();
+        ay_secondary = new PhasorAY::AY8910s();
+        ay_primary->setPan(config.ay_pan.data());
+        ay_secondary->setPan(config.ay_pan.data() + 6);
+        speech_mixer.setControls(config.ssi_volume_db, config.ssi_pan[0] | (config.ssi_pan[1] << 4));
+        tone_controls = {config.bass, config.mid, config.treble, config.volume};
 
-        last_cycle = 0;
 
         vid_cycles_rate = clock->get_vid_cycles_per_second();
-        speech_sample_phase = vid_cycles_rate - PhasorAY::OUTPUT_SAMPLE_RATE_INT;
+        audio_sample_phase = vid_cycles_rate - PhasorAY::OUTPUT_SAMPLE_RATE_INT;
         max_frame_samples =
             (clock->get_vid_cycles_per_frame() * PhasorAY::OUTPUT_SAMPLE_RATE_INT +
              vid_cycles_rate - 1) / vid_cycles_rate + 1;
-        speech_frames.reserve(max_frame_samples * 2);
+        audio_buffer.reserve(max_frame_samples * 4);
 
         output_sample_rate = audio_system->get_device_sample_rate();
         if (output_sample_rate == 0) {
@@ -858,70 +863,10 @@ public:
     void generate_frame() {
         static int frames = 0;
 
-        if (max_frame_samples != 0 && speech_frames.size() > max_frame_samples) {
-            speech_frames.erase(speech_frames.begin(),
-                                speech_frames.end() - max_frame_samples);
+        if (audio_buffer.size() > max_frame_samples * 2) {
+            audio_buffer.erase(audio_buffer.begin(), audio_buffer.end() - max_frame_samples * 2);
         }
-
-        // Use the exact count produced by the shared cycle-to-sample phase.
-        // This keeps both SSI streams and both AY banks sample-aligned even
-        // when the rational cadence alternates frame sizes.
-        const uint32_t samples_this_frame = static_cast<uint32_t>(
-            speech_frames.size());
-
-        last_cycle = clock->get_vid_cycles();
-
-        const uint8_t primary_mask = echoPlus() ? 0x02 : 0x03;
-        const uint8_t secondary_mask = phasorNative() ? 0x03 :
-                                       (echoPlus() ? 0x02 : 0x00);
-        ay_primary->generateSamples(samples_this_frame, primary_mask);
-
-        secondary_audio_buffer.clear();
-        ay_secondary->generateSamples(samples_this_frame, secondary_mask);
-
-        // Speech samples were produced on their original XCK timeline.
-        // Appletini first routes the secondary socket to physical left and
-        // the primary socket to physical right, saturates each AY+SSI channel,
-        // and applies its fixed +8 warmth network independently. Reproduce
-        // that nonlinear card path at full socket level. A parallel AY-only
-        // warmth path exposes the post-card speech residual; center that
-        // residual afterward so speech reaches both speakers without changing
-        // Appletini's socket-level timbre or collapsing the AY stereo image.
-        const bool secondary_ay_audible = phasorNative() || echoPlus();
-        const size_t frame_count = std::min({
-            audio_buffer.size() / 2, secondary_audio_buffer.size() / 2,
-            speech_frames.size()});
-        for (size_t frame = 0; frame < frame_count; ++frame) {
-            const size_t i = frame * 2;
-            const SpeechFrame &speech = speech_frames[frame];
-            const PhasorLogic::StereoSample physical_input =
-                PhasorLogic::mixPhysicalCardSample(
-                    audio_buffer[i], audio_buffer[i + 1],
-                    secondary_ay_audible ? secondary_audio_buffer[i] : 0.0f,
-                    secondary_ay_audible ? secondary_audio_buffer[i + 1] : 0.0f,
-                    speech.secondary, speech.primary);
-            const PhasorLogic::StereoSample ay_input =
-                PhasorLogic::mixPhysicalCardSample(
-                    audio_buffer[i], audio_buffer[i + 1],
-                    secondary_ay_audible ? secondary_audio_buffer[i] : 0.0f,
-                    secondary_ay_audible ? secondary_audio_buffer[i + 1] : 0.0f,
-                    0.0f, 0.0f);
-            const PhasorAudio::StereoSample physical_shaped =
-                physical_card_warmth_filter.process(
-                    physical_input.left, physical_input.right,
-                    speech.secondary_passes, speech.primary_passes);
-            const PhasorAudio::StereoSample ay_shaped =
-                ay_only_warmth_filter.process(
-                    ay_input.left, ay_input.right,
-                    speech.secondary_passes, speech.primary_passes);
-            const PhasorLogic::StereoSample centered =
-                PhasorLogic::centerPostCardSpeech(
-                    {physical_shaped.left, physical_shaped.right},
-                    {ay_shaped.left, ay_shaped.right});
-            audio_buffer[i] = centered.left;
-            audio_buffer[i + 1] = centered.right;
-        }
-        speech_frames.clear();
+        const size_t samples_this_frame = audio_buffer.size() / 2;
 
         // Clear the audio buffer after each frame to prevent memory buildup
         // Send the generated audio data to the SDL audio stream
@@ -944,7 +889,7 @@ public:
                             queued_frames * kOutputChannels);
                     }
                 }
-                printf("MB Status: buffer: %d, audio buffer size: %d, samples_per_frame: %d\n", samples_in_buffer, abs, samples_this_frame);
+                printf("MB Status: buffer: %d, audio buffer size: %d, samples_per_frame: %zu\n", samples_in_buffer, abs, samples_this_frame);
             }
         }
     }
@@ -960,10 +905,12 @@ public:
         ssi_primary.reset(cold_start);
         ssi_secondary.reset(cold_start);
         if (cold_start) {
-            speech_frames.clear();
-            speech_sample_phase = vid_cycles_rate - PhasorAY::OUTPUT_SAMPLE_RATE_INT;
-            physical_card_warmth_filter.reset();
-            ay_only_warmth_filter.reset();
+            audio_buffer.clear();
+            audio_sample_phase = vid_cycles_rate - PhasorAY::OUTPUT_SAMPLE_RATE_INT;
+            speech_mixer.reset();
+            tone_filter.reset();
+            right_delay.fill(0);
+            right_delay_pos = 0;
         }
         // Port A pull-ups on the Mockingboard hold the bus high whenever
         // neither the AY nor the VIA is driving. Pre-seed IRA so the CPU
@@ -1017,8 +964,10 @@ uint8_t read_mode(void *context, uint32_t addr) {
 } // namespace
 
 void init_slot_phasor(computer_t *computer, SlotType_t slot) {
+    const auto *system = computer->get_system();
+    const auto config = system ? system->phasor[slot] : PhasorConfig{};
     auto *state = new PhasorSlot{
-        computer, Phasor(computer->clock, computer->irq_control, computer->audio_system, slot)};
+        computer, Phasor(computer->clock, computer->irq_control, computer->audio_system, slot, config)};
     computer->mmu->map_c1cf_page_write_h(0xC0 + slot, {write_card, state}, "PHASOR_IO");
     computer->mmu->map_c1cf_page_read_h(0xC0 + slot, {read_card, state}, "PHASOR_IO");
 

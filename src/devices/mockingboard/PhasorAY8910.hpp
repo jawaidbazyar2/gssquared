@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <fstream>
 #include <iostream>
 #include <string>
 #include <cstdio>
@@ -12,7 +11,6 @@
 #include "AYToneNoise.hpp"
 #include "debug.hpp"
 #include "PhasorAudio.hpp"
-#include "util/AudioSystem.hpp"
 #include <cmath>
 
 namespace PhasorAY {
@@ -102,9 +100,8 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
         }
 
     public:
-        AY8910s(std::vector<float>* buffer, AudioSystem *audio_system)
-            : current_time(0.0), master_time_accumulator(0.0),
-              audio_buffer(buffer), audio_system(audio_system) {
+        AY8910s()
+            : current_time(0.0), master_time_accumulator(0.0) {
             // Initialize per-chip bus address latch to "invalid / no register
             // selected" so writes without a preceding LATCH are ignored
             // (matches AY8913 power-on/reset behavior; audited by mb-audit
@@ -129,9 +126,8 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
             }
         }
 
-        // Set the audio buffer
-        void setAudioBuffer(std::vector<float>* buffer) {
-            audio_buffer = buffer;
+        void setPan(const uint8_t *channels) {
+            std::copy_n(channels, pan.size(), pan.begin());
         }
 
         // A Phasor clocks all four AYs at twice the Mockingboard rate while
@@ -162,8 +158,6 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
             }
             // Zero the R-channel decorrelation delay line so reset produces
             // a clean output with no residual samples from the previous run.
-            for (size_t i = 0; i < MONO_DECORR_DELAY; i++) r_delay_buf[i] = 0.0f;
-            r_delay_idx = 0;
         }
 
         // Handle one Mockingboard bus cycle as driven by the paired 6522's
@@ -405,156 +399,52 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
             }
         }
 
-        // Generate audio samples on the shared 48 kHz Phasor stream.
-        void generateSamples(int num_samples, uint8_t audible_chip_mask = 0x03) {
-            if (!audio_buffer) {
-                return;  // No buffer to write to
+        // Run queued bus events and oscillators up to this emulated instant.
+        // Called at each 48 kHz sample and immediately before a rate change.
+        void advanceTo(double time) {
+            if (time < current_time) master_time_accumulator = 0;
+            master_time_accumulator += std::max(0.0, time - current_time);
+            const double clock_step = 1.0 / (MASTER_CLOCK * clock_multiplier);
+            while (master_time_accumulator >= clock_step) {
+                master_time_accumulator -= clock_step;
+                processMasterClock(time - master_time_accumulator);
             }
-
-            // Debug output for envelope level at start of each call
-            if (0 && DEBUG(DEBUG_MOCKINGBOARD)) std::cout << "[" << current_time << "] Envelope status - Level: " << static_cast<int>(chips[0].envelope_output)
-                      << " (counter: " << static_cast<int>(chips[0].envelope_counter)
-                      << "/" << static_cast<int>(chips[0].envelope_period)
-                      << ", shape: " << static_cast<int>(chips[0].envelope_shape)
-                      << ", increment: " << (chips[0].envelope_increment ? "true" : "false")
-                      << ", hold: " << (chips[0].envelope_hold ? "true" : "false")
-                      << ")" << std::endl;
-
-            const double output_time_step = 1.0f / OUTPUT_SAMPLE_RATE_INT;
-            const double master_clock_frequency = MASTER_CLOCK * clock_multiplier;
-            const double master_clock_time_step = 1.0 / master_clock_frequency;
-
-            for (int i = 0; i < num_samples; i++) {
-                // The accumulator retains the fractional master-clock phase.
-                // Subtract before deriving cycle_time so the first edge is
-                // positive and events are not spuriously delayed by a frame.
-                const double sample_end =
-                    current_time + ((i + 1) * output_time_step);
-                master_time_accumulator += output_time_step;
-                while (master_time_accumulator >= master_clock_time_step) {
-                    master_time_accumulator -= master_clock_time_step;
-                    const double cycle_time =
-                        sample_end - master_time_accumulator;
-                    processMasterClock(cycle_time);
-                }
-
-                // Mix output from 3 channels of each chip separately.
-                float mixed_output[2] = {0.0f, 0.0f};
-
-                for (int c = 0; c < 2; c++) {
-                    if ((audible_chip_mask & (1u << c)) == 0) {
-                        continue;
-                    }
-
-                    const AY3_8910& chip = chips[c];
-#if 0
-                    for (int channel = 0; channel < 3; channel++) {
-                        const ToneChannel& tone = chip.tone_channels[channel];
-                        bool tone_dis  = (chip.mixer_control >> channel) & 1;       // 1 = disabled
-                        bool noise_dis = (chip.mixer_control >> (channel + 3)) & 1; // 1 = disabled
-
-                        bool tone_gate  = tone.output  || tone_dis;   // disabled = forced open
-                        bool noise_gate = chip.noise_output || noise_dis;
-
-                        bool gate = tone_gate && noise_gate;           // AND logic
-
-                        float channel_output = gate ? tone.volume : 0.0f;
-                        mixed_output[c] += channel_output;
-                    }
-#endif
-#if 1
-                    for (int channel = 0; channel < 3; channel++) {
-                        const ToneChannel& tone = chip.tone_channels[channel];
-                        const bool tone_disabled =
-                            (chip.mixer_control & (1 << channel)) != 0;
-                        const bool noise_disabled =
-                            (chip.mixer_control & (1 << (channel + 3))) != 0;
-                        const float channel_volume = tone.use_envelope
-                            ? Ay8910Envelope::envelopeVolume(
-                                  chip.envelope_output)
-                            : tone.volume;
-                        const float channel_output =
-                            Ay8910Audio::gatedChannelOutput(
-                                tone_disabled, tone.output,
-                                noise_disabled, chip.noise_output,
-                                channel_volume);
-                        //channel_output = applyLowPassFilter(channel_output, c, channel);
-                        mixed_output[c] += channel_output;
-                    }
-#endif
-
-                }
-                // TODO: add checks here to detect overdriving/exceeding -1.0/1.0.
-                // Append the mixed samples to the buffer.
-                //
-                // R-channel decorrelation delay (gated by AudioSystem): breaks
-                // the L+R phase cancellation that occurs when a mono speaker
-                // acoustically sums our stereo output. The two AY chips run
-                // with independent tone-counter phases (as real hardware
-                // does), so identical content on both chips can become 180
-                // degrees out of phase per channel; a straight L+R sum would
-                // then cancel to silence on a single-speaker device. A short
-                // delay on R (well below the Haas echo threshold) makes the
-                // summed amplitude 2|sin(pi*f*d)| > 0 at every audio
-                // frequency while remaining imperceptible on true stereo
-                // speakers.
-                if (audio_system && audio_system->get_decorrelation()) {
-                    float r_out = r_delay_buf[r_delay_idx];
-                    r_delay_buf[r_delay_idx] = mixed_output[1];
-                    r_delay_idx = (r_delay_idx + 1) % MONO_DECORR_DELAY;
-
-                    audio_buffer->push_back(mixed_output[0]);
-                    audio_buffer->push_back(r_out);
-                } else {
-                    audio_buffer->push_back(mixed_output[0]);
-                    audio_buffer->push_back(mixed_output[1]);
-                }
-            }
-
-            // Update current_time for the next call
-            current_time += num_samples * output_time_step;
+            current_time = time;
         }
 
-        // Write audio samples to a WAV file
-        bool writeToWav(const std::string& filename) {
-            if (!audio_buffer) {
-                return false;
+        PhasorAudio::WideStereo sampleAt(double time, uint8_t audible_chip_mask) {
+            advanceTo(time);
+            PhasorAudio::WideStereo mix{};
+            for (int c = 0; c < 2; c++) {
+                if ((audible_chip_mask & (1u << c)) == 0) {
+                    continue;
+                }
+
+                const AY3_8910& chip = chips[c];
+                for (int channel = 0; channel < 3; channel++) {
+                    const ToneChannel& tone = chip.tone_channels[channel];
+                    const bool tone_disabled =
+                        (chip.mixer_control & (1 << channel)) != 0;
+                    const bool noise_disabled =
+                        (chip.mixer_control & (1 << (channel + 3))) != 0;
+                    const float channel_volume = tone.use_envelope
+                        ? Ay8910Envelope::envelopeVolume(
+                              chip.envelope_output)
+                        : tone.volume;
+                    const float channel_output =
+                        Ay8910Audio::gatedChannelOutput(
+                            tone_disabled, tone.output,
+                            noise_disabled, chip.noise_output,
+                            channel_volume);
+                    // The DAC levels are exact multiples of 1/2048. Apply
+                    // the hardware pan to the 8-bit code before summing.
+                    const int dac = int(channel_output / Ay8910Envelope::kDacCodeToFloat);
+                    const auto voice = PhasorAudio::panSample(dac, pan[c * 3 + channel]);
+                    mix.left += voice.left;
+                    mix.right += voice.right;
+                }
             }
-
-            std::ofstream file(filename, std::ios::binary);
-            if (!file) {
-                return false;
-            }
-
-            // WAV header
-            file.write("RIFF", 4);                    // Chunk ID
-            write32(file, 36 + audio_buffer->size() * 2);   // Chunk size (header + data)
-            file.write("WAVE", 4);                    // Format
-
-            // Format subchunk
-            file.write("fmt ", 4);                    // Subchunk ID
-            write32(file, 16);                        // Subchunk size
-            write16(file, 1);                         // Audio format (1 = PCM)
-            write16(file, 1);                         // Number of channels
-            write32(file, static_cast<uint32_t>(OUTPUT_SAMPLE_RATE_INT));  // Sample rate
-            write32(file, static_cast<uint32_t>(OUTPUT_SAMPLE_RATE_INT * 2));  // Byte rate
-            write16(file, 2);                         // Block align
-            write16(file, 16);                        // Bits per sample
-
-            // Data subchunk
-            file.write("data", 4);                    // Subchunk ID
-            write32(file, audio_buffer->size() * 2);        // Subchunk size
-
-            // Write audio data (convert float to 16-bit PCM)
-            for (float sample : *audio_buffer) {
-                // Clamp sample to [-1.0, 1.0] and convert to 16-bit PCM
-                int16_t pcm_sample = static_cast<int16_t>(
-                    std::max(-1.0f, std::min(1.0f, sample)) * 32767.0f
-                );
-                file.write(reinterpret_cast<const char*>(&pcm_sample), sizeof(pcm_sample));
-            }
-
-            return true;
+            return mix;
         }
 
         // Display register values for both chips in a compact side-by-side format
@@ -641,41 +531,12 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
         std::deque<RegisterEvent> pending_events;
         bool live_reset_asserted[2] = {false, false};
         bool playback_reset_asserted[2] = {false, false};
-        std::vector<float>* audio_buffer;  // Pointer to external audio buffer
-        AudioSystem *audio_system = nullptr;  // Shared audio settings (decorrelation, etc.)
+        std::array<uint8_t,6> pan{11, 5, 11, 5, 11, 5};
         float alpha;
-
-        // Mono-compatibility decorrelation delay on the R output channel.
-        //
-        // The two AY chips run with independent tone-counter phases (as real
-        // Mockingboard hardware does). When chiptune software drives both
-        // chips with identical content, the two chip outputs can be close to
-        // 180° out of phase on any given channel. On a single-speaker device
-        // that acoustically sums L+R (e.g. Mac mini built-in speaker), the
-        // two signals then cancel to silence, producing the "muted channel"
-        // defect. True stereo speakers and mono-from-one-chip both avoid it.
-        //
-        // A 256-sample delay on R (about 5.33 ms at 48 kHz) is below the Haas
-        // echo threshold, so stereo listeners perceive no discrete echo, but
-        // it prevents persistent structural cancellation in an acoustic mono
-        // sum.
-        static constexpr size_t MONO_DECORR_DELAY = 256;
-        float    r_delay_buf[MONO_DECORR_DELAY] = {0.0f};
-        uint32_t r_delay_idx                    = 0;
-
-        // Per-chip AY bus address latch (selected via "latch address" command).
         uint8_t reg_num[2];
 
 
-        // Helper function to write a 16-bit value to a file
-        void write16(std::ofstream& file, uint16_t value) {
-            file.write(reinterpret_cast<const char*>(&value), sizeof(value));
-        }
 
-        // Helper function to write a 32-bit value to a file
-        void write32(std::ofstream& file, uint32_t value) {
-            file.write(reinterpret_cast<const char*>(&value), sizeof(value));
-        }
 
     #if 0
         // Apply simple one-pole low-pass filter
@@ -687,7 +548,8 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
         }
     #endif
         float computeAlpha(float cutoffHz, float sampleRate) {
-            float rc = 1.0f / (2.0f * M_PI * cutoffHz);
+            constexpr float two_pi = 6.2831853071795864769f;
+            float rc = 1.0f / (two_pi * cutoffHz);
             float dt = 1.0f / sampleRate;
             float alpha = dt / (rc + dt);
             return alpha;

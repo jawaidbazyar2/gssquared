@@ -176,21 +176,18 @@ void testToneCadence() {
                "zero-period raw output feeds the ordinary zero-based final tone gate");
     }
 
-    std::vector<float> audible_audio;
-    AY8910s audible_zero(
-        &audible_audio, nullptr);
+    AY8910s audible_zero;
     audible_zero.processRegisterChange({0.0, 0, Mixer_Control, 0x0a});
     audible_zero.processRegisterChange({0.0, 0, Ampl_A, 0x0f});
-    audible_zero.generateSamples(1, 0x01);
-    expect(audible_audio.size() == 2 && audible_audio[0] > 0.0f,
+    const auto audible = audible_zero.sampleAt(1.0 / 48000, 0x01);
+    expect(audible.left == 142 && audible.right == 255,
            "zero-period tone output reaches the final mixer without a period override");
 
-    std::vector<float> silent_audio;
-    AY8910s silent_zero(&silent_audio, nullptr);
+    AY8910s silent_zero;
     silent_zero.processRegisterChange({0.0, 0, Mixer_Control, 0x08});
     silent_zero.processRegisterChange({0.0, 0, Ampl_A, 0x0f});
-    silent_zero.generateSamples(1, 0x01);
-    expect(silent_audio.size() == 2 && silent_audio[0] == 0.0f,
+    const auto silent = silent_zero.sampleAt(1.0 / 48000, 0x01);
+    expect(silent.left == 0 && silent.right == 0,
            "zero-period enabled-low tone still closes the final mixer gate");
 
     constexpr uint16_t multiplier_period = 17;
@@ -257,9 +254,8 @@ void testNoiseVector() {
 }
 
 void testGeneratorEventPriority() {
-    std::vector<float> audio;
 
-    AY8910s noise(&audio, nullptr);
+    AY8910s noise;
     noise.processRegisterChange({0.0, 0, A_Tone_Low, 1});
     noise.processRegisterChange({0.0, 0, Noise_Period, 1});
     for (int clock = 1; clock <= 9; ++clock) {
@@ -275,7 +271,7 @@ void testGeneratorEventPriority() {
     expect(!noise.chips[0].tone_channels[0].output,
            "noise reset does not suppress a coincident tone edge");
 
-    AY8910s envelope(&audio, nullptr);
+    AY8910s envelope;
     envelope.processRegisterChange({0.0, 0, Envelope_Period_Low, 1});
     envelope.processRegisterChange({0.0, 0, Envelope_Shape, 0x08});
     envelope.processMasterClock(1.0);
@@ -293,7 +289,7 @@ void testGeneratorEventPriority() {
     expect(envelope.chips[0].envelope_output == 1,
            "envelope resumes on the next source-derived registered enable");
 
-    AY8910s tone(&audio, nullptr);
+    AY8910s tone;
     tone.processMasterClock(1.0);
     tone.queueRegisterChange(2.0, 0, A_Tone_Low, 1);
     tone.processMasterClock(2.0);
@@ -442,8 +438,7 @@ void testResetState() {
 }
 
 void testAyResetIntegration() {
-    std::vector<float> audio;
-    AY8910s ay(&audio, nullptr);
+    AY8910s ay;
 
     ay.processRegisterChange({0.0, 0, A_Tone_Low, 0x34});
     ay.processRegisterChange({0.0, 0, A_Tone_High, 0x02});
@@ -480,7 +475,7 @@ void testAyResetIntegration() {
                    !ay.chips[chip].envelope_increment,
                "machine reset clears envelope divider and FSM state");
     }
-    ay.generateSamples(2);
+    ay.advanceTo(2.0 / 48000);
     expect(ay.chips[1].registers[A_Tone_Low] == 0,
            "machine reset discards stale pending register writes");
 

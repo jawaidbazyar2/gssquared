@@ -723,251 +723,58 @@ void testOutputClockRecovery() {
            "one-frame prefill is insufficient for a 500ppm-fast host clock");
 }
 
-template <size_t N>
-void expectWarmthVector(const std::array<int16_t, N> &input,
-                        uint8_t speech_passes,
-                        const std::array<int16_t, N> &expected,
-                        const char *description) {
-    PhasorAudio::WarmthChannel warmth;
-    bool matches = true;
-    for (size_t i = 0; i < N; ++i) {
-        const int16_t actual = warmth.processPcm(input[i], speech_passes);
-        if (actual != expected[i]) {
-            std::fprintf(stderr,
-                "FAIL: %s at sample %zu (actual=%d expected=%d)\n",
-                description, i, actual, expected[i]);
-            matches = false;
-            break;
-        }
-    }
-    if (!matches) ++failures;
-}
-
-// The tone stage clock by clock, as appletini-one mockingboard.sv
-// final_audio_mix runs it with warmth +8 and the other controls at 0: three
-// truncating one-poles (x += (target - x) >>> 16, 14, 13 on Q12 states) on
-// every fabric clock, the input reaching the poles kHeadClocks[passes]
-// clocks into each period, the 2777/2778-clock period from the card's tick
-// accumulator. tools/ssi263-harness/tone checks this timing against the RTL
-// itself; here it checks WarmthChannel's closed form against the clocks.
-class PerClockWarmth {
-public:
-    int16_t processPcm(int16_t input, uint8_t passes) {
-        // The tick is the accumulator's carry.
-        uint32_t period = 0;
-        for (;;) {
-            ++period;
-            acc_ += 1546188;
-            if (acc_ >= (uint64_t{1} << 32)) {
-                acc_ -= uint64_t{1} << 32;
-                break;
-            }
-        }
-        const uint32_t head = PhasorAudio::warmth::kHeadClocks[passes];
-        for (uint32_t clock = 0; clock < period; ++clock) {
-            const int64_t target =
-                int64_t{clock < head ? previous_ : input} * 4096;
-            low_ += asr(target - low_, 16);
-            warm_ += asr(target - warm_, 14);
-            mid_ += asr(target - mid_, 13);
-        }
-        previous_ = input;
-        const int32_t low = static_cast<int32_t>(asr(low_, 12));
-        const int32_t warm_band = sat16(static_cast<int32_t>(asr(warm_, 12)) - low);
-        const int32_t treble_band =
-            sat16(input - static_cast<int32_t>(asr(mid_, 12)));
-        const int32_t shaped = input + warm_band -
-            static_cast<int32_t>(asr(treble_band, 2));
-        return static_cast<int16_t>(sat16(
-            PhasorAudio::WarmthChannel::applyWarmthKnee(shaped)));
-    }
-
-private:
-    static int64_t asr(int64_t value, unsigned shift) {
-        return value >= 0 ? value >> shift
-                          : -((-value + ((int64_t{1} << shift) - 1)) >> shift);
-    }
-    static int32_t sat16(int32_t v) {
-        return v > 32767 ? 32767 : (v < -32768 ? -32768 : v);
-    }
-
-    uint64_t acc_ = PhasorAudio::WarmthChannel::kResetTickPhase;
-    int64_t low_ = 0, warm_ = 0, mid_ = 0;
-    int16_t previous_ = 0;
-};
-
+// Independent, per-clock model of the three Q12 poles in F1.3.11
+// mockingboard_audio_mix.sv, using the menu's +8 warmth and flat EQ.
 void testAppletiniWarmth() {
-    // Exact golden vectors of the closed form with every speech sample
-    // reaching the mixer after one tract pass (FILFREQ $80) and after two.
-    // They lock the poles, the per-pass delay, the period alternation and
-    // the arithmetic-shift behavior so none can become a subjective EQ knob.
-    constexpr std::array<int16_t, 16> impulse = {
-        8192, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    };
-    constexpr std::array<int16_t, 16> impulse_expected = {
-        7593, 1191, 911, 693, 522, 388, 281, 198,
-        130, 77, 35, 2, -25, -45, -61, -73,
-    };
-    constexpr std::array<int16_t, 16> step = {
-        8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192,
-        8192, 8192, 8192, 8192, 8192, 8192, 8192, 8192,
-    };
-    constexpr std::array<int16_t, 16> step_expected = {
-        7593, 8783, 9694, 10387, 10910, 11296, 11577, 11773,
-        11903, 11980, 12013, 12014, 11989, 11942, 11879, 11804,
-    };
-    constexpr std::array<int16_t, 16> step_two_passes_expected = {
-        7523, 8730, 9654, 10356, 10886, 11279, 11565, 11766,
-        11899, 11977, 12013, 12015, 11990, 11946, 11883, 11808,
-    };
-    constexpr std::array<int16_t, 16> alternating = {
-        12000, -12000, 12000, -12000, 12000, -12000, 12000, -12000,
-        12000, -12000, 12000, -12000, 12000, -12000, 12000, -12000,
-    };
-    constexpr std::array<int16_t, 16> alternating_expected = {
-        11123, -9380, 10714, -9699, 10463, -9895, 10308, -10018,
-        10210, -10096, 10148, -10146, 10111, -10175, 10085, -10194,
-    };
-    expectWarmthVector(impulse, 1, impulse_expected,
-                       "Appletini warmth impulse vector");
-    expectWarmthVector(step, 1, step_expected,
-                       "Appletini warmth step vector");
-    expectWarmthVector(step, 2, step_two_passes_expected,
-                       "Appletini warmth step vector, two tract passes");
-    expectWarmthVector(alternating, 1, alternating_expected,
-                       "Appletini warmth alternating vector");
-
-    // Against the clock-by-clock stage: steps to both rails held for a
-    // random number of samples, full-scale noise and low-level signal in
-    // the dead bands, with random tract passes. The closed form stays
-    // within a few LSB (tools/ssi263-harness README, "The tone stage").
-    {
-        PhasorAudio::WarmthChannel closed_form;
-        PerClockWarmth per_clock;
-        uint32_t lcg = 12345;
-        auto next = [&lcg]() {
-            lcg = lcg * 1664525u + 1013904223u;
-            return lcg >> 8;
-        };
-        int worst = 0;
-        int16_t level = 0;
-        for (int i = 0; i < 6000; ++i) {
-            int16_t input;
-            if (i < 2000) {
-                if (next() % 12 == 0) {
-                    static constexpr int16_t kLevels[] = {
-                        32767, -32768, 0, 15000, -15000, 40, -40};
-                    level = kLevels[next() % 7];
-                }
-                input = level;
-            } else if (i < 4000) {
-                input = static_cast<int16_t>(
-                    static_cast<int32_t>(next() & 0xFFFF) - 32768);
-            } else {
-                input = static_cast<int16_t>(
-                    static_cast<int32_t>(next() % 161) - 80);
+    PhasorAudio::ToneFilter filter;
+    int32_t state[3]{};
+    const unsigned shift[] = {15,13,12};
+    uint32_t phase = 1203220;
+    bool half = false;
+    int worst = 0;
+    uint32_t rng = 7;
+    for (unsigned i = 0; i < 8192; ++i) {
+        rng = rng * 1664525u + 1013904223u;
+        const int input = int(rng >> 16) - 32768;
+        const unsigned period = ~phase / 1546188u + 1;
+        phase += period * 1546188u;
+        const unsigned clocks = (period + !half) / 2;
+        if (period & 1) half = !half;
+        for (unsigned n = 0; n < clocks; ++n) {
+            for (unsigned j = 0; j < 3; ++j) {
+                state[j] += (input * 4096 - state[j]) >> shift[j];
             }
-            const uint8_t passes = static_cast<uint8_t>(next() % 3);
-            const int error = std::abs(closed_form.processPcm(input, passes) -
-                                       per_clock.processPcm(input, passes));
-            if (error > worst) worst = error;
         }
-        expect(worst <= 4,
-               "warmth closed form within 4 LSB of the per-clock tone stage");
-    }
-
-    constexpr std::array<int32_t, 10> knee_input = {
-        -32768, -30000, -20488, -20481, -20480,
-         20480,  20481,  20488,  30000,  32767,
-    };
-    constexpr std::array<int32_t, 10> knee_expected = {
-        -28160, -26430, -20485, -20480, -20480,
-         20480,  20480,  20485,  26430,  28158,
-    };
-    bool knee_matches = true;
-    for (size_t i = 0; i < knee_input.size(); ++i) {
-        if (PhasorAudio::WarmthChannel::applyWarmthKnee(knee_input[i]) !=
-            knee_expected[i]) {
-            knee_matches = false;
+        const int warm_band = std::clamp((state[1] >> 12) - (state[0] >> 12), -32768, 32767);
+        const int high_band = std::clamp(input - (state[2] >> 12), -32768, 32767);
+        int expected = input + warm_band + ((-high_band) >> 2);
+        if (std::abs(expected) > 20480) {
+            const int excess = std::abs(expected) - 20480;
+            const int magnitude = 20480 + excess / 2 + excess / 8;
+            expected = expected < 0 ? -magnitude : magnitude;
+        }
+        expected = std::clamp(expected, -32768, 32767);
+        const auto actual = filter.process(static_cast<int16_t>(input), 0, {});
+        worst = std::max(worst, std::abs(actual.left - expected));
+        if (actual.right != 0) {
+            expect(false, "left tone impulse leaked into the right channel");
             break;
         }
     }
-    expect(knee_matches, "Appletini warmth soft-knee vector");
+    expect(worst <= 4, "sample-domain warmth tracks the F1.3.11 clocked poles within 4 PCM counts");
 
-    PhasorAudio::WarmthFilter stereo;
-    const PhasorAudio::StereoSample centered =
-        stereo.process(0.25f, 0.25f, 1, 1);
-    expect(centered.left == centered.right &&
-               PhasorAudio::WarmthChannel::quantizePcm(centered.left) ==
-                   impulse_expected[0],
-           "centered speech remains bit-identical in both channels after warmth");
-
-    PhasorAudio::WarmthFilter independent_stereo;
-    const PhasorAudio::StereoSample split =
-        independent_stereo.process(0.25f, 0.0f, 1, 1);
-    const PhasorAudio::StereoSample split_tail =
-        independent_stereo.process(0.0f, 0.0f, 1, 1);
-    expect(PhasorAudio::WarmthChannel::quantizePcm(split.left) ==
-               impulse_expected[0] && split.right == 0.0f &&
-               PhasorAudio::WarmthChannel::quantizePcm(split_tail.left) ==
-                   impulse_expected[1] && split_tail.right == 0.0f,
-           "warmth keeps independent left and right filter histories");
-
-    // Host centering happens after the exact physical card path.  A primary
-    // socket impulse must therefore acquire Appletini's full-level warmth
-    // shape in the physical right channel before that shaped residual and its
-    // tail are copied to L/R at constant power.
-    PhasorAudio::WarmthFilter physical_path;
-    PhasorAudio::WarmthFilter ay_only_path;
-    const PhasorAudio::StereoSample physical_impulse =
-        physical_path.process(0.0f, 0.25f, 1, 1);
-    const PhasorAudio::StereoSample ay_silence =
-        ay_only_path.process(0.0f, 0.0f, 1, 1);
-    const PL::StereoSample centered_impulse =
-        PL::centerPostCardSpeech(
-            {physical_impulse.left, physical_impulse.right},
-            {ay_silence.left, ay_silence.right});
-    const float centered_impulse_expected =
-        (static_cast<float>(impulse_expected[0]) / 32768.0f) *
-        PL::kCenterPanGain;
-    const PhasorAudio::StereoSample physical_tail =
-        physical_path.process(0.0f, 0.0f, 1, 1);
-    const PhasorAudio::StereoSample ay_silence_tail =
-        ay_only_path.process(0.0f, 0.0f, 1, 1);
-    const PL::StereoSample centered_tail =
-        PL::centerPostCardSpeech(
-            {physical_tail.left, physical_tail.right},
-            {ay_silence_tail.left, ay_silence_tail.right});
-    const float centered_tail_expected =
-        (static_cast<float>(impulse_expected[1]) / 32768.0f) *
-        PL::kCenterPanGain;
-    expect(std::fabs(centered_impulse.left - centered_impulse_expected) <
-               0.000001f &&
-               centered_impulse.left == centered_impulse.right &&
-               std::fabs(centered_tail.left - centered_tail_expected) <
-               0.000001f &&
-               centered_tail.left == centered_tail.right,
-           "speech is centered only after Appletini warmth and its tail");
-    PhasorAudio::WarmthFilter per_channel_passes;
-    const PhasorAudio::StereoSample passes_split =
-        per_channel_passes.process(0.25f, 0.25f, 1, 2);
-    expect(PhasorAudio::WarmthChannel::quantizePcm(passes_split.left) ==
-               step_expected[0] &&
-               PhasorAudio::WarmthChannel::quantizePcm(passes_split.right) ==
-                   step_two_passes_expected[0],
-           "warmth takes each channel's speech at its own tract passes");
-
-    PhasorAudio::WarmthChannel reset_probe;
-    const int16_t first = reset_probe.processPcm(8192, 1);
-    const int16_t continued = reset_probe.processPcm(8192, 1);
-    reset_probe.reset();
-    const int16_t restarted = reset_probe.processPcm(8192, 1);
-    expect(first == impulse_expected[0] && continued == step_expected[1] &&
-               restarted == first,
-           "cold reset clears warmth state while uninterrupted audio preserves it");
-    expect(PhasorAudio::WarmthChannel::quantizePcm(1.0f) == 32767 &&
-               PhasorAudio::WarmthChannel::quantizePcm(-1.0f) == -32768,
-           "warmth input quantization saturates both PCM endpoints");
+    // A settled DC signal exercises bass/volume gains and the nonlinear
+    // boost scale. Warm and high bands vanish when the input falls onto zero.
+    auto settled = [](PhasorAudio::ToneControls controls) {
+        PhasorAudio::ToneFilter tone;
+        PhasorAudio::WideStereo out{};
+        for (int i = 0; i < 2048; ++i) out = tone.process(-1000, 0, controls);
+        return out.left;
+    };
+    expect(settled({8,0,0,0}) == -4000 && settled({-8,0,0,0}) == 0,
+           "bass boost x4 and full bass cut at DC");
+    expect(settled({0,0,0,8}) == -2000 && settled({0,0,0,-8}) == 0,
+           "master volume uses one eighth per step");
 }
 
 void testSsiDecode() {
@@ -1104,76 +911,44 @@ void testAyDecode() {
                     "secondary latch selection is retained for transfers");
 }
 
-void testStereoMapping() {
-    expect(PL::ayChipForVia(PL::kViaLow) == PL::kStereoLeft,
-           "$Cn00 low VIA AY bank renders left");
-    expect(PL::ayChipForVia(PL::kViaHigh) == PL::kStereoRight,
-           "$Cn80 high VIA AY bank renders right");
-}
-
 void testAudioMixer() {
-    constexpr float epsilon = 0.000001f;
+    using namespace PhasorAudio;
+    SpeechMixer mixer;
+    mixer.setSamples(10000, -20000);
+    expect(mixer.output().left == 10000 && mixer.output().right == -20000,
+           "SSI0 is secondary/left and SSI1 is primary/right at reset");
+    mixer.setPrimary(124);
+    expect(mixer.output().left == 10000, "primary arrival holds the secondary sample");
 
-    const PL::StereoSample primary_physical =
-        PL::mixPhysicalCardSample(
-            0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
-    expect(primary_physical.left == 0.0f &&
-               primary_physical.right == 1.0f,
-           "primary SSI enters Appletini's physical right card path");
+    mixer.setSamples(16384, 0);
+    mixer.setControls(0, 0x88);
+    expect(mixer.output().right == 0, "control changes wait for an audio tick");
+    mixer.tick();
+    expect(mixer.output().right == 64, "first pan step is 64 Q14 units");
+    for (int i = 1; i < 256; ++i) mixer.tick();
+    expect(mixer.output().left == 16384 && mixer.output().right == 16384,
+           "center pan gives full gain on both channels");
+    mixer.setControls(5, 0x88);
+    for (int i = 0; i < 512; ++i) mixer.tick();
+    mixer.setSamples(32767, 32767);
+    expect(mixer.output().left == 116536 && mixer.output().right == 116536,
+           "full-level centered sockets retain the 18-bit gain sum");
+    mixer.setSamples(-32768, -32768);
+    expect(mixer.output().left == -116540, "negative PCM endpoint rounds symmetrically");
+    mixer.reset();
+    mixer.setSamples(-1234, 5678);
+    expect(mixer.output().left == -1234 && mixer.output().right == 5678,
+           "reset discards gain ramps and holds");
 
-    const PL::StereoSample secondary_physical =
-        PL::mixPhysicalCardSample(
-            0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f);
-    expect(secondary_physical.left == 1.0f &&
-               secondary_physical.right == 0.0f,
-           "secondary SSI enters Appletini's physical left card path");
-
-    // Saturation is per physical Appletini channel before the independent
-    // warmth filters, rather than after cross-coupling both SSI sockets.
-    const PL::StereoSample physical_limited =
-        PL::mixPhysicalCardSample(
-            0.8f, -0.8f, 0.8f, -0.8f, 1.0f, 1.0f);
-    expect(physical_limited.left == 1.0f &&
-               physical_limited.right == 0.0f,
-           "physical AY bank and AY+SSI stages saturate in hardware order");
-
-    const PL::StereoSample nested_cancellation =
-        PL::mixPhysicalCardSample(
-            0.0f, 0.8f, 0.0f, 0.8f, 0.0f, -1.0f);
-    expect(nested_cancellation.left == 0.0f &&
-               nested_cancellation.right == 0.0f,
-           "socket speech cannot undo clipping in the preceding AY bank");
-
-    const PL::StereoSample ay_only = {0.25f, -0.25f};
-    const PL::StereoSample primary_post_card = {0.25f, 0.25f};
-    const PL::StereoSample primary_centered =
-        PL::centerPostCardSpeech(primary_post_card, ay_only);
-    const float expected_speech = 0.5f * PL::kCenterPanGain;
-    expect(std::fabs(primary_centered.left -
-                     (ay_only.left + expected_speech)) < epsilon &&
-               std::fabs(primary_centered.right -
-                     (ay_only.right + expected_speech)) < epsilon,
-           "post-card primary speech residual is centered without moving AY");
-    expect(std::fabs(
-               (primary_centered.left - ay_only.left) *
-                   (primary_centered.left - ay_only.left) +
-               (primary_centered.right - ay_only.right) *
-                   (primary_centered.right - ay_only.right) - 0.25f) < epsilon,
-           "post-card center pan preserves single-socket speech power");
-
-    const PL::StereoSample secondary_post_card = {-0.25f, -0.25f};
-    const PL::StereoSample secondary_centered =
-        PL::centerPostCardSpeech(secondary_post_card, ay_only);
-    expect(std::fabs(secondary_centered.left -
-                     (ay_only.left - expected_speech)) < epsilon &&
-               std::fabs(secondary_centered.right -
-                     (ay_only.right - expected_speech)) < epsilon,
-           "post-card secondary speech residual uses the same centered route");
-
-    const PL::StereoSample final_limited =
-        PL::centerPostCardSpeech({1.0f, 1.0f}, {0.8f, 0.8f});
-    expect(final_limited.left == 1.0f && final_limited.right == 1.0f,
-           "centered dual-socket residual has one final safety saturation");
+    // F1.3.11 mixer_compare.cpp test vectors. AY is the sum of 8-bit
+    // panned DAC codes; no intermediate saturation may destroy cancellation.
+    expect(mixCardPcm(2500,-20000) == 20000, "negative speech cancels a loud four-chip AY chord");
+    expect(mixCardPcm(2047,0) == 32752 && mixCardPcm(3060,0) == 32767,
+           "AY output x16 scale and positive clip");
+    expect(mixCardPcm(0,-116540) == -32768, "combined negative clip");
+    expect(panSample(255,11).left == 142 && panSample(255,11).right == 255 &&
+           panSample(255,5).left == 255 && panSample(255,5).right == 158,
+           "AY pans 11 and 5 truncate per shifted term");
 }
 
 } // namespace
@@ -1189,7 +964,6 @@ int main() {
     testAppletiniWarmth();
     testSsiDecode();
     testAyDecode();
-    testStereoMapping();
     testAudioMixer();
 
     if (failures != 0) {

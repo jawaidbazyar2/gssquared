@@ -18,6 +18,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cmath>
 #include <cstdint>
 
@@ -192,26 +194,102 @@ private:
     float frequency_ratio_ = 1.0f;
 };
 
-// The backend's fixed overhead is nine fabric clocks. Each pass through
-// the formant chain adds another 142 before the SSI output register changes.
-constexpr uint32_t speechLatencyClocks(uint8_t passes) {
-    return 9U + 142U * passes;
+
+// F1.3.11 uses the same shift-and-add pan curve for PSG DAC codes and SSI
+// gain coefficients. Each fractional term truncates before the addition.
+inline constexpr std::array<int,16> kPanLeft = {16,16,16,16,16,16,16,16,16,14,11,9,7,5,2,0};
+inline constexpr std::array<int,16> kPanRight = {0,2,4,6,8,10,12,14,16,16,16,16,16,16,16,16};
+
+constexpr int panGain(int value, int weight) {
+    if (weight == 16) return value;
+    return ((weight & 8) ? value >> 1 : 0) + ((weight & 4) ? value >> 2 : 0)
+         + ((weight & 2) ? value >> 3 : 0) + ((weight & 1) ? value >> 4 : 0);
 }
 
-namespace warmth {
-
-// Fabric clocks from one output read to the next during which the poles
-// still integrate the previous input, by the tract passes (0, 1 or 2) of
-// the new speech sample: the backend's 9/151/293-clock latency + 9.
-inline constexpr uint32_t kHeadClocks[3] = {
-    speechLatencyClocks(0) + 9, speechLatencyClocks(1) + 9,
-    speechLatencyClocks(2) + 9
+struct WideStereo {
+    int32_t left;
+    int32_t right;
 };
-inline constexpr uint32_t kShortPeriod = 2777;
 
-// (1 - 2^-shift)^clocks in Q1.31: a pole's decay over that many clocks.
-constexpr int32_t decayQ31(unsigned shift, uint32_t clocks) {
-    double base = 1.0 - 1.0 / static_cast<double>(uint64_t{1} << shift);
+constexpr WideStereo panSample(int value, uint8_t pan) {
+    return {panGain(value, kPanLeft[pan & 15]), panGain(value, kPanRight[pan & 15])};
+}
+
+class SpeechMixer {
+public:
+    void reset() {
+        gains_ = {16384, 0, 0, 16384};
+        secondary_ = 0;
+        primary_ = 0;
+    }
+
+    void setControls(int db, uint8_t pan) {
+        // Q14 coefficients from ssi263_stereo_mixer.sv.
+        constexpr int gain_by_db[] = {
+            9213, 10338, 11599, 13014, 14602, 16384, 18383, 20626, 23143, 25967, 29135
+        };
+        const int gain = gain_by_db[std::clamp(db, -5, 5) + 5];
+        const auto secondary = panSample(gain, pan & 15);
+        const auto primary = panSample(gain, pan >> 4);
+        targets_ = {secondary.left, secondary.right, primary.left, primary.right};
+    }
+
+    void tick() {
+        for (size_t lane = 0; lane < gains_.size(); ++lane) {
+            gains_[lane] += std::clamp(targets_[lane] - gains_[lane], -64, 64);
+        }
+    }
+
+    void setSecondary(int16_t sample) { secondary_ = sample; }
+    void setPrimary(int16_t sample) { primary_ = sample; }
+    void setSamples(int16_t secondary, int16_t primary) {
+        setSecondary(secondary);
+        setPrimary(primary);
+    }
+
+    WideStereo output() const {
+        return {scale(secondary_, gains_[0]) + scale(primary_, gains_[2]),
+                scale(secondary_, gains_[1]) + scale(primary_, gains_[3])};
+    }
+
+private:
+    static int32_t scale(int16_t sample, int gain) {
+        const int32_t product = int32_t(sample) * gain;
+        const int32_t rounded = (std::abs(product) + 8192) >> 14;
+        return product < 0 ? -rounded : rounded;
+    }
+    std::array<int,4> gains_{16384, 0, 0, 16384};
+    std::array<int,4> targets_{16384, 0, 0, 16384};
+    int16_t secondary_ = 0;
+    int16_t primary_ = 0;
+};
+
+constexpr int16_t saturatePcm(int value) {
+    return static_cast<int16_t>(std::clamp(value, -32768, 32767));
+}
+
+constexpr int16_t mixCardPcm(int ay_dac_sum, int speech) {
+    return saturatePcm(ay_dac_sum * 16 + speech);
+}
+
+struct ToneControls {
+    int bass = 0;
+    int mid = 0;
+    int treble = 0;
+    int volume = 0;
+};
+
+namespace tone {
+
+constexpr int bandGain(int control) {
+    constexpr int boost[] = {0, 1, 2, 4, 6, 8, 12, 16, 24};
+    return control <= 0 ? std::max(control, -8) : boost[std::min(control, 8)];
+}
+
+// F1.3.11 updates each side on alternate 133 1/3 MHz fabric clocks.
+// A 48 kHz interval gives each pole 1388 or 1389 updates.
+constexpr int32_t decayQ31(unsigned shift, unsigned clocks) {
+    double base = 1.0 - 1.0 / static_cast<double>(1u << shift);
     double result = 1.0;
     while (clocks != 0) {
         if (clocks & 1) result *= base;
@@ -221,206 +299,85 @@ constexpr int32_t decayQ31(unsigned shift, uint32_t clocks) {
     return static_cast<int32_t>(result * 2147483648.0 + 0.5);
 }
 
-struct PoleDecay {
-    int32_t head[3];      // kHeadClocks[passes]
-    int32_t tail[3][2];   // the rest of a 2777- or 2778-clock period
-};
-
-constexpr PoleDecay poleDecay(unsigned shift) {
-    PoleDecay decay{};
-    for (unsigned passes = 0; passes < 3; ++passes) {
-        decay.head[passes] = decayQ31(shift, kHeadClocks[passes]);
-        for (unsigned tail = 0; tail < 2; ++tail) {
-            decay.tail[passes][tail] = decayQ31(
-                shift, kShortPeriod + tail - kHeadClocks[passes]);
-        }
-    }
-    return decay;
+constexpr int64_t floorShift(int64_t value, unsigned shift) {
+    return value >= 0 ? value >> shift : -((-value + ((int64_t{1} << shift) - 1)) >> shift);
 }
 
-} // namespace warmth
+template<unsigned shift>
+int32_t advancePole(int32_t state, int64_t target, unsigned updates) {
+    constexpr int32_t decay[] = {decayQ31(shift, 1388), decayQ31(shift, 1389)};
+    // A truncating Q12 pole stops moving at a positive distance below
+    // 2^shift. Its closed form includes the half-LSB average truncation.
+    constexpr int64_t band = int64_t{1} << shift;
+    const int64_t distance = target - state;
+    if (distance >= 0 && distance < band) return state;
+    int64_t left = band / 2 +
+        floorShift((distance - band / 2) * decay[updates - 1388], 31);
+    left = distance >= band ? std::max(left, band - 1) : std::min<int64_t>(left, 0);
+    return static_cast<int32_t>(target - left);
+}
 
-// Appletini's Phasor output uses a fixed +8 warmth setting after the completed
-// AY+speech card mix (appletini-one mockingboard.sv final_audio_mix).  Its
-// three one-poles (Q12 states, x += (target - x) >>> 16, 14 and 13) run on
-// every 133.333 MHz fabric clock, 2777 or 2778 of them between two 48 kHz
-// ticks.  Each sample period is collapsed here into two closed-form steps per
-// pole, so the cost per sample is constant:
-//
-//  1. The previous input, for the clocks before the new speech sample reaches
-//     the mixer.  The SSI-263 backend delivers a sample 9 fabric clocks after
-//     the tick with no tract pass, 151 with one and 293 with two
-//     (ssi263_formant_backend.sv, FILFREQ); the card output is read at
-//     tick - 3, from tone registers five stages behind it, and the poles see
-//     the mixer input one clock late, so the poles integrate the previous
-//     input for 9 more clocks than that latency from one output read to the
-//     next (kHeadClocks).
-//  2. The new input, for the rest of the period.
-//
-// The period alternates as the card's tick does (appletini_yarz_top.sv: a
-// 32-bit accumulator gaining 1546188 a clock, the tick on its carry).
-//
-// The poles truncate (>>> floors), which the closed form models as well: a
-// pole moves by floor(d / 2^s) a clock for a distance d to its target, so it
-// does not move at all for 0 <= d < 2^s (the dead band: 16 PCM LSB for the
-// low pole, 4 and 2 for the others), it decays toward the top of that band
-// while rising and onto the target while falling, and on the way the floor
-// loses half a step a clock on average.  The closed form decays linearly
-// toward d = 2^(s-1) and stops at those two limits. The Phasor regression
-// compares the result with a clock-by-clock implementation of these poles.
-class WarmthChannel {
+} // namespace tone
+
+class ToneChannel {
 public:
-    static constexpr int32_t kWarmthKnee = 20480;
-
-    // The tick accumulator (appletini_yarz_top.sv).
-    static constexpr uint32_t kTickStep = 1546188;
-    // The accumulator after the tick before the first sample's, chosen so
-    // that the first sample's tick clears it to 0 as the card's power-on
-    // does: the period of every later sample is then the card's
-    // (1203220 + 2777 * 1546188 == 2^32).
-    static constexpr uint32_t kResetTickPhase = 1203220;
-
-    void reset() {
-        low_q12_ = 0;
-        warm_q12_ = 0;
-        mid_q12_ = 0;
-        previous_input_ = 0;
-        tick_phase_ = kResetTickPhase;
-    }
-
-    // One 48 kHz sample.  speech_passes: the tract passes (0, 1 or 2) of the
-    // SSI-263 sample in this input (SSI263::renderedSamplePasses()), which set
-    // when it reaches the mixer within the sample period.
-    int16_t processPcm(int16_t input, uint8_t speech_passes) {
-        const unsigned passes = speech_passes > 2 ? 2 : speech_passes;
-        const unsigned tail = nextPeriod() == kShortPeriod ? 0 : 1;
-        // Multiplication is defined for negative PCM values; left-shifting a
-        // negative signed integer is undefined in C++.
-        const int64_t previous = static_cast<int64_t>(previous_input_) * 4096;
-        const int64_t target = static_cast<int64_t>(input) * 4096;
-        low_q12_ = advancePole<16>(low_q12_, previous, kLowDecay.head[passes]);
-        low_q12_ = advancePole<16>(low_q12_, target, kLowDecay.tail[passes][tail]);
-        warm_q12_ = advancePole<14>(warm_q12_, previous, kWarmDecay.head[passes]);
-        warm_q12_ = advancePole<14>(warm_q12_, target, kWarmDecay.tail[passes][tail]);
-        mid_q12_ = advancePole<13>(mid_q12_, previous, kMidDecay.head[passes]);
-        mid_q12_ = advancePole<13>(mid_q12_, target, kMidDecay.tail[passes][tail]);
-        previous_input_ = input;
-
-        const int32_t low = static_cast<int32_t>(floorDivPow2(low_q12_, 12));
-        const int32_t warm = static_cast<int32_t>(floorDivPow2(warm_q12_, 12));
-        const int32_t mid = static_cast<int32_t>(floorDivPow2(mid_q12_, 12));
-        const int32_t warm_band = saturatePcm(warm - low);
-        const int32_t treble_band = saturatePcm(
-            static_cast<int32_t>(input) - mid);
-
-        // With Appletini's forced +8 setting, the adjustable stage reduces to
-        // base + warm band - one quarter of the treble band.
-        const int32_t shaped = static_cast<int32_t>(input) + warm_band -
-            static_cast<int32_t>(floorDivPow2(treble_band, 2));
-        return saturatePcm(applyWarmthKnee(shaped));
-    }
-
-    float process(float input, uint8_t speech_passes) {
-        return static_cast<float>(
-            processPcm(quantizePcm(input), speech_passes)) / 32768.0f;
-    }
-
-    static int16_t quantizePcm(float input) {
-        if (input >= 1.0f) return 32767;
-        if (input <= -1.0f) return -32768;
-        return saturatePcm(static_cast<int32_t>(
-            std::lround(static_cast<double>(input) * 32768.0)));
-    }
-
-    static constexpr int32_t applyWarmthKnee(int32_t sample) {
-        if (sample > kWarmthKnee) {
-            const int32_t excess = sample - kWarmthKnee;
-            return kWarmthKnee +
-                static_cast<int32_t>(floorDivPow2(excess, 1)) +
-                static_cast<int32_t>(floorDivPow2(excess, 3));
+    int16_t process(int16_t input, unsigned updates, const ToneControls &controls) {
+        const int64_t target = int64_t(input) * 4096;
+        low_ = tone::advancePole<15>(low_, target, updates);
+        warm_ = tone::advancePole<13>(warm_, target, updates);
+        mid_ = tone::advancePole<12>(mid_, target, updates);
+        const int low = int(tone::floorShift(low_, 12));
+        const int warm = int(tone::floorShift(warm_, 12));
+        const int mid = int(tone::floorShift(mid_, 12));
+        // The control menu fixes warmth at +8. Bass and treble cuts use the
+        // wider 1.3 kHz band, as in mockingboard_audio_mix.sv.
+        const int bass = controls.bass < 0 ? warm : low;
+        const int treble = saturatePcm(input - (controls.treble < 0 ? warm : mid));
+        const int warm_band = saturatePcm(warm - low);
+        const int mid_band = saturatePcm(mid - low);
+        const int high_band = saturatePcm(input - mid);
+        int shaped = input + warm_band + int(tone::floorShift(-high_band, 2))
+            + int(tone::floorShift(bass * tone::bandGain(controls.bass), 3))
+            + int(tone::floorShift(treble * tone::bandGain(controls.treble), 3))
+            + int(tone::floorShift(mid_band * tone::bandGain(controls.mid), 3))
+            + int(tone::floorShift(input * std::clamp(controls.volume, -8, 8), 3));
+        constexpr int knee = 28672 - 8 * 1024;
+        const int excess = std::abs(shaped) - knee;
+        if (excess > 0) {
+            const int magnitude = knee + (excess >> 1) + (excess >> 3);
+            shaped = shaped < 0 ? -magnitude : magnitude;
         }
-        if (sample < -kWarmthKnee) {
-            const int32_t excess = -kWarmthKnee - sample;
-            return -kWarmthKnee -
-                static_cast<int32_t>(floorDivPow2(excess, 1)) -
-                static_cast<int32_t>(floorDivPow2(excess, 3));
-        }
-        return sample;
+        return saturatePcm(shaped);
     }
-
 private:
-    static constexpr int64_t floorDivPow2(int64_t value, unsigned shift) {
-        if (value >= 0) return value >> shift;
-        const int64_t magnitude = -value;
-        return -((magnitude + ((int64_t{1} << shift) - 1)) >> shift);
-    }
-
-    static constexpr int16_t saturatePcm(int32_t sample) {
-        return sample > 32767 ? 32767 :
-               (sample < -32768 ? -32768 : static_cast<int16_t>(sample));
-    }
-
-    static constexpr uint32_t kShortPeriod = warmth::kShortPeriod;
-    using PoleDecay = warmth::PoleDecay;
-    static constexpr PoleDecay kLowDecay = warmth::poleDecay(16);
-    static constexpr PoleDecay kWarmDecay = warmth::poleDecay(14);
-    static constexpr PoleDecay kMidDecay = warmth::poleDecay(13);
-
-    // Fabric clocks to the next tick: 2777 or 2778.
-    uint32_t nextPeriod() {
-        const uint32_t to_carry = ~tick_phase_;            // 2^32 - 1 - phase
-        const uint32_t period = to_carry / kTickStep + 1;  // first n with carry
-        tick_phase_ += period * kTickStep;                 // wraps past 2^32
-        return period;
-    }
-
-    // The truncating one-pole x += (target - x) >>> shift, over the clocks
-    // whose decay is decay_q31, in closed form (see the class comment).
-    template <unsigned shift>
-    static int32_t advancePole(int32_t state, int64_t target,
-                               int32_t decay_q31) {
-        constexpr int64_t band = int64_t{1} << shift;
-        const int64_t distance = target - static_cast<int64_t>(state);
-        if (distance >= 0 && distance < band) return state;
-        int64_t left = band / 2 +
-            floorDivPow2((distance - band / 2) * decay_q31, 31);
-        if (distance >= band) {
-            if (left < band - 1) left = band - 1;
-        } else if (left > 0) {
-            left = 0;
-        }
-        return static_cast<int32_t>(target - left);
-    }
-
-    int32_t low_q12_ = 0;
-    int32_t warm_q12_ = 0;
-    int32_t mid_q12_ = 0;
-    int16_t previous_input_ = 0;
-    uint32_t tick_phase_ = kResetTickPhase;
+    int32_t low_ = 0;
+    int32_t warm_ = 0;
+    int32_t mid_ = 0;
 };
 
-struct StereoSample {
-    float left;
-    float right;
-};
-
-class WarmthFilter {
+class ToneFilter {
 public:
     void reset() {
-        left_.reset();
-        right_.reset();
+        left_ = {};
+        right_ = {};
+        tick_phase_ = 1203220;
+        odd_fabric_clock_ = false;
     }
 
-    // Each socket's tract pass count follows its sample into the mixer.
-    StereoSample process(float left, float right, uint8_t left_passes,
-                         uint8_t right_passes) {
-        return {left_.process(left, left_passes),
-                right_.process(right, right_passes)};
+    WideStereo process(int16_t left, int16_t right, const ToneControls &controls) {
+        constexpr uint32_t tick_step = 1546188;
+        const unsigned period = ~tick_phase_ / tick_step + 1;
+        tick_phase_ += period * tick_step;
+        const unsigned left_updates = (period + unsigned(!odd_fabric_clock_)) / 2;
+        const unsigned right_updates = period - left_updates;
+        if (period & 1) odd_fabric_clock_ = !odd_fabric_clock_;
+        return {left_.process(left, left_updates, controls),
+                right_.process(right, right_updates, controls)};
     }
-
 private:
-    WarmthChannel left_;
-    WarmthChannel right_;
+    ToneChannel left_, right_;
+    uint32_t tick_phase_ = 1203220;
+    bool odd_fabric_clock_ = false;
 };
 
 } // namespace PhasorAudio
