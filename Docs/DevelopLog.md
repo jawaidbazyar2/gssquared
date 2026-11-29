@@ -12854,3 +12854,42 @@ So, failure #1! There is rarely success before you've failed a few times.
 This is in branch 1.2/debugmemory
 
 I also did a lot of work on the proper paging/vm mmu.
+
+## Nov 27, 2026
+
+The memory test stuff is so very slow. Aside from the fact that it isn't super useful right now.
+
+OK, so what if we partially paravirtualize the memory manager. Instead of walking the tree in-memory (which is the really, really slow part), we modify it so register via PV each memory allocation/modification. We'd have to note allocate, deallocate, and change size (which might cause moves!)
+
+BST (Balanced Search Tree) is the typical choice for non-overlapping ranges, since for each ADDR there will only be 0 or 1 nodes that match. Then search time will average O(log n) which should be way better. It will also not be reading individual bytes and nonsense all the time from inside the VM.
+
+So let's say we have an init that on startup, reads and posts all existing MM handles. Then going forward we track changes.
+
+We'll LDA/LDX the handle's address, then WDM $F0. Then the PV routine will read the handle structure and store it in the tree. For update handle, same thing, LDA/LDX and WDM $F1. To delete a handle, LDA/LDX WDM $F2. Then these will NOP.
+
+I'll need both the tree-by-address, and also a tree-by-handle?
+
+A further optimization: keep track of the "last opcode" node, and "last data" node. if the next opcode is in the same range as the previous opcode, we'll have a gigantic performance win here. (And of course this will almost always be the case). Same with the data.
+Does MM keep free blocks in its list too? or is it just gaps. if it's gaps, record a fake gap record for this check.
+
+handle - this is the unique ID
+start
+end
+ownerid
+
+NewHandle
+ReAllocHandle
+RestoreHandle
+DisposeHandle
+PurgeHandle
+PurgeAll
+SetHandleSize
+
+What if one mode is flag access to unowned memory.
+
+## Nov 28, 2026
+
+ahh. a much more effective means presented itself.
+1. PV - we detect whenever a memory manager call is made, and when that happens, we walk and cache the whole memory manager in-memory data.
+2. Then we can walk it super-fast. Loses no performance up to at least 7mhz.
+
