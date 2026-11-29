@@ -251,8 +251,8 @@ int main() {
     // CTL masks the source drive but preserves the analog reconstruction
     // register until the next effective XCK. A hardware reset clears it.
     const float held = speech.renderSample();
-    speech.writeTimed(3, 0xDA, 54, 14318180);
-    if (speech.renderSampleTimed(60, 14318180) != held || speech.ready()) {
+    speech.write(3, 0xDA);
+    if (speech.renderSample() != held || speech.ready()) {
         std::fprintf(stderr, "SSI-263 CTL changed held output between XCK edges\n");
         return 1;
     }

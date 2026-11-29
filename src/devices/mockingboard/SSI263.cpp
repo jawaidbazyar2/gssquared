@@ -299,10 +299,6 @@ void SSI263::write(uint8_t reg, uint8_t value) {
     }
 }
 
-void SSI263::writeTimed(uint8_t reg, uint8_t value, uint64_t, uint64_t) {
-    write(reg, value);
-}
-
 uint8_t SSI263::read(uint8_t /*reg*/) const {
     return impl_->ready ? 0x80 : 0x00;
 }
@@ -333,10 +329,6 @@ bool SSI263::takeCompletion() {
 }
 
 float SSI263::renderSample() {
-    return impl_->generateSample();
-}
-
-float SSI263::renderSampleTimed(uint64_t, uint64_t) {
     return impl_->generateSample();
 }
 

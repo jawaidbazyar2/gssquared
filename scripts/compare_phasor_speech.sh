@@ -18,7 +18,7 @@ for module in "${modules[@]}"; do
     git -C "$firmware" show "$revision:hdl/apple/$module.sv" > "$out/$module.sv"
     rtl+=("$module.sv")
 done
-for file in ssi263_sc02_rom.mem ssi263_stereo_mixer.sv; do
+for file in ssi263_sc02_rom.mem ssi263_stereo_mixer.sv mockingboard_audio_mix.sv; do
     git -C "$firmware" show "$revision:hdl/apple/$file" > "$out/$file"
 done
 
@@ -33,3 +33,8 @@ verilator --cc --exe --build -j 4 -O3 -Wno-fatal --Mdir obj_mixer \
     --top-module ssi263_stereo_mixer ssi263_stereo_mixer.sv \
     -CFLAGS "-DVL_TIME_CONTEXT -std=c++17" ../../apps/mbtest/phasor_mixer_rtl.cpp
 ./obj_mixer/Vssi263_stereo_mixer
+
+verilator --cc --exe --build -j 4 -O3 -Wno-fatal --Mdir obj_output \
+    --top-module mockingboard_audio_mix mockingboard_audio_mix.sv \
+    -CFLAGS "-DVL_TIME_CONTEXT -std=c++17" ../../apps/mbtest/phasor_output_rtl.cpp
+./obj_output/Vmockingboard_audio_mix

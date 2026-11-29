@@ -561,12 +561,8 @@ private:
         if (PhasorLogic::advanceAudioSamplePhase(
                 audio_sample_phase, PhasorAY::OUTPUT_SAMPLE_RATE_INT,
                 vid_cycles_rate)) {
-            const uint64_t c14m_now = clock->get_c14m();
-            const uint64_t c14m_rate = clock->get_c14m_per_second();
-            const float secondary =
-                ssi_secondary.renderSampleTimed(c14m_now, c14m_rate);
-            const float primary =
-                ssi_primary.renderSampleTimed(c14m_now, c14m_rate);
+            const float secondary = ssi_secondary.renderSample();
+            const float primary = ssi_primary.renderSample();
             speech_mixer.tick();
             speech_mixer.setSamples(static_cast<int16_t>(secondary * 32768.0f),
                                     static_cast<int16_t>(primary * 32768.0f));
@@ -814,21 +810,8 @@ public:
         const PhasorLogic::SsiSelects ssi_selects =
             PhasorLogic::decodeSsiWrites(phasor_mode, offset);
         const uint8_t ssi_reg = SSI263::registerForOffset(offset);
-        if (ssi_selects.primary || ssi_selects.secondary) {
-            // CPU bus handlers run before their cycle increment, so this is
-            // the absolute c14M instant of the write. It preserves the
-            // 151-fabric-clock SYNTH_OUT boundary even at 7/14 MHz.
-            const uint64_t c14m_now = clock->get_c14m();
-            const uint64_t c14m_rate = clock->get_c14m_per_second();
-            if (ssi_selects.primary) {
-                ssi_primary.writeTimed(
-                    ssi_reg, data, c14m_now, c14m_rate);
-            }
-            if (ssi_selects.secondary) {
-                ssi_secondary.writeTimed(
-                    ssi_reg, data, c14m_now, c14m_rate);
-            }
-        }
+        if (ssi_selects.primary) ssi_primary.write(ssi_reg, data);
+        if (ssi_selects.secondary) ssi_secondary.write(ssi_reg, data);
         updateCardIrq();
     }
 

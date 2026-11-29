@@ -515,6 +515,8 @@ writes. For a steady inflection code `I`, the pitch period is
 The emulated sockets follow the production native SSI-263/SC-02 engine in
 Appletini F1.3.11. The reference revision is
 [`d225b751`](https://github.com/hasseily/appletini-one/tree/d225b7512e7b1fdf7162a1d90a55e4ef2927ad9d).
+The native controller, source and tract use the firmware's
+[GNU GPL version 3 license](PhasorSpeech.LICENSE).
 
 Each socket reads the 512-byte SSI-263A parameter table for 64 phones.
 ROM scan, selector latches and pitch transitions drive the native voice and

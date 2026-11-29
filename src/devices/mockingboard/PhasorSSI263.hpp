@@ -53,11 +53,9 @@ public:
 
     // Registers 0..4 are DURPHON, INFLECT, RATEINF, CTTRAMP and FILFREQ.
     // The chip decodes registers 4..7 as aliases of FILFREQ.
-    void write(uint8_t reg, uint8_t value);
     // The caller orders writes and effective XCK edges on the emulated
     // timeline. A register write takes effect before the next edge.
-    void writeTimed(uint8_t reg, uint8_t value, uint64_t c14m_now,
-                    uint64_t c14m_rate);
+    void write(uint8_t reg, uint8_t value);
     uint8_t read(uint8_t reg) const;
 
     bool ready() const;
@@ -77,7 +75,6 @@ public:
     // Render exactly one mono sample at kSampleRate. Response/D7 timing remains
     // driven exclusively by clockXck().
     float renderSample();
-    float renderSampleTimed(uint64_t c14m_now, uint64_t c14m_rate);
 
     // Mix mono speech into an interleaved stereo Mockingboard frame.
     void mixSamples(std::vector<float> &stereo, uint32_t sample_count);
