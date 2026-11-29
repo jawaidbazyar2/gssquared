@@ -18,6 +18,8 @@
 
 #include <vector>
 #include <map>
+#include <functional>
+#include <string>
 
 #include <SDL3/SDL.h>
 #include "util/MenuInterface.h"
@@ -40,6 +42,7 @@
 #include "SerialPortsOSD.hpp"
 #include "SlotsPanel.hpp"
 #include "SystemBadge.hpp"
+#include "TextInput.hpp"
 
 #define SLIDE_IN 1
 #define SLIDE_OUT 2
@@ -76,8 +79,6 @@ protected:
     //Container_t *drive_container = nullptr;
     DrivesOSD_t *drive_container = nullptr;
     SerialPortsOSD_t *serial_ports_container = nullptr;
-    Container_t *connection_picker = nullptr;
-    connection_key_t picking_connection_key_{};
 
     Container_t *speed_con = nullptr;
     SelectButton_t *speed_btn_10 = nullptr;
@@ -88,9 +89,6 @@ protected:
     SelectButton_t *speed_btn_33 = nullptr;
 
     Container_t *mon_color_con = nullptr;
-
-    Container_t *host_fst_con = nullptr;
-    Button_t *host_fst_btn = nullptr;
 
     Button_t *save_btn = nullptr;
     Button_t *save_as_btn = nullptr;
@@ -157,13 +155,7 @@ protected:
         {SPEED_33_3, MHzInfinityButton},
     }; */
 
-    Style_t ModalStyle = {
-        .background_color = 0xFFFFFFFF,
-        .border_color = 0xFF0000FF,
-        .padding = 3,
-        .border_width = 5,
-        .text_color = 0x000000FF,
-    };
+    Style_t ModalStyle = dialog_panel_style();
     
 public:
     /**
@@ -202,14 +194,22 @@ public:
     void set_raise_window();
 
     void open_file_dialog(storage_key_t key);
+    /** Host file picker. In a pack session this does not copy the file into the pack. */
+    void open_local_file_dialog(storage_key_t key);
     void open_host_fst_folder_dialog();
     void refresh_host_fst_button();
 
-    void show_connection_picker(connection_key_t key, connection_port_kind_t kind);
-    void dismiss_connection_picker();
     void refresh_serial_ports();
 
     void show_diskii_modal(storage_key_t key, uint64_t data);
+
+    /** Prompt to stop the current machine and launch a config. No-op if a modal is already up. */
+    void prompt_launch_config(const std::string &path, std::function<void()> on_confirm);
+
+    UIContext& ui_context() { return ui_ctx; }
+    void push_modal(ModalContainer_t *modal);
+    /** Pop `modal` if it is the top of the stack. Does not delete it. */
+    void take_modal(ModalContainer_t *modal);
 
     void set_heads_up_message(const std::string &text, int count);
 

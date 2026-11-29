@@ -27,7 +27,7 @@
 #include "mmus/mmu_ii.hpp"
 #include "debug.hpp"
 #include "display/display.hpp"
-#include "devices/iiememory/iiememory.hpp"
+#include "mmus/mmu_iie2.hpp"
 #include "devices/pdblock3/AppletiniRamWorksConfig.hpp"
 #include "devices/pdblock3/AppletiniSpeedControl.hpp"
 #include "devices/pdblock3/pdblock3.hpp"
@@ -561,12 +561,21 @@ public:
                     case 0x03: { // device information block (DIB)
                         uint8_t effunit = cmdlist.unit - 1;
                         if (!check_valid_unit(effunit)) break;
-                        if (!check_online(effunit)) break;
 
-                        Stat03 s;
-                        auto [st, blkcount] = get_drive_info(effunit);
-                        s.status    = st;
-                        s.blk_count = blkcount;
+                        /* GS/OS copies this status byte into the device characteristics
+                           once, and does not refresh write-allowed when media is mounted
+                           later. An empty unit must still return a full DIB. Leaving the
+                           caller's buffer untouched makes the unit inherit the previous
+                           unit's write-protect bit (an APM CD, then every later volume). */
+                        Stat03 s{};
+                        if (drives[effunit].media == nullptr) {
+                            s.status    = 0b1110'0000; // offline, write allowed
+                            s.blk_count = 0;
+                        } else {
+                            auto [st, blkcount] = get_drive_info(effunit);
+                            s.status    = st;
+                            s.blk_count = blkcount;
+                        }
                         s.id_str_length = 9;
                         memcpy(s.id_str, "BAZFAST3        ", 16);
                         s.id_str[8]      = 'A' + effunit;
@@ -1041,6 +1050,11 @@ void appletini_write_CFxx(void *context, uint32_t addr, uint8_t data) {
     }
 }
 
+static void appletini_select_aux_bank(void *context, uint32_t, uint8_t bank) {
+    // The Appletini accepts banks 0..127. Bit 7 inhibits the write.
+    if (bank < 128) static_cast<MMU_IIe2 *>(context)->set_aux_bank(bank);
+}
+
 void appletini_write_C074(void *context, uint32_t addr, uint8_t data) {
     (void)addr;
     pdblock3_data *pdblock_d = (pdblock3_data *)context;
@@ -1179,19 +1193,17 @@ void init_appletini(computer_t *computer, SlotType_t slot)
     register_smartport_drives(computer, slot, pdblock_d);
 
     const SystemConfig_t *config = computer->get_system();
-    if (config != nullptr && should_enable_appletini_ramworks(*config)
-        && !iiememory_enable_appletini_ramworks(computer)) {
-        throw std::runtime_error("Appletini could not initialize its 8MB RamWorks expansion");
+    if (config != nullptr && should_enable_appletini_ramworks(*config)) {
+        auto *mmu = static_cast<MMU_IIe2 *>(computer->mmu);
+        mmu->install_ramworks();
+        mmu->set_C0XX_write_handler(0xC071, { appletini_select_aux_bank, mmu });
+        mmu->set_C0XX_write_handler(0xC073, { appletini_select_aux_bank, mmu });
     }
 
     computer->mmu->set_C0XX_write_handler(
         0xC074, { appletini_write_C074, pdblock_d });
     computer->mmu->set_C8xx_handler(slot, map_rom_appletini, pdblock_d);
 
-    // An enabled Appletini boots with its TransWarp-compatible accelerator at
-    // the hardware's full-rate preset.  $C074 can still lock execution to
-    // 1 MHz and release back to this fixed rate.
-    computer->clock->set_clock_mode(CLOCK_33_3MHZ);
     display_enable_appletini_video(computer);
     auto *display = static_cast<display_state_t *>(
         computer->get_module_state(MODULE_DISPLAY));

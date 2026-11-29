@@ -2,6 +2,8 @@
 
 #include "devices/pdblock3/AppletiniSpeedControl.hpp"
 
+uint64_t debug_level = 0;
+
 namespace {
 
 int failures = 0;

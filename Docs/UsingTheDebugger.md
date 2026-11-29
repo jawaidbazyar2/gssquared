@@ -4,7 +4,7 @@ GSSquared includes a built-in debugger for inspecting CPU execution, memory, vid
 
 The debugger opens in a **separate window** from the main display (desktop builds only — it is not available in the web/Emscripten build).
 
-For automated control from scripts or external tools, see [gs2debug — Python API for agents](gs2debug.md). Developer design notes live in [Debugger.md](Debugger.md); wire-format details are in [DebugProtocol.md](DebugProtocol.md).
+For automated control from scripts or external tools, start the emulator with [`--debug PATH`](CommandLine.md) and use [gs2debug — Python API for agents](gs2debug.md). An external **Go MCP sidecar** (not in the app bundle) exposes the same protocol to LLM hosts — see [McpServer.md](McpServer.md). Developer design notes live in [Debugger.md](Debugger.md); wire-format details are in [DebugProtocol.md](DebugProtocol.md).
 
 ---
 
@@ -100,7 +100,7 @@ The `M` and `X` flag columns reflect the current accumulator/index width on the 
 
 Each traced instruction appears on one line with columns for cycle count, registers, program counter, opcode bytes (optional), mnemonic, effective address, access direction (`R`/`W`), data byte, and an optional symbol label.
 
-- **Tracing** is **on by default**. Press **T** to disable recording new entries (useful if you only care about breakpoints and want less overhead).
+- **Tracing** is **on by default**. **Settings → Debug → CPU Trace** sets the default for new sessions; press **T** in the debugger to disable recording new entries (useful if you only care about breakpoints and want less overhead).
 - Press **B** to hide or show raw opcode bytes (`B)ytes: ON/OFF` in the status line).
 - Scroll backward through up to 100,000 retained instructions.
 
@@ -116,7 +116,7 @@ Breakpoints remain active even when the debugger window is closed, as long as th
 
 ## Monitor pane
 
-The Monitor pane provides a command line at the bottom of the pane. Click the input area, type a command, and press **Enter**. Previous commands are recalled with **Up** and **Down** while the input field is focused.
+The Monitor pane provides a command line at the bottom of the pane. Click the input area, type a command, and press **Enter**. Previous commands are recalled with **Up** and **Down** while the input field is focused. After a command runs, the pane jumps to the newest output.
 
 Type **`help`** for a summary of commands. Addresses use **`BB/AAAA`** bank/offset form on the Apple IIgs (bank is sticky across commands). On 8-bit machines, or to continue working in the same bank, a bare hex address such as `0400` is enough.
 
@@ -166,6 +166,7 @@ Watched regions refresh every frame in the Watch pane as hex + ASCII.
 | --- | --- | --- |
 | `load` | `load "file.bin" 2000` | Load a binary file into memory |
 | `save` | `save "out.bin" 2000.2FFF` | Save a memory range to a file |
+| `trsave` | `trsave "trace.bin"` | Save the current CPU trace ring buffer to a file |
 | `sload` | `sload "labels.lbl"` | Load cc65/ca65 symbol labels |
 | `slookup` | `slookup C000` | Look up a label for an address |
 | `sclear` | `sclear` | Clear loaded symbols |
@@ -238,7 +239,6 @@ For everyday software debugging, use the **Video pane** or **Static** main-windo
 
 **Speed setting matters.** Use fixed clock rates (especially 1 MHz), not Ludicrous Speed, when debugging raster effects.
 
-**Useful main-window keys:** **F2** (display engine), **F5** (scaling), **F4** (Control Panel / speed).
 
 **Beam counters** — enable the Watch pane **`display`** panel (`debug "display"`) for H/V position, soft switches, and VBL/HBL flags.
 
@@ -276,19 +276,21 @@ For everyday software debugging, use the **Video pane** or **Static** main-windo
 
 ## Trace file on exit
 
-When you quit emulation (or exit the application while a machine is running), GSSquared automatically saves the instruction trace ring buffer to a binary file named **`gssquared-trace.bin`** in your documents folder. The file contains raw `system_trace_entry_t` records for offline analysis.
+When **Settings → Debug → Write Trace File on Exit** is enabled (off by default; stored as `debug.save_trace_on_exit` in `system_settings.toml`), quitting emulation or exiting the application while a machine is running saves the instruction trace ring buffer to a binary file named **`gssquared-trace.bin`** in your documents folder. The file contains raw `system_trace_entry_t` records for offline analysis.
 
-There is not yet a built-in menu command to save or reload a trace mid-session; use the automatic save on exit, or the external debug protocol for scripted capture.
+To save the trace buffer mid-session, run `trsave "filename"` in the Monitor pane, or use the external debug protocol (`GET_TRACE`) for scripted capture.
 
 ---
 
 ## External debug protocol (optional)
 
-Launch GSSquared with a Unix domain socket to allow external tools to pause, step, read memory, set breakpoints, inject keystrokes, and more — without using the debugger UI:
+Launch GSSquared with a Unix domain socket to allow external tools to pause, step, read memory, load a host file into memory (`LOADMEM` / `load_mem`), set breakpoints, inject keystrokes, and more — without using the debugger UI:
 
 ```bash
 ./build/GSSquared --debug /tmp/gs2.sock -p 3
 ```
+
+On **Windows 10+**, `--debug` uses AF_UNIX sockets the same way (for example `GSSquared --debug C:\Temp\gs2.sock -p 3`).
 
 See [gs2debug.md](gs2debug.md) for the Python client and examples. The UI debugger and the socket protocol can be used at the same time.
 

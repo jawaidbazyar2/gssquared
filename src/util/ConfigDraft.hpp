@@ -7,6 +7,9 @@
 
 #pragma once
 
+#include <array>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -42,6 +45,7 @@ class ConfigDraft {
     SystemConfig_t config_{};
     std::vector<disk_mount_t> mounts_;
     std::vector<connection_config_t> connections_;
+    std::optional<std::array<uint8_t, 256>> bram_;
 
     void sync_pointers();
     void prune_orphan_connections();
@@ -58,6 +62,10 @@ public:
     /** Copy from a builtin SystemConfig_t (optional starting point). */
     void load_from_builtin(const SystemConfig_t& config);
 
+    clock_mode_t boot_clock_mode() const {
+        return config_.boot_clock_mode(platform_is_iigs(config_.platform_id) ? CLOCK_2_8MHZ : CLOCK_1_024MHZ);
+    }
+
     const SystemConfig_t& config() const { return config_; }
     SystemConfig_t& config() { return config_; }
     const std::vector<disk_mount_t>& mounts() const { return mounts_; }
@@ -68,6 +76,8 @@ public:
     const std::string& description() const { return description_; }
     const std::string& path() const { return path_; }
     const std::string& id() const { return id_; }
+    bool has_bram() const { return bram_.has_value(); }
+    const uint8_t* bram_data() const { return bram_ ? bram_->data() : nullptr; }
 
     void set_name(const std::string& name);
     void set_description(const std::string& description);
@@ -80,7 +90,9 @@ public:
     void set_mount(uint16_t slot, uint16_t drive, const std::string& filename);
     void clear_mount(uint16_t slot, uint16_t drive);
 
-    void set_connection(connection_key_t key, connection_device_type_t device);
+    void set_connection(connection_key_t key, connection_device_type_t device,
+                       const std::string &path = {}, const std::string &host = {},
+                       int tcp_port = 0);
     void clear_connection(connection_key_t key);
 
     /** Drive specs with synthetic status from draft mounts. */

@@ -15,6 +15,7 @@
  *   along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <cstring>
 #include <stdexcept>
 #include <string>
 #include <SDL3/SDL.h>
@@ -24,6 +25,7 @@
 #include "SDL3/SDL_events.h"
 #include "computer.hpp"
 #include "gs2.hpp"
+#include "videosystem.hpp"
 #include "LabeledButton.hpp"
 #include "Container.hpp"
 #include "AssetAtlas.hpp"
@@ -35,6 +37,8 @@
 #include "util/mount.hpp"
 #include "util/strndup.h"
 #include "ModalContainer.hpp"
+#include "PackDiskBrowser.hpp"
+#include "util/Gs2Pack.hpp"
 #include "UIContext.hpp"
 #include "util/printf_helper.hpp"
 #include "util/MenuInterface.h"
@@ -54,9 +58,18 @@
 #include "HoverControls.hpp"
 #include "DirtyDiskSave.hpp"
 #include "QuitModal.hpp"
+#include "LaunchConfigModal.hpp"
+#include <filesystem>
 #include "ConfigSelectors.hpp"
 #include "SerialPortsOSD.hpp"
 #include "util/Connections.hpp"
+#include "serial_devices/SerialDevice.hpp"
+#include "serial_devices/host/HostSerial.hpp"
+#include "serial_devices/host/SerialPortManager.hpp"
+#if !defined(__EMSCRIPTEN__)
+#include "serial_devices/modem/ModemDevice.hpp"
+#endif
+#include "serial_devices/netprinter/NetPrinterDevice.hpp"
 #include "StorageButtonFactory.hpp"
 #include "version.h"
 
@@ -113,8 +126,17 @@ static void menu_file_dialog_callback(void* userdata, const char* const* filelis
 }
 
 void OSD::open_file_dialog(storage_key_t key) {
+    if (gs2pack::active() != nullptr) {
+        mstack.stack.push(new PackDiskBrowser_t(&ui_ctx, ModalStyle, mstack, this, key));
+        computer->video_system->osd_control_panel_open = true;
+        return;
+    }
+    open_local_file_dialog(key);
+}
+
+void OSD::open_local_file_dialog(storage_key_t key) {
     static const SDL_DialogFileFilter filters[] = {
-        { "Disk Images",  "do;po;woz;dsk;hdv;2mg;img" },
+        { "Disk Images",  "do;po;woz;dsk;hdv;2mg;img;hda" },
         //{ "Partition Maps", "pmap" }, // this doesn't go here.
         { "All files",   "*" }
     };
@@ -125,7 +147,7 @@ void OSD::open_file_dialog(storage_key_t key) {
 
 #if defined(__EMSCRIPTEN__)
     web_open_file_dialog(menu_file_dialog_callback, data,
-        ".do,.po,.woz,.dsk,.hdv,.2mg,.img");
+        ".do,.po,.woz,.dsk,.hdv,.2mg,.img,.hda");
 #else
     const std::string last_path =
         SystemSettings::instance().get_file_dialog_default_location(FileDialogKind::Disk);
@@ -221,14 +243,19 @@ void bazfast_button_click(void *userdata) {
     }
     
     static const SDL_DialogFileFilter filters[] = {
-        { "Disk Images",  "po;dsk;hdv;2mg;img;pmap;iso" },
+        { "Disk Images",  "po;dsk;hdv;2mg;img;hda;pmap;iso" },
         { "All files",   "*" }
     };
 
     printf("unidisk button clicked\n");
+    if (gs2pack::active() != nullptr) {
+        osd->open_file_dialog(data->key);
+        delete data;
+        return;
+    }
 #if defined(__EMSCRIPTEN__)
     web_open_file_dialog(file_dialog_callback, userdata,
-        ".po,.dsk,.hdv,.2mg,.img,.pmap,.iso");
+        ".po,.dsk,.hdv,.2mg,.img,.hda,.pmap,.iso");
 #else
     const std::string last_path =
         SystemSettings::instance().get_file_dialog_default_location(FileDialogKind::Disk);
@@ -333,28 +360,52 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
 
     // Serial / parallel ports between slots and storage.
     Style_t SP = {
-        .background_color = 0x00000040,
-        .border_color = 0xFFFFFF80,
-        .hover_color = 0x008080FF,
-        .padding = 4,
-        .border_width = 2,
-    };
-    // Match SlotButton readability: mid blue fill, white text.
-    Style_t SPB = {
-        .background_color = 0x2E86ABFF,
-        .border_color = 0xF0F7FAFF,
-        .hover_color = 0x3D9BC4FF,
-        .padding = 4,
+        .background_color = 0x006030FF,
+        .border_color = 0xFFFFFF90,
+        .hover_color = 0x006030FF,
+        .padding = 6,
         .border_width = 1,
-        .text_color = 0xFFFFFFFF,
+        .corner_radius = 6.0f,
     };
     serial_ports_container = new SerialPortsOSD_t(&ui_ctx, SP);
-    serial_ports_container->set_position(360, 140);
-    serial_ports_container->size(220, 304);
-    serial_ports_container->set_button_style(SPB);
-    serial_ports_container->set_click_handler([this](SerialPortButton *button, const SDL_Event&) {
-        show_connection_picker(button->get_key(), button->get_kind());
-    });
+    serial_ports_container->set_position(330, 140);
+    serial_ports_container->size(260, 468);
+    serial_ports_container->set_serial_port_manager(computer->serial_ports);
+    serial_ports_container->set_apply_handler(
+        [this](connection_key_t key, connection_device_type_t type,
+               const std::string &path, const std::string &host, int tcp_port) {
+            if (this->computer && this->computer->connections) {
+                this->computer->connections->attach(key, type, path, host, tcp_port);
+                refresh_serial_ports();
+            }
+        });
+    serial_ports_container->set_status_provider(
+        [this](connection_key_t key, connection_device_type_t device) -> std::pair<std::string, bool> {
+            if (this->computer && this->computer->connections) {
+                if (device == connection_device_type_t::NET_PRINTER) {
+                    if (auto *np = dynamic_cast<NetPrinterDevice *>(this->computer->connections->device(key))) {
+                        return np->is_socket_open() ? std::make_pair(std::string("Up"), true)
+                                                    : std::make_pair(std::string("Idle"), false);
+                    }
+                }
+#if !defined(__EMSCRIPTEN__)
+                if (device == connection_device_type_t::MODEM) {
+                    if (auto *md = dynamic_cast<ModemDevice *>(this->computer->connections->device(key))) {
+                        if (md->is_online()) return {"Online", true};
+                        if (md->is_ringing()) return {"Ringing", true};
+                        if (md->is_listening()) return {"Listen :6502", false};
+                        return {"Outbound", false};
+                    }
+                }
+#endif
+            }
+            return {"", false};
+        });
+    if (computer->platform && platform_is_iigs(computer->platform->id)) {
+        serial_ports_container->set_host_folder_callbacks(
+            []() { return hostfst_resolved_dir(); },
+            [this]() { open_host_fst_folder_dialog(); });
+    }
     refresh_serial_ports();
     containers.push_back(serial_ports_container);
 
@@ -369,15 +420,19 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
 
     slot_container = new SlotsPanel_t(&ui_ctx, SC, slot_manager_name_resolver(slot_manager));
     slot_container->set_position(30, 140);
-    slot_container->size(320, 304);
+    slot_container->size(290, 304);
     slot_container->layout();
+    slot_container->set_slot0_aux(
+        computer->platform && platform_has_aux_slot(computer->platform->id));
     containers.push_back(slot_container);
 
     Style_t CB = config_selector_button_style();
+    Style_t SC_sel = SC;
+    SC_sel.padding = 2;
 
-    mon_color_con = new Container_t(&ui_ctx, SC);
+    mon_color_con = new Container_t(&ui_ctx, SC_sel);
     mon_color_con->set_position(30, 550);
-    mon_color_con->size(320, 65);
+    mon_color_con->size(290, 58);
     containers.push_back(mon_color_con);
     populate_display_selector(mon_color_con, &ui_ctx, CB);
     for (size_t i = 0; i < mon_color_con->count(); i++) {
@@ -388,10 +443,9 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
         });
     }
 
-    speed_con = new Container_t(&ui_ctx, SC);
+    speed_con = new Container_t(&ui_ctx, SC_sel);
     speed_con->set_position(30, 475);
-    speed_con->size(320, 65);
-    speed_con->set_padding(1);
+    speed_con->size(348, 58);
     containers.push_back(speed_con);
     SelectButton_t *speed_btns[6] = {};
     populate_speed_selector(speed_con, &ui_ctx, CB, speed_btns);
@@ -438,29 +492,6 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
         if (ds) display_update_video_scanner(ds);
         return true;
     });
-
-    if (computer->platform && platform_is_iigs(computer->platform->id)) {
-        Style_t hostFstBtnStyle;
-        hostFstBtnStyle.background_color = 0xE0E0FFFF;
-        hostFstBtnStyle.text_color = 0x000000FF;
-        hostFstBtnStyle.border_width = 1;
-        hostFstBtnStyle.border_color = 0x000000FF;
-        hostFstBtnStyle.padding = 2;
-
-        host_fst_con = new Container_t(&ui_ctx, SC);
-        host_fst_con->set_position(30, 630);
-        host_fst_con->size(320, 50);
-        containers.push_back(host_fst_con);
-
-        host_fst_btn = new Button_t(&ui_ctx, "Host Folder…", hostFstBtnStyle);
-        host_fst_btn->size(300, 36);
-        host_fst_btn->on_click([this](const SDL_Event&) -> bool {
-            open_host_fst_folder_dialog();
-            return true;
-        });
-        host_fst_con->add(host_fst_btn);
-        host_fst_con->layout();
-    }
 
     // Create text buttons for the disk save dialog
     Style_t TextButtonCfg;
@@ -515,10 +546,12 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
     });
     computer->sys_event->registerHandler(SDL_EVENT_DROP_FILE, [this,computer](const SDL_Event &event) {
         printf("SDL_EVENT_DROP_FILE: %s\n", event.drop.data);
+        // Config files (.gs2 / Settings.txt) are handled in SDL_AppEvent
+        // (prompt-to-switch). Ignore them here so we do not try to mount them.
         if (event.drop.data) {
             const ConfigFileKind kind = detect_config_file_kind(event.drop.data);
-            if (kind == ConfigFileKind::Gs2 || kind == ConfigFileKind::Settings) {
-                computer->event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "Quit emulation first"));
+            if (kind == ConfigFileKind::Gs2 || kind == ConfigFileKind::Settings
+                || kind == ConfigFileKind::Pack) {
                 return true;
             }
         }
@@ -587,7 +620,6 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
 }
 
 OSD::~OSD() {
-    dismiss_connection_picker();
     SDL_DestroyTexture(cpTexture);
     delete text_render;
     delete title_trender;
@@ -612,73 +644,24 @@ void OSD::refresh_serial_ports() {
         spec.display_name = info.display_name;
         spec.kind = info.kind;
         spec.device = info.device;
+        spec.path = info.path;
+        spec.host = info.host;
+        spec.tcp_port = info.tcp_port;
+        for (connection_device_type_t dev : computer->connections->allowed_devices(info.key)) {
+            if (dev == connection_device_type_t::PRINTER) {
+                spec.offers_printer = true;
+                break;
+            }
+        }
         specs.push_back(std::move(spec));
     }
     serial_ports_container->rebuild(specs);
 }
 
-void OSD::dismiss_connection_picker() {
-    delete connection_picker;
-    connection_picker = nullptr;
-}
-
-void OSD::show_connection_picker(connection_key_t key, connection_port_kind_t kind) {
-    dismiss_connection_picker();
-    picking_connection_key_ = key;
-
-    // Dark slate panel; choice buttons use white text on ocean blue (not black-on-purple).
-    Style_t MS{
-        .background_color = 0x1A2332FF,
-        .border_color = 0x7EB8D8FF,
-        .hover_color = 0x243044FF,
-        .padding = 8,
-        .border_width = 3,
-    };
-    Style_t btn_style{
-        .background_color = 0x2E86ABFF,
-        .border_color = 0xF0F7FAFF,
-        .hover_color = 0xE36414FF,
-        .padding = 4,
-        .border_width = 1,
-        .text_color = 0xFFFFFFFF,
-    };
-    connection_picker = new Container_t(&ui_ctx, MS);
-    connection_picker->set_position(380, 160);
-
-    constexpr float kBtnW = 180.0f;
-    constexpr float kBtnH = 28.0f;
-    constexpr float kPanelW = 220.0f;
-
-    auto add_choice = [this, btn_style](connection_device_type_t type, const char *label) {
-        Button_t *b = new Button_t(&ui_ctx, label, btn_style);
-        b->size(kBtnW, kBtnH);
-        b->on_click([this, type](const SDL_Event&) -> bool {
-            if (computer && computer->connections) {
-                computer->connections->attach(picking_connection_key_, type);
-                refresh_serial_ports();
-            }
-            dismiss_connection_picker();
-            return true;
-        });
-        connection_picker->add(b);
-    };
-
-    for (connection_device_type_t type : connection_allowed_devices(kind)) {
-        const char *label = "Nothing";
-        if (type == connection_device_type_t::FILE) label = "File";
-        else if (type == connection_device_type_t::MODEM) label = "Modem";
-        add_choice(type, label);
-    }
-
-    const size_t n = connection_picker->count();
-    const float pad = static_cast<float>(MS.padding);
-    const float cell_h = kBtnH + pad * 2;
-    const float panel_h = pad * 2 + n * cell_h + static_cast<float>(MS.border_width) * 2;
-    connection_picker->size(kPanelW, panel_h);
-    connection_picker->layout();
-}
-
 void OSD::update() {
+    if (is_control_panel_active() && serial_ports_container) {
+        serial_ports_container->update();
+    }
 
     if (!mstack.stack.empty()) {
         mstack.stack.top()->update();
@@ -819,10 +802,6 @@ void OSD::render() {
             container->render();
         }
 
-        if (connection_picker) {
-            connection_picker->render();
-        }
-
         // Build version near bottom-left of the control panel slide-out
         {
             const int version_x = 20;
@@ -830,13 +809,6 @@ void OSD::render() {
             text_render->set_color(0x00, 0x00, 0x00, 0xC0);
             text_render->render(VERSION_STRING, version_x, version_y, TEXT_ALIGN_LEFT);
         }
-
-        if (!mstack.stack.empty()) {
-            mstack.stack.top()->render();
-        }
-/*         if (activeModal) {
-            activeModal->render();
-        } */
 
         SDL_SetRenderTarget(renderer, nullptr);
 
@@ -893,10 +865,41 @@ void OSD::render() {
                     /* vs->get_frame_scan()->get_count() */);
                 SDL_RenderDebugText(renderer, 20, window_height - 50, hud_str);
             //}            
+
+            if (computer->connections) {
+                const auto &ports = computer->connections->get_all_ports();
+                int y = window_height - 20;
+                for (auto it = ports.rbegin(); it != ports.rend(); ++it) {
+                    if (it->kind != connection_port_kind_t::SERIAL) {
+                        continue;
+                    }
+                    if (it->device == connection_device_type_t::NONE) {
+                        continue;
+                    }
+                    char extra[96]{};
+                    if (SerialDevice *dev = computer->connections->device(it->key)) {
+                        dev->format_hud_status(extra, sizeof(extra));
+                    }
+                    char line[160];
+                    snprintf(line, sizeof(line), "%s %s %s",
+                             it->display_name.c_str(),
+                             connection_device_type_name(it->device), extra);
+                    const int tw = static_cast<int>(strlen(line)) * 8;
+                    int x = window_width - tw - 16;
+                    if (x < 8) {
+                        x = 8;
+                    }
+                    SDL_SetRenderDrawColor(renderer, 0xFF, 0xFF, 0xFF, 0xFF);
+                    SDL_RenderDebugText(renderer, static_cast<float>(x), static_cast<float>(y),
+                                        line);
+                    y -= 16;
+                }
+            }
         }
     }
-    // Draw the platform menu overlay (Linux: ☰ hamburger button) at 1:1 scale
-    renderMenuOverlay(renderer, window_width, window_height);
+    // ImGui menu sits on the letterboxed display dest (window points).
+    SDL_FRect menu_content = computer->video_system->target_rect_in_window_points();
+    renderMenuOverlay(renderer, &menu_content);
 
     // Restore scale
     //SDL_SetRenderScale(renderer, ox,oy);
@@ -942,12 +945,8 @@ bool OSD::event(const SDL_Event &event) {
         return true;
     }
 
-    if (connection_picker) {
-        if (connection_picker->handle_mouse_event(event)) {
-            return true;
-        }
-        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-            dismiss_connection_picker();
+    if (active && serial_ports_container && serial_ports_container->has_overlay()) {
+        if (serial_ports_container->handle_overlay_event(event)) {
             return true;
         }
     }
@@ -1038,6 +1037,9 @@ void OSD::open_panel() {
 }
 
 void OSD::close_panel() {
+    if (serial_ports_container) {
+        serial_ports_container->dismiss_overlay();
+    }
     slideStatus = SLIDE_OUT;   
     slidePosition = 0;
     slidePositionDelta = slidePositionDeltaMin;
@@ -1051,6 +1053,35 @@ void OSD::show_diskii_modal(storage_key_t key, uint64_t data) {
     computer->video_system->osd_control_panel_open = true;
     diskii_save_con->set_key(key);
     diskii_save_con->set_data(data);
+}
+
+void OSD::push_modal(ModalContainer_t *modal) {
+    if (modal == nullptr) {
+        return;
+    }
+    mstack.stack.push(modal);
+    if (computer != nullptr && computer->video_system != nullptr) {
+        computer->video_system->osd_control_panel_open = true;
+    }
+}
+
+void OSD::take_modal(ModalContainer_t *modal) {
+    if (modal == nullptr || mstack.stack.empty() || mstack.stack.top() != modal) {
+        return;
+    }
+    mstack.stack.pop();
+}
+
+void OSD::prompt_launch_config(const std::string &path, std::function<void()> on_confirm) {
+    if (!mstack.stack.empty()) {
+        set_heads_up_message("Finish the current dialog first", 180);
+        return;
+    }
+    const std::string basename = std::filesystem::path(path).filename().string();
+    const std::string msg = "Launch " + basename + "? Current machine will stop.";
+    mstack.stack.push(new LaunchConfigModal_t(&ui_ctx, msg.c_str(), ModalStyle,
+        computer->mounts, mstack, std::move(on_confirm)));
+    computer->video_system->osd_control_panel_open = true;
 }
 
 bool OSD::check_for_dirty_disks() {

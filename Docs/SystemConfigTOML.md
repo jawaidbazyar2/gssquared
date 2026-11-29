@@ -1,8 +1,8 @@
 # System Config TOML (`.gs2`)
 
-Proposed on-disk format for user-created system configurations. Maps to `SystemConfig_t` in `src/systemconfig.hpp`, slot device IDs in `src/Device_ID.hpp` / `src/devices.cpp`, and initial disk mounts handled by `Mounts::mount_media()` in `src/util/mount.cpp`.
+Implemented on-disk schema for user-created system configurations. Maps to `SystemConfig_t` in `src/systemconfig.hpp`, slot device IDs in `src/Device_ID.hpp` / `src/devices.cpp`, and initial disk mounts handled by `Mounts::mount_media()` in `src/util/mount.cpp`.
 
-This is a **design proposal** — not yet implemented.
+This is the **schema reference** for the live `.gs2` format. For a how-to, start with [Writing Config Files Manually](ConfigFiles.md) and [Creating Custom System Configs](ConfigEditor.md). The visual editor and File → Launch Config… load and save this format.
 
 ## File identity
 
@@ -10,7 +10,7 @@ This is a **design proposal** — not yet implemented.
 |------|-------|
 | Extension | `.gs2` |
 | Format | TOML 1.0 |
-| Default location | User config directory (e.g. `~/Library/Application Support/GSSquared/systems/` on macOS) |
+| Default location | `Documents/GSSquared/` (user-visible; seeded and migrated here on startup) |
 | Related formats | Project X files (arqyv-generated) are a separate, forward-compatible format |
 
 Every file MUST begin with a format version so future loaders can migrate or reject old files:
@@ -39,6 +39,8 @@ struct SystemConfig_t {
     const char *description;
     const char *id;                 // machine identity (UUID)
     device_id slot_devices[NUM_SLOTS];  // slots 0–7, derived from [[cards]]
+    clock_mode_t clock_mode;           // optional host speed; INVALID if omitted
+    int display_monitor;               // optional monitor; DISPLAY_MONITOR_UNSET if omitted
 };
 
 typedef struct {
@@ -57,27 +59,33 @@ typedef struct {
 | `platform` | string | yes | `platform_id` | See [Platform](#platform) |
 | `clock` | string | no | `clock_set` | Default from platform if omitted |
 | `scanner` | string | no | `scanner_type` | Default from platform if omitted |
+| `speed` | string | no | `clock_mode` | Host CPU speed; omit → platform default. See [Speed](#speed) |
+| `display` | string | no | `display_monitor` | Monitor type; omit → composite, or RGB on IIgs. See [Display](#display) |
 | `builtin` | boolean | no | `builtin` | Always `false` for user files; omit or set explicitly |
 | `[[cards]]` | array of tables | no | `slot_devices[]` + per-card config | Hardware only; see [Cards](#cards) |
 | `[[storage]]` | array of tables | no | `disk_mount_t[]` | All pre-mounted disks; see [Storage](#storage) |
 | `[[connections]]` | array of tables | no | serial port attachments | Virtual devices on serial ports; see [Connections](#connections) |
+| `bram` | string | no | IIgs battery RAM | 512 hex digits (256 bytes). Root key; must appear before any `[[cards]]` / `[[storage]]` / `[[connections]]`. Written on machine close. |
 
 \*If `id` is missing on load, GSSquared mints a UUID and rewrites the file when writable. After load, every config has an `id`.
 
 ### Machine identity
 
-`id` is a stable UUID that identifies the *machine*, not the filename. Apple IIgs battery RAM (Control Panel / NVRAM) is stored at:
+`id` is a stable UUID that identifies the *machine*, not the filename. Apple IIgs battery RAM (Control Panel / NVRAM) is stored in the `.gs2` itself:
 
-`PrefPath/bram/<id>.bin`
+```toml
+bram = "00010203...ff"   # 512 hex digits, 256 bytes; omitted until the machine has run
+```
 
-(e.g. `~/Library/Application Support/jawaidbazyar2/GSSquared/bram/<id>.bin` on macOS).
+The emulator writes the `.gs2` (including `bram`) when the machine is closed.
 
 | Behavior | Result |
 |----------|--------|
-| Rename / move `.gs2` | Same `id` → same BRAM |
-| Save As (different path in editor) | New `id` → separate BRAM |
-| Copy `id` into another `.gs2` | Shared BRAM (same machine) |
-| Reseed shipped default from assets | Same preassigned `id` → BRAM survives |
+| Copy / move the `.gs2` | BRAM travels with the file |
+| Save As (different path in editor) | New `id`; BRAM bytes are copied into the new file |
+| Reseed shipped default from assets | Existing user `.gs2` (and its `bram`) is left untouched |
+
+On startup, GSSquared copies `PrefPath/SystemConfigs/*.gs2` into `Documents/GSSquared/` (without overwriting files already there) and rewrites disk/connection paths relative to the new location. Leftover `<stem>.bram` sidecars and `PrefPath/bram/<id>.bin` files are imported into `bram` when missing.
 
 Shipped configs under `assets/gs2/` and builtin selector tiles have fixed UUIDs.
 
@@ -138,11 +146,48 @@ If omitted, derive from `platform` and `clock` (e.g. PAL //e → `"apple2e_pal"`
 
 ---
 
+## Speed
+
+String enum → `clock_mode_t` (`src/NClock.hpp`). This is **host** emulator speed (F9 / OSD / editor), not the IIgs guest `$C036` bit.
+
+| TOML value | C enum |
+|------------|--------|
+| `"1.024mhz"` | `CLOCK_1_024MHZ` |
+| `"2.8mhz"` | `CLOCK_2_8MHZ` |
+| `"7.159mhz"` | `CLOCK_7_159MHZ` |
+| `"14.3mhz"` | `CLOCK_14_3MHZ` |
+| `"33.3mhz"` | `CLOCK_33_3MHZ` |
+| `"ludicrous"` | `CLOCK_FREE_RUN` |
+
+If omitted, use `platform_info.default_clock_mode` (1.024 MHz on II/IIe, 2.8 MHz on IIgs). Runtime F9 / OSD / Insert changes are session-only and are not written back on quit.
+
+Neil `machine.speed` (Hz, e.g. `2800000`) maps to the nearest of the four fixed rates; `0` maps to ludicrous.
+
+---
+
+## Display
+
+String enum → `display_monitor_t` / `MenuMonitorID`. Same five choices as the config editor monitor row.
+
+| TOML value | Monitor |
+|------------|---------|
+| `"composite"` | NTSC color (`DM_ENGINE_NTSC`) |
+| `"rgb"` | RGB (`DM_ENGINE_RGB`) |
+| `"green"` | Mono green |
+| `"amber"` | Mono amber |
+| `"white"` | Mono white |
+
+Aliases accepted on load (including Settings `video.mode`): `color` / `ntsc` → composite; `mono` → green.
+
+If omitted: NTSC composite, except IIgs still defaults to RGB.
+
+---
+
 ## Card types
 
 String enum → `device_id` (`src/Device_ID.hpp`). Slot/platform/multiplicity rules live only in `DeviceInfos[]` (`src/device_info.cpp`: `slots_allowed`, `platform_flags`, `multipleInstances`); `Devices[]` derives from that table. Load, editor save, and computer composition all validate against it. `slots_allowed == 0` means motherboard/non-slot (not assignable via `[[cards]]`).
 
-The TOML key **`device`** is reserved for `[[connections]]` — the virtual peripheral attached to a serial port (`file`, `modem`, `echo`, `none`). It MUST NOT be used as the card-type field.
+The TOML key **`device`** is reserved for `[[connections]]` — the virtual peripheral attached to a serial port (`file`, `clipboard`, `modem`, `echo`, `serial`, `none`). It MUST NOT be used as the card-type field.
 
 ### Slot-assignable card types
 
@@ -163,6 +208,7 @@ The TOML key **`device`** is reserved for `[[connections]]` — the virtual peri
 | `"bazfast3"` | `DEVICE_ID_PD_BLOCK3` | BazFast 3 (DMA Storage) | Slots 1–7; all platforms |
 | `"appletini"` | `DEVICE_ID_APPLETINI` | Appletini | Slot 7 only; all platforms |
 | `"second_sight"` | `DEVICE_ID_SECOND_SIGHT` | Second Sight | IIgs only, slot 3 only |
+| `"voc"` | `DEVICE_ID_VOC` | Video Overlay Card | IIgs only, slot 3 only; see [Cards_VOC.md](Cards_VOC.md) |
 | `"uthernet2"` | `DEVICE_ID_UTHERNET2` | Uthernet II | IIe + IIgs; slots 1–7; multiple instances allowed; see `Docs/Networking.md` |
 
 Aliases (optional, loader MAY accept):
@@ -183,7 +229,6 @@ Present automatically per platform; listed for reference:
 | `"speaker"` | `DEVICE_ID_SPEAKER` | All |
 | `"display"` | `DEVICE_ID_DISPLAY` | All |
 | `"game_controller"` | `DEVICE_ID_GAMECONTROLLER` | All |
-| `"iie_memory"` | `DEVICE_ID_IIE_MEMORY` | IIe family |
 | `"cassette"` | `DEVICE_ID_CASSETTE` | All |
 | `"rtc_pram"` | `DEVICE_ID_RTC_PRAM` | IIgs |
 | `"adb"` | `DEVICE_ID_KEYGLOO` | IIgs |
@@ -265,10 +310,11 @@ All serial and parallel port attachments use `[[connections]]`, whether the port
 
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
-| `device` | string | yes | Virtual peripheral: `file`, `modem`, `echo`, `none` |
+| `device` | string | yes | Virtual peripheral: `file`, `printer`, `modem`, `echo`, `clipboard`, `serial`, `netprinter`, `none` |
 | `slot` | integer | yes* | Firmware/expansion slot: IIgs SCC A=`1`, B=`2`; cards use their slot |
-| `port` | string | no | Channel `"a"` or `"b"` (defaults to `"a"`; legacy bare `port` without `slot` still loads) |
-| `path` | string | no | Optional host file when `device = "file"` (runtime may auto-generate capture names) |
+| `port` | string or integer | no | Channel `"a"` or `"b"` when a string (defaults to `"a"`; legacy bare `port` without `slot` still loads). Integer 1–65535 is the TCP port when `device = "netprinter"` (required for that device). Preferred configs always use `slot` for the jack. |
+| `path` | string | no | Capture file when `device = "file"` (optional); host port name when `device = "serial"` (required; stored as-is, not relative to the config) |
+| `host` | string | no | DNS name or IP when `device = "netprinter"` (required for that device; stored as typed) |
 | `remote_url` | string | no | Remote URL when `device = "modem"` (future) e.g. telnet://1.2.3.4:5566 |
 
 \* Preferred form always includes `slot`. Legacy IIgs entries may omit `slot` and use `port = "a"|"b"`; the loader normalizes those to slots 1 and 2.
@@ -281,10 +327,16 @@ Aligned with `src/serial_devices/`:
 |-------|-------------|
 | `"none"` | No attachment |
 | `"file"` | Capture / file sink (`path` optional) |
+| `"printer"` | IIgs SCC and Super Serial. Same capture as `"file"` (`GS2.A.*` / `GS2.B.*` on SCC, `GS2.SSCn.*` on SSC; idle close, toast). On native builds the printer worker also opens a gs2print ticket and copies the same bytes to that socket; the OS open is spawned from the worker and not waited on. If the printer app is missing, a toast says so and the dump continues. On SSC, DIPSW1 mode bits are SIC P8 (`$ED` at the 9600 default) so firmware does not send ETX or wait for ACK. Not valid on parallel. The web build writes the dump only. |
+| `"clipboard"` | Capture to host clipboard (high-bit stripped; CR/LF/CRLF → one LF; idle-close like file) |
 | `"echo"` | Loopback for testing (schema only; not offered in UI) |
 | `"modem"` | Hayes-compatible virtual modem (native builds; serial ports only) |
+| `"serial"` | Real host UART; `path` is the OS port name (macOS `/dev/cu.*`, Windows `COMn`, Linux `/dev/ttyS*` `/dev/ttyUSB*` `/dev/ttyACM*` `/dev/ttyAMA*`) |
+| `"netprinter"` | Raw TCP client. `host` and integer `port` required. Opens on the first guest byte and closes after 60 seconds idle. Native builds only; a web row is left unattached. On SSC, DIPSW1 mode bits are SIC P8. Spec: [NetPrinter.md](NetPrinter.md). Not valid on parallel. |
 
-**Allowed devices by port kind:** serial (SCC, SSC) → none / file / modem; parallel → none / file only.
+**Allowed devices by port kind:** SCC and SSC serial → none / file / printer / clipboard / modem / serial / netprinter; parallel → none / file / clipboard. A `printer` or `netprinter` row on parallel is refused when the machine starts (the port keeps its default); the config editor rewrites it to `file`.
+
+`gs2print` as its own `[[connections]]` device (parallel, and a serial port used as a printer) is not implemented. The `printer` attachment is what opens the ticket. The sidecar app is still a separate download. See [PrinterEmulation.md](PrinterEmulation.md).
 
 ### Port addressing
 
@@ -298,6 +350,14 @@ device = "file"
 [[connections]]
 slot = 2
 device = "modem"
+```
+
+Printer on either built-in port:
+
+```toml
+[[connections]]
+slot = 1
+device = "printer"
 ```
 
 Legacy form (still accepted; normalized on load):
@@ -367,7 +427,7 @@ Rules:
 - **Absolute paths** are used as-is.
 - **Relative paths** are resolved relative to the directory containing the `.gs2` file (recommended for portable configs).
 
-Supported image types are whatever `identify_media()` accepts (`.po`, `.dsk`, `.woz`, `.2mg`, `.hdv`, `.iso`, `.pmap` etc.). APM `.iso` / block images expand to multiple BazFast/Appletini units the same way a `.pmap` does.
+Supported image types are whatever `identify_media()` accepts (`.po`, `.dsk`, `.woz`, `.2mg`, `.hdv`, `.hda`, `.iso`, `.pmap` etc.). APM `.iso` / block images expand to multiple BazFast/Appletini units the same way a `.pmap` does.
 
 ### Drive map (reference)
 
@@ -627,7 +687,7 @@ All other fields use platform defaults; no disks pre-mounted.
 - **Serial port registry:** Implemented as `Connections` (`src/util/Connections.hpp`); SCC, SSC, and parallel register ports; loader/OSD/EditSystem share the model.
 - **Super Serial Card:** `card = "super_serial"`; `[[connections]]` with `slot` is applied at runtime (same as IIgs SCC).
 - **Built-in migration:** Ship current `BuiltinSystemConfigs[]` as `.gs2` files and load all configs through one code path?
-- **Profile preferences:** Add `[display]`, `[speed]`, `[input]`, `[audio]` (or equivalent) for menu-controlled settings; map Neil `video.*` / `machine.speed` on import.
+- **Profile preferences:** `speed` and `display` are in v1 TOML (and Neil `machine.speed` / `video.mode` on import). Still open: `[input]`, `[audio]`, CRT / scanlines, and other `video.*` keys.
 
 ---
 
@@ -660,7 +720,7 @@ The loader targets one aggregate type (names provisional):
 | **Machine** | `platform`, `clock`, `scanner`, cards | `platform`, `clock`, `scanner`, `[[cards]]` |
 | **Storage** | Pre-mounted disks | `[[storage]]` |
 | **Connections** | Serial port attachments | `[[connections]]` |
-| **Preferences** | Display, CPU speed, joystick mode, audio | not in v1 TOML yet; fields exist scattered in `video_system_t`, `NClock`, `gamec_state_t`, `AudioSystem` |
+| **Preferences** | Display, CPU speed, joystick mode, audio | `speed` and `display` in v1 TOML; other prefs still in `video_system_t`, `gamec_state_t`, `AudioSystem` |
 | **Extensions** | Unmapped Neil / `gssquared.*` keys | round-trip for forward compatibility |
 
 Built-in System Select tiles, user `.gs2` files, and arqyv profile packages all converge on this struct.
@@ -669,7 +729,7 @@ Built-in System Select tiles, user `.gs2` files, and arqyv profile packages all 
 
 **In the profile (hardware truth):** `platform`, `clock_set`, `scanner`, `[[cards]]`, `[[storage]]`, `[[connections]]` — what Mike’s `slotN`, `smartport.disk*`, and slot serial settings describe, plus GS2-specific platform/scanner fields.
 
-**In preferences (how the user runs it):** monitor type (NTSC / RGB / mono), mono color, CRT shader, emulated CPU speed, game-controller mode, volume, etc. — Mike’s `machine.speed`, `video.*`, and similar. These apply to motherboard/host-facing subsystems after compose, analogous to how `[[storage]]` applies after devices register.
+**In preferences (how the user runs it):** monitor type (NTSC / RGB / mono), mono color, CRT shader, emulated CPU speed, game-controller mode, volume, etc. — Mike’s `machine.speed`, `video.*`, and similar. `speed` and `display` apply at boot with hardware compose; remaining prefs are still session / app-global.
 
 **App-global (not per profile):** e.g. sleep/busy-wait, CRT-at-boot default, paths — Mike’s `Global Settings.txt` layer; lives in `gs2_app_t`, not in `.gs2`.
 

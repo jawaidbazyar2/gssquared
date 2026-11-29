@@ -31,6 +31,10 @@ It uses the SDL3 library for graphics, sound, and I/O. This is a video game-orie
 
 Check out the [User Documentation](Docs/index.md) for detailed instructions on how to use GSSquared.
 
+For a structured list of capabilities (including host integrations and automation hooks), see the [Feature catalog](Docs/Features.md).
+
+To report a bug or send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 # Pre-compiled Packages
 
 A binary release is available at [https://github.com/jawaidbazyar2/gssquared/releases](https://github.com/jawaidbazyar2/gssquared/releases).
@@ -152,6 +156,7 @@ You need the following libraries installed:
 * libasound2-dev
 * libpulse-dev
 * libudev-dev
+* libcurl4-openssl-dev
 * libimgui-dev
 
 ```
@@ -186,7 +191,7 @@ cmake --build build
 cmake --build build --target appimage
 ```
 
-Creates a .appimage package in the build/ directory that contains all the pieces you need.
+Creates `gssquared-<version>-Linux.AppImage` in the `build/` directory (same `gssquared-<version>-<platform>` pattern as the macOS DMG and Windows zip).
 
 ## Windows
 
@@ -244,9 +249,28 @@ I also shamelessly copied the Disk II sound files from OpenEmulator.
 
 The mouse tracking code is based in part on the technique used in KEGS, written by Geoff Weiss, though I use a different approach for causing updates to the emulated mouse position. GPL 2.0.
 
+## MAME
+
+The IIgs Ensoniq emulation is derived from the one found in MAME.
+
+## ThunderClock Plus
+
+The ThunderClock Plus card is derived from the protocol and hardware work in:
+
+- [web-a2e](https://github.com/mikedaley/web-a2e) by Mike Daley — HLE serial shift, host-time snapshot, and the real 2 KB firmware layout.
+- [a2fpga_core](https://github.com/BrentRector/a2fpga_core) by Brent Rector — uPD1990AC command set, timer-pulse IRQ, and C8 ownership.
+- MAME `a2thunderclock` / `upd1990a` by R. Belmont — chip pinout and DATA OUT on bit 7.
+
+Firmware image is the Thunderware 2716 (MAME CRC `1b99c4e3`).
+
 ## Apple Mouse III card
 
 The Apple Mouse II Interface Card emulation (PIA + 6805 protocol) is adapted from the [A2Pico mouse-interface](https://github.com/oliverschmidt/mouse-interface) firmware by Thorsten Brehm and Oliver Schmidt (MIT License).
+
+## Mockingboard SSI-263 Speech
+
+These SSI-263 speech sources are vendored from the `ssi263-speech` project by
+Tamas Geczy (https://github.com/lprazdnik/ssi263-speech), **MIT License**.
 
 ## Mike Neil
 
@@ -258,19 +282,13 @@ for cycle-accurate video framework.
 
 ## Kelvin Sherlock
 
-Kelvin wrote the Host FST and associated support code for the GSPlus emulator. GPL 2.0.
+Kelvin wrote the Host FST and associated support code for the GSPlus emulator. GPL 2.0, included with permission.
 
 https://github.com/digarok/gsplus
 
-## Oliver Schmidt
+## John Kielkopf
 
-The Apple Mouse II support is derived from work by Oliver Schmidt
-
-https://github.com/oliverschmidt/a2pico
-
-## Wyatt Wong
-
-for helping test in different build environments, and providing MacOS-Intel builds.
+A number of contributions in video, Mockingboard, and Second Sight.
 
 
 ## SDL

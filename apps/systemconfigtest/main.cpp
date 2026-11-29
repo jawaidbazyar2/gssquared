@@ -6,12 +6,16 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "devices/pdblock3/AppletiniRamWorksConfig.hpp"
 #include "paths.hpp"
+#include "util/ConfigDraft.hpp"
 #include "util/SystemConfig.hpp"
 
 uint64_t debug_level = 0;
@@ -26,6 +30,12 @@ static std::filesystem::path fixture_dir() {
     static const std::filesystem::path dir =
         std::filesystem::path(__FILE__).parent_path() / "fixtures";
     return dir;
+}
+
+static std::string read_test_file(const std::filesystem::path& path) {
+    std::ifstream input(path);
+    if (!input) throw std::runtime_error("Cannot read test file " + path.string());
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
 static bool load_and_check(const std::filesystem::path& path, bool quiet) {
@@ -60,7 +70,49 @@ static bool test_minimal() {
     CHECK(config.config().clock_set == CLOCK_SET_US, "default clock");
     CHECK(config.config().scanner_type == Scanner_AppleIIe, "derived scanner");
     CHECK(config.config().slot_devices[6] == DEVICE_ID_DISK_II, "disk_ii slot 6");
+    CHECK(config.config().clock_mode == INVALID_CLOCK_MODE, "speed omitted");
+    CHECK(config.config().display_monitor == DISPLAY_MONITOR_UNSET, "display omitted");
     CHECK(config.mounts().empty(), "no storage");
+    return true;
+}
+
+static bool test_speed_display() {
+    const auto path = fixture_dir() / "SpeedDisplay.gs2";
+    SystemConfig config;
+    std::string error;
+    CHECK(config.load(path.string(), error), "SpeedDisplay load: " << error);
+    CHECK(config.config().clock_mode == CLOCK_7_159MHZ, "speed 7.159mhz");
+    CHECK(parse_speed(speed_name(CLOCK_33_3MHZ), error) == CLOCK_33_3MHZ,
+          "33.3 MHz speed roundtrip");
+    CHECK(config.config().display_monitor == DISPLAY_MONITOR_RGB, "display rgb");
+
+    const auto tmp = std::filesystem::temp_directory_path() / "gssquared_speed_display_roundtrip.gs2";
+    CHECK(config.save(tmp.string(), error), "save: " << error);
+
+    const std::string contents = read_test_file(tmp);
+    CHECK(contents.find("speed = \"7.159mhz\"") != std::string::npos, "wrote speed");
+    CHECK(contents.find("display = \"rgb\"") != std::string::npos, "wrote display");
+
+    SystemConfig reloaded;
+    CHECK(reloaded.load(tmp.string(), error), "reload: " << error);
+    CHECK(reloaded.config().clock_mode == CLOCK_7_159MHZ, "speed roundtrip");
+    CHECK(reloaded.config().display_monitor == DISPLAY_MONITOR_RGB, "display roundtrip");
+    std::filesystem::remove(tmp);
+    return true;
+}
+
+static bool test_save_omits_unset_speed_display() {
+    const auto path = fixture_dir() / "MinimalIIe.gs2";
+    SystemConfig config;
+    std::string error;
+    CHECK(config.load(path.string(), error), "MinimalIIe load: " << error);
+
+    const auto tmp = std::filesystem::temp_directory_path() / "gssquared_omit_speed_display.gs2";
+    CHECK(config.save(tmp.string(), error), "save: " << error);
+    const std::string contents = read_test_file(tmp);
+    CHECK(contents.find("speed") == std::string::npos, "did not invent speed");
+    CHECK(contents.find("display") == std::string::npos, "did not invent display");
+    std::filesystem::remove(tmp);
     return true;
 }
 
@@ -82,6 +134,99 @@ static bool test_save_roundtrip() {
     CHECK(reloaded.config().slot_devices[6] == config.config().slot_devices[6], "slot6 roundtrip");
     CHECK(reloaded.mounts().size() == config.mounts().size(), "mount count roundtrip");
     std::filesystem::remove(tmp);
+    return true;
+}
+
+static bool test_save_relative_paths() {
+    namespace fs = std::filesystem;
+    const auto tmp = fs::temp_directory_path() / "gssquared_relpath_test";
+    const auto other = fs::temp_directory_path() / "gssquared_relpath_other";
+    fs::create_directories(tmp / "disks");
+    fs::create_directories(other);
+    const auto gs2 = tmp / "Machine.gs2";
+    const auto image = tmp / "disks" / "game.woz";
+    const auto sibling = other / "vol.po";
+    {
+        std::ofstream(image.string()) << "x";
+        std::ofstream(sibling.string()) << "y";
+    }
+
+    SystemConfig_t sc{};
+    sc.platform_id = PLATFORM_APPLE_IIE_ENHANCED;
+    sc.clock_set = CLOCK_SET_US;
+    sc.scanner_type = Scanner_AppleIIe;
+    sc.name = "Rel";
+
+    disk_mount_t mount;
+    mount.slot = 6;
+    mount.drive = 0;
+    mount.filename = image.string();
+
+    SystemConfig config;
+    config.set_from_parts(sc, {mount}, {});
+    std::string error;
+    CHECK(config.save(gs2.string(), error), "save same-dir relative: " << error);
+
+    const std::string contents = read_test_file(gs2);
+    CHECK(contents.find("image = \"disks/game.woz\"") != std::string::npos,
+          "saved relative image, got:\n" << contents);
+
+    SystemConfig reloaded;
+    CHECK(reloaded.load(gs2.string(), error), "reload: " << error);
+    CHECK(reloaded.mounts().size() == 1, "one mount");
+    CHECK(fs::path(reloaded.mounts()[0].filename).filename() == "game.woz",
+          "resolved image name");
+
+    mount.filename = sibling.string();
+    config.set_from_parts(sc, {mount}, {});
+    CHECK(config.save(gs2.string(), error), "save parent-relative: " << error);
+    const std::string contents2 = read_test_file(gs2);
+    CHECK(contents2.find("image = \"../gssquared_relpath_other/vol.po\"") != std::string::npos,
+          "saved ../ relative image, got:\n" << contents2);
+
+    fs::remove_all(tmp);
+    fs::remove_all(other);
+    return true;
+}
+
+static bool test_bram_roundtrip() {
+    namespace fs = std::filesystem;
+    const auto tmp = fs::temp_directory_path() / "gssquared_bram_roundtrip.gs2";
+
+    uint8_t bram[256];
+    for (int i = 0; i < 256; ++i) {
+        bram[i] = static_cast<uint8_t>(255 - i);
+    }
+
+    SystemConfig_t sc{};
+    sc.platform_id = PLATFORM_APPLE_IIGS;
+    sc.clock_set = CLOCK_SET_US;
+    sc.scanner_type = Scanner_AppleIIgs;
+    sc.name = "BRAM Machine";
+    sc.slot_devices[3] = DEVICE_ID_SECOND_SIGHT;
+    sc.slot_devices[7] = DEVICE_ID_PD_BLOCK3;
+
+    SystemConfig config;
+    config.set_from_parts(sc, {}, {});
+    config.set_bram(bram, 256);
+    std::string error;
+    CHECK(config.save(tmp.string(), error), "save bram: " << error);
+
+    const std::string contents = read_test_file(tmp);
+    const auto bram_at = contents.find("bram = \"");
+    const auto cards_at = contents.find("[[cards]]");
+    CHECK(bram_at != std::string::npos, "wrote bram field");
+    CHECK(cards_at != std::string::npos, "wrote cards");
+    CHECK(bram_at < cards_at, "bram must be a root key before [[cards]]");
+
+    SystemConfig reloaded;
+    CHECK(reloaded.load(tmp.string(), error), "reload bram: " << error);
+    CHECK(reloaded.has_bram(), "reloaded has bram");
+    CHECK(reloaded.bram_data() != nullptr, "bram pointer");
+    CHECK(reloaded.bram_data()[0] == 255, "bram[0]");
+    CHECK(reloaded.bram_data()[255] == 0, "bram[255]");
+
+    fs::remove(tmp);
     return true;
 }
 
@@ -139,6 +284,12 @@ static bool test_aliases() {
     std::string error;
     CHECK(config.load(path.string(), error), "aliases load: " << error);
     CHECK(config.config().slot_devices[5] == DEVICE_ID_PD_BLOCK3, "smartport alias");
+    SystemConfig disabled_config;
+    error.clear();
+    CHECK(!disabled_config.load((fixture_dir() / "aliases_disabled.gs2").string(), error),
+          "disabled pdblock2 alias must be rejected");
+    CHECK(error.find("prodos_block2") != std::string::npos &&
+          error.find("not allowed") != std::string::npos, "pdblock2 alias policy: " << error);
     return true;
 }
 
@@ -200,6 +351,18 @@ static bool test_appletini_availability() {
     SystemConfig config;
     CHECK(config.load(path.string(), error), "Appletini config load: " << error);
     CHECK(config.config().slot_devices[7] == DEVICE_ID_APPLETINI, "Appletini card parse");
+    SystemConfig_t machine = config.config();
+    CHECK(machine.boot_clock_mode(CLOCK_1_024MHZ) == CLOCK_33_3MHZ, "Appletini boot default");
+    machine.clock_mode = CLOCK_2_8MHZ;
+    CHECK(machine.boot_clock_mode(CLOCK_1_024MHZ) == CLOCK_2_8MHZ, "explicit Appletini boot speed");
+
+    ConfigDraft draft;
+    draft.reset_for_platform(PLATFORM_APPLE_IIE_ENHANCED);
+    CHECK(draft.boot_clock_mode() == CLOCK_1_024MHZ, "stock IIe draft speed");
+    draft.set_slot_device(SLOT_7, DEVICE_ID_APPLETINI);
+    CHECK(draft.boot_clock_mode() == CLOCK_33_3MHZ, "installing Appletini selects MAX by default");
+    draft.load_from_builtin(machine);
+    CHECK(draft.boot_clock_mode() == CLOCK_2_8MHZ, "editing preserves an explicit Appletini speed");
     return true;
 }
 
@@ -219,6 +382,10 @@ static bool test_appletini_ramworks_policy() {
     CHECK(!should_enable_appletini_ramworks(config),
           "a separately configured memory expansion must suppress Appletini RamWorks");
     config.slot_devices[SLOT_2] = DEVICE_ID_NONE;
+    config.slot_devices[SLOT_0] = DEVICE_ID_RAMWORKS;
+    CHECK(!should_enable_appletini_ramworks(config),
+          "the auxiliary-slot RamWorks card owns the bank registers");
+    config.slot_devices[SLOT_0] = DEVICE_ID_NONE;
 
     config.platform_id = PLATFORM_APPLE_IIE_65816;
     CHECK(!should_enable_appletini_ramworks(config),
@@ -261,6 +428,18 @@ static bool test_parallel_output() {
     CHECK(config.load(path.string(), error), "ParallelOutput load: " << error);
     CHECK(config.card_extras().size() == 1, "one card extra");
     CHECK(config.card_extras()[0].parallel_output == "printouts/session.txt", "parallel path");
+    return true;
+}
+
+static bool test_clipboard_connection() {
+    const auto path = fixture_dir() / "ClipboardConn.gs2";
+    SystemConfig config;
+    std::string error;
+    CHECK(config.load(path.string(), error), "ClipboardConn load: " << error);
+    CHECK(config.connections().size() == 1, "one connection");
+    CHECK(config.connections()[0].slot.has_value(), "has slot");
+    CHECK(*config.connections()[0].slot == 1, "slot 1");
+    CHECK(config.connections()[0].device == "clipboard", "device clipboard");
     return true;
 }
 
@@ -321,9 +500,23 @@ static bool test_errors() {
     CHECK(test_load_fails("bad_version.gs2", "gs2_version"), "bad version");
     CHECK(test_load_fails("dup_slot.gs2", "Duplicate"), "duplicate slot");
     CHECK(test_load_fails("videx_on_gs.gs2", "not allowed"), "videx on gs");
+    CHECK(test_load_fails("voc_on_iie.gs2", "not allowed"), "voc on iie");
+    CHECK(test_load_fails("voc_wrong_slot.gs2", "not allowed"), "voc wrong slot");
     CHECK(test_load_fails("pal_on_gs.gs2", "pal"), "pal on gs");
     CHECK(test_load_fails("dup_storage.gs2", "Duplicate storage"), "dup storage");
     CHECK(test_load_fails("bad_settings_name.txt", "Not a .gs2 or Settings.txt"), "bad settings name");
+    CHECK(test_load_fails("bad_speed.gs2", "speed"), "bad speed");
+    CHECK(test_load_fails("bad_display.gs2", "display"), "bad display");
+    return true;
+}
+
+static bool test_voc() {
+    const auto path = fixture_dir() / "voc_on_gs.gs2";
+    SystemConfig config;
+    std::string error;
+    CHECK(config.load(path.string(), error), "voc_on_gs load: " << error);
+    CHECK(config.config().platform_id == PLATFORM_APPLE_IIGS, "voc platform");
+    CHECK(config.config().slot_devices[3] == DEVICE_ID_VOC, "voc slot 3");
     return true;
 }
 
@@ -346,6 +539,8 @@ static bool test_settings_choplifter() {
         }
     }
     CHECK(found_zaxxon, "smartport path");
+    CHECK(config.config().clock_mode == CLOCK_2_8MHZ, "machine.speed 2800000");
+    CHECK(config.config().display_monitor == DISPLAY_MONITOR_GREEN, "video.mode MONO");
     return true;
 }
 
@@ -433,6 +628,8 @@ static bool test_detect_config_kind() {
     CHECK(detect_config_file_kind("choplifter settings.TXT") == Kind::Settings, "detect settings icase");
     CHECK(detect_config_file_kind("Profiles.txt") == Kind::Profiles, "detect Profiles.txt");
     CHECK(detect_config_file_kind("bad.txt") == Kind::Unknown, "detect unknown");
+    CHECK(detect_config_file_kind("Demo.gs2pack") == Kind::Pack, "detect .gs2pack");
+    CHECK(detect_config_file_kind("Demo.GS2PACK") == Kind::Pack, "detect .gs2pack icase");
     return true;
 }
 
@@ -471,15 +668,19 @@ static bool run_self_tests() {
         {"apple2plus", test_apple2plus},
         {"platforms", test_platforms},
         {"clock_scanner", test_clock_scanner},
+        {"speed_display", test_speed_display},
+        {"save_omits_unset_speed_display", test_save_omits_unset_speed_display},
         {"aliases", test_aliases},
         {"appletini_availability", test_appletini_availability},
         {"appletini_ramworks_policy", test_appletini_ramworks_policy},
         {"dual_mockingboard", test_dual_mockingboard},
         {"storage_multivolume", test_storage_multivolume},
         {"parallel_output", test_parallel_output},
+        {"clipboard_connection", test_clipboard_connection},
         {"connections", test_connections},
         {"connections_save_roundtrip", test_connections_save_roundtrip},
         {"errors", test_errors},
+        {"voc", test_voc},
         {"settings_choplifter", test_settings_choplifter},
         {"settings_global", test_settings_global},
         {"settings_no_machine_default", test_settings_no_machine_default},
@@ -491,6 +692,8 @@ static bool run_self_tests() {
         {"settings_duplicate_key", test_settings_duplicate_key},
         {"settings_unknown_keys_warn", test_settings_unknown_keys_warn},
         {"save_roundtrip", test_save_roundtrip},
+        {"save_relative_paths", test_save_relative_paths},
+        {"bram_roundtrip", test_bram_roundtrip},
     };
 
     int passed = 0;

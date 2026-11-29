@@ -89,14 +89,16 @@ public:
             cpu->D = 0; // disable decimal mode
             //cpu->EFFI = 0;
             cpu->rdy = false;
-            printf("stack init: %04X\n", cpu->sp);
+            cpu->_reset_pending = true;
         } else { // TODO: confirm this is correct for all CPUs and then take out of the if above.
             cpu->I = 1;
+            cpu->_reset_pending = true;
             //cpu->EFFI = 1;    
         }
+        //printf("stack init: %04X\n", cpu->sp);
 
         // fill in with register reset logic.
-        cpu->pc = read_word_bank0(cpu, RESET_VECTOR);
+        //cpu->pc = read_word_bank0(cpu, RESET_VECTOR);
     }
     
     const char *get_name() override { return CPUTraits::name; }
@@ -1053,6 +1055,8 @@ inline void write_direct_ind_x(cpu_state *cpu, T &reg, U &index ) {
     uint32_t eaddr;
 
     //phantom_read needed here similar to address_abs_x
+    // All 65816 traits also set has_65c02_ops, so 65C02-only behavior
+    // must be else-if after has_65816_ops (same pattern as RMW).
     if constexpr (CPUTraits::has_65816_ops) {
         base = cpu->full_db | eaddr_16; // add data bank
         eaddr = base + index; // calculate effective address
@@ -1066,10 +1070,15 @@ inline void write_direct_ind_x(cpu_state *cpu, T &reg, U &index ) {
             phantom_read(cpu, eaddr);
         }
         write_data(cpu, eaddr, reg);
-    } else { // 65c02 and NMOS 6502
+    } else if constexpr (CPUTraits::has_65c02_ops) {
+        // 65C02 STA (zp),Y: extra cycle is not a dummy-read of EA
+        // (mb-audit 41:01:09 / AppleWin GH#52). 65816 is NMOS-like
+        // and must not take this path.
         base = eaddr_16;
-        eaddr = (uint16_t)(base + index); // calculate effective address
-
+        eaddr = (uint16_t)(base + index);
+        phantom_read_ign(cpu, (base & 0x00FF00) | (eaddr & 0xFF));
+        write_data(cpu, (uint16_t)eaddr, reg);
+    } else {
         // NMOS 6502 phantom read for STA (zp),Y: always occurs, at
         // (base_hi << 8) | ((base_lo + index) & 0xFF)  i.e. the final
         // effective-address low byte combined with the *un-carried* high
@@ -1078,6 +1087,8 @@ inline void write_direct_ind_x(cpu_state *cpu, T &reg, U &index ) {
         // byte and causing bogus register-side-effect reads e.g. clearing
         // IFR.T2 on a Mockingboard 6522 during another 6522's setup
         // (mb-audit 11:14:02).
+        base = eaddr_16;
+        eaddr = (uint16_t)(base + index);
         phantom_read(cpu, (base & 0x00FF00) | (eaddr & 0xFF));
         write_data(cpu, (uint16_t)eaddr, reg);
     }
@@ -2084,6 +2095,7 @@ inline void brk_cop(cpu_state *cpu, uint16_t vector) {
         }
         cpu->pc = read_word_bank0(cpu,vector);
     }
+    TRACE(cpu->trace_entry.operand = sign ; cpu->trace_entry.f_op_sz = 1; )
     //cpu->EFFI = cpu->I;
 }
 
@@ -2164,6 +2176,25 @@ int execute_next(cpu_state *cpu) override {
         tb->unused = 0;
     }
     )
+
+    // handle reset more like an interrupt.
+    if (cpu->_reset_pending) {
+        cpu->_reset_pending = false;
+
+        incr_cycles(cpu); // read fake BRK
+        incr_cycles(cpu); // read fake BRK signature
+
+        bus_read(cpu, cpu->sp);
+        cpu->sp_lo--;
+        bus_read(cpu, cpu->sp);
+        cpu->sp_lo--;
+        bus_read(cpu, cpu->sp);
+        cpu->sp_lo--;
+
+        // pull vector - cycles 6-7
+        cpu->pc = read_word_bank0(cpu, RESET_VECTOR);
+        return 0;
+    }
 
     //if (!cpu->EFFI && cpu->irq_asserted) { // if IRQ is not disabled, and IRQ is asserted, handle it.
     //if (!cpu->I && (cpu->irq_pipe & 0x02)) { // T1: look back 2 cycles for IRQ assertion
@@ -3304,12 +3335,17 @@ int execute_next(cpu_state *cpu) override {
                 //cpu->EFFI = cpu->I;
                 if constexpr (CPUTraits::has_65816_ops && !CPUTraits::e_mode) {
                     stack_pull(cpu, cpu->p);
-                    // TODO: perform x/m mode switch check here.
+                    // TODO: perform x mode switch check here.
+                    if (cpu->_X == 1) {
+                        cpu->x_hi = 0;
+                        cpu->y_hi = 0;
+                    }
                 } else if constexpr (CPUTraits::has_65816_ops && CPUTraits::e_mode) {
                     // when e flag=1, m/x are forced to 1, so after plp, both flags will still be 1 no matter what is pulled from stack.
                     stack_pull(cpu, cpu->p);
                     cpu->_M = 1;
                     cpu->_X = 1;
+                    // XY should be $00nn here already if E=1
                 } else {
                     stack_pull(cpu, cpu->p);
                     cpu->p &= ~FLAG_B; // break flag is cleared.
@@ -3783,7 +3819,6 @@ int execute_next(cpu_state *cpu) override {
         /* RTI --------------------------------- */
         case OP_RTI_IMP: /* RTI */
             {
-                // TODO: make sure you finish this.
                 if constexpr (CPUTraits::has_65816_ops) {
                     // "different order from N6502"
                     byte_t oldp = cpu->p & (FLAG_B | FLAG_UNUSED);
@@ -3796,6 +3831,10 @@ int execute_next(cpu_state *cpu) override {
                     } else {
                         p = p & ~(FLAG_B | FLAG_UNUSED);
                         cpu->p = p | oldp;
+                    }
+                    if (cpu->_X == 1) {
+                        cpu->x_hi = 0;
+                        cpu->y_hi = 0;
                     }
                     cpu->pc = pop_word(cpu);
                     if constexpr (!CPUTraits::e_mode) cpu->pb = pop_byte(cpu);

@@ -41,6 +41,8 @@ class Floppy525_woz : public Floppy_woz {
     // Floppy525_woz instances sharing a timer (multi Disk II + IWM drive pairs).
     // Layout: 0xABAB0000 | (slot << 8) | drive  — distinct from Floppy35's 0xABAC*.
     uint64_t instanceID = 0;
+    // Phase-settle is a CPU-cycle delay on the CPU rail (slot Disk II and IWM).
+    CpuRail *cpu_rail = nullptr;
     // 0 = Drive 1 (left channel), 1 = Drive 2 (right channel).
     uint16_t drive_index = 0;
 
@@ -57,9 +59,9 @@ protected:
     int      current_tmap_index()     const override { return track; }
 
 public:
-    Floppy525_woz(SoundEffect *sound_effect, NClockII *clock, EventTimer *event_timer,
+    Floppy525_woz(SoundEffect *sound_effect, NClockII *clock, CpuRail &cpu,
                   uint16_t slot, uint16_t drive)
-        : Floppy_woz(sound_effect, clock, event_timer), drive_index(drive) {
+        : Floppy_woz(sound_effect, clock, &cpu.events()), cpu_rail(&cpu), drive_index(drive) {
             instanceID = 0xABAB0000ull | (static_cast<uint64_t>(slot) << 8) | drive;
         }
 
@@ -75,6 +77,8 @@ public:
     virtual Woz_Nibblizer* make_nibblizer(media_descriptor *media) override;
 
     virtual void set_phase(uint8_t phase, uint8_t onoff) override;
+
+    void write_pulse(uint8_t bit) override;
 
     virtual int get_track() override { return track; }
 

@@ -35,6 +35,8 @@
         <dict>
             <key>CFBundleTypeName</key>
             <string>GS2 System Configuration</string>
+            <key>CFBundleTypeIconFile</key>
+            <string>gs2-config.icns</string>
             <key>CFBundleTypeRole</key>
             <string>Editor</string>
             <key>LSHandlerRank</key>
@@ -42,6 +44,18 @@
             <key>LSItemContentTypes</key>
             <array>
                 <string>com.bazyar.gs2.config</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>GS2 Pack</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.bazyar.gs2.pack</string>
             </array>
         </dict>
     </array>
@@ -52,6 +66,8 @@
             <string>com.bazyar.gs2.config</string>
             <key>UTTypeDescription</key>
             <string>GS2 System Configuration</string>
+            <key>UTTypeIconFile</key>
+            <string>gs2-config.icns</string>
             <key>UTTypeConformsTo</key>
             <array>
                 <string>public.text</string>
@@ -64,6 +80,34 @@
                     <string>gs2</string>
                 </array>
             </dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>com.bazyar.gs2.pack</string>
+            <key>UTTypeDescription</key>
+            <string>GS2 Pack</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>gs2pack</string>
+                </array>
+            </dict>
+        </dict>
+    </array>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>GSSquared Pack</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>gssquared</string>
+            </array>
         </dict>
     </array>
 </dict>

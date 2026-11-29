@@ -1,7 +1,9 @@
+#include <cstring>
 #include <iostream>
 #include <cstdint>
 
 #include "PlatformIDs.hpp"
+#include "SDL3/SDL.h"
 #include "SDL3/SDL_keycode.h"
 #include "cpu.hpp"
 #include "NClock.hpp"
@@ -9,7 +11,6 @@
 #include "debugger/debugwindow.hpp"
 #include "debugger/BreakpointTable.hpp"
 #include "util/EventDispatcher.hpp"
-#include "util/EventTimer.hpp"
 #include "videosystem.hpp"
 #include "util/mount.hpp"
 #include "platforms.hpp"
@@ -30,10 +31,32 @@
 #include "paths.hpp"
 #include "slots.hpp"
 #include "util/Connections.hpp"
+#include "serial_devices/host/SerialPortManager.hpp"
 #include "util/mount.hpp"
 
+void computer_t::begin_temp_speed_boost() {
+    old_speed = this->clock->get_clock_mode();
+    if (old_speed == CLOCK_FREE_RUN) {
+        ludicrous_saved_n = this->clock->get_cpu_per_14m();
+    }
+    temp_speed_saved = true;
+    this->clock->set_clock_mode(CLOCK_14_3MHZ);
+}
+
+bool computer_t::end_temp_speed_boost() {
+    if (!temp_speed_saved) {
+        return false;
+    }
+    temp_speed_saved = false;
+    this->clock->set_clock_mode(old_speed);
+    if (old_speed == CLOCK_FREE_RUN) {
+        this->clock->set_cpu_per_14m(ludicrous_saved_n);
+    }
+    return true;
+}
+
 computer_t::computer_t(NClockII *clock) {
-    this->clock = clock;
+    set_clock(clock);
     breakpoints = new BreakpointTable();
 
     // initialize module store to nullptr.
@@ -82,36 +105,24 @@ computer_t::computer_t(NClockII *clock) {
 
     cpu = new cpu_state(PROCESSOR_6502); // default to 6502, then we will override later.
 
-    //  clock needs to be set before here
-    event_timer = new EventTimer(clock); // runs at 14MHz clock speed.
-    vid_event_timer = new EventTimer(clock); // runs at video clock speed (always 1MHz)
-    cpu_event_timer = new EventTimer(clock); // runs at cpu clock speed.
-
     slot_manager = new SlotManager_t();
     mounts = new Mounts();
     connections = new Connections(event_queue, device_frame_dispatcher);
+    serial_ports = new SerialPortManager();
 
     video_system = new video_system_t(this);
     debug_window = new debug_window_t(this);
 
     sys_event->registerHandler(SDL_EVENT_MOUSE_BUTTON_DOWN,[this](const SDL_Event &event ) {
         if (event.button.button == SDL_BUTTON_RIGHT && gs2_app_values.right_mouse_accelerate) {
-            old_speed = this->clock->get_clock_mode();
-            if (old_speed == CLOCK_FREE_RUN) {
-                ludicrous_saved_n = this->clock->get_cpu_per_14m();
-            }
-            this->clock->set_clock_mode(CLOCK_14_3MHZ);
+            begin_temp_speed_boost();
             return true;
         }
         return false;
     });
     sys_event->registerHandler(SDL_EVENT_MOUSE_BUTTON_UP,[this](const SDL_Event &event ) {
         if (event.button.button == SDL_BUTTON_RIGHT && gs2_app_values.right_mouse_accelerate) {
-            this->clock->set_clock_mode(old_speed);
-            if (old_speed == CLOCK_FREE_RUN) {
-                this->clock->set_cpu_per_14m(ludicrous_saved_n);
-            }
-            return true;
+            return end_temp_speed_boost();
         }
         return false;
     });
@@ -125,11 +136,7 @@ computer_t::computer_t(NClockII *clock) {
         } else if (key == SDLK_INSERT) {
             if (event.key.mod & SDL_KMOD_SHIFT) return false; // Shift+Insert is paste (keyboard / KeyGloo)
             if (event.key.repeat == 1) return false; // ignore repeats otherwise it will forget the original speed
-            old_speed = this->clock->get_clock_mode();
-            if (old_speed == CLOCK_FREE_RUN) {
-                ludicrous_saved_n = this->clock->get_cpu_per_14m();
-            }
-            this->clock->set_clock_mode(CLOCK_14_3MHZ);
+            begin_temp_speed_boost();
             return true;
         }
         return false;
@@ -148,11 +155,7 @@ computer_t::computer_t(NClockII *clock) {
             return true; 
         } else if (key == SDLK_INSERT) {
             if (event.key.mod & SDL_KMOD_SHIFT) return false; // Shift+Insert is paste (keyboard / KeyGloo)
-            this->clock->set_clock_mode(old_speed);
-            if (old_speed == CLOCK_FREE_RUN) {
-                this->clock->set_cpu_per_14m(ludicrous_saved_n);
-            }
-            return true;
+            return end_temp_speed_boost();
         }
         return false;
     });
@@ -200,6 +203,9 @@ computer_t::computer_t(NClockII *clock) {
                 return true;
             case MENU_MONITOR_GS_RGB:
                 video_system->set_display_engine(DM_ENGINE_RGB);
+                return true;
+            case MENU_MONITOR_GS_COMPOSITE:
+                video_system->set_display_engine(DM_ENGINE_GSCOMPOSITE);
                 return true;
             case MENU_MONITOR_MONO_GREEN:
                 video_system->set_display_engine(DM_ENGINE_MONO);
@@ -249,6 +255,18 @@ computer_t::computer_t(NClockII *clock) {
                 }
                 return true;
             }
+            case MENU_CONTROLLER_JOYPORT_LEFT:
+            case MENU_CONTROLLER_JOYPORT_CENTER:
+            case MENU_CONTROLLER_JOYPORT_RIGHT: {
+                gamec_state_t *gc = (gamec_state_t *)get_module_state(MODULE_GAMECONTROLLER);
+                if (gc) {
+                    joyport_select_t select = (event.user.code == MENU_CONTROLLER_JOYPORT_LEFT)  ? JOYPORT_SELECT_LEFT
+                                           : (event.user.code == MENU_CONTROLLER_JOYPORT_RIGHT) ? JOYPORT_SELECT_RIGHT
+                                                                                                : JOYPORT_SELECT_CENTER;
+                    set_joyport_select(gc, select);
+                }
+                return true;
+            }
         }
         return false;
     });
@@ -278,6 +296,8 @@ computer_t::~computer_t() {
     }
     delete connections;
     connections = nullptr;
+    delete serial_ports;
+    serial_ports = nullptr;
     delete mounts;
     mounts = nullptr;
     delete cpu;
@@ -288,7 +308,6 @@ computer_t::~computer_t() {
     delete video_system;
     delete debug_window;
     delete breakpoints;
-    delete event_timer;
     delete sys_event;
     delete dispatch;
     delete device_frame_dispatcher;
@@ -296,6 +315,56 @@ computer_t::~computer_t() {
 
 void computer_t::set_frame_start_cycle() {
     frame_start_cycle = clock->get_c14m();
+}
+
+void computer_t::set_initial_bram(const uint8_t *data, size_t len) {
+    initial_bram.reset();
+    if (!data || len != 256) {
+        return;
+    }
+    std::array<uint8_t, 256> bytes{};
+    std::memcpy(bytes.data(), data, 256);
+    initial_bram = bytes;
+}
+
+bool computer_t::get_initial_bram(uint8_t out[256]) const {
+    if (!initial_bram || !out) {
+        return false;
+    }
+    std::memcpy(out, initial_bram->data(), 256);
+    return true;
+}
+
+void computer_t::set_bram_persist_handler(
+    std::function<void(const uint8_t *data, size_t len)> handler) {
+    bram_persist = std::move(handler);
+}
+
+void computer_t::persist_bram(const uint8_t *data, size_t len) const {
+    if (bram_persist && data && len == 256) {
+        bram_persist(data, len);
+    }
+}
+
+void computer_t::set_bram_flush_handler(std::function<void()> handler) {
+    bram_flush = std::move(handler);
+}
+
+void computer_t::flush_bram() const {
+    if (bram_flush) {
+        bram_flush();
+    }
+}
+
+void computer_t::set_bram_copy_handler(std::function<bool(uint8_t *out)> handler) {
+    bram_copy = std::move(handler);
+}
+
+bool computer_t::copy_live_bram(uint8_t out[256]) const {
+    if (!bram_copy || !out) {
+        return false;
+    }
+    return bram_copy(out);
 }
 
 void computer_t::register_reset_handler(ResetHandler handler) {
@@ -365,7 +434,6 @@ void computer_t::reset(bool cold_start) {
 
 void computer_t::set_clock(NClockII *clock) {
     this->clock = clock;
-    event_timer->set_clock(clock);
 }
 
 /** State storage for non-slot devices. */

@@ -15,6 +15,8 @@ This guide is written for people who want to **create or edit their own configs*
 
 Both formats describe the same thing internally. GS2 converts either one into the same machine setup at boot time.
 
+To keep a `.gs2` and the disk images it mounts in a single file, put them in a [GS2 pack](Gs2Pack.md) (`.gs2pack`). The config inside that archive is still a `.gs2`, named `machine.gs2`.
+
 There is also **`Profiles.txt`**, which is a **catalog** listing available profiles in a pack. You cannot boot from `Profiles.txt` directly — open a specific `… Settings.txt` file (or let the Profiles browser pick one for you).
 
 ---
@@ -22,7 +24,7 @@ There is also **`Profiles.txt`**, which is a **catalog** listing available profi
 ## Opening a config
 
 - **System Select screen** — use **Launch Config…** (or the folder icon) and choose a `.gs2` or `… Settings.txt` file.
-- **macOS Finder** — double-click a `.gs2` file (or Open With GSSquared). If the System Select screen is showing, GSSquared loads and launches that config. If emulation is already running, it shows a short message asking you to quit emulation first.
+- **macOS Finder** — double-click a `.gs2` file (or Open With GSSquared). If the System Select screen is showing, GSSquared loads and launches that config. If emulation is already running, a prompt asks whether to stop the current machine and launch the new config (Cancel keeps the current machine). See [File types and URL protocols](ProtocolHandlers.md).
 - **Command line** — pass the file path as a positional argument:
 
   ```bash
@@ -30,9 +32,9 @@ There is also **`Profiles.txt`**, which is a **catalog** listing available profi
   gssquared "Choplifter Settings.txt"
   ```
 
-When you launch with a config file path, GSSquared skips the System Select screen and boots straight into that configuration.
+When you launch with a config file path, GSSquared skips the System Select screen and boots straight into that configuration. See [Command Line](CommandLine.md).
 
-**Save System** (writing your current session back to disk) is planned but not fully wired up yet. For now, create configs by editing a `.gs2` file in a text editor.
+To write a config from the UI, use **+** or **Edit…** on System Select (or right-click / Cmd-click / Alt-click a recent profile tile) and click **Save** or **Save As**. **Save** overwrites an existing `.gs2` and stays grayed out on a brand-new profile. **Save As** asks for a path; a new path mints a new machine `id` (IIgs BRAM is copied). Either button writes a `.gs2` with platform, slots, pre-mounted disks, and serial/parallel attachments — not CPU/RAM state. Full machine **save states** (CPU, RAM, devices) are [planned and not shipped](SaveAndRestore.md).
 
 ---
 
@@ -82,6 +84,8 @@ These go at the start of the file (before any `[[cards]]` blocks).
 | `description` | No | Subtitle or tooltip text. |
 | `clock` | No | `"ntsc"` (default) or `"pal"`. Not valid on IIgs. |
 | `scanner` | No | Video timing. Usually omitted — GS2 picks a sensible default from `platform` and `clock`. |
+| `speed` | No | Host CPU speed at boot: `"1.024mhz"`, `"2.8mhz"`, `"7.159mhz"`, `"14.3mhz"`, `"33.3mhz"`, `"ludicrous"`. With no speed setting, Appletini starts at 33.333 MHz. Other II/IIe systems start at 1.024 MHz and IIgs systems at 2.8 MHz. F9 / OSD changes are session-only. |
+| `display` | No | Monitor: `"composite"`, `"rgb"`, `"green"`, `"amber"`, `"white"`. Omitted: composite, or RGB on IIgs. |
 
 ### Platforms
 
@@ -97,17 +101,12 @@ These go at the start of the file (before any `[[cards]]` blocks).
 
 ### Machine identity (`id`)
 
-`id` is a UUID that identifies the *machine*, not the filename. On IIgs platforms, battery RAM (Control Panel / NVRAM) is stored as:
-
-`PrefPath/bram/<id>.bin`
-
-(for example under `~/Library/Application Support/jawaidbazyar2/GSSquared/bram/` on macOS).
+`id` is a UUID that identifies the *machine*, not the filename. On IIgs platforms, battery RAM (Control Panel / NVRAM) is stored in the `.gs2` as a hex `bram` field. Closing the machine writes the file, including any NVRAM changes. Older installs used `PrefPath/bram/<id>.bin` or a `.bram` sidecar; those are imported into the `.gs2` when present.
 
 | Action | BRAM result |
 |--------|-------------|
-| Rename / move the `.gs2` (same `id`) | Same BRAM |
-| Save As to a new file | New `id` → separate BRAM |
-| Copy `id` into another `.gs2` | Shared BRAM (same machine) |
+| Copy or move the `.gs2` | BRAM travels with the file |
+| Save As to a new file | New `id`; BRAM bytes are copied |
 
 If `id` is missing when you load a writable `.gs2`, GSSquared assigns one and may rewrite the file. You rarely need to set it yourself.
 
@@ -116,6 +115,8 @@ If `id` is missing when you load a writable `.gs2`, GSSquared assigns one and ma
 - **`clock = "ntsc"`** — North American timing (default).
 - **`clock = "pal"`** — European timing. Use with II, II+, and IIe family only.
 - **`scanner`** — Advanced. Values: `"apple2"`, `"apple2e"`, `"apple2e_pal"`, `"apple2gs"`. If you are building a PAL //e, set `clock = "pal"` and you can skip `scanner`; GS2 will use `"apple2e_pal"`.
+- **`speed`** — How fast the emulator runs the CPU (not the IIgs Control Panel `$C036` bit). Same choices as the config editor and F4 speed row.
+- **`display`** — Composite (NTSC), RGB, or a monochrome phosphor (`green` / `amber` / `white`). Same choices as the config editor monitor row. **GS Composite** is a session Display-menu engine on the IIgs, not a `.gs2` `display` value.
 
 Motherboard devices (keyboard, built-in IIgs sound, built-in floppy controller on the GS, and so on) are added automatically from `platform`. You only list **expansion cards** in `[[cards]]`.
 
@@ -138,28 +139,30 @@ card = "bazfast3"
 Rules that bite people:
 
 - **One card per slot.** Do not list the same slot twice.
-- **Some cards only fit certain slots or machines.** Example: Videx 80-column card is slot 3 only, and only on Apple II / II+. Second Sight is IIgs-only and slot 3 only.
+- **Some cards only fit certain slots or machines.** Example: Videx 80-column card is slot 3 only, and only on Apple II / II+. Second Sight and the Video Overlay Card are IIgs-only and slot 3 only. [RamWorks](Cards_RamWorks.md) is //e-family **slot 0** only (the Aux slot).
 - **Most cards allow only one instance.** Mockingboard and Disk II are exceptions — you can have two Mockingboards in different slots.
 
 ### Card types
 
 | `card` value | What it is |
 |--------------|------------|
-| `"language_card"` | Language card (slot 0, II / II+ only) |
+| `"language_card"` | Language card (slot 0, II / II+ only) — 16K bank-switched RAM |
 | `"disk_ii"` | Disk II controller (two 5.25" drives) |
-| `"prodos_clock"` | ProDOS real-time clock |
-| `"thunder_clock"` | Thunder Clock Plus |
+| `"prodos_clock"` | [Generic ProDOS clock](Cards_Clock.md) (read-only) |
+| `"thunder_clock"` | [Thunderclock Plus](Cards_Clock.md) |
 | `"parallel"` | [Parallel Interface](Cards_Parallel.md) |
-| `"mockingboard"` | Mockingboard sound |
+| `"mockingboard"` | [Mockingboard](Cards_Mockingboard.md) |
 | `"mouse"` | [Apple Mouse III](Cards_AppleMouse.md); `"applemouseiii"` is an alias |
-| `"videx"` | Videx 80-column (II / II+ only, slot 3) |
-| `"mem_expansion"` | RAM expansion (Slinky-style) |
-| `"prodos_block"` | Deprecated - do not use |
-| `"prodos_block2"` | Deprecated - do not use |
-| `"bazfast3"` | BazFast SmartPort / hard-disk controller (also accepts `"smartport"` or `"pdblock3"`) |
+| `"videx"` | [Videx VideoTerm](Cards_Videx.md) 80-column (II / II+ only, slot 3) |
+| `"mem_expansion"` | Slinky-style RAM expansion (up to 1 MB) |
+| `"ramworks"` | [RamWorks](Cards_RamWorks.md) 8MB auxiliary RAM (IIe family only, slot 0 / Aux) |
+| `"prodos_block"` | Deprecated - do not use; prefer `"bazfast3"` |
+| `"prodos_block2"` | Deprecated - do not use; prefer `"bazfast3"` |
+| `"bazfast3"` | SmartPort / hard-disk controller (also accepts `"smartport"` or `"pdblock3"`) |
 | `"appletini"` | Appletini SmartPort / video card (slot 7 only, all platforms) |
-| `"vidhd"` | VIDHD (65816 //e only) |
-| `"second_sight"` | Second Sight (IIgs only) |
+| `"vidhd"` | [VIDHD](Cards_VIDHD.md) (65816 //e only) |
+| `"second_sight"` | [Second Sight](Cards_SecondSight.md) (IIgs only) |
+| `"voc"` | [Video Overlay Card](Cards_VOC.md) (IIgs only, slot 3) |
 | `"super_serial"` | [Super Serial Card](Cards_SuperSerial.md) |
 | `"uthernet2"` | [Uthernet II](Cards_UthernetII.md) (IIe + IIgs; slots 1–7) |
 
@@ -167,7 +170,7 @@ Empty slots are simply omitted — you do not need to say “empty.”
 
 ### Parallel and serial attachments
 
-Do **not** put paths on the card entry. Use `[[connections]]` (below) for parallel file capture and serial modem/file attachments. See also [Parallel Interface](Cards_Parallel.md) and [Serial & Parallel Connections](SerialConnections.md).
+Do **not** put paths on the card entry. Use `[[connections]]` (below) for parallel file/clipboard capture and serial modem/file/clipboard/printer/Net Printer/host-UART attachments. See also [Parallel Interface](Cards_Parallel.md) and [Serial & Parallel Connections](SerialConnections.md).
 
 ---
 
@@ -230,7 +233,7 @@ image = "volumes/Games.po"
 
 ## Serial / parallel ports — `[[connections]]`
 
-Optional. Describes what is “plugged into” each serial or parallel port — file capture or a virtual modem. Full UI walkthrough: [Serial & Parallel Connections](SerialConnections.md).
+Optional. Describes what is “plugged into” each serial or parallel port — file capture, clipboard, a virtual modem, a Net Printer, or a real host UART. Full UI walkthrough: [Serial & Parallel Connections](SerialConnections.md). Net Printer: [NetPrinter.md](NetPrinter.md).
 
 **IIgs built-in ports** (no `slot` — these are on the motherboard):
 
@@ -262,8 +265,9 @@ path = "printouts/session.bin"
 |----------|---------|
 | `port` | IIgs SCC only: `"a"` or `"b"`. Defaults to `"a"` if omitted. |
 | `slot` | Expansion-slot card (SSC, parallel, …). Use instead of `port`. |
-| `device` | `"none"`, `"file"`, `"echo"`, or `"modem"`. Parallel allows `"none"` / `"file"` only. |
-| `path` | Host file when `device = "file"`. Relative paths work like disk images. |
+| `device` | `"none"`, `"file"`, `"clipboard"`, `"echo"`, `"modem"`, `"serial"`, `"printer"`, or `"netprinter"`. Parallel allows `"none"` / `"file"` / `"clipboard"` only. **`echo` is TOML-only** — it is not offered in the Control Panel or config editor. |
+| `path` | Host file when `device = "file"` (relative paths work like disk images). Host port name when `device = "serial"` (stored as-is, e.g. `cu.usbserial-…`, `/dev/cu.usbserial-…`, `COM3`, or `/dev/ttyUSB0`). |
+| `host` / `port` | For `device = "netprinter"`: DNS name or IP, and TCP port (often 9100). |
 
 If you omit `[[connections]]` entirely, GS2 uses platform defaults (IIgs: file + modem on native builds; SSC → modem; parallel → file).
 
@@ -408,6 +412,8 @@ video.mode MONO
 | `gssquared.description` | `description` |
 | `gssquared.clock` | `clock` |
 | `gssquared.scanner` | `scanner` |
+| `machine.speed` | `speed` |
+| `video.mode` | `display` |
 | `slot6 disk_ii` | `[[cards]]` with `slot = 6`, `card = "disk_ii"` |
 | `smartport.disk1 path` | `[[storage]]` on the SmartPort slot, `drive = 1` |
 | `floppy.disk1 path` | `[[storage]]` on the floppy controller, `drive = 1` |
@@ -431,7 +437,11 @@ Card names in `slotN` lines use the same names as the `card` column in the table
 
 ### Preference keys (display, speed, audio)
 
-Lines like `machine.speed`, `video.mode`, and `video.scanlines` are **preferences** — how you want to run the machine, not which hardware is installed. GS2 reads and stores these for compatibility with profile packs, but **does not apply all of them at boot yet**. Hardware and disk mounts from the same file still load normally.
+Lines like `machine.speed`, `video.mode`, and `video.scanlines` are **preferences** — how you want to run the machine, not which hardware is installed.
+
+- **`machine.speed`** — Hertz value (for example `2800000`) or a `.gs2` speed name. Mapped to host CPU speed at boot.
+- **`video.mode`** — `COLOR` / `NTSC` / `COMPOSITE`, `RGB`, `MONO` / `GREEN`, `AMBER`, or `WHITE`. Mapped to the monitor type at boot.
+- Other preference keys (`video.scanlines`, `sound`, …) are stored for compatibility but **not applied at boot yet**.
 
 ### `Profiles.txt` and `Global Settings.txt`
 
@@ -446,6 +456,18 @@ Lines like `machine.speed`, `video.mode`, and `video.scanlines` are **preference
 | Share a config with another GS2 user | `.gs2` + relative disk paths |
 | Run a curated arqyv / A2Fusion pack | The pack’s `… Settings.txt` as-is |
 | Match every validation rule and enum | [SystemConfigTOML.md](SystemConfigTOML.md) |
+
+---
+
+## Clocks
+
+| Clock | How you get it | What it does |
+|-------|----------------|--------------|
+| **Thunderclock Plus** | Slot card `"thunder_clock"` | ProDOS timestamps, TIME SET, host-synced counter. See [Clock cards](Cards_Clock.md). |
+| **Generic ProDOS clock** | Slot card `"prodos_clock"` | Read-only date/time for ProDOS. |
+| **IIgs realtime clock** | Built into IIgs platforms | Matches the **host time zone**. Battery RAM / Control Panel NVRAM is stored in the `.gs2` as `bram` when you close the machine. |
+
+PAL (`clock = "pal"`) is video/timing, not these clock cards. It runs II / II+ / IIe at 50 Hz. See [Displays](Displays.md).
 
 ---
 
@@ -477,7 +499,15 @@ MyConfigs/
     ProDOS_32MB.po
 ```
 
-On macOS, user configs will eventually live under Application Support (for example `~/Library/Application Support/GSSquared/systems/`). Until Save System is implemented, you can keep files anywhere and open them with the folder icon or `-c`.
+Default user configs (and builtin IIgs BRAM) live in `Documents/GSSquared/`:
+
+| Platform | Typical folder |
+|----------|----------------|
+| macOS | `~/Documents/GSSquared/` |
+| Windows | `%USERPROFILE%\Documents\GSSquared\` (or OneDrive Documents) |
+| Linux | XDG documents dir, usually `~/Documents/GSSquared/` |
+
+App settings and leftover PrefPath BRAM stay in the per-user prefs directory (`SDL_GetPrefPath`: Application Support / `%APPDATA%` / `~/.local/share`). You can also keep `.gs2` files anywhere and open them with Launch Config… or a path on the command line.
 
 ---
 

@@ -1,4 +1,5 @@
 #include "util/MenuInterface.h"
+#include "util/Gs2Pack.hpp"
 #include "gs2.hpp"
 #include "NClock.hpp"
 #include "videosystem.hpp"
@@ -8,6 +9,7 @@
 #include "util/AudioSystem.hpp"
 #include "util/mount.hpp"
 #include "util/SystemSettings.hpp"
+#include "util/applekeys.hpp"
 #include "devices/game/gamecontroller.hpp"
 #include "Module_ID.hpp"
 
@@ -53,14 +55,45 @@ void MenuInterface::displayFullScreen() { pushMenuEvent(MENU_DISPLAY_FULLSCREEN)
 void MenuInterface::editCopyScreen()   { pushMenuEvent(MENU_EDIT_COPY_SCREEN); }
 void MenuInterface::editPasteText()    { pushMenuEvent(MENU_EDIT_PASTE_TEXT); }
 void MenuInterface::fileSaveScreenshot() { pushMenuEvent(MENU_FILE_SAVE_SCREENSHOT); }
+void MenuInterface::fileSaveCollection() { pushMenuEvent(MENU_FILE_SAVE_COLLECTION); }
+
+bool MenuInterface::canSaveCollection() const {
+	const gs2pack::Session *session = gs2pack::active();
+	return session != nullptr && !session->save_token.empty() && !session->save_url.empty();
+}
 void MenuInterface::toggleMountDrivers() { pushMenuEvent(MENU_FILE_MOUNT_DRIVERS); }
+void MenuInterface::newDiskImage(int menu_code) { pushMenuEvent(menu_code); }
 
 void MenuInterface::toggleSleepMode() {
 	gs2_app_values.sleep_mode = !gs2_app_values.sleep_mode;
 }
 
+void MenuInterface::togglePauseWhenMinimized() {
+	SystemSettings::instance().toggle_pause_when_minimized();
+}
+
+void MenuInterface::toggleCpuTrace() {
+	const bool next = !getCpuTrace();
+	SystemSettings::instance().set_cpu_trace(next);
+	if (computer_ && computer_->cpu) {
+		computer_->cpu->trace = next;
+	}
+}
+
+void MenuInterface::toggleSaveTraceOnExit() {
+	SystemSettings::instance().toggle_save_trace_on_exit();
+}
+
 void MenuInterface::toggleAudioDecorrelation() {
 	if (computer_ && computer_->audio_system) computer_->audio_system->toggle_decorrelation();
+}
+
+void MenuInterface::setAyWaveform(int waveform) {
+	if (!computer_ || !computer_->audio_system) return;
+	if (waveform < 0 || waveform >= static_cast<int>(ay::Waveform::Count)) {
+		waveform = static_cast<int>(ay::Waveform::Square);
+	}
+	computer_->audio_system->set_ay_waveform(static_cast<ay::Waveform>(waveform));
 }
 
 void MenuInterface::toggleRightMouseAccel() {
@@ -69,6 +102,18 @@ void MenuInterface::toggleRightMouseAccel() {
 
 void MenuInterface::toggleCrtShader() {
 	if (computer_ && computer_->video_system) computer_->video_system->toggle_crt_shader();
+}
+
+void MenuInterface::toggleMonoPersistence() {
+	if (computer_ && computer_->video_system) {
+		video_system_t *vs = computer_->video_system;
+		vs->set_mono_persistence(!vs->mono_persistence_enabled);
+	}
+}
+
+void MenuInterface::setScaling(bool sharp) {
+	if (computer_ && computer_->video_system)
+		computer_->video_system->set_display_pixel_mode(sharp ? DM_PIXEL_SQUARE : DM_PIXEL_FUZZ);
 }
 
 void MenuInterface::toggleHudStats() {
@@ -99,6 +144,7 @@ int MenuInterface::getCurrentMonitor() {
 
 	if (vs->display_color_engine == DM_ENGINE_NTSC) return MONITOR_COMPOSITE;
 	if (vs->display_color_engine == DM_ENGINE_RGB)  return MONITOR_GS_RGB;
+	if (vs->display_color_engine == DM_ENGINE_GSCOMPOSITE) return MONITOR_GS_COMPOSITE;
 
 	switch (vs->display_mono_color) {
 		case DM_MONO_GREEN: return MONITOR_MONO_GREEN;
@@ -111,8 +157,26 @@ bool MenuInterface::getSleepMode() {
 	return gs2_app_values.sleep_mode;
 }
 
+bool MenuInterface::getPauseWhenMinimized() {
+	return SystemSettings::instance().pause_when_minimized();
+}
+
+bool MenuInterface::getCpuTrace() {
+	return (computer_ && computer_->cpu) ? computer_->cpu->trace
+	                                     : SystemSettings::instance().cpu_trace();
+}
+
+bool MenuInterface::getSaveTraceOnExit() {
+	return SystemSettings::instance().save_trace_on_exit();
+}
+
 bool MenuInterface::getAudioDecorrelation() {
 	return computer_ && computer_->audio_system ? computer_->audio_system->get_decorrelation() : false;
+}
+
+int MenuInterface::getAyWaveform() {
+	if (!computer_ || !computer_->audio_system) return static_cast<int>(ay::Waveform::Square);
+	return static_cast<int>(computer_->audio_system->get_ay_waveform());
 }
 
 bool MenuInterface::getRightMouseAccel() {
@@ -125,6 +189,20 @@ bool MenuInterface::getCrtShader() {
 
 bool MenuInterface::getCrtShaderAvailable() {
 	return computer_ && computer_->video_system ? computer_->video_system->crt_shader_available() : false;
+}
+
+bool MenuInterface::getMonoPersistence() {
+	return computer_ && computer_->video_system ? computer_->video_system->mono_persistence_enabled
+	                                            : SystemSettings::instance().mono_persistence();
+}
+
+bool MenuInterface::getMonoPersistenceAvailable() {
+	return computer_ && computer_->video_system ? computer_->video_system->mono_persistence_available() : false;
+}
+
+bool MenuInterface::getScalingSharp() {
+	return computer_ && computer_->video_system ? computer_->video_system->display_pixel_mode == DM_PIXEL_SQUARE
+	                                            : SystemSettings::instance().scaling_sharp();
 }
 
 bool MenuInterface::getHudStats() {
@@ -180,6 +258,30 @@ int MenuInterface::getCurrentControllerMode() {
 	gamec_state_t *gc = (gamec_state_t *)computer_->get_module_state(MODULE_GAMECONTROLLER);
 	if (!gc) return JOYSTICK_APPLE_GAMEPAD;
 	return (int)get_joystick_mode(gc);
+}
+
+void MenuInterface::setJoyportSelect(int select) {
+	switch (select) {
+		case JOYPORT_SELECT_LEFT:   pushMenuEvent(MENU_CONTROLLER_JOYPORT_LEFT);   break;
+		case JOYPORT_SELECT_CENTER: pushMenuEvent(MENU_CONTROLLER_JOYPORT_CENTER); break;
+		case JOYPORT_SELECT_RIGHT:  pushMenuEvent(MENU_CONTROLLER_JOYPORT_RIGHT);  break;
+	}
+}
+
+int MenuInterface::getJoyportSelect() {
+	return (int)get_joyport_select();
+}
+
+void MenuInterface::setAppleKeyLayout(int layout) {
+	if (layout < 0 || layout > static_cast<int>(AppleKeyLayout::LeftOptionOpenApple)) {
+		return;
+	}
+	SystemSettings::instance().set_apple_keys(
+		apple_key_layout_id(static_cast<AppleKeyLayout>(layout)));
+}
+
+int MenuInterface::getAppleKeyLayout() {
+	return static_cast<int>(current_apple_key_layout());
 }
 
 std::vector<MenuDriveInfo> MenuInterface::getDriveList() {

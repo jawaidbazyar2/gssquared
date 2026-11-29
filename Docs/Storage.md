@@ -10,11 +10,31 @@ GS2 supports the following virtual disk media formats:
 | .2mg | 140K, 800K | 5.25 and 3.5 |
 | .woz 1.0 | 140K, 800K | 5.25 and 3.5 |
 | .woz 2.0 | 140K, 800K | 5.25 and 3.5 |
-| .hdv, .img | any | Can be any size, raw block device |
-| .iso | any | CD-ROM dump: raw 512-byte blocks, always write-protected. If the image has an Apple Partition Map, BazFast mounts each ProDOS and HFS partition as its own SmartPort unit |
-| .pmap | any .2mg, .hdv, .img, .po, .iso | "Partition Map" to mount multiple hard drive images at once |
+| .woz 2.1 | — | Not supported yet |
+| .hdv, .img, .hda | any | Can be any size, raw block device. * |
+| .iso | any | CD-ROM dump: raw 512-byte blocks, always write-protected * |
+| .pmap | any .2mg, .hdv, .img, .hda, .po, .iso | "Partition Map" to mount multiple hard drive images at once |
 
-Woz format is the heart of GS2 floppy emulation. GS2 supports copy-protected 5.25 and 3.5 disks in Woz format, even ones with half tracks, quarter tracks, spiral tracks, weak bits, etc etc. Virtually any copy-protected Woz image should work fine in GS2.
+* If the image has an Apple Partition Map, BazFast mounts each ProDOS and HFS partition as its own SmartPort unit 
+
+A `.gs2pack` is a container that holds a machine config together with disk images in the formats above. See [GS2 Packs](Gs2Pack.md).
+
+Woz format is the heart of GS2 floppy emulation. GS2 supports copy-protected 5.25 and 3.5 disks in WOZ 1.0 and 2.0, including weak bits and spiral tracks. **Half- and quarter-track seeks on 5.25″ are supported**. Cassette tape load/save is [intentionally omitted](Unimplemented.md).
+
+## Creating a blank image
+
+**File → New Disk Image** writes a new file via the system save dialog. It does **not** mount the image.
+
+| Menu item | Typical use |
+|---|---|
+| 5.25 Unformatted | Format from DOS / ProDOS / a copier |
+| 5.25 Formatted DOS 3.3 | Immediate DOS 3.3 data disk |
+| 5.25 Formatted ProDOS | Immediate ProDOS 5.25″ volume |
+| 3.5 Formatted ProDOS | Immediate ProDOS 800K volume |
+| 32M HD Unformatted | Raw 32M image, for formatting as HFS or another filesystem from GS/OS |
+| 32M HD Formatted ProDOS | Immediate 32M ProDOS volume on BazFast |
+
+Full walkthrough: [Blank Disk Images](BlankFloppy.md).
 
 ## Mounting disks
 
@@ -38,15 +58,24 @@ Once done, Close the OSD (F4 again or the OSD Button).
 
 You can choose a storage device from the menu (**File → Drives**), and mount/unmount images to the device the same as above.
 
+### Drag and Drop
+
+If you drag a file from your operating system Finder / Explorer / Linuxything on top of GS2, the Control Panel will automatically open, and then you can drag the disk image on top of the drive you want to mount on.
+
+In the [browser build](Web.md), mounts use a file picker or drag-drop into an in-memory filesystem. They are **not saved across a page reload**.
+
 ### Mount Drivers
 
 **File → Mount Drivers** mounts GSSquared’s built-in drivers disk (`/GS2.DRIVERS`) onto an empty BazFast drive. Check the menu item to mount; uncheck it to unmount that same drive.
 
-The image is write-protected. It currently includes the Host FST driver files (see [Host FST](HostFST.md)). The menu item is grayed out if the current machine has no BazFast card, or if emulation is not running. If all six BazFast icons already have media mounted, Mount Drivers does nothing until you free a drive.
+The image is write-protected. Run the installer on that volume; it has options to install **Host FST**, **Marinetti**, and **Uthernet II**. See [Host FST](HostFST.md) and [Uthernet II](Cards_UthernetII.md). The menu item is grayed out if the current machine has no BazFast card, or if emulation is not running. If all six BazFast icons already have media mounted, Mount Drivers does nothing until you free a drive.
 
-### Drag and Drop
+## Controllers
 
-If you drag a file from your operating system Finder / Explorer / Linuxything on top of GS2, the Control Panel will automatically open, and then you can drag the disk image on top of the drive you want to mount on.
+* **Disk II** (`disk_ii`) — expansion card, typically slot 6, two 5.25″ drives. You can install more than one controller. See the 5.25″ notes below.
+* **IWM** (Integrated Woz Machine) — built into Apple IIgs platforms (not a slot card). Provides 5.25″ and 3.5″ (800K) drives. The HUD / Control Panel drive icons are the IIgs AppleDisk set.
+* **BazFast** (`bazfast3`) — SmartPort block storage, up to six drive icons. See below.
+* **`prodos_block` / `prodos_block2`** — older generic ProDOS block cards. Deprecated; use BazFast for new configs.
 
 ## Drive-specific details:
 
@@ -58,12 +87,12 @@ Because .nib format loses information about which FF nybbles are 10-bit sync byt
 
 * 3.5" Drives
 
-You can mount any 800K image onto a 3.5 drive. As with a 5.25 floppy, changes are hald in memory until you unmount, and you'll be asked then if you want to save changes back to the original disk image file.
+You can mount any 800K image onto a 3.5 drive. As with a 5.25 floppy, changes are held in memory until you unmount, and you'll be asked then if you want to save changes back to the original disk image file.
 
 
 * BazFast
 
-BazFast is a SmartPort hard drive device - you can mount any kind of media 800K or larger to the BazFast device. You can mount a 140K media, however, ProDOS assumes a 140K media is a Disk II and will usually crash trying to use such a disk.
+BazFast is a SmartPort hard drive device — mount 512-byte block images **800K or larger**. 140K images are refused (ProDOS treats that size as a Disk II); put those on a 5.25" drive. The same host file cannot be mounted twice.
 
 BazFast transfers data into the emulated machine using a kind of "Super DMA" that takes no processor cycles. It's about as fast as it can get.
 
@@ -75,7 +104,7 @@ Unlike the other drive types that *replace* any existing image when mounting a n
 
 Clicking on a BazFast drive that has images mounted, will unmount -all- the images under that icon.
 
-In addition to .hdv, .2mg, .po, .img, BazFast can mount a .pmap file. .pmap is a text file that contains a list of filenames of image files. For example:
+In addition to .hdv, .2mg, .po, .img, .hda, BazFast can mount a .pmap file. .pmap is a text file that contains a list of filenames of image files. For example:
 
 wita2gs.pmap:
 ```
@@ -90,11 +119,11 @@ G_Games with Path Mods.hdv
 
 If you mount this pmap on a BazFast device, all 7 images will be mounted at once, a big time-saver for those with complex setups, multi-disk collections like What Is the AppleIIgs or Golden Orchard.
 
-BazFast also understands **Apple Partition Map** (APM) images — the on-disk partition scheme used on many 1990s Macintosh / Apple IIgs CD-ROMs and some hard disks. Mounting an APM `.iso` (or an APM `.hdv` / `.img`) on a BazFast icon expands each `Apple_PRODOS` and `Apple_HFS` partition into its own SmartPort unit, the same way a `.pmap` expands a list of files. Driver, free-space, and partition-map entries are skipped. `.iso` images are always mounted write-protected. They are identified as CD-ROM on the host, but BazFast still reports SmartPort device type `$02` (hard disk): GS/OS treats `$05` as SCSI and prompts for a SCSI driver. A plain ISO 9660 disc with no APM is mounted as a single block device (GS/OS already has an ISO 9660 FST). An APM image that contains no ProDOS or HFS partitions is refused.
+BazFast also understands **Apple Partition Map** (APM) images — the on-disk partition scheme used on many 1990s Macintosh / Apple IIgs CD-ROMs and some hard disks such as BlueSCSI images. Mounting an APM `.iso` (or an APM `.hdv` / `.img` / `.hda`) on a BazFast icon expands each `Apple_PRODOS` and `Apple_HFS` partition into its own SmartPort unit, the same way a `.pmap` expands a list of files. Driver, free-space, and partition-map entries are skipped. `.iso` images are always mounted write-protected. They are identified as CD-ROM on the host, but BazFast still reports SmartPort device type `$02` (hard disk) - and GS/OS shows the hard drive icon. This is a GS/OS-SmartPort limitation. A plain ISO 9660 disc with no APM is mounted as a single block device (GS/OS already has an ISO 9660 FST). An APM image that contains no ProDOS or HFS partitions is refused.
 
 ## Host FST
 
-Host FST shares a folder on your real computer with GS/OS as the **`:Host`** volume. Full setup (Mount Drivers, copy **Host.FST** / **Host.Driver** into `System/FSTs` and `System/Drivers`, and **Host Folder…**) is in [Host FST](HostFST.md).
+Host FST shares a folder on your real computer with GS/OS as the **`:Host`** volume. Full setup (Mount Drivers, run the installer and choose **Host FST**, and the Control Panel Connections **Host Folder** section) is in [Host FST](HostFST.md).
 
 ## Write-protection
 

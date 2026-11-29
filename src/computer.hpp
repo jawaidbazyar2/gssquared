@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <vector>
 #include <string>
@@ -32,7 +34,7 @@ struct debug_window_t; // don't bring in debugwindow.hpp, it would create a depe
 struct video_system_t; // same.
 class Mounts;
 class Connections;
-class EventTimer;
+class SerialPortManager;
 class VideoScannerII;
 class ResetController;
 class BreakpointTable;
@@ -62,6 +64,9 @@ enum : uint32_t {
     DEVOP_STATE_SET = 2,
 };
 
+/** Headless constructor. Defined only by the unbuilt apps/iiemmutest. */
+struct computer_bare_t {};
+
 struct computer_t {
 
     using ResetHandler = std::function<bool (bool cold_start)>;
@@ -80,6 +85,7 @@ struct computer_t {
     };
 
     computer_t(NClockII *clock);
+    explicit computer_t(computer_bare_t);
     ~computer_t();
 
     cpu_state *cpu = nullptr;
@@ -106,10 +112,6 @@ struct computer_t {
 
     AudioSystem *audio_system = nullptr;
     SoundEffect *sound_effect = nullptr;
-    
-    EventTimer *event_timer = nullptr;
-    EventTimer *vid_event_timer = nullptr;
-    EventTimer *cpu_event_timer = nullptr;
 
     EventQueue *event_queue = nullptr;
 
@@ -117,6 +119,7 @@ struct computer_t {
 
     Mounts *mounts = nullptr;
     Connections *connections = nullptr;
+    SerialPortManager *serial_ports = nullptr;
 
     /** UI drive key used by File > Mount Drivers (BazFast 3 + drivers.hdv). */
     std::optional<storage_key_t> drivers_mount_key;
@@ -124,7 +127,12 @@ struct computer_t {
     // For use by OSD.
     int system_id = -1;
     const SystemConfig_t *system_config_override = nullptr;
-    std::string machine_id;  // UUID from .gs2 / builtin; keys PrefPath/bram/<id>.bin
+    std::string machine_id;   // UUID from .gs2 / builtin
+    std::string config_path;  // loaded .gs2 path; BRAM is stored in that file
+    std::optional<std::array<uint8_t, 256>> initial_bram;
+    std::function<void(const uint8_t *data, size_t len)> bram_persist;
+    std::function<void()> bram_flush;
+    std::function<bool(uint8_t *out)> bram_copy;
 
     std::vector<ResetHandler> reset_handlers;
     std::vector<ShutdownHandler> shutdown_handlers;
@@ -181,7 +189,13 @@ struct computer_t {
     int powerup_reset_cycles = 2;
     uint64_t last_reset = 0;
 
-    clock_mode_t old_speed;
+    clock_mode_t old_speed = CLOCK_1_024MHZ;
+    /** True only after RMB / Insert captured old_speed. An unpaired release must not restore it. */
+    bool temp_speed_saved = false;
+
+    void begin_temp_speed_boost();
+    /** Restore the captured speed. Returns false when no boost is active. */
+    bool end_temp_speed_boost();
 
     void set_clock(NClockII *clock); 
     inline void set_idle_percent(float idle_percent) { this->idle_percent = idle_percent; }
@@ -204,6 +218,18 @@ struct computer_t {
     void set_system_config(const SystemConfig_t *system_config) { this->system_config_override = system_config; }
     void set_machine_id(const std::string& id) { machine_id = id; }
     const std::string& get_machine_id() const { return machine_id; }
+    void set_config_path(const std::string& path) { config_path = path; }
+    const std::string& get_config_path() const { return config_path; }
+    void set_initial_bram(const uint8_t *data, size_t len);
+    bool get_initial_bram(uint8_t out[256]) const;
+    void set_bram_persist_handler(std::function<void(const uint8_t *data, size_t len)> handler);
+    void persist_bram(const uint8_t *data, size_t len) const;
+    /** Copy live IIgs battery RAM into the config file without tearing the machine down. */
+    void set_bram_flush_handler(std::function<void()> handler);
+    void flush_bram() const;
+    /** Copy live IIgs battery RAM. False when this machine has no RTC. */
+    void set_bram_copy_handler(std::function<bool(uint8_t *out)> handler);
+    bool copy_live_bram(uint8_t out[256]) const;
     inline SystemConfig_t *get_system() {
         return system_config_override
             ? const_cast<SystemConfig_t *>(system_config_override)

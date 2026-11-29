@@ -9,7 +9,21 @@ build/
 build/*
 gs2.dSYM/
 hw.dSYM/
-testdev/
+testdev/*
+!testdev/gputest/
+testdev/gputest/*
+!testdev/gputest/*.s
+!testdev/gputest/Makefile
+!testdev/gputest/README.md
+!testdev/hosttext/
+testdev/hosttext/*
+!testdev/hosttext/*.s
+!testdev/hosttext/Makefile
+!testdev/hosttext/README.md
+!testdev/adbtest/
+testdev/adbtest/*
+!testdev/adbtest/*.s
+!testdev/adbtest/Makefile
 CMakeCache.txt
 **/cmake_install.cmake
 cmake_install.cmake
@@ -40,6 +54,10 @@ cfg/*
 src/devices/es5503/es5503.hpp
 src/devices/es5503/mame5503.cpp
 src/devices/es5503/comparison_report.md
+
+# Release orchestrator (local host aliases / collected assets)
+scripts/release/hosts.toml
+.release/
 
 # Python
 __pycache__/

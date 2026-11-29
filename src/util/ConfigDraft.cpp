@@ -43,13 +43,22 @@ void push_drive(std::vector<drive_spec_t>& out, uint16_t slot, uint16_t drive, d
 }
 
 void push_port(std::vector<connection_port_spec_t>& out, int slot, const std::string& name,
-               connection_port_kind_t kind) {
+               connection_port_kind_t kind, bool offers_printer = false) {
     connection_port_spec_t spec;
     spec.key = connection_key_t{slot, "a"};
     spec.display_name = name;
     spec.kind = kind;
     spec.device = connection_device_type_t::NONE;
+    spec.offers_printer = offers_printer;
     out.push_back(std::move(spec));
+}
+
+void seed_display(SystemConfig_t& config) {
+    if (config.display_monitor == DISPLAY_MONITOR_UNSET) {
+        config.display_monitor = platform_is_iigs(config.platform_id)
+                                     ? DISPLAY_MONITOR_RGB
+                                     : DISPLAY_MONITOR_COMPOSITE;
+    }
 }
 
 bool device_allowed_on_platform(device_id id, PlatformId_t platform) {
@@ -117,8 +126,8 @@ std::vector<connection_port_spec_t> derive_ports_from_config(
     std::vector<connection_port_spec_t> out;
 
     if (platform_is_iigs(platform_id)) {
-        push_port(out, 1, "Serial Slot 1", connection_port_kind_t::SERIAL);
-        push_port(out, 2, "Serial Slot 2", connection_port_kind_t::SERIAL);
+        push_port(out, 1, "Serial Slot 1", connection_port_kind_t::SERIAL, true);
+        push_port(out, 2, "Serial Slot 2", connection_port_kind_t::SERIAL, true);
     }
 
     for (int slot = 0; slot < NUM_SLOTS; ++slot) {
@@ -126,7 +135,7 @@ std::vector<connection_port_spec_t> derive_ports_from_config(
         if (id == DEVICE_ID_SUPER_SERIAL) {
             char name[32];
             std::snprintf(name, sizeof(name), "SSC Slot %d", slot);
-            push_port(out, slot, name, connection_port_kind_t::SERIAL);
+            push_port(out, slot, name, connection_port_kind_t::SERIAL, true);
         } else if (id == DEVICE_ID_PARALLEL) {
             char name[32];
             std::snprintf(name, sizeof(name), "Parallel Slot %d", slot);
@@ -156,6 +165,7 @@ void ConfigDraft::reset_for_platform(PlatformId_t platform_id) {
     path_.clear();
     mounts_.clear();
     connections_.clear();
+    bram_.reset();
     config_ = {};
     for (int i = 0; i < NUM_SLOTS; ++i) {
         config_.slot_devices[i] = DEVICE_ID_NONE;
@@ -164,6 +174,7 @@ void ConfigDraft::reset_for_platform(PlatformId_t platform_id) {
     config_.builtin = false;
     config_.clock_set = CLOCK_SET_US;
     config_.scanner_type = draft_derive_scanner(platform_id, config_.clock_set);
+    seed_display(config_);
 
     name_ = std::string("New ") + platform_name(platform_id);
     description_ = "Custom system configuration";
@@ -187,7 +198,15 @@ void ConfigDraft::load_from(const SystemConfig& config) {
     config_ = config.config();
     mounts_ = config.mounts();
     connections_ = config.connections();
+    if (config.has_bram() && config.bram_data()) {
+        std::array<uint8_t, 256> bytes{};
+        std::copy(config.bram_data(), config.bram_data() + 256, bytes.begin());
+        bram_ = bytes;
+    } else {
+        bram_.reset();
+    }
     prune_orphan_connections();
+    seed_display(config_);
     sync_pointers();
 }
 
@@ -200,6 +219,8 @@ void ConfigDraft::load_from_builtin(const SystemConfig_t& config) {
     config_.builtin = false;
     mounts_.clear();
     connections_.clear();
+    bram_.reset();
+    seed_display(config_);
     sync_pointers();
 }
 
@@ -228,6 +249,9 @@ void ConfigDraft::set_platform(PlatformId_t platform_id) {
         config_.clock_set = CLOCK_SET_US;
     }
     config_.scanner_type = draft_derive_scanner(platform_id, config_.clock_set);
+    config_.clock_mode = INVALID_CLOCK_MODE;
+    config_.display_monitor = DISPLAY_MONITOR_UNSET;
+    seed_display(config_);
 
     for (int slot = 0; slot < NUM_SLOTS; ++slot) {
         device_id id = config_.slot_devices[slot];
@@ -287,9 +311,21 @@ void ConfigDraft::prune_orphan_connections() {
         for (const auto& p : ports) {
             if (p.key != nk) continue;
             matched = true;
-            if (p.kind == connection_port_kind_t::PARALLEL &&
-                connection_device_type_from_string(c.device) == connection_device_type_t::MODEM) {
+            if (p.kind == connection_port_kind_t::PARALLEL) {
+                const connection_device_type_t dt = connection_device_type_from_string(c.device);
+                if (dt == connection_device_type_t::MODEM ||
+                    dt == connection_device_type_t::SERIAL ||
+                    dt == connection_device_type_t::NET_PRINTER) {
+                    c.device = "file";
+                    c.path.clear();
+                    c.host.clear();
+                    c.tcp_port = 0;
+                }
+            }
+            if (!p.offers_printer &&
+                connection_device_type_from_string(c.device) == connection_device_type_t::PRINTER) {
                 c.device = "file";
+                c.path.clear();
             }
             break;
         }
@@ -300,35 +336,52 @@ void ConfigDraft::prune_orphan_connections() {
     connections_ = std::move(kept);
 }
 
-void ConfigDraft::set_connection(connection_key_t key, connection_device_type_t device) {
+void ConfigDraft::set_connection(connection_key_t key, connection_device_type_t device,
+                                const std::string &path, const std::string &host, int tcp_port) {
     key = normalize_connection_key(key.slot, key.port);
     // Find port kind for validation.
     const auto ports = derive_ports_from_config(config_.platform_id, config_.slot_devices);
     connection_port_kind_t kind = connection_port_kind_t::SERIAL;
+    bool offers_printer = false;
     bool found = false;
     for (const auto& p : ports) {
         if (p.key == key) {
             kind = p.kind;
+            offers_printer = p.offers_printer;
             found = true;
             break;
         }
     }
     if (!found) return;
-    if (!connection_device_allowed(kind, device)) return;
+    if (!connection_device_allowed(kind, device, offers_printer)) return;
+
+    auto apply_fields = [&](connection_config_t &c) {
+        c.slot = key.slot;
+        c.port = key.port;
+        c.device = connection_device_type_name(device);
+        if (device == connection_device_type_t::SERIAL) {
+            c.path = path;
+        } else {
+            c.path.clear();
+        }
+        if (device == connection_device_type_t::NET_PRINTER) {
+            c.host = host;
+            c.tcp_port = tcp_port;
+        } else {
+            c.host.clear();
+            c.tcp_port = 0;
+        }
+    };
 
     for (auto& c : connections_) {
         const connection_key_t nk = normalize_connection_key(c.slot, c.port);
         if (nk == key) {
-            c.slot = key.slot;
-            c.port = key.port;
-            c.device = connection_device_type_name(device);
+            apply_fields(c);
             return;
         }
     }
     connection_config_t c;
-    c.slot = key.slot;
-    c.port = key.port;
-    c.device = connection_device_type_name(device);
+    apply_fields(c);
     connections_.push_back(std::move(c));
 }
 
@@ -363,6 +416,9 @@ std::vector<connection_port_spec_t> ConfigDraft::port_specs() const {
         for (const auto& c : connections_) {
             if (normalize_connection_key(c.slot, c.port) == spec.key) {
                 spec.device = connection_device_type_from_string(c.device);
+                spec.path = c.path;
+                spec.host = c.host;
+                spec.tcp_port = c.tcp_port;
                 break;
             }
         }

@@ -8,7 +8,7 @@ Uthernet II is an Ethernet card for the Apple IIe and Apple IIgs. In GSSquared i
 - Uses user-space networking (slirp): HTTP, DHCP, and many TCP apps work out of the box on macOS, Windows, and Linux.
 - No root/admin privileges, TAP device, or WinPcap/Npcap install required for normal use.
 
-**Limits:** The guest is behind NAT. Local LAN broadcast / SMB discovery of machines on your real network generally will not work. Passive browsing and many TCP clients are fine; active-mode FTP is unreliable under double NAT.
+**Limits:** The guest is behind NAT. Local LAN broadcast / SMB discovery of machines on your real network generally will not work. Passive browsing and many TCP clients are fine; active-mode FTP is unreliable under double NAT. Uthernet II / slirp is **not available** in the [browser build](Web.md).
 
 ## How to enable it
 
@@ -44,7 +44,7 @@ A slot mismatch usually shows as `w5100.eth: No hardware`.
 
 ### GS/OS / Marinetti
 
-Install and configure Marinetti (or another IIgs TCP stack) for Uthernet II in the slot you chose. With DHCP, the guest typically receives an address on slirp’s private `/24` (gateway often `.2`, DNS `.3`).
+**File → Mount Drivers** mounts `/GS2.DRIVERS`. Run the installer on that volume and choose **Marinetti** and **Uthernet II** (and **Host FST** if you want `:Host` as well). Then configure Marinetti for Uthernet II in the slot you chose. With DHCP, the guest typically receives an address on slirp’s private `/24` (gateway often `.2`, DNS `.3`).
 
 ## Related
 

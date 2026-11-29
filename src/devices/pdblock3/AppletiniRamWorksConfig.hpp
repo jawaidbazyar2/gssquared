@@ -12,7 +12,7 @@ inline bool should_enable_appletini_ramworks(const SystemConfig_t& config)
         return false;
     }
     for (const device_id id : config.slot_devices) {
-        if (id == DEVICE_ID_MEM_EXPANSION) {
+        if (id == DEVICE_ID_MEM_EXPANSION || id == DEVICE_ID_RAMWORKS) {
             return false;
         }
     }

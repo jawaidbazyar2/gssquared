@@ -28,8 +28,8 @@ project(gssquared)
 ################################################################################
 
 # Define base version (major.minor)
-set(VERSION_MAJOR "0")
-set(VERSION_MINOR "10")
+set(VERSION_MAJOR "1")
+set(VERSION_MINOR "1")
 
 # Get git commit count for patch version (auto-incrementing)
 find_package(Git QUIET)
@@ -140,11 +140,18 @@ file(GLOB_RECURSE GS2_ASSET_FILES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/assets/shaders/*"
     "${CMAKE_SOURCE_DIR}/assets/gs2/*"
     "${CMAKE_SOURCE_DIR}/assets/vdisk/*"
+    "${CMAKE_SOURCE_DIR}/assets/floppyimages/*"
 )
 list(APPEND GS2_ASSET_FILES
     "${CMAKE_SOURCE_DIR}/assets/img/atlas.png"
     "${CMAKE_SOURCE_DIR}/assets/img/gs2.icns"
+    "${CMAKE_SOURCE_DIR}/assets/img/gs2-config.icns"
     "${CMAKE_SOURCE_DIR}/assets/img/IBM_VGA_8x16.png"
+    "${CMAKE_SOURCE_DIR}/assets/img/gs2-config.iconset/icon_16x16.png"
+    "${CMAKE_SOURCE_DIR}/assets/img/gs2-config.iconset/icon_32x32.png"
+    "${CMAKE_SOURCE_DIR}/assets/img/gs2-config.iconset/icon_48x48.png"
+    "${CMAKE_SOURCE_DIR}/assets/img/gs2-config.iconset/icon_128x128.png"
+    "${CMAKE_SOURCE_DIR}/assets/img/gs2-config.iconset/icon_256x256.png"
 )
 
 # Per-directory stamps: if a tree is deleted (e.g. build/resources/roms), its
@@ -157,6 +164,7 @@ set(GS2_RESOURCES_STAMPS
     "${CMAKE_BINARY_DIR}/resources/shaders/.assembled.stamp"
     "${CMAKE_BINARY_DIR}/resources/gs2/.assembled.stamp"
     "${CMAKE_BINARY_DIR}/resources/img/.assembled.stamp"
+    "${CMAKE_BINARY_DIR}/resources/floppyimages/.assembled.stamp"
 )
 
 add_custom_command(
@@ -170,17 +178,25 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/shaders
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/gs2
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/vdisk
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/resources/floppyimages
 
     # Copy static resources
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/assets/img/atlas.png ${CMAKE_BINARY_DIR}/resources/img/atlas.png
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/assets/img/gs2.icns ${CMAKE_BINARY_DIR}/resources/gs2.icns
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/assets/img/gs2-config.icns ${CMAKE_BINARY_DIR}/resources/gs2-config.icns
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/assets/img/IBM_VGA_8x16.png ${CMAKE_BINARY_DIR}/resources/img/IBM_VGA_8x16.png
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/assets/img/gs2-config.iconset/icon_16x16.png ${CMAKE_BINARY_DIR}/resources/img/mimetype-gs2-16.png
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/assets/img/gs2-config.iconset/icon_32x32.png ${CMAKE_BINARY_DIR}/resources/img/mimetype-gs2-32.png
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/assets/img/gs2-config.iconset/icon_48x48.png ${CMAKE_BINARY_DIR}/resources/img/mimetype-gs2-48.png
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/assets/img/gs2-config.iconset/icon_128x128.png ${CMAKE_BINARY_DIR}/resources/img/mimetype-gs2-128.png
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/assets/img/gs2-config.iconset/icon_256x256.png ${CMAKE_BINARY_DIR}/resources/img/mimetype-gs2-256.png
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/roms ${CMAKE_BINARY_DIR}/resources/roms
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/sounds ${CMAKE_BINARY_DIR}/resources/sounds
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/fonts ${CMAKE_BINARY_DIR}/resources/fonts
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/shaders ${CMAKE_BINARY_DIR}/resources/shaders
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/gs2 ${CMAKE_BINARY_DIR}/resources/gs2
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/vdisk ${CMAKE_BINARY_DIR}/resources/vdisk
+    COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/floppyimages ${CMAKE_BINARY_DIR}/resources/floppyimages
 
     COMMAND ${CMAKE_COMMAND} -E touch ${GS2_RESOURCES_STAMPS}
     DEPENDS ${GS2_ASSET_FILES}
@@ -254,6 +270,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED True)
 if(EMSCRIPTEN)
     add_compile_options(-pthread)
     add_link_options(-pthread)
+    # Emscripten defaults to DISABLE_EXCEPTION_CATCHING, which turns every throw
+    # into an abort even where we catch it (toml++ throws parse_error when a .gs2
+    # is missing or malformed — SystemConfig::load catches that and falls back).
+    add_compile_options(-fexceptions)
+    add_link_options(-fexceptions)
 endif()
 
 configure_sdl_builds()
@@ -311,6 +332,10 @@ target_include_directories(gs2_headers
     INTERFACE ${PROJECT_BINARY_DIR}/generated
     INTERFACE ${CMAKE_BINARY_DIR}/cfg
 )
+# Debug builds append " [Debug]" to window titles (see gs2_window_title).
+target_compile_definitions(gs2_headers INTERFACE
+    $<$<CONFIG:Debug>:GS2_DEBUG_BUILD>
+)
 
 # all following targets will link to SDL3
 link_libraries(gs2_headers ${GS2_SDL3} ${GS2_SDL3_NET})
@@ -340,12 +365,28 @@ add_library(gs2_devices_speaker     src/devices/speaker/speaker.cpp )
 
 add_library(gs2_devices_memexp     src/devices/memoryexpansion/memexp.cpp )
 
+add_library(gs2_devices_ramworks   src/devices/ramworks/ramworks.cpp )
+
 add_library(gs2_devices_parallel     src/devices/parallel/parallel.cpp )
 target_link_libraries(gs2_devices_parallel PUBLIC gs2_serial_devices)
 
 add_library(gs2_devices_videx     src/devices/videx/videx.cpp src/devices/videx/videx_80x24.cpp )
 
-add_library(gs2_devices_mockingboard     src/devices/mockingboard/mb2.cpp )
+add_library(gs2_devices_mockingboard
+    src/devices/mockingboard/mb2.cpp
+    src/devices/mockingboard/ssi263/ssi263.c
+    src/devices/mockingboard/ssi263/ssi263dsp.c
+)
+set_source_files_properties(
+    src/devices/mockingboard/ssi263/ssi263.c
+    src/devices/mockingboard/ssi263/ssi263dsp.c
+    PROPERTIES LANGUAGE C
+)
+target_include_directories(gs2_devices_mockingboard PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/devices/mockingboard
+)
+# Static link: don't dllexport/visibility-default the engine symbols.
+target_compile_definitions(gs2_devices_mockingboard PRIVATE SSI263_API=)
 
 # Apple Mouse III (PIA+6805 / Apple ROM). Former BazMouse sources remain under
 # src/devices/applemouseii/ but are not built.
@@ -354,8 +395,6 @@ add_library(gs2_devices_mouse
     src/devices/applemouseiii/MouseController.cpp
     src/devices/applemouseiii/PIA6520.cpp
 )
-
-add_library(gs2_devices_iiememory src/devices/iiememory/iiememory.cpp)
 
 add_library(gs2_devices_ensoniq src/devices/es5503/ensoniq.cpp src/devices/es5503/soundglu.cpp)
 
@@ -368,14 +407,22 @@ target_link_libraries(gs2_devices_ssc PUBLIC gs2_serial_devices)
 add_library(gs2_devices_secondsight
     src/devices/secondsight/secondsight.cpp
     src/devices/secondsight/ss_a2_text_sync.cpp
+    src/devices/secondsight/ss_host_text.cpp
+    src/devices/secondsight/ss_gpu_text.cpp
+    src/devices/secondsight/ss_gpu.cpp
     src/devices/secondsight/ppu_render.cpp
     src/devices/secondsight/vga_render_8.cpp
     src/devices/secondsight/vga_render_16.cpp
     src/devices/secondsight/vga_render_24.cpp
     src/devices/secondsight/vga_render_text_9x16.cpp
     src/devices/secondsight/vga_render_text_9x16_present.cpp
+    src/devices/secondsight/vga_render_text_8x8.cpp
+    src/devices/secondsight/vga_render_text_8x8_present.cpp
 )
 target_link_libraries(gs2_devices_secondsight PRIVATE ${GS2_SDL3_IMAGE} gs2_displaypp gs2_paths)
+
+add_library(gs2_devices_voc src/devices/voc/voc.cpp)
+target_link_libraries(gs2_devices_voc PRIVATE gs2_displaypp)
 
 add_library(gs2_devices_iwm src/devices/iwm/iwm_device.cpp)
 
@@ -455,7 +502,7 @@ add_library(gs2_debugger  src/debugger/debugwindow.cpp src/debugger/Monitor.cpp
     src/debugger/DebugProtocolServer.cpp src/debugger/BreakpointTable.cpp
     src/debugger/DebugVideoView.cpp)
 
-add_library(gs2_mmu src/mmus/mmu.cpp src/mmus/mmu_ii.cpp src/mmus/mmu_iie.cpp src/mmus/mmu_iigs.cpp)
+add_library(gs2_mmu src/mmus/mmu.cpp src/mmus/mmu_ii.cpp src/mmus/mmu_iie.cpp src/mmus/mmu_iie2.cpp src/mmus/mmu_iigs.cpp)
 
 #add_library(gs2_cpu src/cpus/cpu_6502.cpp src/cpus/cpu_65c02.cpp src/cpu.cpp )
 #add_library(gs2_cpu src/cpus/core_6502.cpp src/cpu.cpp )
@@ -467,22 +514,39 @@ add_library(gs2_computer src/computer.cpp )
 
 add_library(gs2_event_dispatcher src/util/EventDispatcher.cpp )
 
-add_library(gs2_serial_devices src/serial_devices/SerialDevice.cpp
+if(APPLE)
+    set(GS2_HOST_SERIAL_SRC src/serial_devices/host/HostSerial_macos.cpp)
+elseif(WIN32)
+    set(GS2_HOST_SERIAL_SRC src/serial_devices/host/HostSerial_win32.cpp)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(GS2_HOST_SERIAL_SRC src/serial_devices/host/HostSerial_linux.cpp)
+else()
+    set(GS2_HOST_SERIAL_SRC src/serial_devices/host/HostSerial_stub.cpp)
+endif()
+add_library(gs2_serial_devices
+    src/serial_devices/SerialDevice.cpp
+    src/serial_devices/print/Gs2PrintSession.cpp
+    src/serial_devices/netprinter/NetPrinterDevice.cpp
+    ${GS2_HOST_SERIAL_SRC}
 )
+if(WIN32)
+    target_link_libraries(gs2_serial_devices PUBLIC ws2_32 shell32)
+endif()
 add_library(gs2_util src/util/media.cpp src/util/apm.cpp src/util/ResourceFile.cpp src/util/dialog.cpp src/util/mount.cpp
     src/util/Connections.cpp
     #src/util/soundeffects.cpp 
     src/util/SoundEffect.cpp
     src/util/EventQueue.cpp src/util/Event.cpp src/util/EventTimer.cpp src/util/TextRenderer.cpp
     src/util/HexDecode.cpp src/util/DeviceFrameDispatcher.cpp src/util/Metrics.cpp
-    src/util/MenuInterface.cpp)
+    src/util/MenuInterface.cpp src/util/BlankDisk.cpp src/util/ProDOSFormat.cpp
+    src/util/CheckForUpdates.cpp)
 
 add_library(gs2_ui src/ui/AssetAtlas.cpp src/ui/Container.cpp src/ui/DiskII_Button.cpp src/ui/AppleDisk_525_Button.cpp src/ui/AppleDisk_35_Button.cpp src/ui/Unidisk_Button.cpp
     src/ui/MousePositionTile.cpp src/ui/OSD.cpp src/ui/Tile.cpp src/ui/Button.cpp src/ui/MainAtlas.cpp src/ui/ModalContainer.cpp
     src/ui/FadeButton.cpp src/ui/Clipboard.cpp src/ui/ScreenshotWriter.cpp src/ui/TextInput.cpp src/ui/SelectSystem.cpp src/ui/SystemButton.cpp
-    src/ui/LabeledButton.cpp src/ui/FadeContainer.cpp src/ui/SlotButton.cpp src/ui/StatusMessage.cpp src/ui/DrivesHUD.cpp
+    src/ui/LabeledButton.cpp src/ui/FaceButton.cpp src/ui/FadeContainer.cpp src/ui/SlotButton.cpp src/ui/StatusMessage.cpp src/ui/DrivesHUD.cpp
     src/ui/SpeedSelect.cpp src/ui/HoverControls.cpp src/ui/DisplaySelect.cpp src/ui/DrivesOSD.cpp src/ui/HD20SC_Button.cpp
-    src/ui/DirtyDiskSave.cpp src/ui/QuitModal.cpp src/ui/ScrollBar.cpp src/ui/WrapContainer.cpp
+    src/ui/DirtyDiskSave.cpp src/ui/QuitModal.cpp src/ui/LaunchConfigModal.cpp src/ui/PackDiskBrowser.cpp src/ui/ScrollBar.cpp src/ui/WrapContainer.cpp
     src/ui/StorageButtonFactory.cpp src/ui/SlotsPanel.cpp src/ui/SystemBadge.cpp src/ui/ConfigSelectors.cpp
     src/ui/EditSystem.cpp
     src/ui/SerialPortButton.cpp src/ui/SerialPortsOSD.cpp
@@ -499,6 +563,10 @@ add_library(gs2_ntsc
     src/display/OEVector.cpp
     src/display/filters.cpp
     src/display/shaders/GpuShaderLoader.cpp
+    src/display/shaders/GpuFragmentPass.cpp
+    src/display/NtscGpu.cpp
+    src/display/GsCompositeGpu.cpp
+    src/display/PhosphorPersist.cpp
 )
 
 target_link_libraries(gs2_displaypp PUBLIC gs2_ntsc)
@@ -537,16 +605,17 @@ set(GS2_DEVICE_REGISTRY_LIBS
     gs2_devices_vidhd
     gs2_devices_game
     gs2_devices_memexp
+    gs2_devices_ramworks
     gs2_devices_parallel
     gs2_devices_videx
     gs2_devices_pdblock2
     gs2_devices_pdblock3
     gs2_devices_mockingboard
-    gs2_devices_iiememory
     gs2_devices_ensoniq
     gs2_devices_scc8530
     gs2_devices_ssc
     gs2_devices_secondsight
+    gs2_devices_voc
     gs2_devices_iwm
     gs2_devices_mouse
     gs2_devices_rtc_pram
@@ -578,6 +647,8 @@ add_library(gs2_systemconfig
     src/util/ConfigDraft.cpp
     src/util/SystemSettings.cpp
     src/util/uuid.cpp
+    src/util/Gs2Pack.cpp
+    src/util/Gs2Url.cpp
 )
 target_link_libraries(gs2_systemconfig PUBLIC gs2_paths gs2_device_info gs2_toml)
 
@@ -596,13 +667,13 @@ target_link_libraries(gs2_video_scanner PUBLIC gs2_displaypp)
 add_library(gs2_devices_rtc_pram src/devices/rtc/rtc_pram.cpp)
 target_link_libraries(gs2_devices_rtc_pram PUBLIC gs2_paths)
 
-target_link_libraries(gs2_ui ${GS2_SDL3_IMAGE} ${GS2_SDL3_TTF} gs2_systemconfig gs2_devices_hostfst)
+target_link_libraries(gs2_ui ${GS2_SDL3_IMAGE} ${GS2_SDL3_TTF} gs2_systemconfig gs2_devices_hostfst gs2_serial_devices)
 target_link_libraries(gs2_debugger gs2_trace gs2_util gs2_displaypp ${GS2_SDL3} ${GS2_SDL3_TTF})
 if(WIN32)
     target_link_libraries(gs2_debugger ws2_32)
 endif()
 # Connections.cpp constructs SerialDevice subclasses; link after gs2_util for GNU ld.
-target_link_libraries(gs2_util PUBLIC gs2_serial_devices ${GS2_SDL3_TTF})
+target_link_libraries(gs2_util PUBLIC gs2_serial_devices ${GS2_SDL3} ${GS2_SDL3_TTF} gs2_toml)
 target_link_libraries(gs2_computer ${GS2_SDL3_TTF})
 target_link_libraries(gs2_cpu gs2_trace)
 target_link_libraries(gs2_mmu gs2_trace gs2_cpu)
@@ -614,13 +685,28 @@ target_link_libraries(gs2_devices_diskii_woz gs2_devices_floppy_woz gs2_util)
 # leave it out on other targets (Emscripten would try to compile it).
 set(GS2_PLATFORM_SOURCES "")
 if(APPLE)
-    list(APPEND GS2_PLATFORM_SOURCES ${CMAKE_SOURCE_DIR}/assets/img/gs2.icns)
+    list(APPEND GS2_PLATFORM_SOURCES
+        ${CMAKE_SOURCE_DIR}/assets/img/gs2.icns
+        ${CMAKE_SOURCE_DIR}/assets/img/gs2-config.icns)
+endif()
+if(WIN32)
+    enable_language(RC)
+    file(TO_CMAKE_PATH "${CMAKE_SOURCE_DIR}/assets/img/gs2.ico" GS2_ICO_PATH)
+    file(TO_CMAKE_PATH "${CMAKE_SOURCE_DIR}/assets/img/gs2-config.ico" GS2_CONFIG_ICO_PATH)
+    configure_file(
+        "${PROJECT_SOURCE_DIR}/assets/windows/gssquared.rc.in"
+        "${PROJECT_BINARY_DIR}/generated/gssquared.rc"
+        @ONLY
+    )
+    list(APPEND GS2_PLATFORM_SOURCES
+        ${PROJECT_BINARY_DIR}/generated/gssquared.rc)
 endif()
 add_executable(GSSquared src/gs2.cpp src/debug.cpp  src/opcodes.cpp 
     src/platforms.cpp
     src/slots.cpp src/systemconfig.cpp
     src/videosystem.cpp
     src/util/AudioSystem.cpp
+    src/FileAssociations.cpp
     ${GS2_PLATFORM_SOURCES}
     )
 
@@ -631,8 +717,10 @@ target_link_libraries(GSSquared PRIVATE
     ${GS2_SDL3_NET}
 )
 if(WIN32)
-    # We'll bundle the MinGW runtime DLLs instead of static linking
-    # This is more reliable and easier to manage
+    # MinGW runtime stays dynamic. Those DLLs are copied next to the exe
+    # (build tree and install) so Explorer and gssquared: launches work
+    # without MinGW's bin directory on PATH.
+    target_link_libraries(GSSquared PRIVATE shell32)
 endif()
 target_link_libraries(GSSquared 
     PUBLIC
@@ -650,16 +738,17 @@ target_link_libraries(GSSquared
     gs2_devices_vidhd
     gs2_devices_game
     gs2_devices_memexp
+    gs2_devices_ramworks
     gs2_devices_parallel
     gs2_devices_videx
     gs2_devices_pdblock2
     gs2_devices_pdblock3
     gs2_devices_mockingboard
-    gs2_devices_iiememory
     gs2_devices_ensoniq
     gs2_devices_scc8530
     gs2_devices_ssc
     gs2_devices_secondsight
+    gs2_devices_voc
     gs2_devices_iwm
     gs2_serial_devices
     gs2_debugger
@@ -696,6 +785,8 @@ if(NOT EMSCRIPTEN)
     #add_subdirectory(apps/denibblizer)
     add_subdirectory(apps/vgatext)
 
+    add_subdirectory(apps/ntsc1120)
+
     add_subdirectory(apps/ssppu)
 
     add_subdirectory(apps/diskid)
@@ -711,14 +802,21 @@ if(NOT EMSCRIPTEN)
 
     add_subdirectory(apps/mmutest)
 
+    # iiemmutest drove the removed iiememory device. The golden and oracle stay
+    # for iiemmu2test. Do not build apps/iiemmutest.
+    add_subdirectory(apps/iiemmu2test)
+
     add_subdirectory(apps/cputest)
 
     add_subdirectory(apps/montest)
 
     add_subdirectory(apps/cycletest)
 
+    add_subdirectory(apps/uartbaudtest)
+
     #add_subdirectory(apps/dpp)
     add_subdirectory(apps/vpp)
+    add_subdirectory(apps/vsgtest)
 
     add_subdirectory(apps/iieromcsum)
 
@@ -737,6 +835,9 @@ if(NOT EMSCRIPTEN)
     add_subdirectory(apps/systemconfigtest)
     add_subdirectory(apps/appletinivideotest)
     add_subdirectory(apps/appletinispeedtest)
+    add_subdirectory(apps/gs2packtest)
+
+    add_subdirectory(apps/ssgputexttest)
 endif()
 
 ################################################################################
@@ -746,6 +847,8 @@ if(APPLE)
     add_library(platform_specific
         src/platform-specific/macos/menu.mm
         src/platform-specific/macos/gs2_save_dialog.mm
+        src/platform-specific/macos/HttpsGet.mm
+        src/platform-specific/HttpsBody.cpp
     )
 
     target_include_directories(platform_specific PUBLIC
@@ -754,6 +857,7 @@ if(APPLE)
 
     target_link_libraries(platform_specific PRIVATE
         ${GS2_SDL3}
+        gs2_util
         "-framework Cocoa"
     )
 
@@ -781,10 +885,17 @@ if((UNIX AND NOT APPLE) OR EMSCRIPTEN)
     set(GS2_USE_IMGUI ON)
 
     set(GS2_PLATFORM_SPECIFIC_SOURCES src/platform-specific/linux/menu.cpp)
+    if(NOT EMSCRIPTEN)
+        find_package(CURL REQUIRED)
+        list(APPEND GS2_PLATFORM_SPECIFIC_SOURCES
+            src/platform-specific/linux/HttpsGet.cpp
+            src/platform-specific/HttpsBody.cpp)
+    endif()
     if(EMSCRIPTEN)
         # Browser file picker used in place of SDL_ShowOpenFileDialog.
         list(APPEND GS2_PLATFORM_SPECIFIC_SOURCES
-            src/platform-specific/emscripten/web_file_dialog.cpp)
+            src/platform-specific/emscripten/web_file_dialog.cpp
+            src/platform-specific/emscripten/web_collection_put.cpp)
     endif()
 
     add_library(platform_specific ${GS2_PLATFORM_SPECIFIC_SOURCES})
@@ -795,15 +906,34 @@ if((UNIX AND NOT APPLE) OR EMSCRIPTEN)
     target_link_libraries(platform_specific PRIVATE
         ${GS2_SDL3}
         gs2_imgui
+        gs2_util
     )
+    if(NOT EMSCRIPTEN)
+        target_link_libraries(platform_specific PRIVATE CURL::libcurl)
+    endif()
 endif()
 
 if(WIN32)
-    add_library(platform_specific src/platform-specific/windows/menu.cpp)
+    add_library(platform_specific
+        src/platform-specific/windows/menu.cpp
+        src/platform-specific/windows/HttpsGet.cpp
+        src/platform-specific/HttpsBody.cpp
+    )
 
     target_link_libraries(platform_specific PRIVATE
         ${GS2_SDL3}
+        gs2_util
+        winhttp
     )
+endif()
+
+if(NOT EMSCRIPTEN)
+    cmake_policy(SET CMP0079 NEW)
+    target_sources(GSSquared PRIVATE src/ui/PackFetchModal.cpp src/util/UpdateCheck.cpp)
+    target_link_libraries(gs2packtest PRIVATE platform_specific)
+    if(APPLE)
+        target_link_libraries(gs2packtest PRIVATE "-framework Foundation" "-framework Cocoa")
+    endif()
 endif()
 
 if(GS2_USE_IMGUI)
@@ -849,7 +979,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
 
         # now, we always create a bundle, so we don't need to create a custom target for it
         # Add icon file as a resource for macOS bundles
-        set_source_files_properties(${CMAKE_SOURCE_DIR}/assets/img/gs2.icns PROPERTIES RESOURCE TRUE)
+        set_source_files_properties(
+            ${CMAKE_SOURCE_DIR}/assets/img/gs2.icns
+            ${CMAKE_SOURCE_DIR}/assets/img/gs2-config.icns
+            PROPERTIES RESOURCE TRUE)
         set_target_properties(GSSquared PROPERTIES
             OUTPUT_NAME "GSSquared"
             MACOSX_BUNDLE TRUE
@@ -926,6 +1059,55 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     endif()
 endif()
 
+# MinGW runtime DLLs. The build-tree exe is what Windows file associations
+# and the gssquared: protocol launch. Without these beside it, that start
+# fails with "libwinpthread-1.dll was not found" because the browser does
+# not inherit a MinGW PATH. SDL3_ttf.dll imports libwinpthread as well.
+if(WIN32 AND MINGW)
+    set(_gs2_mingw_bin "")
+    if(IS_ABSOLUTE "${CMAKE_CXX_COMPILER}")
+        get_filename_component(_gs2_mingw_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    else()
+        find_program(GS2_CXX_COMPILER_ABS NAMES "${CMAKE_CXX_COMPILER}" clang++ g++)
+        if(GS2_CXX_COMPILER_ABS)
+            get_filename_component(_gs2_mingw_bin "${GS2_CXX_COMPILER_ABS}" DIRECTORY)
+        endif()
+    endif()
+
+    set(GS2_MINGW_RUNTIME_DLLS "")
+    foreach(_gs2_runtime_name IN ITEMS libgcc_s_seh-1.dll libstdc++-6.dll libwinpthread-1.dll)
+        set(_gs2_runtime_found "")
+        foreach(_gs2_runtime_dir IN ITEMS
+                "${_gs2_mingw_bin}"
+                "$ENV{MINGW_PREFIX}/bin"
+                "C:/msys64/mingw64/bin")
+            if(_gs2_runtime_dir AND EXISTS "${_gs2_runtime_dir}/${_gs2_runtime_name}")
+                set(_gs2_runtime_found "${_gs2_runtime_dir}/${_gs2_runtime_name}")
+                break()
+            endif()
+        endforeach()
+        if(NOT _gs2_runtime_found)
+            message(FATAL_ERROR
+                "MinGW runtime ${_gs2_runtime_name} was not found next to the compiler. "
+                "GSSquared cannot start from Explorer or a gssquared: link without it.")
+        endif()
+        list(APPEND GS2_MINGW_RUNTIME_DLLS "${_gs2_runtime_found}")
+    endforeach()
+    message(STATUS "MinGW runtime DLLs: ${GS2_MINGW_RUNTIME_DLLS}")
+
+    # Configure-time copy covers an already-linked exe. POST_BUILD refreshes
+    # the copies when the toolchain DLLs change.
+    file(COPY ${GS2_MINGW_RUNTIME_DLLS}
+        DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+    add_custom_command(TARGET GSSquared POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            ${GS2_MINGW_RUNTIME_DLLS}
+            "$<TARGET_FILE_DIR:GSSquared>"
+        COMMENT "Copy MinGW runtime DLLs next to GSSquared"
+        VERBATIM
+    )
+endif()
+
 ## Windows packaging targets
 
 if(WIN32)
@@ -946,13 +1128,9 @@ if(WIN32)
             COMPONENT Runtime
         )
         # Install MinGW runtime DLLs to bin
-        install(FILES
-            C:/msys64/mingw64/bin/libgcc_s_seh-1.dll
-            C:/msys64/mingw64/bin/libstdc++-6.dll
-            C:/msys64/mingw64/bin/libwinpthread-1.dll
+        install(FILES ${GS2_MINGW_RUNTIME_DLLS}
             DESTINATION bin
             COMPONENT Runtime
-            OPTIONAL
         )
         # Install import libs to lib (optional for devs)
         install(FILES
@@ -984,13 +1162,9 @@ if(WIN32)
             COMPONENT Runtime
         )
         # Install MinGW runtime DLLs to root
-        install(FILES
-            C:/msys64/mingw64/bin/libgcc_s_seh-1.dll
-            C:/msys64/mingw64/bin/libstdc++-6.dll
-            C:/msys64/mingw64/bin/libwinpthread-1.dll
+        install(FILES ${GS2_MINGW_RUNTIME_DLLS}
             DESTINATION .
             COMPONENT Runtime
-            OPTIONAL
         )
         install(FILES
             ${CMAKE_BINARY_DIR}/lib/libSDL3.dll.a
@@ -1134,7 +1308,24 @@ if((UNIX) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT EMSCRIPTEN)
             DESTINATION "${GS2_INSTALL_DATADIR}"
             COMPONENT Runtime
         )
+        install(DIRECTORY "${CMAKE_BINARY_DIR}/resources/floppyimages"
+            DESTINATION "${GS2_INSTALL_DATADIR}"
+            COMPONENT Runtime
+        )
+        install(DIRECTORY "${CMAKE_BINARY_DIR}/resources/shaders"
+            DESTINATION "${GS2_INSTALL_DATADIR}"
+            COMPONENT Runtime
+        )
         install(FILES "${CMAKE_BINARY_DIR}/resources/img/atlas.png"
+            DESTINATION "${GS2_INSTALL_DATADIR}/img"
+            COMPONENT Runtime
+        )
+        install(FILES
+            "${CMAKE_BINARY_DIR}/resources/img/mimetype-gs2-16.png"
+            "${CMAKE_BINARY_DIR}/resources/img/mimetype-gs2-32.png"
+            "${CMAKE_BINARY_DIR}/resources/img/mimetype-gs2-48.png"
+            "${CMAKE_BINARY_DIR}/resources/img/mimetype-gs2-128.png"
+            "${CMAKE_BINARY_DIR}/resources/img/mimetype-gs2-256.png"
             DESTINATION "${GS2_INSTALL_DATADIR}/img"
             COMPONENT Runtime
         )
@@ -1171,8 +1362,37 @@ if((UNIX) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT EMSCRIPTEN)
                 RENAME GSSquared.png
                 COMPONENT Runtime
             )
+            install(FILES assets/img/gs2-config.iconset/icon_16x16.png
+                DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/16x16/mimetypes"
+                RENAME application-x-gs2-config.png
+                COMPONENT Runtime
+            )
+            install(FILES assets/img/gs2-config.iconset/icon_32x32.png
+                DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/32x32/mimetypes"
+                RENAME application-x-gs2-config.png
+                COMPONENT Runtime
+            )
+            install(FILES assets/img/gs2-config.iconset/icon_48x48.png
+                DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/48x48/mimetypes"
+                RENAME application-x-gs2-config.png
+                COMPONENT Runtime
+            )
+            install(FILES assets/img/gs2-config.iconset/icon_128x128.png
+                DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/128x128/mimetypes"
+                RENAME application-x-gs2-config.png
+                COMPONENT Runtime
+            )
+            install(FILES assets/img/gs2-config.iconset/icon_256x256.png
+                DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/mimetypes"
+                RENAME application-x-gs2-config.png
+                COMPONENT Runtime
+            )
             install(FILES assets/GSSquared.desktop
                 DESTINATION "${CMAKE_INSTALL_DATADIR}/applications"
+                COMPONENT Runtime
+            )
+            install(FILES assets/mime/gssquared.xml
+                DESTINATION "${CMAKE_INSTALL_DATADIR}/mime/packages"
                 COMPONENT Runtime
             )
         endif()
@@ -1241,6 +1461,9 @@ if((UNIX) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT EMSCRIPTEN)
             list(APPEND APPIMAGE_DEPENDS ${LINUXDEPLOY_APPIMAGE})
         endif()
 
+        # Match CPack names on the other platforms: gssquared-<version>-<system>.<ext>
+        set(GS2_APPIMAGE_FILENAME "gssquared-${PROJECT_VERSION}-${CMAKE_SYSTEM_NAME}.AppImage")
+
         # Create AppImage target
         add_custom_target(appimage
             # Clean and create AppDir
@@ -1260,17 +1483,22 @@ if((UNIX) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT EMSCRIPTEN)
             # Use PNG icon (256x256) for better file manager support
             # LD_LIBRARY_PATH must include build lib dir and AppDir lib dir so linuxdeploy
             # can resolve vendored SDL3 dependencies (libSDL3_ttf -> libSDL3) when running ldd
+            # LDAI_OUTPUT / LINUXDEPLOY_OUTPUT_* set the package filename (not GSSquared-x86_64.AppImage)
             COMMAND ${CMAKE_COMMAND} -E env
                     LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/lib:${APPIMAGE_APPDIR}/usr/${CMAKE_INSTALL_LIBDIR}:$ENV{LD_LIBRARY_PATH}
+                    LINUXDEPLOY_OUTPUT_APP_NAME=gssquared
+                    LINUXDEPLOY_OUTPUT_VERSION=${PROJECT_VERSION}
+                    LDAI_OUTPUT=${GS2_APPIMAGE_FILENAME}
                     ${LINUXDEPLOY_EXECUTABLE}
                     --appdir ${APPIMAGE_APPDIR}
                     --executable ${APPIMAGE_APPDIR}/usr/bin/GSSquared
                     --desktop-file ${APPIMAGE_APPDIR}/usr/share/applications/GSSquared.desktop
                     --icon-file ${APPIMAGE_APPDIR}/usr/share/icons/hicolor/256x256/apps/GSSquared.png
                     --output appimage
+            COMMAND ${CMAKE_COMMAND} -E rm -f ${CMAKE_BINARY_DIR}/GSSquared-x86_64.AppImage
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             DEPENDS ${APPIMAGE_DEPENDS}
-            COMMENT "Creating AppImage with linuxdeploy"
+            COMMENT "Creating AppImage ${GS2_APPIMAGE_FILENAME}"
         )
 
         message(STATUS "AppImage target available: cmake --build build --target appimage")
@@ -1316,6 +1544,11 @@ if(EMSCRIPTEN)
 
     # Emit GSSquared.html (+ .js/.wasm/.data) instead of a bare executable.
     set_target_properties(GSSquared PROPERTIES SUFFIX ".html")
+    set_property(TARGET GSSquared APPEND PROPERTY
+        LINK_DEPENDS "${CMAKE_SOURCE_DIR}/assets/web/shell.html")
+    # The page registers this beside itself on hosts without the isolation headers.
+    configure_file(${CMAKE_SOURCE_DIR}/assets/web/isolation-worker.js
+        ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/isolation-worker.js COPYONLY)
 
     # The preload step must run after resources are assembled.
     add_dependencies(GSSquared assemble_resources)

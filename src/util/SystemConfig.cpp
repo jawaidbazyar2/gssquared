@@ -18,6 +18,7 @@
 #include "util/SystemConfig.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -58,6 +59,52 @@ std::string resolve_path(const std::string& base_dir, const std::string& path) {
         return path;
     }
     return join_path(base_dir, path);
+}
+
+bool decode_bram_hex(const std::string& hex, std::array<uint8_t, 256>& out) {
+    std::string digits;
+    digits.reserve(hex.size());
+    for (unsigned char c : hex) {
+        if (std::isspace(c)) {
+            continue;
+        }
+        if (!std::isxdigit(c)) {
+            return false;
+        }
+        digits.push_back(static_cast<char>(c));
+    }
+    if (digits.size() != 512) {
+        return false;
+    }
+    for (int i = 0; i < 256; ++i) {
+        const int hi = std::isdigit(static_cast<unsigned char>(digits[i * 2]))
+                           ? digits[i * 2] - '0'
+                           : 10 + std::tolower(static_cast<unsigned char>(digits[i * 2])) - 'a';
+        const int lo = std::isdigit(static_cast<unsigned char>(digits[i * 2 + 1]))
+                           ? digits[i * 2 + 1] - '0'
+                           : 10 + std::tolower(static_cast<unsigned char>(digits[i * 2 + 1])) - 'a';
+        out[static_cast<size_t>(i)] = static_cast<uint8_t>((hi << 4) | lo);
+    }
+    return true;
+}
+
+std::string encode_bram_hex(const std::array<uint8_t, 256>& bytes) {
+    static const char kHex[] = "0123456789abcdef";
+    std::string out(512, '0');
+    for (int i = 0; i < 256; ++i) {
+        out[static_cast<size_t>(i * 2)] = kHex[bytes[static_cast<size_t>(i)] >> 4];
+        out[static_cast<size_t>(i * 2 + 1)] = kHex[bytes[static_cast<size_t>(i)] & 0x0F];
+    }
+    return out;
+}
+
+bool read_bram_bin(const std::string& path, std::array<uint8_t, 256>& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    return in && in.gcount() == static_cast<std::streamsize>(out.size());
 }
 
 PlatformFlags_t platform_flag(PlatformId_t platform) {
@@ -165,6 +212,8 @@ std::optional<device_id> parse_card_type(const std::string& value, std::string& 
         {"second_sight", DEVICE_ID_SECOND_SIGHT},
         {"uthernet2", DEVICE_ID_UTHERNET2},
         {"super_serial", DEVICE_ID_SUPER_SERIAL},
+        {"voc", DEVICE_ID_VOC},
+        {"ramworks", DEVICE_ID_RAMWORKS},
         {"appletini", DEVICE_ID_APPLETINI},
     };
     const std::string canonical = canonical_card_name(value);
@@ -316,9 +365,25 @@ bool validate_connections(PlatformId_t platform,
         seen.insert(key);
 
         const std::string device = to_lower(conn.device);
-        if (device != "none" && device != "file" && device != "echo" && device != "modem") {
+        if (device != "none" && device != "file" && device != "echo" &&
+            device != "modem" && device != "clipboard" && device != "serial" &&
+            device != "printer" && device != "netprinter") {
             error_out = "Unknown connection device: " + conn.device;
             return false;
+        }
+        if (device == "serial" && conn.path.empty()) {
+            error_out = "[[connections]] serial device requires path";
+            return false;
+        }
+        if (device == "netprinter") {
+            if (conn.host.empty()) {
+                error_out = "[[connections]] netprinter device requires host";
+                return false;
+            }
+            if (conn.tcp_port < 1 || conn.tcp_port > 65535) {
+                error_out = "[[connections]] netprinter device requires port in 1-65535";
+                return false;
+            }
         }
         // path is optional for device=file (runtime may auto-generate capture names).
     }
@@ -405,6 +470,68 @@ const char* clock_name(clock_set_t clock_set) {
     }
 }
 
+const char* speed_name(clock_mode_t mode) {
+    switch (mode) {
+        case CLOCK_1_024MHZ: return "1.024mhz";
+        case CLOCK_2_8MHZ: return "2.8mhz";
+        case CLOCK_7_159MHZ: return "7.159mhz";
+        case CLOCK_14_3MHZ: return "14.3mhz";
+        case CLOCK_33_3MHZ: return "33.3mhz";
+        case CLOCK_FREE_RUN: return "ludicrous";
+        default: return "unknown";
+    }
+}
+
+const char* display_name(int display_monitor) {
+    switch (display_monitor) {
+        case DISPLAY_MONITOR_COMPOSITE: return "composite";
+        case DISPLAY_MONITOR_RGB: return "rgb";
+        case DISPLAY_MONITOR_GREEN: return "green";
+        case DISPLAY_MONITOR_AMBER: return "amber";
+        case DISPLAY_MONITOR_WHITE: return "white";
+        default: return "unknown";
+    }
+}
+
+std::optional<clock_mode_t> parse_speed(const std::string& value, std::string& error_out) {
+    std::string lower = value;
+    for (char& c : lower) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (lower == "1.024mhz") return CLOCK_1_024MHZ;
+    if (lower == "2.8mhz") return CLOCK_2_8MHZ;
+    if (lower == "7.159mhz") return CLOCK_7_159MHZ;
+    if (lower == "14.3mhz") return CLOCK_14_3MHZ;
+    if (lower == "33.3mhz") return CLOCK_33_3MHZ;
+    if (lower == "ludicrous") return CLOCK_FREE_RUN;
+    error_out = "Unknown speed: " + value;
+    return std::nullopt;
+}
+
+std::optional<int> parse_display(const std::string& value, std::string& error_out) {
+    std::string lower = value;
+    for (char& c : lower) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    if (lower == "composite" || lower == "color" || lower == "ntsc") {
+        return DISPLAY_MONITOR_COMPOSITE;
+    }
+    if (lower == "rgb") {
+        return DISPLAY_MONITOR_RGB;
+    }
+    if (lower == "green" || lower == "mono") {
+        return DISPLAY_MONITOR_GREEN;
+    }
+    if (lower == "amber") {
+        return DISPLAY_MONITOR_AMBER;
+    }
+    if (lower == "white") {
+        return DISPLAY_MONITOR_WHITE;
+    }
+    error_out = "Unknown display: " + value;
+    return std::nullopt;
+}
+
 const char* scanner_name(video_scanner_t scanner) {
     switch (scanner) {
         case Scanner_AppleII: return "apple2";
@@ -433,6 +560,8 @@ const char* card_type_name(device_id id) {
         case DEVICE_ID_SECOND_SIGHT: return "second_sight";
         case DEVICE_ID_UTHERNET2: return "uthernet2";
         case DEVICE_ID_SUPER_SERIAL: return "super_serial";
+        case DEVICE_ID_VOC: return "voc";
+        case DEVICE_ID_RAMWORKS: return "ramworks";
         case DEVICE_ID_APPLETINI: return "appletini";
         default: return "none";
     }
@@ -456,6 +585,8 @@ static const char* card_display_name(device_id id) {
         case DEVICE_ID_SECOND_SIGHT: return "Second Sight";
         case DEVICE_ID_UTHERNET2: return "Uthernet II";
         case DEVICE_ID_SUPER_SERIAL: return "Super Serial Card";
+        case DEVICE_ID_VOC: return "Video Overlay Card";
+        case DEVICE_ID_RAMWORKS: return "RamWorks";
         case DEVICE_ID_APPLETINI: return "Appletini";
         default: return "None";
     }
@@ -538,6 +669,43 @@ void SystemConfig::set_from_parts(const SystemConfig_t& config,
     sync_config_pointers();
 }
 
+void SystemConfig::set_bram(const uint8_t* data, size_t len) {
+    if (!data || len != 256) {
+        bram_.reset();
+        return;
+    }
+    std::array<uint8_t, 256> bytes{};
+    std::copy(data, data + 256, bytes.begin());
+    bram_ = bytes;
+}
+
+bool SystemConfig::import_legacy_bram() {
+    if (bram_) {
+        return false;
+    }
+
+    std::vector<std::string> candidates;
+    if (!path_.empty()) {
+        candidates.push_back(Paths::bram_sidecar_path(path_));
+    }
+    if (!id_.empty()) {
+        candidates.push_back(Paths::legacy_pref_bram_path(id_));
+        std::string docs_id;
+        Paths::calc_user_systems(docs_id, id_ + ".bram");
+        candidates.push_back(docs_id);
+    }
+
+    std::array<uint8_t, 256> bytes{};
+    for (const auto& candidate : candidates) {
+        if (read_bram_bin(candidate, bytes)) {
+            bram_ = bytes;
+            std::cout << "Imported legacy BRAM from " << candidate << std::endl;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool SystemConfig::save(const std::string& path, std::string& error_out) {
     if (name_.empty() && !(config_data_.name && config_data_.name[0])) {
         error_out = "name must not be empty";
@@ -564,7 +732,16 @@ bool SystemConfig::save(const std::string& path, std::string& error_out) {
     out << "platform = \"" << platform_name(config_data_.platform_id) << "\"\n";
     out << "clock = \"" << clock_name(config_data_.clock_set) << "\"\n";
     out << "scanner = \"" << scanner_name(config_data_.scanner_type) << "\"\n";
+    if (config_data_.clock_mode != INVALID_CLOCK_MODE) {
+        out << "speed = \"" << speed_name(config_data_.clock_mode) << "\"\n";
+    }
+    if (config_data_.display_monitor != DISPLAY_MONITOR_UNSET) {
+        out << "display = \"" << display_name(config_data_.display_monitor) << "\"\n";
+    }
     out << "builtin = false\n";
+    if (bram_) {
+        out << "bram = \"" << encode_bram_hex(*bram_) << "\"\n";
+    }
 
     for (int slot = 0; slot < NUM_SLOTS; ++slot) {
         const device_id id = config_data_.slot_devices[slot];
@@ -579,15 +756,7 @@ bool SystemConfig::save(const std::string& path, std::string& error_out) {
         out << "\n[[storage]]\n";
         out << "slot = " << mount.slot << "\n";
         out << "drive = " << (mount.drive + 1) << "\n";
-        std::string image = mount.filename;
-        // Prefer relative path when image is under the config directory.
-        if (!base_dir.empty() && image.rfind(base_dir, 0) == 0) {
-            std::string rel = image.substr(base_dir.size());
-            while (!rel.empty() && (rel[0] == '/' || rel[0] == '\\')) {
-                rel.erase(rel.begin());
-            }
-            if (!rel.empty()) image = rel;
-        }
+        const std::string image = Paths::make_config_relative(base_dir, mount.filename);
         out << "image = \"" << toml_escape(image) << "\"\n";
     }
 
@@ -598,17 +767,21 @@ bool SystemConfig::save(const std::string& path, std::string& error_out) {
         out << "device = \"" << toml_escape(to_lower(conn.device)) << "\"\n";
         if (!conn.path.empty()) {
             std::string cpath = conn.path;
-            if (!base_dir.empty() && cpath.rfind(base_dir, 0) == 0) {
-                std::string rel = cpath.substr(base_dir.size());
-                while (!rel.empty() && (rel[0] == '/' || rel[0] == '\\')) {
-                    rel.erase(rel.begin());
-                }
-                if (!rel.empty()) cpath = rel;
+            if (to_lower(conn.device) != "serial") {
+                cpath = Paths::make_config_relative(base_dir, cpath);
             }
             out << "path = \"" << toml_escape(cpath) << "\"\n";
         }
         if (!conn.remote_url.empty()) {
             out << "remote_url = \"" << toml_escape(conn.remote_url) << "\"\n";
+        }
+        if (to_lower(conn.device) == "netprinter") {
+            if (!conn.host.empty()) {
+                out << "host = \"" << toml_escape(conn.host) << "\"\n";
+            }
+            if (conn.tcp_port > 0) {
+                out << "port = " << conn.tcp_port << "\n";
+            }
         }
     }
 
@@ -616,6 +789,7 @@ bool SystemConfig::save(const std::string& path, std::string& error_out) {
         error_out = "Write failed: " + path;
         return false;
     }
+    path_ = path;
     return true;
 }
 
@@ -648,6 +822,7 @@ void SystemConfig::clear() {
     card_extras_.clear();
     warnings_.clear();
     extensions_.clear();
+    bram_.reset();
     for (int i = 0; i < NUM_SLOTS; ++i) {
         config_data_.slot_devices[i] = DEVICE_ID_NONE;
     }
@@ -662,6 +837,9 @@ ConfigFileKind detect_config_file_kind(const std::string& path) {
     }
     if (Paths::ends_with_icase(basename, "Settings.txt")) {
         return ConfigFileKind::Settings;
+    }
+    if (Paths::ends_with_icase(basename, ".gs2pack")) {
+        return ConfigFileKind::Pack;
     }
     if (Paths::ends_with_icase(basename, ".gs2")) {
         return ConfigFileKind::Gs2;
@@ -681,6 +859,9 @@ bool SystemConfig::load(const std::string& path, std::string& error_out) {
             return load_settings(path, error_out);
         case ConfigFileKind::Profiles:
             error_out = "Profiles.txt is a catalog file, not a system configuration";
+            return false;
+        case ConfigFileKind::Pack:
+            error_out = "A .gs2pack must be extracted before it can be loaded";
             return false;
         case ConfigFileKind::Unknown:
             error_out = "Not a .gs2 or Settings.txt file";
@@ -782,6 +963,26 @@ bool SystemConfig::load_gs2(const std::string& path, std::string& error_out) {
         config_data_.scanner_type = *parsed;
     } else {
         config_data_.scanner_type = derive_scanner(config_data_.platform_id, clock_set);
+    }
+
+    if (const auto speed_node = table["speed"]; speed_node.is_string()) {
+        const auto parsed = parse_speed(std::string(*speed_node.value<std::string>()), error_out);
+        if (!parsed.has_value()) {
+            return false;
+        }
+        config_data_.clock_mode = *parsed;
+    } else {
+        config_data_.clock_mode = INVALID_CLOCK_MODE;
+    }
+
+    if (const auto display_node = table["display"]; display_node.is_string()) {
+        const auto parsed = parse_display(std::string(*display_node.value<std::string>()), error_out);
+        if (!parsed.has_value()) {
+            return false;
+        }
+        config_data_.display_monitor = *parsed;
+    } else {
+        config_data_.display_monitor = DISPLAY_MONITOR_UNSET;
     }
 
     if (const auto builtin_node = table["builtin"]; builtin_node.is_boolean()) {
@@ -891,7 +1092,11 @@ bool SystemConfig::load_gs2(const std::string& path, std::string& error_out) {
                 return false;
             }
 
-            if (const auto port_node = (*conn_table)["port"]; port_node.is_string()) {
+            const auto port_node = (*conn_table)["port"];
+            if (port_node.is_integer()) {
+                conn.port = "a";
+                conn.tcp_port = static_cast<int>(*port_node.value<int64_t>());
+            } else if (port_node.is_string()) {
                 conn.port = to_lower(std::string(*port_node.value<std::string>()));
             } else {
                 conn.port = "a";
@@ -902,10 +1107,18 @@ bool SystemConfig::load_gs2(const std::string& path, std::string& error_out) {
             }
 
             if (const auto path_node = (*conn_table)["path"]; path_node.is_string()) {
-                conn.path = resolve_path(base_dir, std::string(*path_node.value<std::string>()));
+                const std::string raw = std::string(*path_node.value<std::string>());
+                if (to_lower(conn.device) == "serial") {
+                    conn.path = raw;
+                } else {
+                    conn.path = resolve_path(base_dir, raw);
+                }
             }
             if (const auto url_node = (*conn_table)["remote_url"]; url_node.is_string()) {
                 conn.remote_url = std::string(*url_node.value<std::string>());
+            }
+            if (const auto host_node = (*conn_table)["host"]; host_node.is_string()) {
+                conn.host = std::string(*host_node.value<std::string>());
             }
 
             // Canonicalize to firmware slot form (IIgs A→1, B→2; cards keep their slot).
@@ -913,6 +1126,15 @@ bool SystemConfig::load_gs2(const std::string& path, std::string& error_out) {
             conn.slot = nk.slot;
             conn.port = nk.port;
             connections_.push_back(conn);
+        }
+    }
+
+    if (const auto bram_node = table["bram"]; bram_node.is_string()) {
+        std::array<uint8_t, 256> bytes{};
+        if (decode_bram_hex(std::string(*bram_node.value<std::string>()), bytes)) {
+            bram_ = bytes;
+        } else {
+            warnings_.push_back("Invalid bram value (expected 256 hex-encoded bytes)");
         }
     }
 
@@ -949,7 +1171,12 @@ void SystemConfig::dump(std::ostream& out) const {
         << " (" << static_cast<int>(config_data_.clock_set) << ")\n";
     out << "  scanner: " << scanner_name(config_data_.scanner_type)
         << " (" << static_cast<int>(config_data_.scanner_type) << ")\n";
+    out << "  speed: " << speed_name(config_data_.clock_mode)
+        << " (" << static_cast<int>(config_data_.clock_mode) << ")\n";
+    out << "  display: " << display_name(config_data_.display_monitor)
+        << " (" << config_data_.display_monitor << ")\n";
     out << "  builtin: " << (config_data_.builtin ? "true" : "false") << "\n";
+    out << "  bram: " << (bram_ ? "present" : "none") << "\n";
 
     out << "  slot_devices:\n";
     for (int slot = 0; slot < NUM_SLOTS; ++slot) {
@@ -979,6 +1206,12 @@ void SystemConfig::dump(std::ostream& out) const {
         if (!conn.remote_url.empty()) {
             out << " remote_url " << conn.remote_url;
         }
+        if (!conn.host.empty()) {
+            out << " host " << conn.host;
+        }
+        if (conn.tcp_port > 0) {
+            out << " tcp_port " << conn.tcp_port;
+        }
         out << "\n";
     }
 
@@ -1002,20 +1235,227 @@ void SystemConfig::dump(std::ostream& out) const {
     }
 }
 
+namespace {
+
+std::string peek_gs2_id(const std::string& path) {
+    try {
+        const toml::table table = toml::parse_file(path);
+        if (const auto id = table["id"].value<std::string>()) {
+            return *id;
+        }
+    } catch (const toml::parse_error&) {
+    }
+    return {};
+}
+
+bool is_gs2_file(const std::filesystem::path& path) {
+    return Paths::ends_with_icase(path.filename().string(), ".gs2");
+}
+
+bool embed_legacy_bram(SystemConfig& cfg) {
+    if (!cfg.import_legacy_bram()) {
+        return false;
+    }
+    std::string err;
+    if (!cfg.save(cfg.path(), err)) {
+        std::cerr << "Failed to embed imported BRAM in '" << cfg.path() << "': " << err
+                  << std::endl;
+        return false;
+    }
+    return true;
+}
+
+/** Copy PrefPath/bram/<id>.bin into an existing Documents .gs2 with that id. */
+void migrate_legacy_pref_bram_files() {
+    namespace fs = std::filesystem;
+    std::string bram_dir;
+    Paths::calc_pref(bram_dir, "bram");
+    std::error_code ec;
+    if (!fs::is_directory(bram_dir, ec)) {
+        return;
+    }
+
+    for (const auto& entry : fs::directory_iterator(bram_dir, ec)) {
+        if (ec || !entry.is_regular_file()) {
+            continue;
+        }
+        if (!Paths::ends_with_icase(entry.path().filename().string(), ".bin")) {
+            continue;
+        }
+        const std::string id = entry.path().stem().string();
+        if (id.empty() || id == "default") {
+            continue;
+        }
+
+        std::string dest_path = SystemConfig::find_user_config_path_for_id(id);
+        SystemConfig cfg;
+        std::string err;
+        if (!dest_path.empty() && cfg.load(dest_path, err)) {
+            embed_legacy_bram(cfg);
+            continue;
+        }
+
+        Paths::calc_user_systems(dest_path, id + ".gs2");
+        if (fs::exists(dest_path) && cfg.load(dest_path, err)) {
+            embed_legacy_bram(cfg);
+        }
+    }
+}
+
+void migrate_legacy_system_configs(const std::filesystem::path& dest_dir) {
+    std::string old_str;
+    Paths::calc_pref(old_str, "SystemConfigs");
+    const std::filesystem::path old_dir(old_str);
+    std::error_code ec;
+    if (!std::filesystem::is_directory(old_dir, ec)) {
+        return;
+    }
+
+    for (const auto& entry : std::filesystem::directory_iterator(old_dir, ec)) {
+        if (ec) {
+            std::cerr << "Failed to read legacy SystemConfigs in '" << old_dir.string()
+                      << "': " << ec.message() << std::endl;
+            return;
+        }
+        if (!entry.is_regular_file() || !is_gs2_file(entry.path())) {
+            continue;
+        }
+
+        const std::filesystem::path src = entry.path();
+        const std::filesystem::path dest = dest_dir / src.filename();
+        std::error_code dest_ec;
+        if (!std::filesystem::exists(dest, dest_ec)) {
+            SystemConfig cfg;
+            std::string err;
+            if (!cfg.load(src.string(), err)) {
+                std::cerr << "Skipping migrate of '" << src.string() << "': " << err
+                          << std::endl;
+                continue;
+            }
+            cfg.import_legacy_bram();
+            if (!cfg.save(dest.string(), err)) {
+                std::cerr << "Failed to migrate '" << src.string() << "' to '"
+                          << dest.string() << "': " << err << std::endl;
+                continue;
+            }
+            std::cout << "Migrated system config: " << dest.string() << std::endl;
+        } else {
+            SystemConfig dest_cfg;
+            std::string dest_err;
+            if (dest_cfg.load(dest.string(), dest_err)) {
+                embed_legacy_bram(dest_cfg);
+            }
+        }
+        SystemSettings::instance().remap_config_path(src.string(), dest.string());
+    }
+
+    SystemSettings::instance().remap_config_paths_under(old_dir.string(), dest_dir.string());
+}
+
+}  // namespace
+
+std::string SystemConfig::user_config_path_for_id(const std::string& id) {
+    std::string path;
+    if (!id.empty()) {
+        Paths::calc_user_systems(path, id + ".gs2");
+    }
+    return path;
+}
+
+std::string SystemConfig::find_user_config_path_for_id(const std::string& id) {
+    if (id.empty()) {
+        return {};
+    }
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const std::string canonical = user_config_path_for_id(id);
+    if (!canonical.empty() && fs::is_regular_file(canonical, ec)) {
+        return fs::path(canonical).lexically_normal().string();
+    }
+    const fs::path dest_dir(Paths::user_systems_dir());
+    if (!fs::is_directory(dest_dir, ec)) {
+        return {};
+    }
+    for (const auto& entry : fs::directory_iterator(dest_dir, ec)) {
+        if (ec || !entry.is_regular_file() || !is_gs2_file(entry.path())) {
+            continue;
+        }
+        if (peek_gs2_id(entry.path().string()) == id) {
+            return entry.path().lexically_normal().string();
+        }
+    }
+    return {};
+}
+
+bool SystemConfig::try_import_bram_from_gs2(const std::string& path) {
+    if (path.empty() || bram_) {
+        return false;
+    }
+    try {
+        const toml::table table = toml::parse_file(path);
+        const auto bram_node = table["bram"];
+        if (!bram_node.is_string()) {
+            return false;
+        }
+        std::array<uint8_t, 256> bytes{};
+        if (!decode_bram_hex(std::string(*bram_node.value<std::string>()), bytes)) {
+            return false;
+        }
+        bram_ = bytes;
+        return true;
+    } catch (const toml::parse_error&) {
+        return false;
+    }
+}
+
+void SystemConfig::migrate_builtin_bram(const SystemConfig_t& builtin) {
+    if (!builtin.id || !builtin.id[0]) {
+        return;
+    }
+    const std::string id(builtin.id);
+
+    std::string dest_path = user_config_path_for_id(id);
+    SystemConfig cfg;
+    std::string err;
+    namespace fs = std::filesystem;
+    if (fs::exists(dest_path) && cfg.load(dest_path, err)) {
+        embed_legacy_bram(cfg);
+        return;
+    }
+
+    const std::string found = find_user_config_path_for_id(id);
+    if (!found.empty() && cfg.load(found, err)) {
+        embed_legacy_bram(cfg);
+        return;
+    }
+
+    cfg.set_from_parts(builtin, {}, {});
+    cfg.set_path(dest_path);
+    if (!cfg.import_legacy_bram()) {
+        return;
+    }
+    if (!cfg.save(dest_path, err)) {
+        std::cerr << "Failed to write builtin BRAM config '" << dest_path
+                  << "': " << err << std::endl;
+    } else {
+        std::cout << "Migrated builtin BRAM into " << dest_path << std::endl;
+    }
+}
+
 void SystemConfig::ensure_default_system_configs() {
     namespace fs = std::filesystem;
 
-    std::string dest_str;
-    Paths::calc_pref(dest_str, "SystemConfigs");
-    const fs::path dest_dir(dest_str);
+    const fs::path dest_dir(Paths::user_systems_dir());
 
     std::error_code ec;
     fs::create_directories(dest_dir, ec);
     if (ec) {
-        std::cerr << "Failed to create SystemConfigs directory '" << dest_dir.string()
+        std::cerr << "Failed to create user systems directory '" << dest_dir.string()
                   << "': " << ec.message() << std::endl;
         return;
     }
+
+    migrate_legacy_system_configs(dest_dir);
 
     SystemSettings::instance().set_file_dialog_dir_if_unset(FileDialogKind::Config,
                                                             dest_dir.string());
@@ -1024,6 +1464,7 @@ void SystemConfig::ensure_default_system_configs() {
     Paths::calc_base(src_str, "gs2");
     const fs::path src_dir(src_str);
     if (!fs::is_directory(src_dir)) {
+        migrate_legacy_pref_bram_files();
         return;
     }
 
@@ -1035,10 +1476,7 @@ void SystemConfig::ensure_default_system_configs() {
                       << "': " << ec.message() << std::endl;
             return;
         }
-        if (!entry.is_regular_file()) {
-            continue;
-        }
-        if (entry.path().extension() != ".gs2") {
+        if (!entry.is_regular_file() || !is_gs2_file(entry.path())) {
             continue;
         }
 
@@ -1057,9 +1495,16 @@ void SystemConfig::ensure_default_system_configs() {
 
         if (fs::exists(dest)) {
             bundled_dest_paths.push_back(dest.string());
+            SystemConfig dest_cfg;
+            std::string dest_err;
+            if (dest_cfg.load(dest.string(), dest_err)) {
+                embed_legacy_bram(dest_cfg);
+            }
         }
     }
 
     std::sort(bundled_dest_paths.begin(), bundled_dest_paths.end());
     SystemSettings::instance().seed_recent_if_empty(bundled_dest_paths);
+
+    migrate_legacy_pref_bram_files();
 }

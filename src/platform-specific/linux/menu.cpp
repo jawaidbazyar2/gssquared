@@ -9,10 +9,33 @@
 #include "imgui/backends/imgui_impl_sdlrenderer3.h"
 
 #include "platform-specific/menu.h"
+#include "util/CheckForUpdates.hpp"
 #include "util/MenuInterface.h"
 #include "gs2.hpp"
 
 static constexpr float MENU_FONT_SIZE = 20.0f;
+
+// Dropdown inset. The bar window forces WindowPadding to zero, and that style
+// is still on the stack when a popup opens, so each menu pushes its own.
+// Top stays flush with the bar; left, right, and bottom get room.
+static constexpr float kMenuPadX      = 16.0f;
+static constexpr float kMenuPadBottom = 10.0f;
+
+static bool begin_menu(const char *label, bool enabled = true)
+{
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(kMenuPadX, 0.0f));
+    const bool open = ImGui::BeginMenu(label, enabled);
+    if (!open)
+        ImGui::PopStyleVar();
+    return open;
+}
+
+static void end_menu()
+{
+    ImGui::Dummy(ImVec2(0.0f, kMenuPadBottom));
+    ImGui::EndMenu();
+    ImGui::PopStyleVar();
+}
 
 // ── Module state ──────────────────────────────────────────────────────────────
 
@@ -101,17 +124,37 @@ static void render_drives_menu()
     }
 }
 
+static void render_new_disk_image_menu(MenuInterface *mi)
+{
+    if (begin_menu("New Disk Image")) {
+        if (ImGui::MenuItem("5.25 Unformatted"))
+            mi->newDiskImage(MENU_FILE_NEW_DISK_525_UNFMT);
+        if (ImGui::MenuItem("5.25 Formatted DOS 3.3"))
+            mi->newDiskImage(MENU_FILE_NEW_DISK_525_DOS33);
+        if (ImGui::MenuItem("5.25 Formatted ProDOS"))
+            mi->newDiskImage(MENU_FILE_NEW_DISK_525_PRODOS);
+        if (ImGui::MenuItem("3.5 Formatted ProDOS"))
+            mi->newDiskImage(MENU_FILE_NEW_DISK_35_PRODOS);
+        if (ImGui::MenuItem("32M HD Unformatted"))
+            mi->newDiskImage(MENU_FILE_NEW_DISK_32M_HD);
+        if (ImGui::MenuItem("32M HD Formatted ProDOS"))
+            mi->newDiskImage(MENU_FILE_NEW_DISK_32M_PRODOS);
+        end_menu();
+    }
+}
+
 static void build_menu_bar()
 {
     MenuInterface *mi      = getMenuInterface();
     bool           running = mi->isEmulationRunning();
 
     // ── File ─────────────────────────────────────────────────────────────────
-    if (ImGui::BeginMenu("File")) {
+    if (begin_menu("File")) {
         if (!running) {
             if (ImGui::MenuItem("Launch Config...")) {
                 mi->openSystemConfig();
             }
+            render_new_disk_image_menu(mi);
             ImGui::Separator();
             if (ImGui::MenuItem("Quit")) {
                 SDL_Event ev = {};
@@ -119,9 +162,10 @@ static void build_menu_bar()
                 SDL_PushEvent(&ev);
             }
         } else {
-            if (ImGui::BeginMenu("Drives")) {
+            render_new_disk_image_menu(mi);
+            if (begin_menu("Drives")) {
                 render_drives_menu();
-                ImGui::EndMenu();
+                end_menu();
             }
             {
                 bool drivers_on = mi->getMountDrivers();
@@ -133,6 +177,14 @@ static void build_menu_bar()
                 if (!can_mount) ImGui::EndDisabled();
             }
             ImGui::Separator();
+            {
+                const bool can_save = mi->canSaveCollection();
+                if (!can_save) ImGui::BeginDisabled();
+                if (ImGui::MenuItem("Save to Collection")) {
+                    mi->fileSaveCollection();
+                }
+                if (!can_save) ImGui::EndDisabled();
+            }
             if (ImGui::MenuItem("Save Screenshot", "Shift+PrintScreen")) {
                 mi->fileSaveScreenshot();
             }
@@ -149,18 +201,18 @@ static void build_menu_bar()
                 SDL_PushEvent(&ev);
             }
         }
-        ImGui::EndMenu();
+        end_menu();
     }
 
     // ── Edit ─────────────────────────────────────────────────────────────────
-    if (ImGui::BeginMenu("Edit")) {
+    if (begin_menu("Edit")) {
         if (ImGui::MenuItem("Copy Screen"))  mi->editCopyScreen();
         if (ImGui::MenuItem("Paste Text"))   mi->editPasteText();
-        ImGui::EndMenu();
+        end_menu();
     }
 
     // ── Machine ───────────────────────────────────────────────────────────────
-    if (ImGui::BeginMenu("Machine")) {
+    if (begin_menu("Machine")) {
         if (!running) ImGui::BeginDisabled();
         if (ImGui::MenuItem("Reset"))         mi->machineReset();
         if (ImGui::MenuItem("Restart"))       mi->machineRestart();
@@ -168,16 +220,16 @@ static void build_menu_bar()
         ImGui::Separator();
         if (ImGui::MenuItem("Capture Mouse")) mi->machineCaptureMouse();
         if (!running) ImGui::EndDisabled();
-        ImGui::EndMenu();
+        end_menu();
     }
 
     // ── Settings ──────────────────────────────────────────────────────────────
-    if (ImGui::BeginMenu("Settings")) {
+    if (begin_menu("Settings")) {
         if (!running) ImGui::BeginDisabled();
 
         // Speed submenu
         int cur_speed = running ? mi->getCurrentSpeed() : 0;
-        if (ImGui::BeginMenu("Speed")) {
+        if (begin_menu("Speed")) {
             struct { const char *label; int id; } speeds[] = {
                 { "1.0 MHz",  SPEED_1_0  },
                 { "2.8 MHz",  SPEED_2_8  },
@@ -190,12 +242,12 @@ static void build_menu_bar()
                 if (ImGui::MenuItem(s.label, nullptr, checked))
                     mi->setSpeed(s.id);
             }
-            ImGui::EndMenu();
+            end_menu();
         }
 
         // Game Controller submenu
         int cur_ctrl = running ? mi->getCurrentControllerMode() : -1;
-        if (ImGui::BeginMenu("Game Controller")) {
+        if (begin_menu("Game Controller")) {
             struct { const char *label; int mode; } controllers[] = {
                 { "Joystick - Gamepad",     0 },
                 { "Joystick - Mouse",       1 },
@@ -207,13 +259,80 @@ static void build_menu_bar()
                     mi->setControllerMode(c.mode);
             }
             ImGui::Separator();
+            bool joyport_on = (cur_ctrl == 2);
+            if (begin_menu("Joyport Controller Select", joyport_on)) {
+                int cur_sel = mi->getJoyportSelect();
+                struct { const char *label; int select; } selects[] = {
+                    { "Left",   0 },
+                    { "Center", 1 },
+                    { "Right",  2 },
+                };
+                for (auto &s : selects) {
+                    bool checked = (cur_sel == s.select);
+                    if (ImGui::MenuItem(s.label, nullptr, checked))
+                        mi->setJoyportSelect(s.select);
+                }
+                end_menu();
+            }
+            ImGui::Separator();
             bool absent_disconnected = mi->getDisconnectedWhenNoGamepad();
             if (ImGui::MenuItem("Disconnected When No Gamepad", nullptr, absent_disconnected))
                 mi->toggleDisconnectedWhenNoGamepad();
-            ImGui::EndMenu();
+            end_menu();
+        }
+
+        if (begin_menu("Mockingboard")) {
+            bool ad_on = mi->getAudioDecorrelation();
+            if (ImGui::MenuItem("Mono Helper", nullptr, ad_on))
+                mi->toggleAudioDecorrelation();
+
+            if (begin_menu("Timbre")) {
+                int cur_wf = mi->getAyWaveform();
+                struct { const char *label; int wf; } waveforms[] = {
+                    { "Square",      0 },
+                    { "Soft Square", 1 },
+                    { "Warm Sine",   2 },
+                    { "Organ",       3 },
+                    { "Sawtooth",    4 },
+                };
+                for (auto &w : waveforms) {
+                    bool checked = (cur_wf == w.wf);
+                    if (ImGui::MenuItem(w.label, nullptr, checked))
+                        mi->setAyWaveform(w.wf);
+                }
+                end_menu();
+            }
+            end_menu();
         }
 
         if (!running) ImGui::EndDisabled();
+
+        ImGui::Separator();
+
+        if (begin_menu("Apple Keys")) {
+            int cur = mi->getAppleKeyLayout();
+            struct { const char *label; int layout; } layouts[] = {
+                { "Command = Open Apple",     0 },
+                { "Alt = Open Apple",         1 },
+                { "Left Option = Open Apple", 2 },
+            };
+            for (auto &layout : layouts) {
+                bool checked = (cur == layout.layout);
+                if (ImGui::MenuItem(layout.label, nullptr, checked))
+                    mi->setAppleKeyLayout(layout.layout);
+            }
+            end_menu();
+        }
+
+        if (begin_menu("Debug")) {
+            bool trace_on = mi->getCpuTrace();
+            if (ImGui::MenuItem("CPU Trace", nullptr, trace_on))
+                mi->toggleCpuTrace();
+            bool save_trace = mi->getSaveTraceOnExit();
+            if (ImGui::MenuItem("Write Trace File on Exit", nullptr, save_trace))
+                mi->toggleSaveTraceOnExit();
+            end_menu();
+        }
 
         ImGui::Separator();
 
@@ -222,27 +341,27 @@ static void build_menu_bar()
         if (ImGui::MenuItem("Sleep / Busy Wait", nullptr, sleep_on))
             mi->toggleSleepMode();
 
-        // R-Channel Decorrelation — available regardless of running state
-        bool ad_on = mi->getAudioDecorrelation();
-        if (ImGui::MenuItem("Mono Helper", nullptr, ad_on))
-            mi->toggleAudioDecorrelation();
+        bool pause_minimized = mi->getPauseWhenMinimized();
+        if (ImGui::MenuItem("Pause when Minimized", nullptr, pause_minimized))
+            mi->togglePauseWhenMinimized();
 
         bool rmb_accel = mi->getRightMouseAccel();
         if (ImGui::MenuItem("Right Mouse Button Accelerate", nullptr, rmb_accel))
             mi->toggleRightMouseAccel();
 
-        ImGui::EndMenu();
+        end_menu();
     }
 
     // ── Display ───────────────────────────────────────────────────────────────
-    if (ImGui::BeginMenu("Display")) {
+    if (begin_menu("Display")) {
         if (!running) ImGui::BeginDisabled();
 
         int cur_mon = running ? mi->getCurrentMonitor() : -1;
-        if (ImGui::BeginMenu("Monitor")) {
+        if (begin_menu("Monitor")) {
             struct { const char *label; int id; } monitors[] = {
                 { "Composite",          MONITOR_COMPOSITE  },
                 { "GS RGB",             MONITOR_GS_RGB     },
+                { "GS Composite",       MONITOR_GS_COMPOSITE },
                 { "Monochrome - Green", MONITOR_MONO_GREEN },
                 { "Monochrome - Amber", MONITOR_MONO_AMBER },
                 { "Monochrome - White", MONITOR_MONO_WHITE },
@@ -252,17 +371,26 @@ static void build_menu_bar()
                 if (ImGui::MenuItem(m.label, nullptr, checked))
                     mi->setMonitor(m.id);
             }
-            ImGui::EndMenu();
+            end_menu();
         }
 
-        if (ImGui::BeginMenu("HUD")) {
+        if (begin_menu("Scaling")) {
+            bool sharp = mi->getScalingSharp();
+            if (ImGui::MenuItem("Smooth", "F5", !sharp))
+                mi->setScaling(false);
+            if (ImGui::MenuItem("Sharp", "F5", sharp))
+                mi->setScaling(true);
+            end_menu();
+        }
+
+        if (begin_menu("HUD")) {
             bool stats_on = mi->getHudStats();
             if (ImGui::MenuItem("Stats", nullptr, stats_on))
                 mi->toggleHudStats();
             bool drives_on = mi->getHudDrives();
             if (ImGui::MenuItem("Drives", nullptr, drives_on))
                 mi->toggleHudDrives();
-            ImGui::EndMenu();
+            end_menu();
         }
 
         if (ImGui::MenuItem("Full Screen"))
@@ -277,17 +405,37 @@ static void build_menu_bar()
             if (!has_ss) ImGui::EndDisabled();
         }
 
+        {
+            bool crt_on = mi->getCrtShader();
+            bool crt_avail = mi->getCrtShaderAvailable();
+            if (!crt_avail) ImGui::BeginDisabled();
+            if (ImGui::MenuItem("Shadow Mask", "F7", crt_on))
+                mi->toggleCrtShader();
+            if (!crt_avail) ImGui::EndDisabled();
+        }
+
+        {
+            bool persist_on = mi->getMonoPersistence();
+            bool persist_avail = mi->getMonoPersistenceAvailable();
+            if (!persist_avail) ImGui::BeginDisabled();
+            if (ImGui::MenuItem("Phosphor Persistence", nullptr, persist_on))
+                mi->toggleMonoPersistence();
+            if (!persist_avail) ImGui::EndDisabled();
+        }
+
         if (!running) ImGui::EndDisabled();
-        ImGui::EndMenu();
+        end_menu();
     }
 
     // ── Docs ──────────────────────────────────────────────────────────────────
-    if (ImGui::BeginMenu("Docs")) {
+    if (begin_menu("Docs")) {
+        if (ImGui::MenuItem("Check For Updates"))
+            openCheckForUpdates();
         if (ImGui::MenuItem("Online Documentation"))
             SDL_OpenURL("https://jawaidbazyar2.github.io/gssquared/");
         if (ImGui::MenuItem("Donate"))
             SDL_OpenURL("https://gssquared.net/support");
-        ImGui::EndMenu();
+        end_menu();
     }
 }
 
@@ -395,11 +543,18 @@ bool menuNeedsFrame()
     return io.WantCaptureMouse || io.WantCaptureKeyboard;
 }
 
-void renderMenuOverlay(SDL_Renderer *renderer, int /*win_w*/, int /*win_h*/)
+static bool g_menu_frame_open = false;
+
+static void render_menu_overlay_impl(SDL_Renderer *renderer, const SDL_FRect *content, bool draw)
 {
     if (!g_imgui_inited) return;
 
     if (emulated_mouse_captured())
+        return;
+
+    // A DOM click can re-enter while NewFrame is still building the bar
+    // (the file input's own click). Don't start a second ImGui frame.
+    if (g_menu_frame_open)
         return;
 
     // Manage mouse grab: release while ImGui wants the mouse, restore when done.
@@ -412,35 +567,63 @@ void renderMenuOverlay(SDL_Renderer *renderer, int /*win_w*/, int /*win_h*/)
         }
     }
 
+    g_menu_frame_open = true;
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
 
-    if (ImGui::BeginMainMenuBar()) {
-        build_menu_bar();
-        ImGui::EndMainMenuBar();
+    // Sit the bar immediately above the letterboxed dest (same width), not at
+    // the raw window top and not over the dest's widgets. SDL_RenderPresent
+    // paints LETTERBOX bars black, so a window-top bar — or a dropdown that
+    // hangs into a side bar — gets erased on many Emscripten backends. Flush
+    // against the dest keeps open menus over the content; when there is no
+    // room above (wide canvas) the bar shares the dest top and the selector /
+    // editor layouts leave menuBarHeight() of room underneath.
+    float bar_x = 0.0f;
+    float bar_y = 0.0f;
+    float bar_w = ImGui::GetIO().DisplaySize.x;
+    const float bar_h = ImGui::GetFrameHeight();
+    if (content && content->w > 0.0f) {
+        bar_x = content->x;
+        bar_w = content->w;
+        bar_y = (content->y >= bar_h) ? (content->y - bar_h) : content->y;
     }
 
+    ImGui::SetNextWindowPos(ImVec2(bar_x, bar_y));
+    ImGui::SetNextWindowSize(ImVec2(bar_w, bar_h));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0.0f, 0.0f));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_MenuBarBg));
+    const ImGuiWindowFlags bar_flags =
+        ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoBringToFrontOnFocus;
+    if (ImGui::Begin("##GS2MenuBar", nullptr, bar_flags)) {
+        if (ImGui::BeginMenuBar()) {
+            build_menu_bar();
+            ImGui::EndMenuBar();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(4);
+
     ImGui::Render();
-    ImDrawData *draw_data = ImGui::GetDrawData();
+    g_menu_frame_open = false;
+    if (draw && renderer)
+        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+}
 
-    // ImGui uses window coordinates, independently of the selector/OSD's
-    // logical presentation. Give it an explicit framebuffer scale so its SDL
-    // backend scales vertices and clip rectangles together. Inheriting logical
-    // presentation scales clips twice on high-DPI displays, hiding menu items.
-    int logical_w = 0, logical_h = 0;
-    SDL_RendererLogicalPresentation logical_mode;
-    float scale_x = 1.0f, scale_y = 1.0f;
-    SDL_GetRenderLogicalPresentation(renderer, &logical_w, &logical_h, &logical_mode);
-    SDL_GetRenderScale(renderer, &scale_x, &scale_y);
+void renderMenuOverlay(SDL_Renderer *renderer, const SDL_FRect *content)
+{
+    render_menu_overlay_impl(renderer, content, true);
+}
 
-    SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-    SDL_SetRenderScale(renderer, draw_data->FramebufferScale.x, draw_data->FramebufferScale.y);
-    ImGui_ImplSDLRenderer3_RenderDrawData(draw_data, renderer);
-
-    // The ImGui backend restores viewport and clipping; restore our transforms.
-    SDL_SetRenderScale(renderer, scale_x, scale_y);
-    SDL_SetRenderLogicalPresentation(renderer, logical_w, logical_h, logical_mode);
+void advanceMenuFrameForGesture(SDL_Renderer *renderer, const SDL_FRect *content)
+{
+    render_menu_overlay_impl(renderer, content, false);
 }
 
 #endif // __linux__ || __EMSCRIPTEN__

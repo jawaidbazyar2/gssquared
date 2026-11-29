@@ -3,10 +3,10 @@
 #include <cstdint>
 #include <cstdio>
 
-#include "NClock.hpp"
 #include "serial_devices/SerialDevice.hpp"
+#include "serial_devices/host/HostSerial.hpp"
 #include "util/DebugFormatter.hpp"
-#include "util/EventTimer.hpp"
+#include "util/ClockRail.hpp"
 #include "util/InterruptController.hpp"
 #include "device_irq_id.hpp"
 
@@ -22,13 +22,12 @@ constexpr float ACIA_MAX_TIMED_BAUD = 115'200.0f;
 
 /**
  * MOS/Synertek 6551 ACIA — register model from the datasheet and Apple SSC docs.
- * TX/RX are paced on the emu thread via EventTimer; SerialDevice backends run
+ * TX is paced on the emu thread via the 14M rail; SerialDevice backends run
  * on a child thread and communicate only through SPSC queues.
  */
 class MOS6551 {
     InterruptController *irq_control = nullptr;
-    EventTimer *event_timer = nullptr;
-    NClockII *clock = nullptr;
+    C14mRail *c14m = nullptr;
     device_irq_id irq_id = IRQ_SLOT_2;
     uint64_t timer_base_id = 0x65510000ull;
     SerialDevice *device = nullptr;
@@ -47,6 +46,8 @@ class MOS6551 {
     bool tx_in_progress = false;
     bool rx_in_progress = false;
     bool tx_irq_condition = false;
+    bool modem_irq_condition = false;
+    uint8_t last_modem_inputs = SerialDevice::MODEM_INPUTS_ASSERTED;
 
     float baud_rate = 9600.0f;
 
@@ -73,17 +74,32 @@ class MOS6551 {
     inline bool transmitter_enabled() const { return dtr_ready() && tx_ctrl() != 0b00; }
 
 public:
-    MOS6551(InterruptController *irq_control, EventTimer *event_timer, NClockII *clock,
+    MOS6551(InterruptController *irq_control, C14mRail *c14m,
             device_irq_id irq_id, uint64_t timer_base_id = 0x65510000ull)
         : irq_control(irq_control),
-          event_timer(event_timer),
-          clock(clock),
+          c14m(c14m),
           irq_id(irq_id),
           timer_base_id(timer_base_id) {
         reset();
     }
 
-    void set_device(SerialDevice *dev) { device = dev; }
+    void set_device(SerialDevice *dev) {
+        device = dev;
+        push_line_params();
+        apply_modem_inputs();
+    }
+
+    bool cts_asserted() const {
+        if (device == nullptr) {
+            return true;
+        }
+        return (device->modem_inputs() & SerialDevice::MODEM_CTS) != 0;
+    }
+
+    void poll_modem_inputs() {
+        apply_modem_inputs();
+        update_queues();
+    }
 
     void set_dip_irq_enabled(bool enabled) {
         dip_irq_enabled = enabled;
@@ -91,9 +107,9 @@ public:
     }
 
     void reset() {
-        if (event_timer) {
-            event_timer->cancelEvents(timer_base_id + 0); /* TX */
-            event_timer->cancelEvents(timer_base_id + 1); /* RX */
+        if (c14m) {
+            c14m->cancel(timer_base_id + 0); /* TX */
+            c14m->cancel(timer_base_id + 1); /* RX */
         }
         status = ST_TDRE; /* TDRE set; DCD/DSR asserted (bits clear) */
         command = 0;
@@ -105,8 +121,11 @@ public:
         tx_in_progress = false;
         rx_in_progress = false;
         tx_irq_condition = false;
+        modem_irq_condition = false;
+        last_modem_inputs = SerialDevice::MODEM_INPUTS_ASSERTED;
         baud_rate = 0.0f;
         update_baud();
+        apply_modem_inputs();
         update_interrupts();
     }
 
@@ -160,6 +179,7 @@ public:
         uint8_t val = status;
         /* Reading status clears IRQ bit (hardware clears /IRQ); keep condition bits */
         status &= ~ST_IRQ;
+        modem_irq_condition = false;
         if (irq_control) {
             irq_control->set_irq(irq_id, false);
         }
@@ -177,7 +197,7 @@ public:
     }
 
     uint8_t read_command() {
-        /* Command is write-only on real silicon; return last written value. */
+        /* Datasheet: write-only. We still echo the latch; SSC firmware RMWs $C0nA. */
         return command;
     }
 
@@ -189,27 +209,36 @@ public:
         if (tx_ctrl() == 0b11) {
             /* Break — not messaged to backends in v1 */
         }
+        push_line_params();
+        apply_modem_inputs();
         update_interrupts();
     }
 
     uint8_t read_control() {
-        /* Control is write-only on real silicon; return last written value. */
+        /* Datasheet: write-only. Echoing the latch lets ProTERM (and SSC
+         * firmware RMW) see a later $16 as 300 baud. */
+        uint32_t published = (baud_rate <= 0.0f) ? 9600u
+                            : static_cast<uint32_t>(baud_rate + 0.5f);
+        printf("6551: READ CONTROL=%02X baud=%u\n", control, published);
         return control;
     }
 
     void write_control(uint8_t data) {
-        if (ACIA6551_DEBUG) {
-            printf("6551: WRITE CONTROL = %02X\n", data);
-        }
         control = data;
         update_baud();
+        uint32_t published = (baud_rate <= 0.0f) ? 9600u
+                            : static_cast<uint32_t>(baud_rate + 0.5f);
+        printf("6551: WRITE CONTROL=%02X baud=%u\n", data, published);
+        push_line_params();
+        apply_modem_inputs();
     }
 
     void debug_output(DebugFormatter *df) {
         df->addLine("6551 Status:  %02X  Command: %02X  Control: %02X", status, command, control);
         df->addLine("6551 RX: %02X  TX: %02X  baud: %.2f", rx_data, tx_data, baud_rate);
-        df->addLine("6551 tx_busy=%d rx_busy=%d dip_irq=%d", tx_in_progress, rx_in_progress,
-                    dip_irq_enabled);
+        df->addLine("6551 tx_busy=%d rx_busy=%d dip_irq=%d dcd=%d dsr=%d cts=%d",
+                    tx_in_progress, rx_in_progress, dip_irq_enabled,
+                    (status & ST_DCD) == 0, (status & ST_DSR) == 0, cts_asserted());
     }
 
 private:
@@ -242,6 +271,36 @@ private:
         }
     }
 
+    void push_line_params() {
+        if (device == nullptr) {
+            return;
+        }
+        host_serial_line_t line;
+        line.baud = (baud_rate <= 0.0f) ? 9600 : static_cast<uint32_t>(baud_rate + 0.5f);
+        switch ((control >> 5) & 0x03) {
+            case 0: line.data_bits = 8; break;
+            case 1: line.data_bits = 7; break;
+            case 2: line.data_bits = 6; break;
+            default: line.data_bits = 5; break;
+        }
+        if ((command & 0x20) == 0) {
+            line.parity = HOST_SERIAL_PARITY_NONE;
+        } else {
+            switch ((command >> 6) & 0x03) {
+                case 0: line.parity = HOST_SERIAL_PARITY_ODD; break;
+                case 1: line.parity = HOST_SERIAL_PARITY_EVEN; break;
+                case 2: line.parity = HOST_SERIAL_PARITY_MARK; break;
+                default: line.parity = HOST_SERIAL_PARITY_SPACE; break;
+            }
+        }
+        if (control & 0x80) {
+            line.stop_bits = (line.data_bits == 5) ? 15 : 2;
+        } else {
+            line.stop_bits = 1;
+        }
+        device->q_host.send(SerialMessage{MESSAGE_LINE, host_serial_pack_line(line)});
+    }
+
     uint8_t bits_per_char() const {
         uint8_t bits = 1; /* start */
         switch ((control >> 5) & 0x03) {
@@ -269,11 +328,42 @@ private:
         return static_cast<uint64_t>(ACIA_MASTER_CLOCK / cps);
     }
 
-    void update_queues() {
+    void apply_modem_inputs() {
         if (device == nullptr) {
             return;
         }
-        if ((status & ST_RDRF) || rx_in_progress || !receiver_enabled()) {
+        const uint8_t cur = device->modem_inputs();
+        const uint8_t prev = last_modem_inputs;
+        last_modem_inputs = cur;
+
+        if (cur & SerialDevice::MODEM_CD) {
+            status &= ~ST_DCD;
+        } else {
+            status |= ST_DCD;
+        }
+        if (cur & SerialDevice::MODEM_DSR) {
+            status &= ~ST_DSR;
+        } else {
+            status |= ST_DSR;
+        }
+
+        const uint8_t changed = (prev ^ cur) & (SerialDevice::MODEM_CD | SerialDevice::MODEM_DSR);
+        if (changed && dtr_ready()) {
+            modem_irq_condition = true;
+        }
+        update_interrupts();
+    }
+
+    void update_queues() {
+        apply_modem_inputs();
+        if (device == nullptr) {
+            return;
+        }
+        if ((status & ST_RDRF) || rx_in_progress) {
+            return;
+        }
+        /* DTR/RTS off still delivers if carrier is up (CONNECT after ATD). */
+        if (!receiver_enabled() && (status & ST_DCD)) {
             return;
         }
         SerialMessage msg = device->q_dev.get();
@@ -283,7 +373,7 @@ private:
     }
 
     void schedule_rx_char(uint8_t data) {
-        if (!receiver_enabled()) {
+        if (!receiver_enabled() && (status & ST_DCD)) {
             return;
         }
         if (status & ST_RDRF) {
@@ -294,10 +384,10 @@ private:
         rx_data = data;
         rx_in_progress = true;
         uint64_t cycles = get_cycles_per_char();
-        if (cycles > 0 && event_timer && clock) {
-            uint64_t when = clock->get_c14m() + cycles;
-            event_timer->scheduleEvent(when, rx_complete_callback, timer_base_id + 1, this);
+        if (cycles > 0 && c14m) {
+            c14m->schedule_after(C14mTicks{cycles}, rx_complete_callback, timer_base_id + 1, this);
         } else {
+            /* Baud 0, above ACIA_MAX_TIMED_BAUD, or no rail — same as TX. */
             rx_complete();
         }
     }
@@ -306,9 +396,8 @@ private:
         tx_data = data;
         tx_in_progress = true;
         uint64_t cycles = get_cycles_per_char();
-        if (cycles > 0 && event_timer && clock) {
-            uint64_t when = clock->get_c14m() + cycles;
-            event_timer->scheduleEvent(when, tx_complete_callback, timer_base_id + 0, this);
+        if (cycles > 0 && c14m) {
+            c14m->schedule_after(C14mTicks{cycles}, tx_complete_callback, timer_base_id + 0, this);
         } else {
             tx_complete();
         }
@@ -350,6 +439,9 @@ private:
                 irq = true;
             }
             if (tx_irq_enabled() && tx_irq_condition && (status & ST_TDRE)) {
+                irq = true;
+            }
+            if (modem_irq_condition) {
                 irq = true;
             }
         }
