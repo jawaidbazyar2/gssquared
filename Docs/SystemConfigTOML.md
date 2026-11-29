@@ -217,6 +217,31 @@ Aliases (optional, loader MAY accept):
 | `"pdblock3"`, `"smartport"` | `"bazfast3"` |
 | `"pdblock2"` | `"prodos_block2"` |
 
+### Phasor mixer
+
+Each `[[cards]]` entry with `card = "phasor"` can set its own mix. All fields
+are optional. The example shows the Appletini F1.3.11 defaults.
+
+```toml
+[[cards]]
+slot = 4
+card = "phasor"
+ssi_volume_db = 0
+ssi_pan = [0, 15]
+ay_pan = [11, 5, 11, 5, 11, 5, 11, 5, 11, 5, 11, 5]
+bass = 0
+mid = 0
+treble = 0
+volume = 0
+```
+
+`ssi_volume_db` applies to both speech sockets and accepts integers from
+−5 to +5 dB. `ssi_pan` lists SSI0 (secondary socket) and SSI1 (primary socket).
+`ay_pan` lists channels A, B and C of AY0, then AY1, AY2 and AY3. Each pan
+is an integer from 0 (left) through 8 (full level on both sides) to 15 (right).
+`bass`, `mid`, `treble` and `volume` accept integer control steps from −8
+to +8. These four controls apply to the combined AY and speech output.
+
 ### Motherboard devices (not in `[[cards]]`)
 
 Present automatically per platform; listed for reference:

@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "paths.hpp"
+#include "util/ConfigDraft.hpp"
 #include "util/SystemConfig.hpp"
 
 uint64_t debug_level = 0;
@@ -306,6 +307,9 @@ static bool test_phasor_card_identity() {
     CHECK(config.load(path.string(), error), "Phasor load: " << error);
     CHECK(config.config().slot_devices[4] == DEVICE_ID_PHASOR,
           "phasor maps to the Phasor device id");
+    const PhasorConfig& defaults = config.config().phasor[4];
+    CHECK(defaults.ssi_volume_db == 0 && defaults.ssi_pan[0] == 0 && defaults.ssi_pan[1] == 15,
+          "existing Phasor configurations retain firmware speech defaults");
 
     const auto choices = cards_allowed_for_slot(PLATFORM_APPLE_IIE_ENHANCED, 4);
     int matching_choices = 0;
@@ -329,6 +333,37 @@ static bool test_phasor_card_identity() {
     CHECK(reloaded.load(tmp.string(), error), "reload Phasor: " << error);
     CHECK(reloaded.config().slot_devices[4] == DEVICE_ID_PHASOR,
           "phasor roundtrip device id");
+    const std::string custom = read_test_file(path) +
+        "\n[[cards]]\nslot = 5\ncard = \"phasor\"\n"
+        "ssi_volume_db = -5\nssi_pan = [15, 8]\n"
+        "ay_pan = [0,1,2,3,4,5,6,7,8,9,10,15]\n"
+        "bass = 8\nmid = -8\ntreble = 2\nvolume = -4\n";
+    std::ofstream(tmp) << custom;
+    CHECK(config.load(tmp.string(), error), "load independent Phasor mixers: " << error);
+    CHECK(config.warnings().empty(), "all mixer properties recognized");
+    ConfigDraft draft;
+    draft.load_from(config);
+    SystemConfig edited;
+    edited.set_from_parts(draft.config(), draft.mounts(), draft.connections());
+    CHECK(edited.save(tmp.string(), error) && reloaded.load(tmp.string(), error),
+          "editor save and reload: " << error);
+    const PhasorConfig& mixer = reloaded.config().phasor[5];
+    CHECK(reloaded.config().phasor[4].ssi_volume_db == 0 && mixer.ssi_volume_db == -5 &&
+          mixer.ssi_pan[0] == 15 && mixer.ssi_pan[1] == 8, "independent speech gain/pans");
+    for (int i = 0; i < 12; ++i)
+        CHECK(mixer.ay_pan[i] == (i == 11 ? 15 : i), "AY pan order");
+    CHECK(mixer.bass == 8 && mixer.mid == -8 && mixer.treble == 2 && mixer.volume == -4,
+          "card tone settings survive editor save");
+    draft.set_slot_device(5, DEVICE_ID_MOCKINGBOARD);
+    draft.set_slot_device(5, DEVICE_ID_PHASOR);
+    CHECK(draft.config().phasor[5].ssi_pan == defaults.ssi_pan,
+          "replacing a card restores its defaults");
+
+    for (const auto* field : {"ssi_pan = [0]", "ssi_pan = [0, 16]", "ay_pan = [0, 1]",
+                              "ssi_volume_db = -6", "volume = 9", "bass = 1.5"}) {
+        std::ofstream(tmp) << read_test_file(path) << '\n' << field << '\n';
+        CHECK(!config.load(tmp.string(), error), "invalid mixer field accepted: " << field);
+    }
     std::filesystem::remove(tmp);
     return true;
 }

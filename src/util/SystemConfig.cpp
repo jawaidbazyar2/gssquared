@@ -236,6 +236,49 @@ bool slot_allows_device(int slot, const DeviceInfo_t* device) {
     return (device->slots_allowed & (1u << slot)) != 0;
 }
 
+struct PhasorLevel {
+    const char* key;
+    int PhasorConfig::*member;
+    int limit;
+};
+
+constexpr PhasorLevel phasor_levels[] = {
+    {"ssi_volume_db", &PhasorConfig::ssi_volume_db, 5},
+    {"bass", &PhasorConfig::bass, 8},
+    {"mid", &PhasorConfig::mid, 8},
+    {"treble", &PhasorConfig::treble, 8},
+    {"volume", &PhasorConfig::volume, 8},
+};
+
+template<size_t N>
+bool read_phasor_pan(const toml::node& value, const std::string& key,
+                     std::array<uint8_t, N>& pan, std::string& error) {
+    const auto* array = value.as_array();
+    if (!array || array->size() != N) {
+        error = "Phasor " + key + " requires " + std::to_string(N) + " pan values";
+        return false;
+    }
+    for (size_t i = 0; i < N; ++i) {
+        const auto* position = (*array)[i].as_integer();
+        if (!position || position->get() < 0 || position->get() > 15) {
+            error = "Phasor " + key + " pan values must be integers from 0 to 15";
+            return false;
+        }
+        pan[i] = static_cast<uint8_t>(position->get());
+    }
+    return true;
+}
+
+template<size_t N>
+void write_phasor_pan(std::ostream& out, const char* key, const std::array<uint8_t, N>& pan) {
+    out << key << " = [";
+    for (size_t i = 0; i < N; ++i) {
+        if (i) out << ", ";
+        out << static_cast<unsigned>(pan[i]);
+    }
+    out << "]\n";
+}
+
 bool validate_cards(const SystemConfig_t& config, PlatformId_t platform,
                     const std::vector<card_extra_t>* card_extras,
                     std::vector<std::string>* warnings, std::string& error_out) {
@@ -747,6 +790,16 @@ bool SystemConfig::save(const std::string& path, std::string& error_out) {
         out << "\n[[cards]]\n";
         out << "slot = " << slot << "\n";
         out << "card = \"" << card_type_name(id) << "\"\n";
+        if (id == DEVICE_ID_PHASOR) {
+            const PhasorConfig& mixer = config_data_.phasor[slot];
+            constexpr PhasorConfig defaults{};
+            for (const auto& level : phasor_levels) {
+                if (mixer.*level.member != defaults.*level.member)
+                    out << level.key << " = " << mixer.*level.member << "\n";
+            }
+            if (mixer.ssi_pan != defaults.ssi_pan) write_phasor_pan(out, "ssi_pan", mixer.ssi_pan);
+            if (mixer.ay_pan != defaults.ay_pan) write_phasor_pan(out, "ay_pan", mixer.ay_pan);
+        }
     }
 
     const std::string base_dir = Paths::get_directory(path);
@@ -1032,6 +1085,29 @@ bool SystemConfig::load_gs2(const std::string& path, std::string& error_out) {
                 const std::string key_str(key);
                 if (common_keys.count(key_str)) {
                     continue;
+                }
+                if (*card_id == DEVICE_ID_PHASOR) {
+                    PhasorConfig& mixer = config_data_.phasor[slot];
+                    if (key_str == "ssi_pan") {
+                        if (!read_phasor_pan(value, key_str, mixer.ssi_pan, error_out)) return false;
+                        continue;
+                    }
+                    if (key_str == "ay_pan") {
+                        if (!read_phasor_pan(value, key_str, mixer.ay_pan, error_out)) return false;
+                        continue;
+                    }
+                    const auto level = std::find_if(std::begin(phasor_levels), std::end(phasor_levels),
+                        [&](const PhasorLevel& candidate) { return key_str == candidate.key; });
+                    if (level != std::end(phasor_levels)) {
+                        const auto* number = value.as_integer();
+                        if (!number || number->get() < -level->limit || number->get() > level->limit) {
+                            error_out = "Phasor " + key_str + " must be an integer from -"
+                                + std::to_string(level->limit) + " to " + std::to_string(level->limit);
+                            return false;
+                        }
+                        mixer.*level->member = static_cast<int>(number->get());
+                        continue;
+                    }
                 }
                 if (*card_id == DEVICE_ID_PARALLEL && key_str == "output") {
                     if (!value.is_string()) {
