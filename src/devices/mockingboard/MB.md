@@ -395,9 +395,9 @@ two selected readers is ORed. The usual native Port-B sequences are:
 Mode 0 ignores the extra chip-select behavior and exposes only the two primary
 AYs. Mode 5 exposes all four and doubles their master clock, as a real Phasor
 does. Mode 7 exposes the two AYs behind VIA-B but leaves their clock at the
-normal Mockingboard rate. The two AYs behind a VIA share that VIA's existing
-stereo placement. PB2 is a held level shared by both AY banks behind that VIA;
-either ORB or DDRB can assert or release it. While low, the AY divider, noise,
+normal Mockingboard rate. Each AY channel has an independent pan setting.
+Both AY banks behind one VIA share PB2. Either ORB or DDRB can assert or
+release it. While low, the AY divider, noise,
 envelope, registers, and address latch remain reset rather than merely receiving
 a reset pulse.
 
@@ -406,11 +406,10 @@ the shared divide-by-eight tone cadence, divide-by-sixteen noise cadence,
 17-bit noise polynomial and toggle, registered envelope enables, all 16
 five-bit envelope shapes, and register 6/13 reset-pulse priority. The unusual
 zero-period tone output also preserves the RTL's literal one-based mixer-bit
-index. Tone and noise are logical gates for one channel volume rather than
-additive sources. The 32-entry AY DAC table is converted with the same four-bit
-PCM shift as Appletini, so one full-scale voice is `255 * 16 / 32768` and six
-voices on one native-mode side remain below 0.75 instead of overdriving the
-card mixer.
+index. Tone and noise gate the volume of each channel. A 32-entry AY DAC
+table supplies the 8-bit channel level. The mixer applies the channel's pan,
+sums the AY levels for each side and multiplies by 16 to convert to PCM.
+A single full-scale AY voice contributes at most 4080 counts to either side.
 
 ## Dual SSI-263 sockets
 
@@ -427,23 +426,20 @@ A2-A0 select registers 0-7, with 4-7 all aliasing FILFREQ. Because the selects
 are independent, a write with both A6 and A5 set reaches both speech chips.
 The coincident VIA decode still occurs according to the current card mode.
 
-Each SSI is a mono source. The physical card path first follows Appletini
-exactly: the secondary socket enters the left AY channel, the primary socket
-enters the right AY channel, each active AY bank saturates before speech is
-added with a second per-channel saturation, and both completed channels
-traverse the fixed +8 warmth network at full socket level. A parallel
-AY-only warmth path then exposes each socket's exact post-card speech residual.
-GSSquared centers those residuals into the left and right outputs with a
-constant-power `1/sqrt(2)` coefficient, so software using only the usual
-primary socket is audible in both speakers without changing the total speech
-power or moving the AY stereo image. The final centered sum has one safety
-saturation for coherent dual-socket output. The warmth network provides a
-warm-band boost, one-quarter treble subtraction, and a soft knee at 20480 PCM.
-Its three FPGA-rate one-poles track the input at the 48 kHz card rate using
-the FPGA clock count and integer truncation of each pole. FILFREQ controls
-when each socket's sample enters the mixer (9, 151 or 293 fabric clocks after
-the audio tick for zero, one or two tract passes). Both physical and AY-only
-filter histories survive an Apple warm reset and clear on a cold/card reset.
+Each SSI produces signed mono samples. The card holds the latest sample from
+each socket. SSI0 is the secondary socket and defaults to the left output.
+SSI1 is the primary socket and defaults to the right. A shared gain sets
+speech volume from −5 to +5 dB. Each socket has its own pan control from
+0 (left) to 15 (right). At 8, the signal reaches both outputs at full level.
+The four gain coefficients move toward their targets in steps of up to 64
+Q14 units per 48 kHz tick.
+
+The card sums the panned AY channels and speech for each output, then clips
+each sum to signed 16-bit PCM. Both channels pass through the card's tone
+controls, fixed +8 warmth setting and soft knee. GSSquared computes the
+tone-filter response at the sample boundary. The FPGA time-multiplexes those
+filters on the fabric clock. Each Phasor card has its own mix settings.
+[Phasor mixer fields in `.gs2`](../../../Docs/SystemConfigTOML.md#phasor-mixer)
 
 The exact 48 kHz synthesis stream is independent of the host audio device
 clock. The SDL output starts behind a 50 ms safety prefill, targets a 60 ms
@@ -469,114 +465,67 @@ speech response.
 
 ## SSI-263 bus timing and reset behavior
 
-SSI response and duration timing runs from the effective approximately 1 MHz
-XCK clock, separately from the fixed 20 kHz formant-control and coefficient
-clock and the shared 48 kHz card audio stream. With duration field `D` and RATE
-high nibble `R`, one complete phone cycle is exactly:
+The card divides Q3 by two for the effective SSI clock (XCK, about 1 MHz).
+The Apple-visible response counters run on this clock. With duration field
+`D` and RATE high nibble `R`, one complete phone cycle takes
 
 ```
 (4 - D) * 4096 * (16 - R) effective XCK edges
 ```
 
-The 48 kHz samples are rendered incrementally on that emulated XCK timeline,
-so a phone, closure, RATE, or reset transition inside a video frame affects
-only subsequent audio instead of being applied retroactively to the frame.
+Each socket advances its controller, pitch, source and tract on the effective
+XCK timeline. The 48 kHz card output samples the resulting signal. Register
+writes within a video frame affect subsequent output.
 
-In response mode 1, A/!R occurs once per `4096 * (16 - R)`-edge frame while
-the phone itself has three frames. Modes 2 and 3 respond at the complete phone
-boundary. A zero duration/mode field disables the external A/!R route but
-retains the previously selected response/inflection mode; D7 still records
-the response at that retained mode's boundary. A completed phone repeats from
-its first timing phase until software writes another phone or powers the chip
-down.
+Response mode 1 requests service every `4096 * (16 - R)` effective XCK edges.
+Modes 2 and 3 request service at the complete phone boundary. A zero function
+field on CTL release disables the external interrupt while retaining the prior
+response function. D7 still records a completion. The counters repeat while
+the phone stays active.
 
-Writes to DURPHON, INFLECT, or RATEINF acknowledge D7. DURPHON starts the newly
-latched phone, but INFLECT and RATEINF only clear the request; they do not
-restart the tract, audio, or duration phase. A RATE change takes effect on the
-next internal 1/16-frame slot, never retroactively on the slot already in
-progress. RATE controls public duration and response timing only; it does not
-speed up articulation.
+Writes to DURPHON, INFLECT and RATEINF acknowledge D7. DURPHON starts the
+latched phone. INFLECT and RATEINF update their respective registers and
+preserve the current response interval. RATE takes effect at the next slot
+reload. It also sets the rate of pitch glide in transitioned-inflection mode.
+Articulation uses a separate reference rate in this firmware.
 
-CTTRAMP bit 7 powers the output down, mutes it, clears the visible request, and
-suppresses new A/!R assertions. As on Appletini, the response and duration
-counters, the interrupt enable and the SC-01 control core keep running while
-it is set; only the excitation and A/!R are masked. Lowering the bit latches
-the mode and starts the latched DURPHON again with a full response interval.
-The first transitioned-inflection phone
-seeds its pitch from the first live 12-bit target instead of sweeping up from
-an artificial zero; subsequent transitioned phones retain the running upper
-pitch target.
+CTTRAMP bit 7 powers down speech excitation, clears the request and masks new
+A/!R assertions. Lowering the bit latches the requested function and starts
+the latched phone with a fresh response interval.
 
-A cold reset sets DURPHON=`$C0`, INFLECT=`$00`, RATEINF=`$00`,
-CTTRAMP=`$80`, and FILFREQ=`$00`, clears D7, and clears synthesis history. An
-Apple reset is a warm reset for the SSI-263AP: it powers speech down and
-releases D7/IRQ while preserving DURPHON, INFLECT, RATEINF, FILFREQ, and the
-transitioned-inflection seed/state.
+A cold reset sets DURPHON to `$C0`, CTTRAMP to `$80`, and INFLECT, RATEINF
+and FILFREQ to zero. It clears D7 and the synthesis history. An Apple warm
+reset powers down the SSI-263AP, releases D7/IRQ and clears dynamic source
+and tract state. It retains DURPHON, INFLECT, RATEINF, FILFREQ, and the
+pitch glide and divider phase.
 
-FILFREQ (register 4 and its aliases 5-7, following the reset-retention rules
-above) sets the switched-capacitor tract clock, as in the Appletini backend
-since appletini-one cae426f. The tract runs at `(128 + FF) / 256` of the 48 kHz
-sample rate, linear over all 256 codes: `$00` is 0.5x, `$80` exactly 1x (the
-response before FILFREQ had an audio effect) and `$FF` 383/256x. A Q8 phase
-accumulator gives each audio sample zero, one or two passes through the F1, F2
-voice/noise, noise-shaping, F3, F4, closure and output filters; a second pass
-reuses the sample's excitation, gains and closure gain, and a sample with no
-pass holds the last tract output. FF=`$80` holds the phase at 0. The source,
-the control core, the timing and the amplitude, presence and slew stages still
-run once a sample, so FILFREQ changes the tract's brightness, not the pitch or
-the durations. A new value applies from the next sample; there is no glide. The
-power-on value `$00` is the half rate, so software must write `$80` for the
-neutral response. No value (including `$FF`) is a mute command. A phone start,
-a warm reset and a cold reset restart the phase and clear the held output.
-
-IIR history is invalidated at a phone boundary, matching the Appletini
-validity-mask behavior and avoiding stale-coefficient crackle without resetting
-the oscillator or interpolation state. A phone start that lands while
-Appletini's synthesis pipeline is still computing the sample launched by the
-last audio tick drops that sample. At zero, one and two tract passes, the
-commit is due after 9, 151 and 293 fabric clocks respectively. Timestamped CPU
-writes observe the commit on the first c14M tick at or after that deadline.
-
-The SC-01 control core has no enable, as in Appletini: its 20 kHz update phase,
-pitch counter, noise generator and formant interpolators run from power-on,
-toward the reset targets (F1=7, F2=9, F2Q=4, F3=C, silent) until the first
-phone, and keep running while CTL is high. The pitch period is reloaded from
-the inflection before each 20 kHz update.
+FILFREQ occupies register 4 and its aliases 5–7. The native filter divider
+reloads with `256 - FILFREQ` effective XCK edges per half-period. Thus a
+complete filter cycle takes `2 * (256 - FILFREQ)` edges. At `$00` each
+half-period takes 256 edges. At `$FF` it takes one. The five-formant tract
+updates on divider transitions and retains charge across ordinary phone
+writes. For a steady inflection code `I`, the pitch period is
+`8 * (4096 - I)` effective XCK edges.
 
 ## Speech synthesis fidelity
 
-The reference for this model is the hybrid formant backend from
-[`appletini-one` revision `d4d0499`](https://github.com/hasseily/appletini-one/tree/d4d0499da647179f7d21fbefcfe12c1ac0d9cf19).
-Later firmware uses a native SSI-263/SC-02 tract. Run the regular `ssi263`,
-`phasor` and `ay_envelope` CTest targets for self-contained regressions.
-To compare voice PCM sample by sample with the pinned RTL, install Verilator
-5 and a C++17 compiler, then run the following from the repository root.
+The emulated sockets follow the production native SSI-263/SC-02 engine in
+Appletini F1.3.11. The reference revision is
+[`d225b751`](https://github.com/hasseily/appletini-one/tree/d225b7512e7b1fdf7162a1d90a55e4ef2927ad9d).
+
+Each socket reads the 512-byte SSI-263A parameter table for 64 phones.
+ROM scan, selector latches and pitch transitions drive the native voice and
+noise sources. The tract stores charge for five formants and reconstructs
+signed 16-bit output at 48 kHz. The active table has SHA-256
+`101d129a5f104e6190f2eca518bbf9ef65bf4ff92684d29eba56d9641aa02b0a`.
+Physical-chip audio also depends on analog component behavior. The following
+checks use the firmware RTL as their reference.
+
+The regular `ssi263`, `phasor` and `ay_envelope` CTest targets run within
+GSSquared. To compare native voice output and the stereo mixer against the
+pinned Appletini RTL, install Verilator 5 and a C++17 compiler. From the
+GSSquared repository root, run
 
 ```sh
 bash scripts/compare_phasor_speech.sh /path/to/appletini-one
 ```
-
-Speech is synthesized in real time from a glottal source and a 15-bit LFSR
-noise source. It never plays recorded phoneme samples. The exact active
-512-byte native SSI-263A/SC-02 ROM table covers all 64 SSI phoneme and
-allophone codes (SHA-256
-`101d129a5f104e6190f2eca518bbf9ef65bf4ff92684d29eba56d9641aa02b0a`).
-These bytes are control parameters, not audio. Ordinary phones use the native
-targets directly; the capture-proven HV/HVC/HFC/HN hold phones instead freeze
-the instantaneous interpolated tract state so an established articulation is
-not lost.
-
-The renderer is intentionally a hybrid model: native SSI parameters drive the
-retained SC-01A-compatible F1, F2 voice/noise, F3, F4, closure, and output
-topology derived from Olivier Galibert's `vsim`/MAME work. GSSquared implements
-the Appletini signal path at 48 kHz with Q15 filter coefficients, saturating
-24-bit intermediate stages, and signed 16-bit output. Its output stage mirrors
-Appletini's soft limiter (a knee at +/-8192 with 4:1 compression beyond it) and
-limits adjacent output changes to 3000 counts per sample. The result is then
-converted to the card mixer's floating-point domain for the physical
-Appletini mix/warmth path, followed by the post-card constant-power speech
-placement and final safety saturation described above.
-
-This remains neither a transistor-level SC-02 model nor a claim of equivalence
-to every analog SSI-263. Native selector-4/control routing that has no
-counterpart in the retained tract remains outside this hybrid model.
