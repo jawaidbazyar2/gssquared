@@ -119,7 +119,6 @@ protected:
     // Ludicrous (CLOCK_FREE_RUN): N CPU fast-cycles per one 14M tick.
     // Other modes keep this at 1. Calibrator on computer_t sets N.
     uint32_t cpu_per_14m = 1;
-    uint32_t cpu_div = 0;
 
     VideoScannerII *video_scanner = nullptr;
     // have a predefined vector of max 8 cycle handlers.
@@ -128,6 +127,14 @@ protected:
     inline void add_cpu(uint64_t n = 1) { cpu.add(n); }
     inline void add_c14m(uint64_t n) { c14m.add(n); }
     inline void tick_vid() { vid.tick(); }
+
+    virtual void reload_fast_cycles() {
+        fast_cycles_rem = 0xFFFFFFFFu;
+    }
+
+    // Down-counter checked inline in incr_cycles() before entering virtual
+    // slow_incr_cycles(). Placed adjacent to `cpu` so both share a cache line.
+    uint32_t fast_cycles_rem = 0xFFFFFFFFu;
 
 public:
     CpuRail cpu;
@@ -167,12 +174,14 @@ public:
         return current.hz_rate;
     }
     inline uint32_t get_cpu_per_14m() const { return cpu_per_14m; }
-    inline uint32_t get_cpu_div() const { return cpu_div; }
+    inline uint32_t get_cpu_div() const {
+        return (fast_cycles_rem <= cpu_per_14m) ? (cpu_per_14m - fast_cycles_rem) : 0;
+    }
     inline void set_cpu_per_14m(uint32_t n) {
         if (n < 1) n = 1;
         if (n > LUDICROUS_CPU_PER_14M_MAX) n = LUDICROUS_CPU_PER_14M_MAX;
         cpu_per_14m = n;
-        cpu_div = 0;
+        reload_fast_cycles();
     }
     inline uint64_t get_c14m_per_cpu_cycle() { return current.c_14M_per_cpu_cycle; }
     inline uint64_t get_c14m_per_second() { return current.c14M_per_second; }
@@ -222,8 +231,8 @@ public:
         } else {
             current = system_clock_mode_info[mode];
             cpu_per_14m = 1;
-            cpu_div = 0;
         }
+        reload_fast_cycles();
     }
 
     // I forget who uses this.
@@ -244,10 +253,14 @@ public:
     }
 
     inline virtual void slow_incr_cycles() {
-        cpu.add(1);
+        fast_cycles_rem = 0xFFFFFFFFu;
     }
     
     inline void incr_cycles() {
+        cpu.add(1);
+        if (__builtin_expect(--fast_cycles_rem != 0, 1)) {
+            return;
+        }
         slow_incr_cycles();
     }
 
@@ -256,7 +269,7 @@ public:
         f->addLine("Clock Mode: %s", get_clock_mode_name());
         f->addLine("CPU Expected Rate: %llu", (unsigned long long)get_hz_rate());
         if (clock_mode == CLOCK_FREE_RUN) {
-            f->addLine("CPU per 14M: %u (div %u)", cpu_per_14m, cpu_div);
+            f->addLine("CPU per 14M: %u (div %u)", cpu_per_14m, get_cpu_div());
         }
         f->addLine("CPU Cycle: %12llu", get_cycles());
         f->addLine("Vid Cycle: %12llu", get_vid_cycles());
@@ -269,22 +282,19 @@ class NClockII : public NClock {
 protected:
     bool slow_mode = false;
 
+    void reload_fast_cycles() override {
+        fast_cycles_rem = cpu_per_14m;
+    }
+
 public:
     NClockII(clock_set_t clock_set = CLOCK_SET_US, clock_mode_t clock_mode = CLOCK_1_024MHZ) : NClock(clock_set, clock_mode) {
         clock_mode = CLOCK_1_024MHZ;
+        NClockII::reload_fast_cycles();
     }
 
     // II, II+, IIe
-    // When cpu_per_14m > 1 (ludicrous): N CPU cycles share one 14M tick / scanner step.
+    // Invoked on every 14M/video tick (once per cpu_per_14m cycles in Ludicrous mode).
     inline virtual void slow_incr_cycles() override {
-        cpu.add(1);
-        if (cpu_per_14m > 1) {
-            if (++cpu_div < cpu_per_14m) {
-                return;
-            }
-            cpu_div = 0;
-        }
-
         c14m.add(current.c_14M_per_cpu_cycle);
         
         if (video_scanner) {
@@ -305,9 +315,13 @@ public:
                 scanline_14M_count = 0;
             }
         }
+        fast_cycles_rem = cpu_per_14m;
     }
 
-    inline void set_slow_mode(bool value) { slow_mode = value; }
+    inline void set_slow_mode(bool value) {
+        slow_mode = value;
+        reload_fast_cycles();
+    }
     inline bool get_slow_mode() { return slow_mode; }
 
 
@@ -326,34 +340,35 @@ protected:
     uint64_t vidlinecycles = 0;
     uint64_t video_c14m = 0;
 
+    void reload_fast_cycles() override {
+        fast_cycles_rem = (slow_mode || current.hz_rate == 1020484 || cycle_type == CYCLE_TYPE_SYNC) ? 1 : cpu_per_14m;
+    }
+
     public:
     NClockIIgs(clock_set_t clock_set = CLOCK_SET_US, clock_mode_t clock_mode = CLOCK_2_8MHZ) : NClockII(clock_set, clock_mode) {
         clock_mode = CLOCK_2_8MHZ;
+        NClockIIgs::reload_fast_cycles();
     }
 
     cycle_type_t cycle_type = CYCLE_TYPE_FAST;
 
     /* set the next cycle type. This is called by the MMU when it knows what kind of cycle it's doing. */
-    inline void set_next_cycle_type(cycle_type_t type) { cycle_type = type; }
+    inline void set_next_cycle_type(cycle_type_t type) {
+        if (type == CYCLE_TYPE_SYNC) {
+            cycle_type = CYCLE_TYPE_SYNC;
+            fast_cycles_rem = 1;
+        } else if (fast_cycles_rem == 1) {
+            cycle_type = type;
+        }
+    }
 
     // IIgs
     // Fast path: N CPU cycles per 14M when ludicrous. SYNC / slow / 1 MHz ignore N.
     inline void slow_incr_cycles() override {
-        cpu.add(1);
         if (slow_mode) cycle_type = CYCLE_TYPE_SYNC;
         if (current.hz_rate == 1020484) cycle_type = CYCLE_TYPE_SYNC; // also get refresh for "free" here.
 
         const bool sync_cycle = (cycle_type == CYCLE_TYPE_SYNC);
-        if (sync_cycle) {
-            // Slow accesses stay 1 MHz; do not apply ludicrous multiplier.
-            cpu_div = 0;
-        } else if (cpu_per_14m > 1) {
-            if (++cpu_div < cpu_per_14m) {
-                cycle_type = CYCLE_TYPE_FAST;
-                return;
-            }
-            cpu_div = 0;
-        }
         
         uint64_t c14m_this_cycle;
         if (sync_cycle) {
@@ -418,6 +433,7 @@ protected:
             }
         }
         cycle_type = CYCLE_TYPE_FAST; // reset here so MMU doesn't have to set for all possible addresses
+        fast_cycles_rem = (slow_mode || current.hz_rate == 1020484) ? 1 : cpu_per_14m;
     }
 
     virtual DebugFormatter *debug() override {
