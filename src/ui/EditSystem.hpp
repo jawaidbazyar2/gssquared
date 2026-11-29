@@ -60,16 +60,13 @@ protected:
     Container_t *platform_con = nullptr;
     Container_t *action_con = nullptr;
     Button_t *save_btn = nullptr;
+    Button_t *save_as_btn = nullptr;
     Button_t *cancel_btn = nullptr;
 
     modal_stack mstack;
     int picking_slot = -1;
     Container_t *card_picker = nullptr;
-    connection_key_t picking_connection_key_{};
-    connection_port_kind_t picking_connection_kind_ = connection_port_kind_t::SERIAL;
-    Container_t *connection_picker = nullptr;
     SerialPortManager serial_ports_;
-    uint64_t picker_generation_ = 0;
 
     std::string status_text;
     storage_key_t pending_mount_key{};
@@ -80,11 +77,17 @@ protected:
     bool handle_text_field_event(const SDL_Event& ev);
     void show_card_picker(int slot);
     void dismiss_card_picker();
-    void show_connection_picker(connection_key_t key, connection_port_kind_t kind);
-    void dismiss_connection_picker();
     void open_premount_dialog(storage_key_t key);
-    /** Open save dialog; on success sets EDIT_SAVED, on cancel stays in editor. */
+    /** Overwrite the current .gs2. No-op when there is no file yet. */
     void begin_save();
+    /** Always open the save dialog (new path / new machine id). */
+    void begin_save_as();
+    /** Gray out Save until this profile has a .gs2 to overwrite. */
+    void sync_save_buttons();
+    /** True when Save can write draft.path() without a dialog. */
+    bool can_overwrite_path() const;
+    /** Write draft to path; on success sets EDIT_SAVED. */
+    void finish_save(const std::string& path);
     /** Write draft to path; returns false and sets status_text on failure. */
     bool write_draft_to_path(const std::string& path);
     std::string default_save_path() const;
@@ -101,6 +104,16 @@ public:
     bool update();
     /** Force a full redraw on the next render() (e.g. ImGui menu needs a frame). */
     void mark_dirty() { updated = true; }
+
+    /**
+     * @brief Makes the renderer's design-space LETTERBOX presentation current.
+     *
+     * Active outside render() too, so event() converts mouse positions with the
+     * same mapping it draws with. The frame loop drops it to draw the ImGui menu
+     * bar in window points, then re-applies it. See SelectSystem.
+     */
+    void apply_logical_presentation();
+
     void render();
     bool event(const SDL_Event &event);
 

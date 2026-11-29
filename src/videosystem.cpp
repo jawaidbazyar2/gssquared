@@ -10,9 +10,19 @@
 #include "util/Event.hpp"
 #include <cmath>
 #include "util/dialog.hpp"
-#include "display/shaders/GpuShaderLoader.hpp"
+#include "util/SystemSettings.hpp"
+#include "display/NtscGpu.hpp"
+#include "display/GsCompositeGpu.hpp"
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
 
 video_system_t::video_system_t(computer_t *computer) {
+
+    // SDL disables the screensaver on video init unless this is set. GSSquared
+    // takes the display-sleep assertion itself, and only while a machine is
+    // running and a window has focus (update_display_sleep in gs2.cpp).
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
 
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "Error initializing SDL: %s\n", SDL_GetError());
@@ -23,7 +33,8 @@ video_system_t::video_system_t(computer_t *computer) {
 
     display_color_engine = DM_ENGINE_NTSC;
     display_mono_color = DM_MONO_GREEN;
-    display_pixel_mode = DM_PIXEL_FUZZ;
+    display_pixel_mode = SystemSettings::instance().scaling_sharp() ? DM_PIXEL_SQUARE : DM_PIXEL_FUZZ;
+    mono_persistence_enabled = SystemSettings::instance().mono_persistence();
 
     display_fullscreen_mode = DISPLAY_WINDOWED_MODE;
     event_queue = computer->event_queue;
@@ -33,8 +44,9 @@ video_system_t::video_system_t(computer_t *computer) {
     window_height = (BASE_HEIGHT + border_height*2) * SCALE_Y;
     aspect_ratio = (float)window_width / (float)window_height;
 
+    const std::string initial_title = gs2_window_title("GSSquared - Apple ][ Emulator");
     window = SDL_CreateWindow(
-        "GSSquared - Apple ][ Emulator", 
+        initial_title.c_str(),
         (BASE_WIDTH + border_width*2) * SCALE_X, 
         (BASE_HEIGHT + border_height*2) * SCALE_Y, 
         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
@@ -48,8 +60,12 @@ video_system_t::video_system_t(computer_t *computer) {
     SDL_SetWindowMinimumSize(window, window_width / 2, window_height / 2);  // Half size
     //SDL_SetWindowMaximumSize(window, window_width * 2, window_height * 2);  // 4x size
     
-    // Set the window's aspect ratio to match the Apple II display (560:384)
+    // Set the window's aspect ratio to match the Apple II display (560:384).
+    // Not on the web: the "window" is the <canvas>, whose size the page stylesheet
+    // owns, and SDL enforces this by writing the canvas CSS size itself.
+#if !defined(__EMSCRIPTEN__)
     SDL_SetWindowAspectRatio(window, aspect_ratio, aspect_ratio);
+#endif
 
     /* for (int i = 0; i < SDL_GetNumRenderDrivers(); i++) {
         const char *name = SDL_GetRenderDriver(i);
@@ -79,6 +95,8 @@ video_system_t::video_system_t(computer_t *computer) {
     printf("Renderer: %s (GPU device: %s)\n", rname, gpu_device ? "yes" : "no");
 
     init_crt_shader();
+    init_ntsc_gpu();
+    init_gscomposite_gpu();
 
     screencap_texture = SDL_CreateTexture(renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, 910, 263);
     if (!screencap_texture) {
@@ -97,6 +115,24 @@ video_system_t::video_system_t(computer_t *computer) {
 
     SDL_RaiseWindow(window);
 
+    computer->dispatch->registerHandler(SDL_EVENT_WINDOW_RESIZED, [this](const SDL_Event &event) {
+        window_resize(event);
+        return true;
+    });
+    computer->dispatch->registerHandler(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, [this](const SDL_Event &event) {
+        window_resize(event);
+        return true;
+    });
+
+#if defined(__EMSCRIPTEN__)
+    // SDL CreateWindow probes CSS by setting the canvas to 1×1; that can
+    // snapshot a pre-layout size. A real window resize re-reads CSS and is
+    // the path that already looks correct — run it once now.
+    MAIN_THREAD_EM_ASM({
+        window.dispatchEvent(new Event('resize'));
+    });
+#endif
+
     {
         int point_w = 0, point_h = 0;
         int pixel_w = 0, pixel_h = 0;
@@ -109,15 +145,6 @@ video_system_t::video_system_t(computer_t *computer) {
     }
 
     update_target_from_output();
-
-    computer->dispatch->registerHandler(SDL_EVENT_WINDOW_RESIZED, [this](const SDL_Event &event) {
-        window_resize(event);
-        return true;
-    });
-    computer->dispatch->registerHandler(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, [this](const SDL_Event &event) {
-        window_resize(event);
-        return true;
-    });
     computer->sys_event->registerHandler(SDL_EVENT_KEY_UP, [this, computer](const SDL_Event &event) {
         int key = event.key.key;
         if (key == SDLK_F3) {
@@ -184,8 +211,15 @@ video_system_t::~video_system_t() {
         screenshot_writer = nullptr;
     }
     if (scene_target) SDL_DestroyTexture(scene_target);
-    if (crt_state) SDL_DestroyGPURenderState(crt_state);
-    if (crt_shader && gpu_device) SDL_ReleaseGPUShader(gpu_device, crt_shader);
+    if (ntsc_gpu) {
+        ntsc_gpu->shutdown(gpu_device);
+        delete ntsc_gpu;
+    }
+    if (gscomposite_gpu) {
+        gscomposite_gpu->shutdown(gpu_device);
+        delete gscomposite_gpu;
+    }
+    crt_pass.destroy(gpu_device);
     if (renderer) SDL_DestroyRenderer(renderer);
     if (window) SDL_DestroyWindow(window);
     if (clip) delete clip;
@@ -206,46 +240,46 @@ bool video_system_t::init_crt_shader() {
         return false; // classic renderer: no shader support.
     }
 
-    SDL_GPUShaderFormat formats = SDL_GetGPUShaderFormats(gpu_device);
-    const char *shader_path = nullptr;
-    const char *entrypoint = nullptr;
-    if (formats & SDL_GPU_SHADERFORMAT_MSL) {
-        shader_path = "shaders/crt.frag.metal";
-        entrypoint = nullptr; // Metal default: main0
-    } else if (formats & SDL_GPU_SHADERFORMAT_DXIL) {
-        shader_path = "shaders/crt.frag.dxil";
-        entrypoint = "main";
-    } else if (formats & SDL_GPU_SHADERFORMAT_SPIRV) {
-        shader_path = "shaders/crt.frag.spv";
-        entrypoint = "main";
-    } else {
-        printf("CRT shader: no supported shader format (need MSL, DXIL, or SPIR-V); shader disabled\n");
+    if (!crt_pass.create(renderer, gpu_device, "crt", 1, 1)) {
         return false;
     }
-
-    crt_shader = create_gpu_shader_from_resource(
-        gpu_device,
-        shader_path,
-        SDL_GPU_SHADERSTAGE_FRAGMENT,
-        1,
-        1,
-        entrypoint);
-    if (!crt_shader) {
-        return false;
-    }
-
-    SDL_GPURenderStateDesc desc;
-    SDL_INIT_INTERFACE(&desc);
-    desc.fragment_shader = crt_shader;
-    crt_state = SDL_CreateGPURenderState(renderer, &desc);
-    if (!crt_state) {
-        printf("CRT shader: SDL_CreateGPURenderState failed: %s\n", SDL_GetError());
-        SDL_ReleaseGPUShader(gpu_device, crt_shader);
-        crt_shader = nullptr;
-        return false;
-    }
-
     printf("CRT shader: initialized\n");
+    return true;
+}
+
+bool video_system_t::init_ntsc_gpu() {
+    if (!gpu_device) {
+        return false;
+    }
+    if (gs2_app_values.ntsc_cpu) {
+        printf("NTSC shader: disabled by --ntsc-cpu; using CPU decoder\n");
+        return false;
+    }
+    NtscGpu *gpu = new NtscGpu();
+    if (!gpu->init(renderer, gpu_device)) {
+        printf("NTSC shader: unavailable on this backend; using CPU decoder\n");
+        gpu->shutdown(gpu_device);
+        delete gpu;
+        return false;
+    }
+    ntsc_gpu = gpu;
+    printf("NTSC shader: initialized\n");
+    return true;
+}
+
+bool video_system_t::init_gscomposite_gpu() {
+    if (!gpu_device || gs2_app_values.ntsc_cpu) {
+        return false;
+    }
+    GsCompositeGpu *gpu = new GsCompositeGpu();
+    if (!gpu->init(renderer, gpu_device)) {
+        printf("GS Composite shader: unavailable on this backend; using CPU composite\n");
+        gpu->shutdown(gpu_device);
+        delete gpu;
+        return false;
+    }
+    gscomposite_gpu = gpu;
+    printf("GS Composite shader: initialized\n");
     return true;
 }
 
@@ -257,8 +291,22 @@ void video_system_t::present() {
     SDL_RenderPresent(renderer);
 }
 
+SDL_FRect video_system_t::target_rect_in_window_points() const {
+    int points_w = 0, points_h = 0;
+    int pixel_w = 0, pixel_h = 0;
+    SDL_GetWindowSize(window, &points_w, &points_h);
+    SDL_GetCurrentRenderOutputSize(renderer, &pixel_w, &pixel_h);
+    if (pixel_w <= 0 || pixel_h <= 0 || target.w <= 0.0f || target.h <= 0.0f) {
+        return { 0.0f, 0.0f, (float)points_w, (float)points_h };
+    }
+    const float sx = (float)points_w / (float)pixel_w;
+    const float sy = (float)points_h / (float)pixel_h;
+    return { target.x * sx, target.y * sy, target.w * sx, target.h * sy };
+}
+
 void video_system_t::set_window_title(const char *title) {
-    SDL_SetWindowTitle(window, title);
+    const std::string decorated = gs2_window_title(title);
+    SDL_SetWindowTitle(window, decorated.c_str());
 }
 
 void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj, bool respect_mode,
@@ -299,6 +347,39 @@ void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_
     }
 
     SDL_RenderTexture(renderer, texture, srcrect, &adj_target);
+    last_texture = texture;
+    last_srcrect = *srcrect;
+}
+
+void video_system_t::render_frame_vga(SDL_Texture *texture, SDL_FRect *srcrect,
+        uint8_t border_r, uint8_t border_g, uint8_t border_b, bool respect_mode) {
+    const float canvas_w = (float)(BASE_WIDTH + border_width * 2);
+    const float canvas_h = (float)(BASE_HEIGHT + border_height * 2);
+    const float scale_x = (canvas_w > 0.0f) ? (target.w / canvas_w) : 1.0f;
+    const float scale_y = (canvas_h > 0.0f) ? (target.h / canvas_h) : 1.0f;
+    SDL_FRect dest = {
+        target.x + (float)border_width * scale_x,
+        target.y + (float)border_height * scale_y,
+        (float)BASE_WIDTH * scale_x,
+        (float)BASE_HEIGHT * scale_y
+    };
+
+    Uint8 orr = 0, og = 0, ob = 0, oa = 255;
+    SDL_GetRenderDrawColor(renderer, &orr, &og, &ob, &oa);
+    SDL_SetRenderDrawColor(renderer, border_r, border_g, border_b, 255);
+    SDL_RenderFillRect(renderer, &target);
+    SDL_SetRenderDrawColor(renderer, orr, og, ob, oa);
+
+    if (respect_mode) {
+        if (display_pixel_mode == DM_PIXEL_FUZZ) {
+            SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_LINEAR);
+        } else {
+            SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_PIXELART);
+        }
+    }
+
+    SDL_RenderTexture(renderer, texture, srcrect, &dest);
+    content = dest;
     last_texture = texture;
     last_srcrect = *srcrect;
 }
@@ -359,7 +440,7 @@ void video_system_t::update_target_from_output() {
 }
 
 void video_system_t::ensure_scene_target(int w, int h) {
-    if (!crt_state) {
+    if (!crt_pass.ok()) {
         return; // shader unavailable: scene_target is never used.
     }
     if (w <= 0 || h <= 0) {
@@ -462,7 +543,8 @@ void video_system_t::send_engine_message() {
     const char *display_color_engine_names[] = {
         "NTSC",
         "RGB",
-        "Monochrome"
+        "Monochrome",
+        "GS Composite"
     };
 
     snprintf(buffer, sizeof(buffer), "Display Engine Set to %s", display_color_engine_names[display_color_engine]);
@@ -471,6 +553,9 @@ void video_system_t::send_engine_message() {
 
 void video_system_t::toggle_display_engine() {
     display_color_engine = (display_color_engine_t)((display_color_engine + 1) % DM_NUM_COLOR_ENGINES);
+    if (display_color_engine == DM_ENGINE_GSCOMPOSITE && !gscomposite_allowed) {
+        display_color_engine = (display_color_engine_t)((display_color_engine + 1) % DM_NUM_COLOR_ENGINES);
+    }
     send_engine_message();
 }
 
@@ -484,15 +569,17 @@ void video_system_t::set_display_mono_color(display_mono_color_t mode) {
 }
 
 void video_system_t::flip_display_scale_mode() {
-    SDL_ScaleMode scale_mode;
+    set_display_pixel_mode(display_pixel_mode == DM_PIXEL_FUZZ ? DM_PIXEL_SQUARE : DM_PIXEL_FUZZ);
+}
 
-    if (display_pixel_mode == DM_PIXEL_FUZZ) {
-        display_pixel_mode = DM_PIXEL_SQUARE;
-        scale_mode = SDL_SCALEMODE_PIXELART;
-    } else {
-        display_pixel_mode = DM_PIXEL_FUZZ;
-        scale_mode = SDL_SCALEMODE_LINEAR;
-    }
+void video_system_t::set_display_pixel_mode(display_pixel_mode_t mode) {
+    display_pixel_mode = mode;
+    SystemSettings::instance().set_scaling_sharp(mode == DM_PIXEL_SQUARE);
+}
+
+void video_system_t::set_mono_persistence(bool enabled) {
+    mono_persistence_enabled = enabled;
+    SystemSettings::instance().set_mono_persistence(enabled);
 }
 
 void video_system_t::set_crt_shader_enabled(bool enabled, bool show_message) {
@@ -513,7 +600,7 @@ void video_system_t::show_crt_shader_unavailable() {
     const char *message;
     if (!gpu_device) {
         message = "CRT Shader unavailable (GPU renderer could not be initialized)";
-    } else if (!crt_shader) {
+    } else if (crt_pass.status == GpuFragmentPass::NO_SHADER) {
         message = "CRT Shader unavailable (failed to load shader source)";
     } else {
         message = "CRT Shader unavailable (failed to create shader render state)";
@@ -580,7 +667,7 @@ void video_system_t::update_display(bool force_full_frame) {
     // When the CRT shader is active, draw the emulator frame into the offscreen
     // scene_target so it can be post-processed during present_scene(). Otherwise
     // draw straight to the swapchain exactly as before.
-    bool use_scene = crt_shader_enabled && crt_state && scene_target;
+    bool use_scene = crt_shader_enabled && crt_pass.ok() && scene_target;
     if (use_scene) {
         SDL_SetRenderTarget(renderer, scene_target);
     }
@@ -599,7 +686,7 @@ void video_system_t::update_display(bool force_full_frame) {
 }
 
 void video_system_t::present_scene() {
-    if (!(crt_shader_enabled && crt_state && scene_target)) {
+    if (!(crt_shader_enabled && crt_pass.ok() && scene_target)) {
         return; // shader disabled/unavailable: update_display drew to the swapchain.
     }
     // Feed the CRT shader a resolution that matches the emulated source texture
@@ -614,10 +701,10 @@ void video_system_t::present_scene() {
     crt_uniforms_t uniforms = {};
     uniforms.texture_width = (float)scene_target_w * src_w / content_w;
     uniforms.texture_height = 2.0f * (float)scene_target_h * src_h / content_h;
-    SDL_SetGPURenderStateFragmentUniforms(crt_state, 0, &uniforms, sizeof(uniforms));
+    SDL_SetGPURenderStateFragmentUniforms(crt_pass.state, 0, &uniforms, sizeof(uniforms));
 
     // Blit the offscreen scene onto the swapchain 1:1 through the CRT shader.
-    SDL_SetRenderGPUState(renderer, crt_state);
+    SDL_SetRenderGPUState(renderer, crt_pass.state);
     SDL_RenderTexture(renderer, scene_target, nullptr, nullptr);
     SDL_SetRenderGPUState(renderer, nullptr);
 }

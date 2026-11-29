@@ -203,6 +203,18 @@ inline std::vector<MotionChunk> split_motion_delta(int dx, int dy) {
     return chunks;
 }
 
+// TODO: this is accessing via mmu->read(), which will probably work here, however, there
+// is potential for side effects if we're not careful, so should modify this to have
+// direct access to SHR status. OR, maybe we can look into the IIgs for quickdraw active also?
+inline bool shr_active(keygloo_state_t *kb_state) {
+    if (!kb_state || !kb_state->mmu) {
+        return false;
+    }
+    // C029 NEWVIDEO bit 7: Super Hi-Res display. Mega II hosts both the
+    // display and MMU_IIgs handlers for this register.
+    return (kb_state->mmu->read(0xC029) & 0x80) != 0;
+}
+
 inline bool compute_em_active(keygloo_state_t *kb_state) {
     if (!kb_state->mmu || !kb_state->computer || !kb_state->computer->cpu ||
         !kb_state->computer->cpu->mmu) {
@@ -224,6 +236,13 @@ inline bool compute_em_active(keygloo_state_t *kb_state) {
         uint8_t active_lo = fpi->read(tool_start + EM_TOOL_ACTIVE_OFFSET);
         uint8_t active_hi = fpi->read(tool_start + EM_TOOL_ACTIVE_OFFSET + 1);
         active = (active_lo | (active_hi << 8)) != 0;
+    }
+
+    // GNO/ME starts Event Manager without the SHR desktop. Targeting —
+    // including hiding the host cursor for the guest pointer — is only
+    // meaningful while Super Hi-Res is on.
+    if (active && !shr_active(kb_state)) {
+        active = false;
     }
 
     if (kb_state->computer->video_system &&
@@ -268,6 +287,7 @@ inline void KeyGloo::detect_and_update_em_active() {
             pending_target = false;
             step_outstanding = false;
             stale_frames = 0;
+            em_forwarded_buttons = 0;
             restore_em_host_cursor();
         }
     }
@@ -411,6 +431,14 @@ inline void KeyGloo::update_em_host_cursor(float wx, float wy) {
         return;
     }
 
+    // SDL_HideCursor is process-wide, and SDL_GetMouseState reports position
+    // relative to whichever window has mouse focus. A pointer over the
+    // debugger (or any other window) must not be treated as guest content.
+    if (SDL_GetMouseFocus() != vs->window) {
+        restore_em_host_cursor();
+        return;
+    }
+
     float rx = wx;
     float ry = wy;
     keygloo_mouse_sync::window_to_render_coords(vs, wx, wy, rx, ry);
@@ -423,6 +451,35 @@ inline void KeyGloo::update_em_host_cursor(float wx, float wy) {
         SDL_ShowCursor();
         em_host_cursor_hidden = false;
     }
+}
+
+inline bool KeyGloo::em_mouse_button_should_deliver(const SDL_Event &event) {
+    if (!host_ctx || !host_ctx->computer || !host_ctx->computer->video_system) {
+        return true;
+    }
+
+    video_system_t *vs = host_ctx->computer->video_system;
+    float rx = event.button.x;
+    float ry = event.button.y;
+    keygloo_mouse_sync::window_to_render_coords(vs, event.button.x, event.button.y, rx, ry);
+    const bool inside = keygloo_mouse_sync::render_point_in_guest_content(vs, rx, ry);
+    const uint8_t bit = static_cast<uint8_t>(1u << event.button.button);
+
+    if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+        if (!inside) {
+            return false;
+        }
+        em_forwarded_buttons |= bit;
+        return true;
+    }
+
+    // Button-up: still deliver if the matching press was accepted inside the
+    // content area, so a drag that leaves the guest cannot stick the button.
+    if (!inside && (em_forwarded_buttons & bit) == 0) {
+        return false;
+    }
+    em_forwarded_buttons &= static_cast<uint8_t>(~bit);
+    return true;
 }
 
 inline void KeyGloo::handle_em_mouse_motion(float wx, float wy) {

@@ -25,6 +25,7 @@
 #include <iostream>
 
 #include "paths.hpp"
+#include "util/applekeys.hpp"
 #include "util/toml.hpp"
 
 namespace {
@@ -122,10 +123,17 @@ bool SystemSettings::load() {
     hud_stats_ = false;
     hud_drives_ = true;
     disconnected_when_no_gamepad_ = false;
+    joyport_select_ = 1; // center
     ss_text_mode_ = false;
+    mono_persistence_ = true;
+    scaling_sharp_ = false;
+    pause_when_minimized_ = false;
+    cpu_trace_ = true;
+    save_trace_on_exit_ = false;
     last_config_path_.clear();
     last_disk_path_.clear();
     host_fst_dir_.clear();
+    apple_keys_ = apple_key_layout_id(default_apple_key_layout());
 
     const std::string path = settings_path();
     if (!file_exists(path)) {
@@ -167,9 +175,22 @@ bool SystemSettings::load() {
         if (const auto* gc = table["game_controller"].as_table()) {
             disconnected_when_no_gamepad_ =
                 (*gc)["disconnected_when_no_gamepad"].value_or(false);
+            if (const auto sel = (*gc)["joyport_select"].value<std::string>()) {
+                if (*sel == "left") {
+                    joyport_select_ = 0;
+                } else if (*sel == "right") {
+                    joyport_select_ = 2;
+                } else {
+                    joyport_select_ = 1;
+                }
+            }
         }
         if (const auto* display = table["display"].as_table()) {
             ss_text_mode_ = (*display)["ss_text_mode"].value_or(false);
+            mono_persistence_ = (*display)["mono_persistence"].value_or(true);
+            if (const auto s = (*display)["scaling"].value<std::string>()) {
+                scaling_sharp_ = (*s == "sharp");
+            }
         }
         if (const auto* fd = table["file_dialogs"].as_table()) {
             if (const auto p = (*fd)["last_config_path"].value<std::string>()) {
@@ -182,6 +203,18 @@ bool SystemSettings::load() {
         if (const auto* hf = table["host_fst"].as_table()) {
             if (const auto p = (*hf)["dir"].value<std::string>()) {
                 host_fst_dir_ = *p;
+            }
+        }
+        if (const auto* emulation = table["emulation"].as_table()) {
+            pause_when_minimized_ = (*emulation)["pause_when_minimized"].value_or(false);
+        }
+        if (const auto* debug = table["debug"].as_table()) {
+            cpu_trace_ = (*debug)["cpu_trace"].value_or(true);
+            save_trace_on_exit_ = (*debug)["save_trace_on_exit"].value_or(false);
+        }
+        if (const auto* kb = table["keyboard"].as_table()) {
+            if (const auto id = (*kb)["apple_keys"].value<std::string>()) {
+                apple_keys_ = apple_key_layout_id(apple_key_layout_from_id(*id));
             }
         }
     } catch (const toml::parse_error& err) {
@@ -215,10 +248,19 @@ bool SystemSettings::save() const {
 
     toml::table game_controller;
     game_controller.insert("disconnected_when_no_gamepad", disconnected_when_no_gamepad_);
+    const char *joyport_select_name = "center";
+    if (joyport_select_ == 0) {
+        joyport_select_name = "left";
+    } else if (joyport_select_ == 2) {
+        joyport_select_name = "right";
+    }
+    game_controller.insert("joyport_select", joyport_select_name);
     table.insert("game_controller", std::move(game_controller));
 
     toml::table display;
     display.insert("ss_text_mode", ss_text_mode_);
+    display.insert("mono_persistence", mono_persistence_);
+    display.insert("scaling", scaling_sharp_ ? "sharp" : "smooth");
     table.insert("display", std::move(display));
 
     toml::table file_dialogs;
@@ -229,6 +271,21 @@ bool SystemSettings::save() const {
     toml::table host_fst;
     host_fst.insert("dir", host_fst_dir_);
     table.insert("host_fst", std::move(host_fst));
+
+    toml::table emulation;
+    emulation.insert("pause_when_minimized", pause_when_minimized_);
+    table.insert("emulation", std::move(emulation));
+
+    toml::table debug;
+    debug.insert("cpu_trace", cpu_trace_);
+    debug.insert("save_trace_on_exit", save_trace_on_exit_);
+    table.insert("debug", std::move(debug));
+
+    toml::table keyboard;
+    keyboard.insert("apple_keys", apple_keys_.empty()
+                                      ? apple_key_layout_id(default_apple_key_layout())
+                                      : apple_keys_);
+    table.insert("keyboard", std::move(keyboard));
 
     const std::string path = settings_path();
     try {
@@ -271,6 +328,17 @@ void SystemSettings::set_disconnected_when_no_gamepad(bool enabled) {
     save();
 }
 
+void SystemSettings::set_joyport_select(int select) {
+    if (select < 0 || select > 2) {
+        select = 1;
+    }
+    if (joyport_select_ == select) {
+        return;
+    }
+    joyport_select_ = select;
+    save();
+}
+
 void SystemSettings::toggle_hud_stats() {
     hud_stats_ = !hud_stats_;
     save();
@@ -294,8 +362,63 @@ void SystemSettings::set_ss_text_mode(bool enabled) {
     save();
 }
 
+void SystemSettings::set_mono_persistence(bool enabled) {
+    if (mono_persistence_ == enabled) {
+        return;
+    }
+    mono_persistence_ = enabled;
+    save();
+}
+
+void SystemSettings::set_scaling_sharp(bool sharp) {
+    if (scaling_sharp_ == sharp) {
+        return;
+    }
+    scaling_sharp_ = sharp;
+    save();
+}
+
+void SystemSettings::set_pause_when_minimized(bool enabled) {
+    if (pause_when_minimized_ == enabled) {
+        return;
+    }
+    pause_when_minimized_ = enabled;
+    save();
+}
+
 void SystemSettings::toggle_ss_text_mode() {
     ss_text_mode_ = !ss_text_mode_;
+    save();
+}
+
+void SystemSettings::toggle_pause_when_minimized() {
+    pause_when_minimized_ = !pause_when_minimized_;
+    save();
+}
+
+void SystemSettings::set_cpu_trace(bool enabled) {
+    if (cpu_trace_ == enabled) {
+        return;
+    }
+    cpu_trace_ = enabled;
+    save();
+}
+
+void SystemSettings::set_save_trace_on_exit(bool enabled) {
+    if (save_trace_on_exit_ == enabled) {
+        return;
+    }
+    save_trace_on_exit_ = enabled;
+    save();
+}
+
+void SystemSettings::toggle_cpu_trace() {
+    cpu_trace_ = !cpu_trace_;
+    save();
+}
+
+void SystemSettings::toggle_save_trace_on_exit() {
+    save_trace_on_exit_ = !save_trace_on_exit_;
     save();
 }
 
@@ -314,6 +437,15 @@ void SystemSettings::set_last_disk_path(const std::string& path) {
         return;
     }
     last_disk_path_ = normalized;
+    save();
+}
+
+void SystemSettings::set_apple_keys(const std::string& id) {
+    const std::string canonical = apple_key_layout_id(apple_key_layout_from_id(id));
+    if (apple_keys_ == canonical) {
+        return;
+    }
+    apple_keys_ = canonical;
     save();
 }
 
@@ -338,8 +470,11 @@ std::string SystemSettings::get_file_dialog_default_location(FileDialogKind kind
     std::string stored =
         kind == FileDialogKind::Config ? last_config_path_ : last_disk_path_;
     if (stored.empty()) {
+        if (kind == FileDialogKind::Config) {
+            stored = Paths::user_systems_dir();
+        }
 #if defined(__linux__)
-        if (kind == FileDialogKind::Disk) {
+        else if (kind == FileDialogKind::Disk) {
             stored = Paths::documents_folder();
         }
 #endif
@@ -352,7 +487,21 @@ std::string SystemSettings::get_file_dialog_default_location(FileDialogKind kind
 
 std::string SystemSettings::get_file_dialog_save_default_location(
     const std::string& suggested_filename) const {
-    return Paths::make_save_dialog_location(last_config_path_, suggested_filename);
+    return get_file_dialog_save_default_location(FileDialogKind::Config, suggested_filename);
+}
+
+std::string SystemSettings::get_file_dialog_save_default_location(
+    FileDialogKind kind, const std::string& suggested_filename) const {
+    std::string stored =
+        kind == FileDialogKind::Config ? last_config_path_ : last_disk_path_;
+    if (stored.empty()) {
+        if (kind == FileDialogKind::Config) {
+            stored = Paths::user_systems_dir();
+        } else if (kind == FileDialogKind::Disk) {
+            stored = Paths::documents_folder();
+        }
+    }
+    return Paths::make_save_dialog_location(stored, suggested_filename);
 }
 
 void SystemSettings::remember_file_dialog_selection(FileDialogKind kind,
@@ -381,6 +530,72 @@ void SystemSettings::set_file_dialog_dir_if_unset(FileDialogKind kind, const std
         set_last_config_path(normalized);
     } else {
         set_last_disk_path(normalized);
+    }
+}
+
+void SystemSettings::remap_config_path(const std::string& from, const std::string& to) {
+    const std::string from_n = normalize_path(from);
+    const std::string to_n = normalize_path(to);
+    if (from_n.empty() || to_n.empty() || paths_are_same(from_n, to_n)) {
+        return;
+    }
+
+    bool changed = false;
+    for (auto& e : recent_) {
+        if (paths_are_same(e.path, from_n)) {
+            e.path = to_n;
+            changed = true;
+        }
+    }
+    if (paths_are_same(last_config_path_, from_n)) {
+        last_config_path_ = to_n;
+        changed = true;
+    }
+    if (changed) {
+        save();
+    }
+}
+
+void SystemSettings::remap_config_paths_under(const std::string& from_dir,
+                                              const std::string& to_dir) {
+    if (from_dir.empty() || to_dir.empty()) {
+        return;
+    }
+    const std::filesystem::path from_p =
+        std::filesystem::path(from_dir).lexically_normal();
+    const std::filesystem::path to_p = std::filesystem::path(to_dir).lexically_normal();
+    if (from_p.empty() || to_p.empty() || from_p == to_p) {
+        return;
+    }
+
+    auto relocate = [&](std::string& path) {
+        if (path.empty()) {
+            return false;
+        }
+        const std::filesystem::path p = std::filesystem::path(path).lexically_normal();
+        const std::filesystem::path rel = p.lexically_relative(from_p);
+        if (rel.empty() || rel.is_absolute()) {
+            return false;
+        }
+        auto it = rel.begin();
+        if (it != rel.end() && *it == "..") {
+            return false;
+        }
+        path = normalize_path((to_p / rel).string());
+        return true;
+    };
+
+    bool changed = false;
+    for (auto& e : recent_) {
+        if (relocate(e.path)) {
+            changed = true;
+        }
+    }
+    if (relocate(last_config_path_)) {
+        changed = true;
+    }
+    if (changed) {
+        save();
     }
 }
 
@@ -460,7 +675,7 @@ std::vector<RecentConfigEntry> SystemSettings::display_entries() const {
         });
 
     std::vector<RecentConfigEntry> out;
-    out.reserve(static_cast<size_t>(kMaxDisplay));
+    out.reserve(candidates.size());
     out.push_back(*mru_it);
 
     std::vector<RecentConfigEntry> others;
@@ -479,9 +694,6 @@ std::vector<RecentConfigEntry> SystemSettings::display_entries() const {
               });
 
     for (const auto& e : others) {
-        if (static_cast<int>(out.size()) >= kMaxDisplay) {
-            break;
-        }
         out.push_back(e);
     }
     return out;

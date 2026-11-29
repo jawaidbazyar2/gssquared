@@ -8,6 +8,7 @@
  */
 
 #include "serial_devices/host/HostSerial.hpp"
+#include "serial_devices/SerialDevice.hpp"
 
 #ifndef HOSTSERIAL_LINUX_DEBUG
 #define HOSTSERIAL_LINUX_DEBUG 0
@@ -25,6 +26,7 @@
 
 #include <fcntl.h>
 #include <glob.h>
+#include <linux/serial.h>
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <termios.h>
@@ -438,6 +440,34 @@ void glob_paths(const char *pattern, std::vector<std::string> &out) {
     globfree(&g);
 }
 
+/** Probed 8250 UART. Empty ttyS* placeholders stay PORT_UNKNOWN.
+ *  Read sysfs; do not open the node (enumerate runs every 2s, and open asserts DTR). */
+bool tty_s_has_uart(const std::string &dev_path) {
+    const char *slash = std::strrchr(dev_path.c_str(), '/');
+    const char *name = slash ? slash + 1 : dev_path.c_str();
+    if (name[0] == '\0') {
+        return false;
+    }
+    const std::string sysfs = std::string("/sys/class/tty/") + name + "/type";
+    const int fd = open(sysfs.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    char buf[32];
+    const ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) {
+        return false;
+    }
+    buf[n] = '\0';
+    char *end = nullptr;
+    const long type = std::strtol(buf, &end, 10);
+    if (end == buf) {
+        return false;
+    }
+    return type != PORT_UNKNOWN;
+}
+
 /** Kernel node (/dev/ttyUSB0), not a long udev by-id symlink. */
 std::string canonical_port_path(const std::string &path) {
     char real[PATH_MAX];
@@ -597,6 +627,39 @@ int HostSerial::receive(uint8_t *data, int n) {
     return static_cast<int>(r);
 }
 
+bool HostSerial::get_modem_inputs(uint8_t *bits) {
+    if (fd_ < 0 || bits == nullptr) {
+        return false;
+    }
+#ifdef TIOCMGET
+    int m = 0;
+    if (ioctl(fd_, TIOCMGET, &m) != 0) {
+        return false;
+    }
+    uint8_t b = 0;
+#if defined(TIOCM_CD)
+    if (m & TIOCM_CD) {
+        b |= SerialDevice::MODEM_CD;
+    }
+#elif defined(TIOCM_CAR)
+    if (m & TIOCM_CAR) {
+        b |= SerialDevice::MODEM_CD;
+    }
+#endif
+    if (m & TIOCM_CTS) {
+        b |= SerialDevice::MODEM_CTS;
+    }
+    if (m & TIOCM_DSR) {
+        b |= SerialDevice::MODEM_DSR;
+    }
+    *bits = b;
+    return true;
+#else
+    (void)bits;
+    return false;
+#endif
+}
+
 std::vector<host_serial_info_t> host_serial_enumerate() {
     std::vector<host_serial_info_t> out;
     std::set<std::string> seen_real;
@@ -607,6 +670,15 @@ std::vector<host_serial_info_t> host_serial_enumerate() {
     glob_paths("/dev/ttyAMA*", paths);
 
     for (const std::string &path : paths) {
+        add_port(out, path, seen_real);
+    }
+
+    std::vector<std::string> tty_s;
+    glob_paths("/dev/ttyS*", tty_s);
+    for (const std::string &path : tty_s) {
+        if (!tty_s_has_uart(path)) {
+            continue;
+        }
         add_port(out, path, seen_real);
     }
 

@@ -4,15 +4,14 @@
 #include <cstdio>
 #include <deque>
 #include <vector>
-#include "AYEnvelope.hpp"
-#include "AYToneNoise.hpp"
 #include "debug.hpp"
-#include "PhasorAudio.hpp"
-#include "util/EventTimer.hpp"
 #include "util/InterruptController.hpp"
 #include "util/AudioSystem.hpp"
 #include "NClock.hpp"
+#include "AyPhase.hpp"
 #include <cmath>
+
+static constexpr uint8_t AY_SYNTH_RESET = 0xFF;
 
 enum AY_Registers {
     A_Tone_Low = 0,
@@ -49,58 +48,98 @@ struct AyBusResult {
     uint8_t data;
 };
 
-// Phasor audio shares one stream. Use the 48 kHz timebase of the verified
-// Appletini SSI-263 backend; AY event timing is resampled onto this rate.
-constexpr uint32_t OUTPUT_SAMPLE_RATE_INT = PhasorAudio::kSampleRate;
+// Global constants
+// must be based on 59.9227 fps rate just like Speaker code.
+//constexpr double OUTPUT_SAMPLE_RATE = 44100.0;
+constexpr uint32_t OUTPUT_SAMPLE_RATE_INT = 44100;
+constexpr uint32_t SAMPLES_PER_FRAME_INT = 740;
 
-// Event to represent register changes with timestamps
+// Event to represent register changes with video-cycle timestamps
 struct RegisterEvent {
-    double timestamp;      // Time in seconds when this event occurs
+    uint64_t cycle;        // Video cycle when this event occurs
     uint8_t chip_index;    // Which AY chip (0 or 1)
-    uint8_t register_num;  // Which register (0-15), or AY_RESET_EVENT
-    uint8_t value;         // New register value, or RESET level (1 asserted)
+    uint8_t register_num;  // Which register (0-13)
+    uint8_t value;         // New value for the register
     
-    // For sorting events by timestamp
     bool operator<(const RegisterEvent& other) const {
-        return timestamp < other.timestamp;
+        return cycle < other.cycle;
     }
 };
 
-inline constexpr uint8_t AY_RESET_EVENT = 0xff;
+#if 0
+// Add a static array for the normalized volume levels
+static const float normalized_levels[16] = {
+    0.00000,
+    0.00795,
+    0.01123,
+    0.01586,
+    0.02241,
+    0.03165,
+    0.04470,
+    0.06313,
+    0.08917,
+    0.12595,
+    0.17790,
+    0.25127,
+    0.35489,
+    0.50126,
+    0.70800,
+    1.00000,
+};
+#endif
 
-namespace Ay8910Audio {
+#if 1
+// Add a static array for the normalized volume levels
+static const float normalized_levels[16] = {
+    0x0000 / 65535.0f * 0.25f, 0x0385 / 65535.0f * 0.25f, 0x053D / 65535.0f * 0.25f, 0x0770 / 65535.0f * 0.25f,
+    0x0AD7 / 65535.0f * 0.25f, 0x0FD5 / 65535.0f * 0.25f, 0x15B0 / 65535.0f * 0.25f, 0x230C / 65535.0f * 0.25f,
+    0x2B4C / 65535.0f * 0.25f, 0x43C1 / 65535.0f * 0.25f, 0x5A4B / 65535.0f * 0.25f, 0x732F / 65535.0f * 0.25f,
+    0x9204 / 65535.0f * 0.25f, 0xAFF1 / 65535.0f * 0.25f, 0xD921 / 65535.0f * 0.25f, 0xFFFF / 65535.0f * 0.25f
+};
 
-// Appletini hdl/apple/YM2149.sv gates each channel with
-//   (tone disabled OR tone output) AND (noise disabled OR noise output).
-// A disabled generator is therefore forced open; tone and noise are never
-// additive audio sources and can never double the selected channel volume.
-inline constexpr float gatedChannelOutput(bool tone_disabled,
-                                          bool tone_output,
-                                          bool noise_disabled,
-                                          bool noise_output,
-                                          float volume) noexcept {
-    const bool gate = (tone_disabled || tone_output) &&
-                      (noise_disabled || noise_output);
-    return gate ? volume : 0.0f;
-}
-
-} // namespace Ay8910Audio
+// Add a static array for the normalized volume levels
+/* static const float normalized_levels[16] = {
+    0x0000 / 65535.0f, 0x0385 / 65535.0f, 0x053D / 65535.0f, 0x0770 / 65535.0f,
+    0x0AD7 / 65535.0f, 0x0FD5 / 65535.0f, 0x15B0 / 65535.0f, 0x230C / 65535.0f,
+    0x2B4C / 65535.0f, 0x43C1 / 65535.0f, 0x5A4B / 65535.0f, 0x732F / 65535.0f,
+    0x9204 / 65535.0f, 0xAFF1 / 65535.0f, 0xD921 / 65535.0f, 0xFFFF / 65535.0f
+};
+ */
+#endif
 
  class AY8910s {
     private:
-        using ToneChannel = Ay8910ToneNoise::ToneChannel;
-
-        // Constants
-        static constexpr double MASTER_CLOCK = Ay8910Envelope::kMasterClockHz;
         static constexpr float FILTER_CUTOFF = 0.3f; // Filter coefficient (0-1) (lower is more aggressive)
-        
-        static constexpr float get_volume(uint8_t volsetting) {
-            return Ay8910Envelope::fixedVolume(volsetting);
-        }
+
+        struct ToneChannel {
+            uint16_t period = 0;
+            ay::ToneOscillator osc;
+            float output = 0.0f;
+            float volume = 0;
+            bool use_envelope = false;
+        };
+
+        struct AY3_8910 {
+            ToneChannel tone_channels[3];
+            uint16_t noise_period = 1;
+            ay::NoiseOscillator noise;
+            bool noise_output = false;
+            uint8_t mixer_control = 0;
+            uint16_t envelope_period = 0;
+            ay::EnvelopeGenerator envelope;
+            uint8_t envelope_shape = 0;
+            uint8_t envelope_output = 0;
+            bool envelope_hold = false;
+            bool envelope_attack = false;
+            uint8_t registers[AY_8913_REGISTER_COUNT] = {};
+            uint8_t live_registers[AY_8913_REGISTER_COUNT] = {};
+        };
 
     public:
-        AY8910s(std::vector<float>* buffer, EventTimer *event_timer,  NClock *clock, AudioSystem *audio_system /* , InterruptController *irq_control, uint8_t slot */) 
-            : current_time(0.0), master_time_accumulator(0.0),
+        AY8910s(std::vector<float>* buffer, NClock *clock, AudioSystem *audio_system /* , InterruptController *irq_control, uint8_t slot */) 
+            : clock_(clock),
+              sample_vid_(clock ? clock->get_vid_cycles() : 0),
+              sample_accum_(0),
               audio_buffer(buffer), audio_system(audio_system) {
             // Initialize per-chip bus address latch to "invalid / no register
             // selected" so writes without a preceding LATCH are ignored
@@ -110,12 +149,30 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
             reg_num[1] = 0xFF;
             // Initialize chips
             for (int c = 0; c < 2; c++) {
-                resetChipPlaybackState(chips[c]);
-                live_reset_asserted[c] = false;
-                playback_reset_asserted[c] = false;
-                for (int r = 0; r < AY_8913_REGISTER_COUNT; ++r) {
+                // Initialize registers to 0
+                for (int r = 0; r < AY_8913_REGISTER_COUNT; r++) {
+                    chips[c].registers[r] = 0;
                     chips[c].live_registers[r] = 0;
                 }
+                
+                for (int i = 0; i < 3; i++) {
+                    chips[c].tone_channels[i].period = 0;
+                    chips[c].tone_channels[i].output = 0.0f;
+                    chips[c].tone_channels[i].volume = 0;
+                    chips[c].tone_channels[i].use_envelope = false;
+                }
+                chips[c].noise_period = 1;
+                chips[c].noise_output = false;
+                chips[c].mixer_control = 0;
+                chips[c].envelope_period = 0;
+                chips[c].envelope_shape = 0;
+                chips[c].envelope_output = 0;
+                chips[c].envelope_hold = false;
+                chips[c].envelope_attack = false;
+                resetChipClocks(chips[c]);
+            }
+            if (clock_) {
+                setAllClockRates(clock_->get_vid_cycles_per_second(), OUTPUT_SAMPLE_RATE_INT);
             }
             for (int i = 0; i < 7; i++) {
                 filters[i].last_sample = 0.0f;
@@ -130,37 +187,65 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
         void setAudioBuffer(std::vector<float>* buffer) {
             audio_buffer = buffer;
         }
-
-        // A Phasor clocks all four AYs at twice the Mockingboard rate while
-        // its native mode is selected. Keep the multiplier in the synth so
-        // queued register events and oscillator/envelope state remain
-        // continuous when software changes card modes.
-        void setClockMultiplier(uint8_t multiplier) {
-            clock_multiplier = multiplier == 2 ? 2 : 1;
-        }
         
         void reset() {
-            pending_events.clear();
-            master_time_accumulator = 0.0;
             for (int c = 0; c < 2; c++) {
-                resetChipPlaybackState(chips[c]);
-                live_reset_asserted[c] = false;
-                playback_reset_asserted[c] = false;
-                for (int r = 0; r < AY_8913_REGISTER_COUNT; ++r) {
+                for (int r = 0; r < AY_8913_REGISTER_COUNT; r++) {
+                    chips[c].registers[r] = 0;
                     chips[c].live_registers[r] = 0;
                 }
+                chips[c].registers[Mixer_Control] = 0x3F; // channels disabled
+                chips[c].live_registers[Mixer_Control] = 0x3F; // channels disabled
+                chips[c].mixer_control = 0x3F; // channels disabled
+                // With tone and noise both disabled the mixer passes the level
+                // straight through, so stale volumes would become a DC step.
+                for (int i = 0; i < 3; i++) {
+                    chips[c].tone_channels[i].period = 0;
+                    chips[c].tone_channels[i].output = 0.0f;
+                    chips[c].tone_channels[i].volume = 0;
+                    chips[c].tone_channels[i].use_envelope = false;
+                }
+                chips[c].noise_period = 1;
+                chips[c].noise_output = false;
+                chips[c].envelope_period = 0;
+                chips[c].envelope_shape = 0;
+                chips[c].envelope_output = 0;
+                chips[c].envelope_hold = false;
+                chips[c].envelope_attack = false;
+                resetChipClocks(chips[c]);
                 // Invalidate the AY register-address latch on reset (see
                 // constructor comment). Any value >= AY_8913_REGISTER_COUNT
                 // serves as the sentinel for "no register selected".
                 reg_num[c] = 0xFF;
             }
-            for (filter_state& filter : filters) {
-                filter.last_sample = 0.0f;
+            pending_events.clear();
+            if (clock_) {
+                sample_vid_ = clock_->get_vid_cycles();
             }
+            sample_accum_ = 0;
             // Zero the R-channel decorrelation delay line so reset produces
             // a clean output with no residual samples from the previous run.
             for (size_t i = 0; i < MONO_DECORR_DELAY; i++) r_delay_buf[i] = 0.0f;
             r_delay_idx = 0;
+        }
+
+        uint64_t sampleVid() const { return sample_vid_; }
+
+        // Snap the sample horizon to the start of the current video frame
+        // without zeroing chip state. Used after AudioSystem clears streams
+        // on a device format change, so generateSamples does not dump a
+        // catch-up burst into the empty queue.
+        void syncHorizon() {
+            pending_events.clear();
+            sample_accum_ = 0;
+            if (!clock_) {
+                return;
+            }
+            const uint64_t frame_end_vid = clock_->get_vid_cycles();
+            const uint64_t vid_per_frame = clock_->get_vid_cycles_per_frame();
+            sample_vid_ = (frame_end_vid > vid_per_frame)
+                              ? frame_end_vid - vid_per_frame
+                              : 0;
         }
 
         // Handle one Mockingboard bus cycle as driven by the paired 6522's
@@ -175,17 +260,19 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
         //
         // Returns { drove_data=true, data } on read cycles so the board
         // can latch the byte into the matching VIA IRA.
-        AyBusResult busCycle(uint8_t chip_index, uint8_t pa, uint8_t pb, double time_seconds) {
+        AyBusResult busCycle(uint8_t chip_index, uint8_t pa, uint8_t pb, uint64_t cycle) {
             if (chip_index > 1) return { false, 0 };
 
-            const bool reset_asserted = (pb & 0b100) == 0;
-            setResetLine(chip_index, reset_asserted, time_seconds);
-
-            // ~RESET asserted: zero all 16 registers at this timestamp and
+            // ~RESET asserted: zero all 16 registers at this cycle and
             // invalidate the address latch. A subsequent WRITE (without a new
             // LATCH) must be ignored, and a subsequent READ must produce HiZ
             // (no data driven onto Port A).
-            if (reset_asserted) {
+            if ((pb & 0b100) == 0) {
+                queueRegisterChange(cycle, chip_index, AY_SYNTH_RESET, 0);
+                for (uint8_t r = 0; r < AY_8913_REGISTER_COUNT; r++) {
+                    queueRegisterChange(cycle, chip_index, r, 0);
+                }
+                reg_num[chip_index] = 0xFF;
                 return { false, 0 };
             }
 
@@ -201,8 +288,8 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
                     return { false, 0 };
                 case 0b10: // write
                     if (reg_num[chip_index] < AY_8913_REGISTER_COUNT) {
-                        queueRegisterChange(time_seconds, chip_index, reg_num[chip_index], pa);
-                        if (DEBUG(DEBUG_MOCKINGBOARD)) printf("AY busCycle: write [%lf] chip %u reg %02x val %02x\n", time_seconds, chip_index, reg_num[chip_index], pa);
+                        queueRegisterChange(cycle, chip_index, reg_num[chip_index], pa);
+                        if (DEBUG(DEBUG_MOCKINGBOARD)) printf("AY busCycle: write [%llu] chip %u reg %02x val %02x\n", (unsigned long long)cycle, chip_index, reg_num[chip_index], pa);
                     } else {
                         if (DEBUG(DEBUG_MOCKINGBOARD)) printf("AY busCycle: write ignored (unlatched) chip %u latch=%02x val %02x\n", chip_index, reg_num[chip_index], pa);
                     }
@@ -226,73 +313,36 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
         }
     
         // Add a register change event
-        void queueRegisterChange(double timestamp, uint8_t chip_index, uint8_t reg, uint8_t value) {
+        void queueRegisterChange(uint64_t cycle, uint8_t chip_index, uint8_t reg, uint8_t value) {
             RegisterEvent event;
-            event.timestamp = timestamp;
+            event.cycle = cycle;
             event.chip_index = chip_index;
             event.register_num = reg;
             event.value = value;
 
             pending_events.push_back(event);
-            // Keep events sorted by timestamp
-            //std::sort(pending_events.begin(), pending_events.end()); // TODO: say what now?
-    
-            AY3_8910& chip = chips[event.chip_index];
-            chip.live_registers[event.register_num] = event.value;
-    
-            // for debugging, store the timestamp of event and current emulated time.
-            dbg_last_event = event.timestamp;
-            dbg_last_time = current_time;
-    
-            if (dbg_last_event < current_time) {
-                printf("[Current Time: %12.6f] Event timestamp is in the past: %12.6f\n", current_time, dbg_last_event);
-            }
-        }
 
-        // Timestamp both edges of the physical active-low RESET pin. Appletini
-        // holds every YM2149 state machine in reset for the entire low level;
-        // treating assertion as a one-shot pulse lets its divider, envelope,
-        // and LFSR advance with the wrong phase before release.
-        //
-        // CPU-visible registers and the address latch are cleared immediately
-        // on assertion. Playback sees the level at its timestamp so queued
-        // writes preceding the edge retain their original ordering.
-        void setResetLine(uint8_t chip_index, bool asserted,
-                          double timestamp) {
-            if (chip_index > 1) {
-                return;
+            if (event.register_num < AY_8913_REGISTER_COUNT) {
+                AY3_8910& chip = chips[event.chip_index];
+                chip.live_registers[event.register_num] = event.value;
             }
-            if (live_reset_asserted[chip_index] == asserted) {
-                return;
+    
+            dbg_last_event = event.cycle;
+            dbg_last_time = sample_vid_;
+    
+            if (event.cycle < sample_vid_) {
+                printf("[sample_vid: %llu] Event cycle is in the past: %llu\n",
+                       (unsigned long long)sample_vid_, (unsigned long long)event.cycle);
             }
-
-            live_reset_asserted[chip_index] = asserted;
-            pending_events.push_back({
-                timestamp, chip_index, AY_RESET_EVENT,
-                static_cast<uint8_t>(asserted ? 1 : 0)});
-            if (asserted) {
-                for (int r = 0; r < AY_8913_REGISTER_COUNT; ++r) {
-                    chips[chip_index].live_registers[r] = 0;
-                }
-                reg_num[chip_index] = 0xFF;
-            }
-
-            dbg_last_event = timestamp;
-            dbg_last_time = current_time;
         }
         
         // Process a register change
         void processRegisterChange(const RegisterEvent& event) {
             if (event.chip_index > 1) {
-                return; // Invalid event
+                return;
             }
-
-            if (event.register_num == AY_RESET_EVENT) {
-                const bool asserted = event.value != 0;
-                playback_reset_asserted[event.chip_index] = asserted;
-                if (asserted) {
-                    resetChipPlaybackState(chips[event.chip_index]);
-                }
+            if (event.register_num == AY_SYNTH_RESET) {
+                resetChipClocks(chips[event.chip_index]);
                 return;
             }
             if (event.register_num > 15) {
@@ -302,7 +352,6 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
             AY3_8910& chip = chips[event.chip_index];
             chip.registers[event.register_num] = event.value;
             
-            //debug_register_change(current_time, event.chip_index, event.register_num, event.value);
             if (DEBUG(DEBUG_MOCKINGBOARD)) display_registers();
             
             // Update internal state based on register change
@@ -310,22 +359,28 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
                 case A_Tone_Low:
                 case A_Tone_High:
                     chip.tone_channels[0].period = ((chip.registers[A_Tone_High] & 0x0F) << 8) | chip.registers[A_Tone_Low];
+                    chip.tone_channels[0].osc.setPeriod(chip.tone_channels[0].period);
                     setChannelAlpha(event.chip_index, 0);
                     break;
                 case B_Tone_Low:
                 case B_Tone_High:
                     chip.tone_channels[1].period = ((chip.registers[B_Tone_High] & 0x0F) << 8) | chip.registers[B_Tone_Low];
+                    chip.tone_channels[1].osc.setPeriod(chip.tone_channels[1].period);
                     setChannelAlpha(event.chip_index, 1);
                     break;
                 case C_Tone_Low:
                 case C_Tone_High:
                     chip.tone_channels[2].period = ((chip.registers[C_Tone_High] & 0x0F) << 8) | chip.registers[C_Tone_Low];
+                    chip.tone_channels[2].osc.setPeriod(chip.tone_channels[2].period);
                     setChannelAlpha(event.chip_index, 2);
                     break;
 
-                case Noise_Period: // Noise period
-                    chip.setNoisePeriod(event.value);
-                    chip.resetNoiseCounter();
+                    case Noise_Period: // Noise period
+                    chip.noise_period = event.value & 0x1F;
+                    if (chip.noise_period == 0) {
+                        chip.noise_period = 1; // Avoid division by zero
+                    }
+                    chip.noise.setPeriod(chip.noise_period);
                     break;
                     
                 case Mixer_Control: // Mixer control
@@ -334,14 +389,23 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
                     
                 case Envelope_Period_Low: // Envelope period low bits
                     chip.envelope_period = (chip.envelope_period & 0xFF00) | event.value;
+                    chip.envelope.setEnvelopePeriod(chip.envelope_period);
                     break;
                     
                 case Envelope_Period_High: // Envelope period high bits
                     chip.envelope_period = (chip.envelope_period & 0x00FF) | (event.value << 8);
+                    chip.envelope.setEnvelopePeriod(chip.envelope_period);
                     break;
                     
                 case Envelope_Shape: // Envelope shape
-                    chip.writeShape(event.value);
+                    chip.envelope_shape = event.value & 0x0F;
+                    chip.envelope.resetPhase();
+                    chip.envelope_hold = false;
+                    // Start in the correct phase based on Attack bit
+                    chip.envelope_attack = (chip.envelope_shape & 0x04) != 0;
+                    // Set initial output value based on attack/decay
+                    chip.envelope_output = chip.envelope_attack ? 0 : 15;
+                    applyEnvelopeVolume(chip);
                     break;
                     
                 case Ampl_A: // Channel A volume
@@ -351,134 +415,202 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
                         int channel = event.register_num - Ampl_A;
                         uint16_t volsetting = event.value & 0x0F;
                         // Check if envelope is enabled (bit 4)
+#if 0
+                        chip.tone_channels[channel].use_envelope = (event.value & 0x10) != 0;
+                        chip.tone_channels[channel].volume = normalized_levels[volsetting];
+                        //printf("%llu|chip %d channel %d use_envelope %d volume %d/%f\n", (unsigned long long)event.cycle, event.chip_index, channel, chip.tone_channels[channel].use_envelope, volsetting, chip.tone_channels[channel].volume);
+#endif
+#if 1
                         if (event.value & 0x10) {
                             chip.tone_channels[channel].use_envelope = true;
-                            chip.tone_channels[channel].volume =
-                                Ay8910Envelope::envelopeVolume(chip.envelope_output);
+                            // Set initial volume from current envelope output, normalized to 0-1
+                            chip.tone_channels[channel].volume = normalized_levels[chip.envelope_output];
                         } else {
                             chip.tone_channels[channel].use_envelope = false;
-                            chip.tone_channels[channel].volume = get_volume(volsetting);
+                            // Convert direct volume to 0-1 range
+                            chip.tone_channels[channel].volume = normalized_levels[event.value & 0x0F];
                         }
+#endif
                     }
                     break;
             }
         }
         
-        // Process one asserted AY master-clock enable. Register events are
-        // applied at the first CE on or after their emulated bus timestamp,
-        // then all tone, noise, and envelope state advances on the same clock.
-        void processMasterClock(double cycle_time) {
-            struct ClockSuppressions {
-                bool all = false;
-                bool noise = false;
-                bool envelope = false;
-            } suppress[2];
-
-            // Process any pending register changes that should happen by this time
-            while (!pending_events.empty() && pending_events.front().timestamp <= cycle_time) {
-                const RegisterEvent event = pending_events.front();
-                if (event.chip_index < 2) {
-                    if (event.register_num == AY_RESET_EVENT &&
-                        event.value != 0) {
-                        suppress[event.chip_index].all = true;
-                    } else if (event.register_num == Noise_Period) {
-                        suppress[event.chip_index].noise = true;
-                    } else if (event.register_num == Envelope_Shape) {
-                        suppress[event.chip_index].envelope = true;
-                    }
-                }
-                processRegisterChange(event);
+        void applyDueEvents(uint64_t until_cycle) {
+            while (!pending_events.empty() && pending_events.front().cycle <= until_cycle) {
+                processRegisterChange(pending_events.front());
                 pending_events.pop_front();
             }
+        }
 
-            for (int c = 0; c < 2; c++) {
-                if (suppress[c].all || playback_reset_asserted[c]) {
-                    continue;
+        void applyEnvelopeVolume(AY3_8910& chip) {
+            const float level = normalized_levels[chip.envelope_output];
+            for (int i = 0; i < 3; i++) {
+                if (chip.tone_channels[i].use_envelope) {
+                    chip.tone_channels[i].volume = level;
                 }
-                chips[c].Ay8910ToneNoise::State::clock(
-                    suppress[c].noise);
-                chips[c].Ay8910Envelope::State::clock(
-                    suppress[c].envelope);
+            }
+        }
+
+        void setWaveform(ay::Waveform wf) {
+            waveform_ = wf;
+            if (audio_system) {
+                audio_system->set_ay_waveform(wf);
+            }
+        }
+
+        ay::Waveform getWaveform() const {
+            return audio_system ? audio_system->get_ay_waveform() : waveform_;
+        }
+
+        void resetChipClocks(AY3_8910& chip) {
+            for (int i = 0; i < 3; i++) {
+                chip.tone_channels[i].osc.resetPhase();
+                chip.tone_channels[i].osc.setPeriod(chip.tone_channels[i].period);
+                chip.tone_channels[i].output = 0.0f;
+            }
+            chip.noise.resetPhase();
+            chip.noise.setPeriod(chip.noise_period);
+            chip.noise_output = false;
+            chip.envelope.resetPhase();
+            chip.envelope.setEnvelopePeriod(chip.envelope_period);
+        }
+
+        void setAllClockRates(uint64_t vid_per_sec, uint32_t sample_rate) {
+            for (int c = 0; c < 2; c++) {
+                AY3_8910& chip = chips[c];
+                for (int i = 0; i < 3; i++) {
+                    chip.tone_channels[i].osc.setClockRate(vid_per_sec, sample_rate);
+                }
+                chip.noise.setClockRate(vid_per_sec, sample_rate);
+                chip.envelope.setClockRate(vid_per_sec, sample_rate);
+            }
+        }
+
+        // One step of the AY envelope shape machine (hold / alternate / attack / continue).
+        void stepEnvelopeMachine(AY3_8910& chip) {
+            if (chip.envelope_hold) {
+                return;
+            }
+
+            const bool hold = (chip.envelope_shape & 0x01) != 0;
+            const bool alternate = (chip.envelope_shape & 0x02) != 0;
+            const bool attack = (chip.envelope_shape & 0x04) != 0;
+            const bool cont = (chip.envelope_shape & 0x08) != 0;
+
+            if (chip.envelope_attack) {
+                if (chip.envelope_output < 15) {
+                    chip.envelope_output++;
+                } else if (cont && hold) {
+                    chip.envelope_output = (attack != alternate) ? 15 : 0;
+                    chip.envelope_hold = true;
+                } else if (hold) {
+                    chip.envelope_hold = true;
+                } else if (!cont) {
+                    chip.envelope_output = 0;
+                    chip.envelope_hold = true;
+                } else if (alternate) {
+                    chip.envelope_attack = false;
+                } else {
+                    chip.envelope_output = attack ? 0 : 15;
+                }
+            } else {
+                if (chip.envelope_output > 0) {
+                    chip.envelope_output--;
+                } else if (cont && hold) {
+                    chip.envelope_output = (attack != alternate) ? 15 : 0;
+                    chip.envelope_hold = true;
+                } else if (hold) {
+                    chip.envelope_hold = true;
+                } else if (!cont) {
+                    chip.envelope_hold = true;
+                } else if (alternate) {
+                    chip.envelope_attack = true;
+                } else {
+                    chip.envelope_output = attack ? 0 : 15;
+                }
             }
         }
         
-        // Generate audio samples on the shared 48 kHz Phasor stream.
-        void generateSamples(int num_samples, uint8_t audible_chip_mask = 0x03) {
-            if (!audio_buffer) {
-                return;  // No buffer to write to
+        // Generate audio samples covering video cycles up to frame_end_vid.
+        void generateSamples(uint64_t frame_end_vid) {
+            if (!audio_buffer || !clock_) {
+                return;
             }
-            
-            // Debug output for envelope level at start of each call
-            if (0 && DEBUG(DEBUG_MOCKINGBOARD)) std::cout << "[" << current_time << "] Envelope status - Level: " << static_cast<int>(chips[0].envelope_output) 
-                      << " (counter: " << static_cast<int>(chips[0].envelope_counter) 
-                      << "/" << static_cast<int>(chips[0].envelope_period) 
-                      << ", shape: " << static_cast<int>(chips[0].envelope_shape)
-                      << ", increment: " << (chips[0].envelope_increment ? "true" : "false")
-                      << ", hold: " << (chips[0].envelope_hold ? "true" : "false")
-                      << ")" << std::endl;
-            
-            const double output_time_step = 1.0f / OUTPUT_SAMPLE_RATE_INT;
-            const double master_clock_frequency = MASTER_CLOCK * clock_multiplier;
-            const double master_clock_time_step = 1.0 / master_clock_frequency;
-            
-            for (int i = 0; i < num_samples; i++) {
-                // The accumulator retains the fractional master-clock phase.
-                // Subtract before deriving cycle_time so the first edge is
-                // positive and events are not spuriously delayed by a frame.
-                const double sample_end =
-                    current_time + ((i + 1) * output_time_step);
-                master_time_accumulator += output_time_step;
-                while (master_time_accumulator >= master_clock_time_step) {
-                    master_time_accumulator -= master_clock_time_step;
-                    const double cycle_time =
-                        sample_end - master_time_accumulator;
-                    processMasterClock(cycle_time);
+
+            const uint64_t vid_per_sec = clock_->get_vid_cycles_per_second();
+            const uint64_t vid_per_frame = clock_->get_vid_cycles_per_frame();
+
+            // Ludicrous speed / stall: do not synthesize the missed span.
+            setAllClockRates(vid_per_sec, OUTPUT_SAMPLE_RATE_INT);
+
+            if (frame_end_vid > sample_vid_ &&
+                (frame_end_vid - sample_vid_) > vid_per_frame * 3) {
+                pending_events.clear();
+                sample_vid_ = frame_end_vid - vid_per_frame;
+                sample_accum_ = 0;
+            }
+
+            if (frame_end_vid <= sample_vid_) {
+                return;
+            }
+
+            while (sample_vid_ < frame_end_vid) {
+                sample_accum_ += vid_per_sec;
+                uint64_t cycles = sample_accum_ / OUTPUT_SAMPLE_RATE_INT;
+                sample_accum_ %= OUTPUT_SAMPLE_RATE_INT;
+                if (cycles == 0) {
+                    continue;
+                }
+                // Do not run the sample horizon past the live video clock.
+                uint64_t sample_end = sample_vid_ + cycles;
+                if (sample_end > frame_end_vid) {
+                    sample_end = frame_end_vid;
+                }
+
+                applyDueEvents(sample_end);
+
+                const ay::Waveform waveform = getWaveform();
+
+                for (int c = 0; c < 2; c++) {
+                    AY3_8910& chip = chips[c];
+                    for (int ch = 0; ch < 3; ch++) {
+                        chip.tone_channels[ch].output = chip.tone_channels[ch].osc.step(waveform);
+                    }
+                    chip.noise_output = chip.noise.step();
+                    const uint32_t env_steps = chip.envelope.step();
+                    for (uint32_t s = 0; s < env_steps; s++) {
+                        stepEnvelopeMachine(chip);
+                    }
+                    if (env_steps) {
+                        applyEnvelopeVolume(chip);
+                    }
                 }
                 
                 // Mix output from 3 channels of each chip separately.
                 float mixed_output[2] = {0.0f, 0.0f};
     
                 for (int c = 0; c < 2; c++) {
-                    if ((audible_chip_mask & (1u << c)) == 0) {
-                        continue;
-                    }
-
+    
                     const AY3_8910& chip = chips[c];
-#if 0
+                    // AY data sheet mixer: a channel conducts while its tone and
+                    // noise gates are both open; a disabled source is open. With
+                    // both disabled, the level register drives the output
+                    // directly, which is how samples are played.
                     for (int channel = 0; channel < 3; channel++) {
                         const ToneChannel& tone = chip.tone_channels[channel];
                         bool tone_dis  = (chip.mixer_control >> channel) & 1;       // 1 = disabled
                         bool noise_dis = (chip.mixer_control >> (channel + 3)) & 1; // 1 = disabled
-                    
-                        bool tone_gate  = tone.output  || tone_dis;   // disabled = forced open
-                        bool noise_gate = chip.noise_output || noise_dis;
-                    
-                        bool gate = tone_gate && noise_gate;           // AND logic
-                    
-                        float channel_output = gate ? tone.volume : 0.0f;
-                        mixed_output[c] += channel_output;
+                        // The tone generator doesn't run at period 0, so tone.output is
+                        // frozen; gating on it turns volume changes into clicks.
+                        if (!tone_dis && tone.period == 0) {
+                            continue;
+                        }
+                        if (chip.noise_output || noise_dis) {
+                            const float tone_level = tone_dis ? 1.0f : tone.output;
+                            mixed_output[c] += tone_level * tone.volume;
+                        }
                     }
-#endif
-#if 1
-                    for (int channel = 0; channel < 3; channel++) {
-                        const ToneChannel& tone = chip.tone_channels[channel];
-                        const bool tone_disabled =
-                            (chip.mixer_control & (1 << channel)) != 0;
-                        const bool noise_disabled =
-                            (chip.mixer_control & (1 << (channel + 3))) != 0;
-                        const float channel_volume = tone.use_envelope
-                            ? Ay8910Envelope::envelopeVolume(
-                                  chip.envelope_output)
-                            : tone.volume;
-                        const float channel_output =
-                            Ay8910Audio::gatedChannelOutput(
-                                tone_disabled, tone.output,
-                                noise_disabled, chip.noise_output,
-                                channel_volume);
-                        //channel_output = applyLowPassFilter(channel_output, c, channel);
-                        mixed_output[c] += channel_output;
-                    }
-#endif
                     
                 }
                 // TODO: add checks here to detect overdriving/exceeding -1.0/1.0.
@@ -506,10 +638,9 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
                     audio_buffer->push_back(mixed_output[0]);
                     audio_buffer->push_back(mixed_output[1]);
                 }
+
+                sample_vid_ = sample_end;
             }
-            
-            // Update current_time for the next call
-            current_time += num_samples * output_time_step;
         }
         
         // Write audio samples to a WAV file
@@ -607,39 +738,22 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
     private:
         // Filter state
         filter_state filters[7] = {0.0f}; // One state per channel, and one for the mixed output
-        
-        // State for each chip
-        struct AY3_8910 : Ay8910Envelope::State,
-                          Ay8910ToneNoise::State {
-            uint8_t registers[AY_8913_REGISTER_COUNT];  // register states during playback
-            uint8_t live_registers[AY_8913_REGISTER_COUNT];  // Live register values as the 6502 sees them
-        };
 
-        static void resetChipPlaybackState(AY3_8910& chip) {
-            for (int r = 0; r < AY_8913_REGISTER_COUNT; ++r) {
-                chip.registers[r] = 0;
-            }
-
-            chip.Ay8910ToneNoise::State::reset();
-            chip.Ay8910Envelope::State::reset();
-        }
-        
         // Emulator state
     public:
         AY3_8910 chips[2];
     
-        double dbg_last_event =0.0f;
-        double dbg_last_time =0.0f;
+        uint64_t dbg_last_event = 0;
+        uint64_t dbg_last_time = 0;
 
     private:
-        double current_time;
-        double master_time_accumulator;
-        uint8_t clock_multiplier = 1;
+        NClock *clock_ = nullptr;
+        uint64_t sample_vid_ = 0;
+        uint64_t sample_accum_ = 0;
         std::deque<RegisterEvent> pending_events;
-        bool live_reset_asserted[2] = {false, false};
-        bool playback_reset_asserted[2] = {false, false};
         std::vector<float>* audio_buffer;  // Pointer to external audio buffer
-        AudioSystem *audio_system = nullptr;  // Shared audio settings (decorrelation, etc.)
+        AudioSystem *audio_system = nullptr;  // Shared audio settings (decorrelation, waveform, etc.)
+        ay::Waveform waveform_ = ay::Waveform::Square;  // Fallback when audio_system is null
         float alpha;
 
         // Mono-compatibility decorrelation delay on the R output channel.
@@ -652,10 +766,10 @@ inline constexpr float gatedChannelOutput(bool tone_disabled,
         // two signals then cancel to silence, producing the "muted channel"
         // defect. True stereo speakers and mono-from-one-chip both avoid it.
         //
-        // A 256-sample delay on R (about 5.33 ms at 48 kHz) is below the Haas
-        // echo threshold, so stereo listeners perceive no discrete echo, but
-        // it prevents persistent structural cancellation in an acoustic mono
-        // sum.
+        // A short delay on R (16 samples @ 44.1kHz = ~363us) is far below the
+        // Haas echo threshold (~30ms), so stereo listeners perceive no
+        // difference, but it guarantees mono_sum(f) = 2|sin(pi*f*d)| > 0 at
+        // every audio frequency -> no more structural cancellation.
         static constexpr size_t MONO_DECORR_DELAY = 256;
         float    r_delay_buf[MONO_DECORR_DELAY] = {0.0f};
         uint32_t r_delay_idx                    = 0;

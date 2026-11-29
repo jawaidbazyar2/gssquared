@@ -16,10 +16,10 @@ From [Roadmap.md](Roadmap.md):
 - [X] Provide flexible AI-drivable binary protocol debugger interface
 
 ### Release 1.0
-- [ ] Fix all known / pending bugs
+- [X] Fix all known / pending bugs
 
 ### Post-1.0
-- [ ] Refactor Mockingboard to use new fixed-point synth
+- [X] Refactor Mockingboard to use new fixed-point synth
 - [ ] Optimize / cache UI elements
 
 ---
@@ -32,13 +32,13 @@ From [jawaidbazyar2/gssquared](https://github.com/jawaidbazyar2/gssquared/issues
 - [X] [#133](https://github.com/jawaidbazyar2/gssquared/issues/133) Unclaimed Sound Interrupt — QFTO (standard Sound Tools) dies to blue-screen after intro sound starts
 - [ ] [#125](https://github.com/jawaidbazyar2/gssquared/issues/125) 5.25" drive missing when returning to Finder from GS/OS app; returning via P8 can leave continuous polling
 - [X] [#124](https://github.com/jawaidbazyar2/gssquared/issues/124) Floating bus / edge artifacts on Sather Little Text Window demo
-- [ ] [#117](https://github.com/jawaidbazyar2/gssquared/issues/117) Locksmith 6.0 fails to copy Bilestoad (half/quarter-track read)
+- [X] [#117](https://github.com/jawaidbazyar2/gssquared/issues/117) Locksmith 6.0 fails to copy Bilestoad (half/quarter-track read)
 - [ ] [#112](https://github.com/jawaidbazyar2/gssquared/issues/112) `$C021` (IIgs): determine correct RESET state (mono bit not cleared by RESET)
 - [X] [#101](https://github.com/jawaidbazyar2/gssquared/issues/101) textfunk timing incorrect — white border starts too early (memory access slowdown missing?)
 
 ### Enhancements / features
 - [ ] [#140](https://github.com/jawaidbazyar2/gssquared/issues/140) International keyboards on GS (e.g. AZERTY)
-- [ ] [#81](https://github.com/jawaidbazyar2/gssquared/issues/81) Make OA / CA key assignments configurable
+- [X] [#81](https://github.com/jawaidbazyar2/gssquared/issues/81) Make OA / CA key assignments configurable
 - [X] [#77](https://github.com/jawaidbazyar2/gssquared/issues/77) Debugger: render specified display page (`hgr1`, `80text1`, …) into Video pane
 - [ ] [#73](https://github.com/jawaidbazyar2/gssquared/issues/73) Disasm: share trace disassembly; M/X width commands; track REP/SEP
 - [X] [#69](https://github.com/jawaidbazyar2/gssquared/issues/69) Debugger UI: play/pause/step/step-over buttons; scrollbar click; section panes; monitor scrollback
@@ -111,7 +111,7 @@ From [DevelopLog.md](DevelopLog.md), [AppleIIgs.md](AppleIIgs.md), [Compatibilit
 - [X] Split GR/text in Ludicrous Speed should be color/NTSC, not mono
 - [X] First pixel of HGR row disappears in Ludicrous Speed
 - [-] Mid-line text→hires transitions (Crazy Cycles-style) need correct monochrome bit emission
-- [ ] Make SHR work again in composite
+- [X] Make SHR work again in composite (made the special GS composite)
 - [X] Mono DHGR / graphics when `$C05E` active (incl. HIRES_NODELAY)
 - [ ] IIe/65816: missing composite SHR; ctrl-reset should reset video registers based on scanner, not platform
 - [ ] PAL //e broken (needs more scanlines; garbage/overrun)
@@ -119,7 +119,7 @@ From [DevelopLog.md](DevelopLog.md), [AppleIIgs.md](AppleIIgs.md), [Compatibilit
 - [ ] Test RGB monitor colors
 - [X] Lower Planes: right border offset by 1–2 scanlines ([CompatibilityGS.md](CompatibilityGS.md))
 - [ ] FTA XMAS: slight cycle timing defect on lower-right border
-- [ ] Phosphor persistence effect (multi-texture fade)
+- [X] Phosphor persistence effect (multi-texture fade)
 - [-] VideoScanner asserts so bad state can't crash
 - [X] Clean up leftover `set_full_frame_redraw()` once LS full-frame path is settled
 
@@ -131,24 +131,24 @@ From [Documentation.md](Documentation.md), [MockingboardBugAnalysis.md](Mockingb
 
 - [X] Finish Ensoniq fidelity (SenseiPlay / some demos still imperfect; see also Ensoniq notes)
 - [-] Mockingboard mixer AND-gate (tone+noise) if still using addition ([MockingboardBugAnalysis.md](MockingboardBugAnalysis.md) Bug 5)
-- [ ] Verify other MockingboardBugAnalysis findings are fixed in tree (bipolar mix, silent when both disabled, tone period/duty)
-- [ ] Noise vs tone amplitude balance on Mockingboard
+- [X] Verify other MockingboardBugAnalysis findings are fixed in tree (bipolar mix, silent when both disabled, tone period/duty)
+- [X] Noise vs tone amplitude balance on Mockingboard
 - [X] Mad Effects #2 still wrong (MB interrupt / VBL timing specifics)
 - [X] Speaker output delay
 - [-] Configurable speaker output rate
 - [ ] Mute / drain disk sound-effect queues in Ludicrous Speed (or on ctrl-reset)
-- [ ] Pause / mute audio when emulator window minimized
-- [ ] Chiptunes (Skull Island, Crazy Cycles 2): stop unending warning/spam streams
+- [X] Pause / mute audio when emulator window minimized
+- [X] Chiptunes (Skull Island, Crazy Cycles 2): stop unending warning/spam streams
 - [X] Add Mockingboard cycle hook into `NClockIIgs`
-- [ ] Rescue Raiders speech synth (or don't advertise speech chip) ([Compatibility.md](Compatibility.md))
-
+- [X] Rescue Raiders speech synth (or don't advertise speech chip) ([Compatibility.md](Compatibility.md)) (works on Total Replay, may just be a bad crack)
+ 
 ---
 
 ## Input, ADB, mouse, keyboard
 
 From [ADB.md](ADB.md), [UserInterface.md](UserInterface.md), [Networking.md](Networking.md), [DevelopLog.md](DevelopLog.md):
 
-- [ ] Mouse interrupts only during VBL, max ~60 Hz
+- [X] Mouse interrupts only during VBL, max ~60 Hz
 - [-] Cap mouse delta (±63 counts / ~0.8")
 - [X] Button 1 support / correct XY+button read order
 - [-] At RESET, disable mouse interrupts
@@ -197,11 +197,11 @@ From [UserInterface.md](UserInterface.md), [SystemConfigTOML.md](SystemConfigTOM
 - [X] Create / Save / Load system configs from UI (File menu + Select screen `+` / folder) — verify vs current Config Editor
 - [X] On first run, copy default extra configs into user systems folder
 - [ ] Cache Control Panel template texture (static chrome vs dynamic widgets)
+- [ ] UI texture redraw only when dirty
 - [ ] Platform specifies allowed CPU speed settings in OSD
 - [-] Remove "IIgs with 5.25 only" test config tile
 - [ ] Professional cleanup of artwork / higher-res assets scaled down
-- [ ] UI texture redraw only when dirty
-- [ ] "Lots of buttons" polish pass
+- [X] "Lots of buttons" polish pass
 
 ---
 
@@ -209,11 +209,12 @@ From [UserInterface.md](UserInterface.md), [SystemConfigTOML.md](SystemConfigTOM
 
 From [SCC8530_Serial.md](SCC8530_Serial.md), [Parallel.md](Parallel.md), [Imagewriter.md](Imagewriter.md), [Networking.md](Networking.md), [Documentation.md](Documentation.md):
 
-- [ ] Simulate SCC modem control signals (CTS/RTS/DSR/DTR, etc.)
-- [ ] Clear SCC queues on reset
+- [X] Incoming serial handshake (CD / CTS / DSR) — [SerialPortSpec.md](SerialPortSpec.md)
+- [ ] Outgoing DTR/RTS to the host UART (hang up a real modem by dropping DTR)
+- [X] Clear SCC queues on reset
 - [X] Implement "file" serial device (complete path)
 - [X] Print to clipboard serial/parallel device (#165)
-- [ ] ImageWriter II emulation
+- [X] ImageWriter II emulation
 - [X] OSD gizmo when a capture file finishes writing (path toast)
 - [X] Refactor parallel card onto threads; connect to file (ImageWriter later)
 - [X] Parallel: flush/close after inactivity; reopen on write; close on ctrl-reset (via FileDevice)
@@ -239,11 +240,11 @@ From [CPUs.md](CPUs.md), [DevelopLog.md](DevelopLog.md), [Documentation.md](Docu
 - [ ] Audit address-mode edge cases across 6502 / 65c02 / 65816
 - [ ] Check 65c02 vs NMOS differences thoroughly
 - [ ] IIe reset conditions vs Understanding the Apple IIe tables 5.4 and 7.1
-- [ ] Bank latch / direct bank `$E1` tests and analysis
-- [ ] MMU SoA + static aligned page table experiment (perf)
+- [X] Bank latch / direct bank `$E1` tests and analysis
+- [X] MMU SoA + static aligned page table experiment (perf)
 - [ ] Address mask + debug OOB warnings on MMU
-- [ ] Thunderclock: interrupts, writing clock, more testing
-- [ ] Fast accesses for IIgs memory softswitches ([AppleIIgs-Memory.md](AppleIIgs-Memory.md))
+- [X] Thunderclock: interrupts, writing clock, more testing
+- [X] Fast accesses for IIgs memory softswitches ([AppleIIgs-Memory.md](AppleIIgs-Memory.md))
 - [X] Only-one-instance flags where hardware uniqueness matters (e.g. some cards)
 
 ---
@@ -256,11 +257,11 @@ From [Compatibility.md](Compatibility.md) and [CompatibilityGS.md](Compatibility
 - [X] Mad Effects #2 (Mockingboard / VBL timing)
 - [X] keywin.2mg (800K) does not boot
 - [X] Locksmith nibble copying / quarter-track cases
-- [ ] ProTerm 2.2: loops asking for keyboard after "confirm hardware"
+- [-] ProTerm 2.2: loops asking for keyboard after "confirm hardware" (ProTerm 3 works fine)
 - [ ] Wizardry + Videx: shows only Videx screen on II+ (fine on //e)
 
 ### Apple IIgs
-- [ ] Zany Golf: black playfield once in a level (still after KEGS-matching RAM size; LocInfo/blit)
+- [X] Zany Golf: black playfield once in a level (still after KEGS-matching RAM size; LocInfo/blit)
 - [X] Bard's Tale I/II: re-verify current status (had Ensoniq / SmartPort issues)
 - [X] A2Desktop text editor/viewer crash (AUX/MAIN?)
 - [X] A2Desktop with floppies enabled: hang reading floppies
@@ -269,7 +270,7 @@ From [Compatibility.md](Compatibility.md) and [CompatibilityGS.md](Compatibility
 - [X] Nucleus / Sales Demo-class instrument artifacts (if still present)
 - [X] Photonix: direct 3.5 access / "Non bootable disk" loop
 - [X] Airheart standalone on GS vs //e (5.25 bootloader / `C0EC` loop)
-- [ ] DreamVoir (Golden Orchard variant) BRK after splash
+- [-] DreamVoir (Golden Orchard variant) BRK after splash
 
 ---
 
@@ -278,13 +279,13 @@ From [Compatibility.md](Compatibility.md) and [CompatibilityGS.md](Compatibility
 From [DevelopLog.md](DevelopLog.md), [Woz.md](Woz.md), [runloop.md](runloop.md):
 
 - [ ] Clean memory allocation on VM shutdown
-- [ ] Pull SDL init/deinit out of power on/off loop
+- [-] Pull SDL init/deinit out of power on/off loop
 - [ ] Improve debug emitters in diskii_controller / Floppy525
 - [ ] Optimize rdpulse/wrpulse (avoid recalculating bit index every call)
-- [ ] 74LS259 latch registers as bools
+- [-] 74LS259 latch registers as bools
 - [ ] `slot_rom_ptable` 16 entries for clearer loops
-- [ ] Evaluate shadow+optimized vs full-frame draw
-- [ ] Menu-hold / timer interaction causing audio slips (Mac menus)
+- [-] Evaluate shadow+optimized vs full-frame draw
+- [-] Menu-hold / timer interaction causing audio slips (Mac menus) (worked around it)
 
 ---
 
@@ -309,3 +310,72 @@ Primary docs consulted:
 | [GitHub issues](https://github.com/jawaidbazyar2/gssquared/issues) | Tracked bugs & feature requests |
 
 When closing an item, prefer also updating the source doc checkbox (and closing the GitHub issue when applicable) so this list, the feature docs, and `gh` stay aligned.
+
+# V1.x Work
+
+## V1.x Features
+
+The goal of 1.X train features is: only one major feature per release. Slow the Releases to maybe 6 or 4 per year (maybe 4) so I can reduce the time I'm spending on the emulator.
+
+Shaders Galore to move a lot of rendering into GPU:
+
+    [X] Increase resolution of ntsc rendering - switch NTSC render to shader and simulate against not 560 but say 1120 pixel positions. This ought to improve clarity and accuracy of the render, as well as performance. (this would be very hard with current LUT approach). Keep current approach as fallback if user lacks GPU. (this was ish but did produce crisper ntsc)
+
+    [X] Shader to model SHR-on-Composite based on above
+
+    [X] Switch monochrome render to shader and handle phosphor persistence on green/amber/white displays. Implemented as a single GPU history texture: each frame it is faded by a per-color factor (mono_persistence_table) and the new mono frame is max-blended in (PhosphorPersist).
+
+    [ ] SHR Shader to correctly render 14/16mhz pixel dot rate speed shifts
+
+    [ ] IIgs PAL timing mode (50Hz/60Hz switching)
+
+    [ ] Bunch of postprocessor shaders (the ones I like!)
+
+    [ ] Model unique shadow masks for Composite, RGB, and green screen
+
+[ ] ProDOS 8 host "FST".
+
+[X] Implement the new fixed-point mockingboard AY synths
+
+[x] Auto Updating. Have a notifier that alerts users when there is a new version.
+
+[ ] Get added to AppImage directory with a "correct" ubuntu 22 build.
+
+[X] if debug build display that in title bar
+
+[X] Mockingboard Speech support
+
+[ ] AppleTini card
+
+[ ] IIgs Virtual Memory: memory protection, paging
+
+[ ] IIgs other foreign language keyboard layouts
+
+[ ] IIgs ADB - emulate the microcontroller itself
+
+[ ] Midi Support for IIe and IIgs
+
+[ ] Debug enhancements (see Debugger.md)
+
+## V1.x Bug Fixes
+
+[ ] debugger single-step video desynchronize
+
+[ ] Eliminate some Code Smells (display could use some reorg)
+
+[X] GS MMU performance improvement by using LUTs instead of tons of IFs.
+
+[X] correctly model colorburst change latency
+
+[ ] pass IWM test suite
+
+[ ] pass Ensoniq test suite
+
+[ ] pass SWITCHES test suite
+
+[X] don't drop trace files all the time
+
+## V1.x Optimizations
+
+[X] Optimization in ntsc_render so it's not calling out to a method all the time; 2X-2.6X speed improvement;
+

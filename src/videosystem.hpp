@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <string>
 #include <SDL3/SDL.h>
 #include <functional>
 #include <map>
@@ -9,10 +11,23 @@
 #include "ui/Clipboard.hpp"
 #include "ui/ScreenshotWriter.hpp"
 #include "devices/displaypp/RGBA.hpp"
+#include "display/shaders/GpuFragmentPass.hpp"
+
+class NtscGpu;
+class GsCompositeGpu;
 
 // somewhere calculate the window size properly (42+49, and 19+21)
 #define BORDER_WIDTH 42
 #define BORDER_HEIGHT 20
+
+// Debug builds advertise themselves in the native window title bar.
+inline std::string gs2_window_title(const char *title) {
+    std::string out = title ? title : "";
+#if defined(GS2_DEBUG_BUILD)
+    out += " [Debug]";
+#endif
+    return out;
+}
 
 typedef enum {
     DISPLAY_WINDOWED_MODE = 0,
@@ -26,6 +41,7 @@ typedef enum {
     DM_ENGINE_NTSC = 0,
     DM_ENGINE_RGB,
     DM_ENGINE_MONO,
+    DM_ENGINE_GSCOMPOSITE,  // IIgs: RGB output through a modeled RGB-to-composite encoder
     DM_NUM_COLOR_ENGINES
 } display_color_engine_t;
 
@@ -54,10 +70,12 @@ struct video_system_t {
     // custom fragment-shader post-processing). Null means we fell back to the
     // classic renderer and shader effects are unavailable.
     SDL_GPUDevice *gpu_device = nullptr;
-    // CRT post-process fragment shader and its render state. Only created when
-    // gpu_device is non-null. Null when unavailable.
-    SDL_GPUShader *crt_shader = nullptr;
-    SDL_GPURenderState *crt_state = nullptr;
+    // CRT post-process pass. Only created when gpu_device is non-null.
+    GpuFragmentPass crt_pass;
+    // GPU NTSC / monochrome decoder for the composite path. Null when unavailable
+    // (classic renderer, no shader for this backend, or --ntsc-cpu).
+    NtscGpu *ntsc_gpu = nullptr;
+    GsCompositeGpu *gscomposite_gpu = nullptr;
     // Offscreen render target the emulator frame is drawn into when the CRT
     // shader is active; it is then blitted to the swapchain through the shader.
     // Sized to the renderer's pixel output and recreated on resize.
@@ -65,14 +83,17 @@ struct video_system_t {
     int scene_target_w = 0;
     int scene_target_h = 0;
     // User toggle for the CRT post-process shader. Only takes effect when the
-    // GPU renderer + shader are available (gpu_device and crt_state non-null).
+    // GPU renderer + shader are available (crt_pass.ok()).
     bool crt_shader_enabled = false;
     SDL_Texture *screencap_texture = nullptr;
     
     display_fullscreen_mode_t display_fullscreen_mode = DISPLAY_WINDOWED_MODE;
     display_color_engine_t display_color_engine = DM_ENGINE_NTSC;
+    // Set by the display for IIgs platforms; F2 skips GS Composite otherwise.
+    bool gscomposite_allowed = false;
     display_mono_color_t display_mono_color = DM_MONO_GREEN;
     display_pixel_mode_t display_pixel_mode = DM_PIXEL_FUZZ;
+    bool mono_persistence_enabled = true;
 
     SDL_FRect target = { 0.0f, 0.0f, 0.0f, 0.0f };
     // Guest-visible screen area within the render target (excludes bezel borders).
@@ -104,15 +125,21 @@ struct video_system_t {
         RGBA_t::make(0x00, 0xFF, 0x4A), // green (was 55) chosen from measuring @ 549nm
         RGBA_t::make(0xFF, 0xBF, 0x00)  // amber
     };
+    // GPU mono phosphor persistence: fraction of light (linear) kept per emulated frame.
+    float mono_persistence_table[DM_NUM_MONO_MODES] = {
+        0.0256f,     // white
+        0.31640625f, // green
+        0.1296f      // amber
+    };
 
 protected:
     void calculate_target_rect(int new_w, int new_h);
-    // Recompute the target rect from the renderer's real pixel output size
-    // (not window points), so the emulator image is sized for the high-DPI backbuffer.
-    void update_target_from_output();
     // Create the CRT fragment shader and its GPU render state. No-op (returns
     // false) when the GPU renderer is not in use. Safe to call once at init.
     bool init_crt_shader();
+    // Create the GPU NTSC decoder when the backend has an ntsc shader and --ntsc-cpu is not set.
+    bool init_ntsc_gpu();
+    bool init_gscomposite_gpu();
     // Create/recreate the offscreen scene_target to match (w x h) pixels. No-op
     // when the CRT shader is unavailable. Called at init and on resize.
     void ensure_scene_target(int w, int h);
@@ -125,14 +152,26 @@ public:
     ~video_system_t();
     void set_window_title(const char *title);
     void window_resize(const SDL_Event &event);
+    // Recompute the target rect from the renderer's real pixel output size
+    // (not window points), so the emulator image is sized for the high-DPI backbuffer.
+    void update_target_from_output();
     void toggle_fullscreen();
     void set_window_fullscreen(display_fullscreen_mode_t mode);
     display_fullscreen_mode_t get_window_fullscreen();
     void sync_window();
     void render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj, bool respect_mode = true,
         const SDL_FRect *content_inset_src = nullptr);
+    // Present a framebuffer with no baked-in bezel (Second Sight VGA, GPU, text).
+    // Fills the Apple II border area and blits src into the same content hole
+    // Mega II modes use (BASE_WIDTH x BASE_HEIGHT inside the 644x232 canvas).
+    void render_frame_vga(SDL_Texture *texture, SDL_FRect *srcrect,
+        uint8_t border_r, uint8_t border_g, uint8_t border_b, bool respect_mode = true);
     void clear();
     void present();
+    // The letterboxed display dest (`target`) expressed in window points, so
+    // overlay UI (ImGui menu) can sit immediately above it instead of in the
+    // unused bars that SDL paints black at present().
+    SDL_FRect target_rect_in_window_points() const;
     bool display_capture_mouse(bool capture);
     bool display_capture_mouse_message(bool capture);
     bool is_mouse_captured();
@@ -147,8 +186,14 @@ public:
     void copy_screen();
     void save_screenshot();
     void flip_display_scale_mode();
+    void set_display_pixel_mode(display_pixel_mode_t mode);
+    void set_mono_persistence(bool enabled);
+    // Persistence needs a GPU decoder (Apple II composite or IIgs GS composite).
+    bool mono_persistence_available() const { return ntsc_gpu || gscomposite_gpu; }
     // True when the CRT post-process shader is available to be used.
-    bool crt_shader_available() const { return crt_state != nullptr; }
+    bool crt_shader_available() const { return crt_pass.ok(); }
+    NtscGpu *get_ntsc_gpu() const { return ntsc_gpu; }
+    GsCompositeGpu *get_gscomposite_gpu() const { return gscomposite_gpu; }
     bool get_crt_shader_enabled() const { return crt_shader_enabled; }
     void set_crt_shader_enabled(bool enabled, bool show_message = false);
     void toggle_crt_shader();
@@ -161,4 +206,5 @@ public:
     void push_mouse_capture(bool capture);
     void pop_mouse_capture();
     RGBA_t get_mono_color() { return mono_color_table[display_mono_color]; };
+    float get_mono_persistence() { return mono_persistence_table[display_mono_color]; };
 };

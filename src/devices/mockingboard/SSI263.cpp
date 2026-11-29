@@ -34,7 +34,7 @@
  * POSSIBILITY OF SUCH DAMAGE.
  */
 
-#include "SSI263.hpp"
+#include "PhasorSSI263.hpp"
 
 #include <algorithm>
 #include <array>

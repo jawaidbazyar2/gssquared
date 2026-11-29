@@ -17,6 +17,8 @@
 
 #include <iostream>
 #include <cstdio>
+#include <cstring>
+#include <atomic>
 #include <unistd.h>
 #include <time.h>
 #include <getopt.h>
@@ -29,18 +31,31 @@
 #include "platform-specific/menu.h"
 #include "Module_ID.hpp"
 #include "paths.hpp"
+#include "FileAssociations.hpp"
 #include "cpu.hpp"
 #include "display/display.hpp"
 #include "devices/speaker/speaker.hpp"
 #include "platforms.hpp"
 #include "util/dialog.hpp"
+#include "util/BlankDisk.hpp"
 #include "util/mount.hpp"
 #include "util/Connections.hpp"
 #include "util/SystemConfig.hpp"
+#include "util/Gs2Pack.hpp"
+#include "util/Gs2Url.hpp"
 #include "util/SystemSettings.hpp"
 #include "ui/OSD.hpp"
+#ifndef __EMSCRIPTEN__
+#include "ui/PackFetchModal.hpp"
+#include "platform-specific/HttpsGet.hpp"
+#include "util/UpdateCheck.hpp"
+#endif
 #if defined(__EMSCRIPTEN__)
 #include "platform-specific/emscripten/web_file_dialog.hpp"
+#include "platform-specific/emscripten/web_collection_put.hpp"
+#include <emscripten.h>
+#elif defined(__APPLE__)
+#include "platform-specific/macos/gs2_save_dialog.hpp"
 #endif
 #include "systemconfig.hpp"
 #include "slots.hpp"
@@ -50,10 +65,9 @@
 #include "debugger/BreakpointTable.hpp"
 #include "computer.hpp"
 #include "mmus/mmu_ii.hpp"
-#include "mmus/mmu_iie.hpp"
+#include "mmus/mmu_iie2.hpp"
 #include "mmus/mmu_iigs.hpp"
 #include "mmus/iigs_memory.hpp"
-#include "util/EventTimer.hpp"
 #include "ui/SelectSystem.hpp"
 #include "ui/EditSystem.hpp"
 #include "ui/MainAtlas.hpp"
@@ -227,15 +241,77 @@ void frame_video_update(computer_t *computer, bool force_full_frame = false) {
     vs->present();
 }
 
+#if defined(__EMSCRIPTEN__)
+// Keep SDL_AppIterate on requestAnimationFrame.
+//
+// SDL_SetRenderVSync(1) before the emscripten main loop exists fails the
+// swap-interval check and SDL arms a software vsync at a hardcoded 60 Hz
+// (the emscripten video driver never reports a refresh rate). After a
+// close/reopen the main loop is already RAF, that SetVSync succeeds, the
+// software cap stays off, and the guest runs at the panel rate — 75 Hz on
+// a 48–75 FreeSync display. Do not use SDL_SetRenderVSync on the web.
+//
+// PumpEvents can also apply a deferred swap interval of 0, which switches
+// the loop to setTimeout(0). Re-assert RAF every iterate, after that pump.
+static void gs2_web_lock_raf() {
+    emscripten_set_main_loop_timing(EM_TIMING_RAF, 1);
+}
+
+// The next guest frame cannot start until the browser calls us back, which is
+// after we return. Spinning all the way to the deadline stacks that delay on
+// top of the frame, and the slower wasm work then slips. Return this much
+// early so the callback lands on the deadline. Adapted from how late the
+// previous wake actually was.
+static uint64_t gs2_web_wake_lead_ns = 2'000'000;
+static uint64_t gs2_web_target_start_ns = 0;
+
+static void gs2_web_begin_frame(computer_t *computer) {
+    (void)computer;
+    uint64_t now = SDL_GetTicksNS();
+    if (gs2_web_target_start_ns == 0) {
+        return;
+    }
+    int64_t late = (int64_t)now - (int64_t)gs2_web_target_start_ns;
+    int64_t lead = (int64_t)gs2_web_wake_lead_ns + late / 2;
+    if (lead < 0) lead = 0;
+    if (lead > 8'000'000) lead = 8'000'000;
+    gs2_web_wake_lead_ns = (uint64_t)lead;
+    // The browser often calls back before the guest deadline. Starting the
+    // frame then, and rebasing last_cycle_time to that early wake, shortens
+    // every frame (measured 60.5 fps). Hold until the stamped boundary.
+    if (now < gs2_web_target_start_ns) {
+        while (SDL_GetTicksNS() < gs2_web_target_start_ns) {
+        }
+    }
+}
+#endif
+
+static bool window_has_input_focus(SDL_Window *window) {
+    if (window == nullptr) {
+        return false;
+    }
+    return (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+}
+
+// The user is still in this app if the emulation window or an open debugger
+// window has input focus. Same rule as display-sleep inhibition.
+static bool emulator_or_debugger_focused(computer_t *computer) {
+    if (computer == nullptr) {
+        return false;
+    }
+    video_system_t *vs = computer->video_system;
+    if (vs != nullptr && window_has_input_focus(vs->window)) {
+        return true;
+    }
+    if (computer->debug_window != nullptr && computer->debug_window->window_open
+        && window_has_input_focus(computer->debug_window->window)) {
+        return true;
+    }
+    return false;
+}
+
 void frame_sleep(computer_t *computer, uint64_t last_cycle_time, uint64_t ns_per_frame)
     /* uint64_t frame_count) */ {
-#ifdef __EMSCRIPTEN__
-    // In the browser the main thread must return promptly so requestAnimationFrame
-    // can drive the next SDL_AppIterate. Busy-waiting / sleeping here would hang the
-    // tab, so we let vsync (RAF) pace the frame instead.
-    computer->frame_slipped = false;
-    return;
-#endif
     computer->frame_slipped = false;
     if (gs2_app_values.modal_tracking) return;
 
@@ -247,17 +323,39 @@ void frame_sleep(computer_t *computer, uint64_t last_cycle_time, uint64_t ns_per
     if (current_time > wakeup_time) {
         computer->clock_slip++;
         computer->frame_slipped = true;
+#if defined(__EMSCRIPTEN__)
+        gs2_web_target_start_ns = 0;
+#endif
         // TODO: log clock slip for later display.
         //printf("Clock slip: event_time: %10llu, audio_time: %10llu, display_time: %10llu, app_event_time: %10llu, total: %10llu\n", event_time, audio_time, display_time, app_event_time, event_time + audio_time + display_time + app_event_time);
     } else {
-        if (gs2_app_values.sleep_mode) { // sleep most of it, but more aggressively sneak up on target than SDL_DelayPrecise does itself
+#if defined(__EMSCRIPTEN__)
+        // No Asyncify, so this cannot yield. Return early by the lead so the
+        // browser can deliver the next callback at the guest deadline.
+        // gs2_web_begin_frame() holds if that callback arrives early; that
+        // hold is what keeps the rate at 59.9227 Hz instead of creeping up.
+        uint64_t lead = gs2_web_wake_lead_ns;
+        if (lead > ns_per_frame / 2) lead = ns_per_frame / 2;
+        uint64_t return_at = wakeup_time - lead;
+        if (current_time < return_at) {
+            while (SDL_GetTicksNS() < return_at) {
+                sleep_loops++;
+            }
+        }
+        gs2_web_target_start_ns = wakeup_time;
+#else
+        // Sleep toggle, or the app is not focused. The menu checkmark stays the
+        // user's choice; unfocus only overrides the wait for this frame.
+        // Sleep most of it, but sneak up on the target more aggressively than
+        // SDL_DelayPrecise does itself.
+        if (gs2_app_values.sleep_mode || !emulator_or_debugger_focused(computer)) {
             SDL_DelayPrecise((wakeup_time - SDL_GetTicksNS())*0.95);
         }
         // busy wait sync cycle time
         do {
             sleep_loops++;
         } while (SDL_GetTicksNS() < wakeup_time);
-
+#endif
     }
 }
 
@@ -354,15 +452,7 @@ bool run_one_frame(computer_t *computer) {
         /* This will run about 60fps, primarily waiting on user input in the debugger window. */
         const bool had_work = computer->instructions_left > 0;
         while (computer->instructions_left) {
-            if (computer->event_timer->isEventPassed(clock->get_c14m())) {
-                computer->event_timer->processEvents(clock->get_c14m());
-            }
-            if (computer->vid_event_timer->isEventPassed(clock->get_vid_cycles())) {
-                computer->vid_event_timer->processEvents(clock->get_vid_cycles());
-            }
-            if (computer->cpu_event_timer->isEventPassed(clock->get_cycles())) {
-                computer->cpu_event_timer->processEvents(clock->get_cycles());
-            }
+            clock->process_due();
             (cpu->cpun->execute_next)(cpu);
             computer->instructions_left--;
         }
@@ -406,6 +496,9 @@ bool run_one_frame(computer_t *computer) {
         
     } else if (computer->execution_mode == EXEC_NORMAL) {
 
+#if defined(__EMSCRIPTEN__)
+        gs2_web_begin_frame(computer);
+#endif
         computer->set_frame_start_cycle();
         uint64_t frame_cpu_start = clock->get_cycles();
 
@@ -421,15 +514,7 @@ bool run_one_frame(computer_t *computer) {
 
             if (computer->debug_window->needs_breakpoint_checks()) {
                 while (SDL_GetTicksNS() < deadline) {
-                    if (computer->event_timer->isEventPassed(clock->get_c14m())) {
-                        computer->event_timer->processEvents(clock->get_c14m());
-                    }
-                    if (computer->vid_event_timer->isEventPassed(clock->get_vid_cycles())) {
-                        computer->vid_event_timer->processEvents(clock->get_vid_cycles());
-                    }
-                    if (computer->cpu_event_timer->isEventPassed(clock->get_cycles())) {
-                        computer->cpu_event_timer->processEvents(clock->get_cycles());
-                    }
+                    clock->process_due();
                     StopHit hit{};
                     if (computer->debug_window->check_pre_breakpoint(cpu, &hit)) {
                         uint32_t prev = computer->execution_mode;
@@ -468,15 +553,7 @@ bool run_one_frame(computer_t *computer) {
                 }
             } else {
                 while (SDL_GetTicksNS() < deadline) {
-                    if (computer->event_timer->isEventPassed(clock->get_c14m())) {
-                        computer->event_timer->processEvents(clock->get_c14m());
-                    }
-                    if (computer->vid_event_timer->isEventPassed(clock->get_vid_cycles())) {
-                        computer->vid_event_timer->processEvents(clock->get_vid_cycles());
-                    }
-                    if (computer->cpu_event_timer->isEventPassed(clock->get_cycles())) {
-                        computer->cpu_event_timer->processEvents(clock->get_cycles());
-                    }
+                    clock->process_due();
                     (cpu->cpun->execute_next)(cpu);
                     if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
                         clock->next_frame();
@@ -518,15 +595,7 @@ bool run_one_frame(computer_t *computer) {
 
         if (computer->debug_window->needs_breakpoint_checks()) {
             while (clock->get_c14m() < clock->get_frame_end_c14M()) { // 1/60th second.
-                if (computer->event_timer->isEventPassed(clock->get_c14m())) {
-                    computer->event_timer->processEvents(clock->get_c14m());
-                }
-                if (computer->vid_event_timer->isEventPassed(clock->get_vid_cycles())) {
-                    computer->vid_event_timer->processEvents(clock->get_vid_cycles());
-                }
-                if (computer->cpu_event_timer->isEventPassed(clock->get_cycles())) {
-                    computer->cpu_event_timer->processEvents(clock->get_cycles());
-                }
+                clock->process_due();
                 StopHit hit{};
                 if (computer->debug_window->check_pre_breakpoint(cpu, &hit)) {
                     uint32_t prev = computer->execution_mode;
@@ -564,15 +633,7 @@ bool run_one_frame(computer_t *computer) {
             }
         } else { // skip all debug checks if debug window is not open - this may seem repetitious but it saves all kinds of cycles where every cycle counts 
             while (clock->get_c14m() < clock->get_frame_end_c14M()) {
-                if (computer->event_timer->isEventPassed(clock->get_c14m())) {
-                    computer->event_timer->processEvents(clock->get_c14m());
-                }
-                if (computer->vid_event_timer->isEventPassed(clock->get_vid_cycles())) {
-                    computer->vid_event_timer->processEvents(clock->get_vid_cycles());
-                }
-                if (computer->cpu_event_timer->isEventPassed(clock->get_cycles())) {
-                    computer->cpu_event_timer->processEvents(clock->get_cycles());
-                }
+                clock->process_due();
                 (cpu->cpun->execute_next)(cpu);
             }
         }
@@ -618,7 +679,18 @@ bool run_one_frame(computer_t *computer) {
         computer->update_ludicrous_calibration(
             gs2_app_values.modal_tracking,
             clock->get_cycles() - frame_cpu_start);
-        computer->last_cycle_time = SDL_GetTicksNS(); 
+#if defined(__EMSCRIPTEN__)
+        // Stamp the guest boundary, not the early return. The next callback
+        // is the rest of the wait; stamping "now" would shrink every frame
+        // by the lead and run fast.
+        if (!computer->frame_slipped && gs2_web_target_start_ns != 0) {
+            computer->last_cycle_time = gs2_web_target_start_ns;
+        } else {
+            computer->last_cycle_time = SDL_GetTicksNS();
+        }
+#else
+        computer->last_cycle_time = SDL_GetTicksNS();
+#endif 
 
     }
 
@@ -646,6 +718,8 @@ struct GS2AppState {
     int platform_id = PLATFORM_APPLE_II_PLUS;
     std::vector<disk_mount_t> disks_to_mount;
     std::unique_ptr<SystemConfig> loaded_config;
+    /** Persist target for builtin IIgs launches (BRAM written back into a .gs2). */
+    std::unique_ptr<SystemConfig> persist_config;
 
     // True when the user gave -p PLATFORM or a config file path and we skipped
     // the system selector at startup. In that mode, closing the emulator window
@@ -653,6 +727,25 @@ struct GS2AppState {
     // user expressly asked for one specific machine and there's no
     // "back" to return to.
     bool auto_launched = false;
+
+    // Finder / Open With of a .gs2 while emulating: confirm, then halt and
+    // boot this path without exiting the process or flashing System Select.
+    std::string pending_config_path;
+    bool switch_after_halt = false;
+
+    /** Extracted .gs2pack. Rewritten when this session ends. */
+    std::unique_ptr<gs2pack::Session> pack;
+
+#ifndef __EMSCRIPTEN__
+    /** gssquared: confirm/download. Not the cloud upload. */
+    modal_stack pack_fetch_stack;
+    std::unique_ptr<PackFetchModal_t> pack_fetch;
+    std::string pending_pack_url;
+    UpdateCheck update_check;
+#else
+    /** Power-off of an auto-launched pack waits for the Collection PUT. */
+    bool web_exit_after_save = false;
+#endif
 
     // System selection / config editor
     SelectSystem *select_system = nullptr;
@@ -667,22 +760,138 @@ struct GS2AppState {
 
     // MMU pointers tracked for cleanup
     MMU_II *mmu_ii = nullptr;
-    MMU_IIe *mmu_iie = nullptr;
+    MMU_II *mmu_iie = nullptr; // IIe: MMU_IIe2. IIgs Mega II: MMU_IIe2 (switches off).
     MMU_IIgs *mmu_iigs = nullptr;
 };
 
 void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_config, int builtin_system_id);
 
 static bool apply_system_config_file(GS2AppState *state, const std::string& path, std::string& error_out) {
+    std::string config_path = path;
+    std::unique_ptr<gs2pack::Session> extracted;
+    if (gs2pack::is_pack_path(path)) {
+        extracted = std::make_unique<gs2pack::Session>();
+        if (!gs2pack::extract(path, *extracted, error_out)) {
+            extracted.reset();
+            return false;
+        }
+        config_path = gs2pack::machine_gs2_path(*extracted);
+    }
     state->loaded_config = std::make_unique<SystemConfig>();
-    if (!state->loaded_config->load(path, error_out)) {
+    if (!state->loaded_config->load(config_path, error_out)) {
         state->loaded_config.reset();
+        if (extracted) {
+            gs2pack::cleanup(*extracted);
+        }
         return false;
     }
     state->disks_to_mount = state->loaded_config->mounts();
     state->platform_id = state->loaded_config->config().platform_id;
     SystemSettings::instance().record_use(path);
+    if (extracted) {
+        std::string token;
+        std::string save_url;
+        if (gs2url::read_save_credentials(path, token, save_url)) {
+            extracted->save_token = std::move(token);
+            extracted->save_url = std::move(save_url);
+        }
+        extracted->config = state->loaded_config.get();
+        state->pack = std::move(extracted);
+        gs2pack::set_active(state->pack.get());
+    }
     return true;
+}
+
+static bool is_launchable_config_path(const char *path) {
+    if (path == nullptr) {
+        return false;
+    }
+    const ConfigFileKind kind = detect_config_file_kind(path);
+    return kind == ConfigFileKind::Gs2 || kind == ConfigFileKind::Settings
+        || kind == ConfigFileKind::Pack;
+}
+
+#ifndef __EMSCRIPTEN__
+static void finish_pack_fetch(GS2AppState *state);
+static void start_pack_url(GS2AppState *state, const std::string& text);
+#endif
+
+static bool launch_config_and_emulate(GS2AppState *state, const std::string& path,
+                                      bool document_session, std::string& error_out) {
+    if (!apply_system_config_file(state, path, error_out)) {
+        return false;
+    }
+    std::cout << "Auto-launching system config: " << path << std::endl;
+    transition_to_emulation(state, &state->loaded_config->config(), -1);
+    state->auto_launched = document_session;
+    if (state->computer && state->computer->video_system) {
+        state->computer->video_system->raise();
+    }
+    return true;
+}
+
+#ifndef __EMSCRIPTEN__
+static void clear_pack_fetch(GS2AppState *state) {
+    if (state->pack_fetch == nullptr) {
+        return;
+    }
+    if (osd != nullptr) {
+        osd->take_modal(state->pack_fetch.get());
+    }
+    state->pack_fetch.reset();
+}
+#endif
+
+static void request_open_config(GS2AppState *state, const char *path) {
+    if (!is_launchable_config_path(path)) {
+        return;
+    }
+#ifndef __EMSCRIPTEN__
+    clear_pack_fetch(state);
+#endif
+    if (state->phase == PHASE_SYSTEM_SELECT) {
+        std::string error;
+        if (!launch_config_and_emulate(state, path, true, error)) {
+            std::string diag = "Failed to load system config '" + std::string(path) + "':\n" + error;
+            std::cerr << diag << "\n";
+            system_diag(diag.data());
+        }
+        return;
+    }
+    if (state->phase == PHASE_EDIT_SYSTEM) {
+        // Do not discard an unsaved editor draft.
+        return;
+    }
+    if (state->phase == PHASE_EMULATION) {
+        if (osd == nullptr) {
+            return;
+        }
+        std::string error;
+        if (gs2pack::is_pack_path(path)) {
+            if (!gs2pack::validate(path, error)) {
+                std::string diag = "Failed to open pack '" + std::string(path) + "':\n" + error;
+                std::cerr << diag << "\n";
+                osd->set_heads_up_message("Failed to open pack", 180);
+                return;
+            }
+        } else {
+            SystemConfig probe;
+            if (!probe.load(path, error)) {
+                std::string diag = "Failed to load system config '" + std::string(path) + "':\n" + error;
+                std::cerr << diag << "\n";
+                osd->set_heads_up_message("Failed to load config", 180);
+                return;
+            }
+        }
+        const std::string path_copy(path);
+        osd->prompt_launch_config(path_copy, [state, path_copy]() {
+            state->pending_config_path = path_copy;
+            state->switch_after_halt = true;
+            if (state->computer && state->computer->cpu) {
+                state->computer->cpu->halt = HLT_USER;
+            }
+        });
+    }
 }
 
 struct open_config_dialog_data_t {
@@ -716,6 +925,13 @@ static void system_config_dialog_callback(void *userdata, const char *const *fil
         return;
     }
 
+    if (edit_mode && gs2pack::is_pack_path(filelist[0])) {
+        std::string diag = "A .gs2pack launches a machine. Use Launch Config to open it.";
+        std::cerr << diag << "\n";
+        system_diag(diag.data());
+        return;
+    }
+
     SystemSettings::instance().remember_file_dialog_selection(FileDialogKind::Config, filelist[0]);
 
     std::string error;
@@ -738,6 +954,7 @@ static void system_config_dialog_callback(void *userdata, const char *const *fil
 static void open_system_config_dialog(GS2AppState *state, bool edit_mode = false) {
     static const SDL_DialogFileFilter filters[] = {
         { "GS2 System Config (.gs2)", "gs2" },
+        { "GS2 Pack (.gs2pack)", "gs2pack" },
         { "Profiles Settings (.txt)", "txt" },
         { "All files", "*" }
     };
@@ -745,7 +962,7 @@ static void open_system_config_dialog(GS2AppState *state, bool edit_mode = false
     auto *data = new open_config_dialog_data_t{ state, edit_mode };
 
 #if defined(__EMSCRIPTEN__)
-    web_open_file_dialog(system_config_dialog_callback, data, ".gs2");
+    web_open_file_dialog(system_config_dialog_callback, data, ".gs2,.gs2pack");
 #else
     const std::string last_path =
         SystemSettings::instance().get_file_dialog_default_location(FileDialogKind::Config);
@@ -760,6 +977,107 @@ static void open_system_config_dialog(GS2AppState *state, bool edit_mode = false
 #endif
 }
 
+static bool blank_disk_type_from_menu(Sint32 code, BlankDiskType *out) {
+    switch (code) {
+        case MENU_FILE_NEW_DISK_525_UNFMT:
+            *out = BlankDiskType::Floppy525Unformatted;
+            return true;
+        case MENU_FILE_NEW_DISK_525_DOS33:
+            *out = BlankDiskType::Floppy525Dos33;
+            return true;
+        case MENU_FILE_NEW_DISK_525_PRODOS:
+            *out = BlankDiskType::Floppy525Prodos;
+            return true;
+        case MENU_FILE_NEW_DISK_35_PRODOS:
+            *out = BlankDiskType::Floppy35Prodos;
+            return true;
+        case MENU_FILE_NEW_DISK_32M_HD:
+            *out = BlankDiskType::Hd32M;
+            return true;
+        case MENU_FILE_NEW_DISK_32M_PRODOS:
+            *out = BlankDiskType::Hd32MProdos;
+            return true;
+        default:
+            return false;
+    }
+}
+
+static void show_blank_disk_error(const std::string& message) {
+    std::cerr << message << "\n";
+    std::string copy = message;
+    system_diag(copy.data());
+}
+
+struct new_disk_dialog_data_t {
+    BlankDiskType type;
+    std::string default_path;
+};
+
+static void new_disk_dialog_callback(void *userdata, const char *const *filelist, int /*filter*/) {
+    auto *data = static_cast<new_disk_dialog_data_t *>(userdata);
+    BlankDiskType type = data->type;
+    std::string path;
+    if (filelist && filelist[0]) {
+        path = filelist[0];
+    }
+    delete data;
+
+    if (path.empty()) {
+        return;
+    }
+
+    std::string err;
+    if (!write_blank_disk(type, path, err)) {
+        show_blank_disk_error(err);
+        return;
+    }
+    SystemSettings::instance().remember_file_dialog_selection(
+        FileDialogKind::Disk, blank_disk_ensure_extension(type, path));
+}
+
+static void begin_new_disk_image(GS2AppState *state, BlankDiskType type) {
+    if (!state->computer || !state->computer->video_system) {
+        show_blank_disk_error("Cannot create a disk image (no window).");
+        return;
+    }
+
+    auto *cb_data = new new_disk_dialog_data_t{
+        type,
+        SystemSettings::instance().get_file_dialog_save_default_location(
+            FileDialogKind::Disk, blank_disk_suggested_filename(type)),
+    };
+
+    const bool floppy = blank_disk_is_floppy(type);
+    static const SDL_DialogFileFilter woz_filters[] = {
+        {"WOZ images", "woz"},
+    };
+    static const SDL_DialogFileFilter hdv_filters[] = {
+        {"Hard disk images", "hdv"},
+    };
+    const SDL_DialogFileFilter *filters = floppy ? woz_filters : hdv_filters;
+    const int nfilters = 1;
+
+#if defined(__EMSCRIPTEN__)
+    const char *files[2] = { cb_data->default_path.c_str(), nullptr };
+    new_disk_dialog_callback(cb_data, files, -1);
+#elif defined(__APPLE__)
+    (void)filters;
+    (void)nfilters;
+    const char *message = floppy
+        ? "Choose a .woz file to overwrite, or enter a new name."
+        : "Choose a .hdv file to overwrite, or enter a new name.";
+    gs2_show_save_file_dialog(new_disk_dialog_callback, cb_data,
+                              state->computer->video_system->window,
+                              cb_data->default_path.c_str(),
+                              "New Disk Image", message,
+                              blank_disk_suggested_filename(type));
+#else
+    SDL_ShowSaveFileDialog(new_disk_dialog_callback, cb_data,
+                           state->computer->video_system->window, filters, nfilters,
+                           cb_data->default_path.c_str());
+#endif
+}
+
 /*
  * Configure the selected system and transition from system-select to emulation.
  * This is the code that was between select_system->select() and run_cpus() in old main().
@@ -771,14 +1089,16 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     // The system selector renders through a LETTERBOX logical presentation; the
     // emulator draws in real output pixels, so clear it before emulation starts.
     SDL_SetRenderLogicalPresentation(vs->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+    // Resizes during select/edit never reach video_system_t, so its target rect
+    // may be stale. Must run after LETTERBOX is disabled to read real output pixels.
+    vs->update_target_from_output();
 
     // Emulation manages its own timing, so turn off vsync.
-    // On the web we keep vsync on so SDL's Emscripten backend drives
-    // SDL_AppIterate via requestAnimationFrame (the frame_sleep busy-wait
-    // is disabled there — see frame_sleep()).
-#ifdef __EMSCRIPTEN__
-    SDL_SetRenderVSync(vs->renderer, 1);
-#else
+    // On the web, frame_sleep holds the guest frame and gs2_web_lock_raf()
+    // keeps requestAnimationFrame. SDL_SetRenderVSync(1) must not be used
+    // there: it arms a one-shot 60 Hz software vsync that does not survive
+    // close/reopen (the second renderer then runs at the panel refresh).
+#ifndef __EMSCRIPTEN__
     SDL_SetRenderVSync(vs->renderer, 0);
 #endif
 
@@ -795,22 +1115,93 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
 
     computer->cpu->set_processor(platform->cpu_type);
     // important to do this before setting up the rest of the computer.
-    NClockII *nclock = NClockFactory::create_clock(platform->id, system_config->clock_set);
+    clock_mode_t boot_speed = system_config->clock_mode;
+    if (boot_speed == INVALID_CLOCK_MODE) {
+        boot_speed = platform->default_clock_mode;
+    }
+    NClockII *nclock = NClockFactory::create_clock(platform->id, system_config->clock_set, boot_speed);
     computer->set_clock(nclock);
+    if (boot_speed == CLOCK_FREE_RUN) {
+        computer->begin_ludicrous_calibration();
+    }
     getMenuInterface()->setComputer(computer);
 
     //computer->set_cpu(new cpu_state(platform->cpu_type));
 
     computer->set_platform(platform);
     computer->set_video_scanner(system_config->scanner_type);
+    state->persist_config.reset();
+
+    auto wire_bram_persist = [computer](SystemConfig *cfg) {
+        if (!cfg || cfg->is_settings_source() || cfg->path().empty()) {
+            return;
+        }
+        if (cfg->import_legacy_bram()) {
+            std::string err;
+            if (!cfg->save(cfg->path(), err)) {
+                std::cerr << "Failed to embed legacy BRAM in '" << cfg->path()
+                          << "': " << err << std::endl;
+            } else {
+                std::cout << "Embedded legacy BRAM in " << cfg->path() << std::endl;
+            }
+        }
+        if (cfg->has_bram()) {
+            computer->set_initial_bram(cfg->bram_data(), 256);
+            std::cout << "Using BRAM from " << cfg->path() << std::endl;
+        }
+        computer->set_config_path(cfg->path());
+        computer->set_bram_persist_handler([cfg](const uint8_t *data, size_t len) {
+            cfg->set_bram(data, len);
+            std::string err;
+            if (!cfg->save(cfg->path(), err)) {
+                std::cerr << "Failed to persist config/BRAM to '" << cfg->path()
+                          << "': " << err << std::endl;
+            } else {
+                std::cout << "Saved " << cfg->path() << std::endl;
+            }
+        });
+    };
+
     if (state->loaded_config) {
         computer->set_system_id(-1);
         computer->set_system_config(&state->loaded_config->config());
         computer->set_machine_id(state->loaded_config->id());
+        wire_bram_persist(state->loaded_config.get());
     } else {
         computer->set_system_id(builtin_system_id);
         computer->set_system_config(nullptr);
         computer->set_machine_id(system_config->id ? system_config->id : "");
+        computer->set_config_path({});
+
+        // The web build has no persistent user config directory (MEMFS starts
+        // empty every load), so there is no saved BRAM to read back and nowhere
+        // to save it. Skip the persist config entirely and let the machine boot
+        // with default BRAM.
+#if !defined(__EMSCRIPTEN__)
+        if (system_config->id && system_config->id[0]) {
+            state->persist_config = std::make_unique<SystemConfig>();
+            const std::string persist_path =
+                SystemConfig::user_config_path_for_id(system_config->id);
+            std::string err;
+            if (!state->persist_config->load(persist_path, err)) {
+                const std::string found =
+                    SystemConfig::find_user_config_path_for_id(system_config->id);
+                if (found.empty() || !state->persist_config->load(found, err)) {
+                    std::cerr << "Builtin config '" << persist_path
+                              << "' not loaded (" << err << "); using tile defaults"
+                              << std::endl;
+                    state->persist_config->set_from_parts(*system_config,
+                                                          state->disks_to_mount, {});
+                    state->persist_config->set_path(persist_path);
+                    state->persist_config->try_import_bram_from_gs2(persist_path);
+                    if (!found.empty()) {
+                        state->persist_config->try_import_bram_from_gs2(found);
+                    }
+                }
+            }
+            wire_bram_persist(state->persist_config.get());
+        }
+#endif
     }
     
     // TODO: load platform roms - this info should get stored in the 'computer'
@@ -835,12 +1226,19 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
             computer->set_mmu(state->mmu_ii);
             computer->debug_window->set_mmu(state->mmu_ii);
             break;
-        case MMU_MMU_IIE:
-            state->mmu_iie = new MMU_IIe(256, 128*1024, (uint8_t *) rd->main_rom_data);
-            computer->cpu->set_mmu(state->mmu_iie);
-            computer->set_mmu(state->mmu_iie);
-            computer->debug_window->set_mmu(state->mmu_iie);
+        case MMU_MMU_IIE: {
+            auto *mmu = new MMU_IIe2(256, 128 * 1024, (uint8_t *)rd->main_rom_data);
+            mmu->set_message_bus(computer->mbus);
+            state->mmu_iie = mmu;
+            computer->cpu->set_mmu(mmu);
+            computer->set_mmu(mmu);
+            computer->debug_window->set_mmu(mmu);
+            computer->register_debug_display_handler(
+                "iiememory",
+                DH_IIEMEMORY,
+                [mmu]() { return mmu->debug_formatter(); });
             break;
+        }
         case MMU_MMU_IIGS:
         {
             // Bank $FF (the IIe-compatibility ROM the emulation-mode 6502
@@ -866,8 +1264,9 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
                    exp_ram / (1024 * 1024),
                    fast_ram,
                    last_bank);
-            state->mmu_iie = new MMU_IIe(256, 128*1024, /* (uint8_t *) */rd->main_rom_data + rom_bank_ff_offset + 0xC000);
-            state->mmu_iigs = new MMU_IIgs(256, (int)fast_ram, (uint32_t) main_rom_size, /* (uint8_t *) */rd->main_rom_data, state->mmu_iie);
+            auto *mega = new MMU_IIe2(256, 128 * 1024, rd->main_rom_data + rom_bank_ff_offset + 0xC000, false);
+            state->mmu_iie = mega;
+            state->mmu_iigs = new MMU_IIgs(256, (int)fast_ram, (uint32_t)main_rom_size, rd->main_rom_data, mega);
         }
             state->mmu_iigs->init_map();
             computer->cpu->set_mmu(state->mmu_iigs); // cpu gets FPI
@@ -885,6 +1284,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     computer->cpu->cpun = createCPU(platform->cpu_type, (NClock *)nclock);
 
     computer->cpu->core = computer->cpu->cpun.get(); // set the core. Probably need a better set cpu for cpu_state.
+    computer->cpu->trace = SystemSettings::instance().cpu_trace();
     //computer->cpu->core->set_clock(nclock);
 
     // Initialize the slot manager.
@@ -940,7 +1340,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
         for (const auto& conn : state->loaded_config->connections()) {
             const connection_key_t key = normalize_connection_key(conn.slot, conn.port);
             const connection_device_type_t dtype = connection_device_type_from_string(conn.device);
-            if (!computer->connections->attach(key, dtype, conn.path)) {
+            if (!computer->connections->attach(key, dtype, conn.path, conn.host, conn.tcp_port)) {
                 printf("Warning: connection slot %d device=%s not applied (port not registered?)\n",
                        key.slot, conn.device.c_str());
             }
@@ -976,12 +1376,38 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
 
 
         computer->cpu->trace_buffer->set_cpu_type(PROCESSOR_65816);
-        computer->video_system->set_display_engine(DM_ENGINE_RGB);
 
         computer->register_reset_handler([state](bool cold_start) {
             state->mmu_iigs->reset(cold_start);
             return true;
         });
+    }
+
+    if (system_config->display_monitor != DISPLAY_MONITOR_UNSET) {
+        switch (system_config->display_monitor) {
+            case DISPLAY_MONITOR_COMPOSITE:
+                vs->set_display_engine(DM_ENGINE_NTSC);
+                break;
+            case DISPLAY_MONITOR_RGB:
+                vs->set_display_engine(DM_ENGINE_RGB);
+                break;
+            case DISPLAY_MONITOR_GREEN:
+                vs->set_display_engine(DM_ENGINE_MONO);
+                vs->set_display_mono_color(DM_MONO_GREEN);
+                break;
+            case DISPLAY_MONITOR_AMBER:
+                vs->set_display_engine(DM_ENGINE_MONO);
+                vs->set_display_mono_color(DM_MONO_AMBER);
+                break;
+            case DISPLAY_MONITOR_WHITE:
+                vs->set_display_engine(DM_ENGINE_MONO);
+                vs->set_display_mono_color(DM_MONO_WHITE);
+                break;
+            default:
+                break;
+        }
+    } else if (platform_is_iigs(system_config->platform_id)) {
+        vs->set_display_engine(DM_ENGINE_RGB);
     }
 
     run_cpus_init(computer);
@@ -992,17 +1418,402 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     state->phase = PHASE_EMULATION;
 }
 
+static void flush_pack_files(computer_t *computer, bool unmount) {
+    if (computer == nullptr) {
+        return;
+    }
+    if (computer->mounts != nullptr) {
+        std::vector<storage_key_t> dirty;
+        for (const drive_info_t& drive : computer->mounts->get_all_drives()) {
+            if (drive.status.is_modified) {
+                dirty.push_back(drive.key);
+            }
+        }
+        for (storage_key_t key : dirty) {
+            if (unmount) {
+                computer->mounts->unmount_media(key, SAVE_AND_UNMOUNT);
+            } else {
+                computer->mounts->writeback_media(key);
+            }
+        }
+    }
+    computer->flush_bram();
+}
+
+/** Compare payloads, then rewrite the local ustar. A compare error still rewrites. */
+static bool rewrite_pack(gs2pack::Session& session, bool& changed, std::string& error) {
+    bool same = false;
+    std::string compare_error;
+    if (!gs2pack::payloads_match(session, same, compare_error)) {
+        changed = true;
+    } else {
+        changed = !same;
+    }
+    return gs2pack::rewrite(session, error);
+}
+
+enum class CollectionPut {
+    Skipped,
+    Stored,
+    Expired,
+    Failed,
+};
+
+static void report_collection_put(CollectionPut result, const std::string& error) {
+    if (result == CollectionPut::Expired) {
+        std::string diag = "The Collection copy was not updated. Play the title again to save to arQyv.";
+        std::cerr << diag << "\n";
+        system_diag(diag.data());
+    } else if (result == CollectionPut::Failed) {
+        std::string diag = "The Collection copy was not updated.";
+        if (!error.empty()) {
+            diag += "\n" + error;
+        }
+        std::cerr << diag << "\n";
+        system_diag(diag.data());
+    }
+}
+
+#ifndef __EMSCRIPTEN__
+struct CollectionPutJob {
+    std::string url;
+    std::string path;
+    std::string token;
+    HttpsPutResult result;
+    std::atomic<bool> done{false};
+};
+
+static int collection_put_thread(void *userdata) {
+    auto *job = static_cast<CollectionPutJob *>(userdata);
+    https_put_file(job->url, job->path, job->token, gs2pack::kMaxBytes, nullptr, job->result);
+    job->done.store(true);
+    return 0;
+}
+
+static void paint_saving_to_arqyv(SDL_Renderer *renderer) {
+    if (renderer == nullptr) {
+        return;
+    }
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+    SDL_RenderClear(renderer);
+    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
+    SDL_RenderDebugText(renderer, 24.f, 24.f, "Saving to arQyv...");
+    SDL_RenderPresent(renderer);
+}
+
+static CollectionPut put_collection(gs2pack::Session& session, SDL_Renderer *renderer, std::string& error_out) {
+    if (session.save_token.empty() || session.save_url.empty()) {
+        return CollectionPut::Skipped;
+    }
+    CollectionPutJob job;
+    job.url = session.save_url;
+    job.path = session.source_path;
+    job.token = session.save_token;
+    paint_saving_to_arqyv(renderer);
+    SDL_Thread *thread = SDL_CreateThread(collection_put_thread, "pack-put", &job);
+    if (thread == nullptr) {
+        https_put_file(job.url, job.path, job.token, gs2pack::kMaxBytes, nullptr, job.result);
+    } else {
+        while (!job.done.load()) {
+            paint_saving_to_arqyv(renderer);
+            SDL_PumpEvents();
+            SDL_Delay(16);
+        }
+        SDL_WaitThread(thread, nullptr);
+    }
+    error_out = job.result.error;
+    if (job.result.ok && job.result.status == 204) {
+        gs2url::clear_save_sidecars(session.source_path);
+        return CollectionPut::Stored;
+    }
+    if (job.result.status == 401) {
+        gs2url::clear_save_sidecars(session.source_path);
+        session.save_token.clear();
+        session.save_url.clear();
+        return CollectionPut::Expired;
+    }
+    return CollectionPut::Failed;
+}
+
+static SDL_Renderer *pack_renderer(computer_t *computer) {
+    if (computer == nullptr || computer->video_system == nullptr) {
+        return nullptr;
+    }
+    return computer->video_system->renderer;
+}
+#endif
+
+#if defined(__EMSCRIPTEN__)
+struct WebCollectionPut {
+    bool in_flight = false;
+    bool save_again = false;
+    bool save_again_ends_session = false;
+    /** A rewrite changed the pack and the Collection PUT has not returned 204. */
+    bool upload_owed = false;
+    int generation = 0;
+    std::string source_path;
+    /** Latest archive to upload after the in-flight PUT, which snapshotted older bytes. */
+    std::string again_url;
+    std::string again_token;
+    std::string again_path;
+};
+
+static WebCollectionPut g_web_put;
+
+struct WebPutDone {
+    int generation = -1;
+    int status = 0;
+    std::string error;
+    bool ready = false;
+};
+
+static WebPutDone g_web_put_done;
+
+extern "C" EMSCRIPTEN_KEEPALIVE
+void gs2_web_put_done(int generation, int status, const char *error) {
+    g_web_put_done.generation = generation;
+    g_web_put_done.status = status;
+    g_web_put_done.error = error ? error : "";
+    g_web_put_done.ready = true;
+}
+
+static void notify_web_put_done(int status, const std::string& error) {
+    EM_ASM({
+        if (typeof window.__gs2OnPutDone === 'function') {
+            window.__gs2OnPutDone($0, UTF8ToString($1));
+        }
+    }, status, error.c_str());
+}
+
+static void show_saving_to_arqyv(GS2AppState *state) {
+    if (osd != nullptr && state != nullptr && state->phase == PHASE_EMULATION) {
+        osd->set_heads_up_message("Saving to arQyv...", 180);
+    }
+}
+
+static bool web_collection_busy() {
+    return g_web_put.in_flight || g_web_put.save_again;
+}
+
+static void begin_web_collection_put(gs2pack::Session& session) {
+    g_web_put.generation += 1;
+    g_web_put.in_flight = true;
+    g_web_put.upload_owed = true;
+    g_web_put.source_path = session.source_path;
+    g_web_put_done.ready = false;
+    web_put_pack(session.save_url, session.source_path, session.save_token, g_web_put.generation);
+}
+
+static void release_pack_session(GS2AppState *state, computer_t *computer) {
+    if (computer != nullptr) {
+        computer->set_bram_persist_handler(nullptr);
+        computer->set_bram_flush_handler(nullptr);
+        computer->set_bram_copy_handler(nullptr);
+    }
+    if (!state->pack) {
+        return;
+    }
+    gs2pack::cleanup(*state->pack);
+    state->pack.reset();
+}
+#endif
+
+/**
+ * Flush guest writes into the work tree, replace the local .gs2pack, and PUT
+ * that file when it changed and a Collection save token is present.
+ * `end_session` unmounts disks and drops the working tree. Explicit Save leaves
+ * the machine running. On the web the PUT is asynchronous.
+ */
+static void save_pack_session(GS2AppState *state, computer_t *computer, bool end_session) {
+    if (!state->pack) {
+        return;
+    }
+    flush_pack_files(computer, end_session);
+    bool changed = true;
+    std::string error;
+    if (!rewrite_pack(*state->pack, changed, error)) {
+        std::string diag = "Failed to save pack '" + state->pack->source_path + "':\n" + error;
+        if (end_session) {
+            diag += "\nWorking files left in " + state->pack->work_dir;
+        }
+        std::cerr << diag << "\n";
+        system_diag(diag.data());
+        if (end_session) {
+            gs2pack::set_active(nullptr);
+            state->pack.reset();
+        }
+        return;
+    }
+#ifndef __EMSCRIPTEN__
+    if (changed) {
+        std::string put_error;
+        const CollectionPut result = put_collection(*state->pack, pack_renderer(computer), put_error);
+        report_collection_put(result, put_error);
+    }
+#else
+    const bool can_put = !state->pack->save_token.empty() && !state->pack->save_url.empty();
+    if (can_put && (changed || g_web_put.upload_owed)) {
+        if (g_web_put.in_flight) {
+            g_web_put.save_again = true;
+            g_web_put.again_url = state->pack->save_url;
+            g_web_put.again_token = state->pack->save_token;
+            g_web_put.again_path = state->pack->source_path;
+            if (end_session) {
+                g_web_put.save_again_ends_session = true;
+            }
+        } else {
+            begin_web_collection_put(*state->pack);
+            show_saving_to_arqyv(state);
+        }
+    }
+#endif
+    if (end_session && computer != nullptr) {
+        computer->set_bram_persist_handler(nullptr);
+        computer->set_bram_flush_handler(nullptr);
+        computer->set_bram_copy_handler(nullptr);
+    }
+    if (!end_session) {
+        return;
+    }
+    gs2pack::cleanup(*state->pack);
+    state->pack.reset();
+}
+
+/** Flush guest writes into the work tree, then atomically replace the .gs2pack. */
+static void finish_pack_session(GS2AppState *state, computer_t *computer) {
+    save_pack_session(state, computer, true);
+}
+
+static void save_collection_now(GS2AppState *state) {
+    if (state->pack == nullptr || state->pack->save_token.empty() || state->pack->save_url.empty()) {
+        return;
+    }
+    save_pack_session(state, state->computer, false);
+}
+
+#if defined(__EMSCRIPTEN__)
+static void apply_web_put_result(GS2AppState *state, int status, const std::string& error) {
+    g_web_put.in_flight = false;
+    const std::string path = g_web_put.source_path;
+    gs2pack::Session *session = state->pack.get();
+    const bool same = session != nullptr && session->source_path == path;
+    if (status == 204) {
+        gs2url::clear_save_sidecars(path);
+        g_web_put.upload_owed = false;
+        if (osd != nullptr && state->phase == PHASE_EMULATION) {
+            osd->set_heads_up_message("Saved to arQyv", 180);
+        }
+    } else if (status == 401) {
+        gs2url::clear_save_sidecars(path);
+        g_web_put.upload_owed = false;
+        if (same) {
+            session->save_token.clear();
+            session->save_url.clear();
+        }
+        report_collection_put(CollectionPut::Expired, error);
+    } else {
+        report_collection_put(CollectionPut::Failed, error);
+    }
+    notify_web_put_done(status, error);
+
+    const bool again = g_web_put.save_again;
+    const bool end = g_web_put.save_again_ends_session;
+    const std::string again_url = g_web_put.again_url;
+    const std::string again_token = g_web_put.again_token;
+    const std::string again_path = g_web_put.again_path;
+    g_web_put.save_again = false;
+    g_web_put.save_again_ends_session = false;
+    g_web_put.again_url.clear();
+    g_web_put.again_token.clear();
+    g_web_put.again_path.clear();
+    if (again && status != 401) {
+        if (!end && state->pack != nullptr) {
+            // The PUT that just finished snapshotted older bytes. Force another
+            // upload even when this rewrite matches the archive on disk.
+            g_web_put.upload_owed = true;
+            save_pack_session(state, state->computer, false);
+            return;
+        }
+        if (!again_url.empty() && !again_token.empty() && !again_path.empty()) {
+            g_web_put.generation += 1;
+            g_web_put.in_flight = true;
+            g_web_put.upload_owed = true;
+            g_web_put.source_path = again_path;
+            g_web_put_done.ready = false;
+            web_put_pack(again_url, again_path, again_token, g_web_put.generation);
+            show_saving_to_arqyv(state);
+            return;
+        }
+    }
+    if (end && state->pack != nullptr) {
+        release_pack_session(state, nullptr);
+    }
+}
+
+static void poll_web_collection_put(GS2AppState *state) {
+    if (state == nullptr || !g_web_put.in_flight) {
+        return;
+    }
+    show_saving_to_arqyv(state);
+    if (!g_web_put_done.ready || g_web_put_done.generation != g_web_put.generation) {
+        return;
+    }
+    g_web_put_done.ready = false;
+    const int status = g_web_put_done.status;
+    const std::string error = std::move(g_web_put_done.error);
+    apply_web_put_result(state, status, error);
+}
+
+static bool web_disks_dirty(computer_t *computer) {
+    if (computer == nullptr || computer->mounts == nullptr) {
+        return false;
+    }
+    for (const drive_info_t& drive : computer->mounts->get_all_drives()) {
+        if (drive.status.is_modified) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool web_bram_dirty(const GS2AppState *state) {
+    if (state->computer == nullptr) {
+        return false;
+    }
+    uint8_t live[256];
+    if (!state->computer->copy_live_bram(live)) {
+        return false;
+    }
+    const SystemConfig *cfg = state->loaded_config.get();
+    if (cfg != nullptr && cfg->has_bram() && cfg->bram_data() != nullptr) {
+        return std::memcmp(live, cfg->bram_data(), 256) != 0;
+    }
+    for (int i = 0; i < 256; ++i) {
+        if (live[i] != static_cast<uint8_t>(i)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 /*
  * Clean up emulation state and transition to system select or exit.
  */
 void transition_to_shutdown(GS2AppState *state) {
+#ifndef __EMSCRIPTEN__
+    clear_pack_fetch(state);
+#endif
+    finish_pack_session(state, state->computer);
     computer_t *computer = state->computer;
 
-    // save cpu trace buffer, then exit.
-    // TODO: move this to the trace buffer destructor.
-    std::string tracepath;
-    Paths::calc_docs(tracepath, "gssquared-trace.bin");
-    computer->cpu->trace_buffer->save_to_file(tracepath);
+    // save cpu trace buffer if enabled, then exit.
+    if (SystemSettings::instance().save_trace_on_exit()
+        && computer->cpu != nullptr && computer->cpu->trace_buffer != nullptr) {
+        std::string tracepath;
+        Paths::calc_docs(tracepath, "gssquared-trace.bin");
+        computer->cpu->trace_buffer->save_to_file(tracepath);
+    }
 
     // deallocate stuff.
     delete osd;
@@ -1050,17 +1861,127 @@ void transition_to_shutdown(GS2AppState *state) {
     state->select_system = new SelectSystem(vs, state->aa);
 
     // Let vsync throttle the selection UI instead of spinning.
+    // On the web, RAF does that (gs2_web_lock_raf in SDL_AppIterate).
+    // SDL_SetRenderVSync(1) here would arm SDL's 60 Hz software fallback.
+#ifndef __EMSCRIPTEN__
     SDL_SetRenderVSync(vs->renderer, 1);
+#endif
     state->phase = PHASE_SYSTEM_SELECT;
 
-    state->loaded_config.reset();
+    if (state->pack == nullptr) {
+        state->loaded_config.reset();
+    }
+    state->persist_config.reset();
     state->disks_to_mount.clear();
     state->auto_launched = false;
 }
 
+#ifndef __EMSCRIPTEN__
+static UIContext *pack_fetch_context(GS2AppState *state) {
+    if (state->phase == PHASE_EMULATION && osd != nullptr) {
+        return &osd->ui_context();
+    }
+    if (state->select_system != nullptr) {
+        return &state->select_system->ui_context();
+    }
+    return nullptr;
+}
+
+static void finish_pack_fetch(GS2AppState *state) {
+    if (state->pack_fetch == nullptr || !state->pack_fetch->is_completed()) {
+        return;
+    }
+    const PackFetchModal_t::Result result = state->pack_fetch->result();
+    const std::string path = state->pack_fetch->cache_path();
+    state->pack_fetch.reset();
+    if (result != PackFetchModal_t::Result::Ready) {
+        return;
+    }
+    if (state->phase == PHASE_EMULATION && osd != nullptr) {
+        osd->prompt_launch_config(path, [state, path]() {
+            state->pending_config_path = path;
+            state->switch_after_halt = true;
+            if (state->computer != nullptr && state->computer->cpu != nullptr) {
+                state->computer->cpu->halt = HLT_USER;
+            }
+        });
+        return;
+    }
+    std::string error;
+    if (!launch_config_and_emulate(state, path, true, error)) {
+        std::string diag = "Failed to launch pack '" + path + "':\n" + error;
+        std::cerr << diag << "\n";
+        system_diag(diag.data());
+    }
+}
+
+static void start_pack_url(GS2AppState *state, const std::string& text) {
+    if (state->phase == PHASE_EDIT_SYSTEM) {
+        return;
+    }
+    if (state->pack_fetch != nullptr && state->pack_fetch->is_completed()) {
+        finish_pack_fetch(state);
+    }
+    if (state->pack_fetch != nullptr) {
+        return;
+    }
+    UIContext *ctx = pack_fetch_context(state);
+    if (ctx == nullptr) {
+        state->pending_pack_url = text;
+        return;
+    }
+    auto modal = std::make_unique<PackFetchModal_t>(ctx, state->pack_fetch_stack);
+    gs2url::PackUrl url;
+    std::string error;
+    if (!gs2url::parse_pack_url(text, url, error)) {
+        modal->present_error(error.empty() ? "Not a GSSquared pack link" : error);
+    } else {
+        modal->present_confirm(url, gs2url::pack_cache_file(url));
+    }
+    if (state->phase == PHASE_EMULATION && osd != nullptr) {
+        osd->push_modal(modal.get());
+    } else if (state->select_system != nullptr) {
+        state->select_system->mark_dirty();
+    }
+    state->pack_fetch = std::move(modal);
+}
+#endif
+
 /* ========================================================================
    SDL3 App Callback Entry Points
    ======================================================================== */
+
+#if defined(__EMSCRIPTEN__)
+static GS2AppState *g_web_gesture_state = nullptr;
+static SDL_AppResult g_web_gesture_result = SDL_APP_CONTINUE;
+static int g_web_gesture_depth = 0;
+
+extern "C" EMSCRIPTEN_KEEPALIVE
+int gs2_web_pack_needs_save(void) {
+    GS2AppState *state = g_web_gesture_state;
+    if (state == nullptr || state->pack == nullptr) {
+        return 0;
+    }
+    if (state->pack->save_token.empty() || state->pack->save_url.empty()) {
+        return 0;
+    }
+    if (g_web_put.in_flight || g_web_put.upload_owed) {
+        return 1;
+    }
+    if (web_disks_dirty(state->computer) || web_bram_dirty(state)) {
+        return 1;
+    }
+    return 0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE
+void gs2_web_save_collection(void) {
+    if (g_web_gesture_state == nullptr) {
+        return;
+    }
+    getMenuInterface()->fileSaveCollection();
+}
+#endif
 
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     std::cout << "Booting GSSquared!" << std::endl;
@@ -1108,15 +2029,19 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     // an existing system_settings.toml with empty in-memory state.
     SystemSettings::instance().load();
     SystemConfig::ensure_default_system_configs();
+    for (int i = 0; i < NUM_SYSTEM_CONFIGS; ++i) {
+        SystemConfig::migrate_builtin_bram(BuiltinSystemConfigs[i]);
+    }
 
     // Parse CLI whenever there are arguments. console_mode (isatty) is still used
     // elsewhere; without this, scripted launches (no TTY) would ignore --debug / -p / etc.
     if (gs2_app_values.console_mode || argc > 1) {
         // parse command line options
-        enum { OPT_NO_QUIT_CONFIRM = 1000 };
+        enum { OPT_NO_QUIT_CONFIRM = 1000, OPT_NTSC_CPU };
         static struct option long_options[] = {
             {"debug", required_argument, nullptr, 'D'},
             {"no-quit-confirm", no_argument, nullptr, OPT_NO_QUIT_CONFIRM},
+            {"ntsc-cpu", no_argument, nullptr, OPT_NTSC_CPU},
             {nullptr, 0, nullptr, 0}
         };
         while ((opt = getopt_long(argc, argv, "sxgp:d:D:", long_options, nullptr)) != -1) {
@@ -1158,9 +2083,13 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
                 case OPT_NO_QUIT_CONFIRM:
                     gs2_app_values.no_quit_confirm = true;
                     break;
+                case OPT_NTSC_CPU:
+                    gs2_app_values.ntsc_cpu = true;
+                    break;
                 default:
-                    std::cerr << "Usage: " << argv[0] << " [file.gs2|*Settings.txt] [-p platform] [-dsXdY=filename] [-s] [-g] [--debug PATH] [--no-quit-confirm]\n";
+                    std::cerr << "Usage: " << argv[0] << " [file.gs2|file.gs2pack|*Settings.txt|gssquared:https://…/name.gs2pack] [-p platform] [-dsXdY=filename] [-s] [-g] [--debug PATH] [--no-quit-confirm] [--ntsc-cpu]\n";
                     std::cerr << "  file.gs2|*Settings.txt: load system configuration from a .gs2 TOML file\n";
+                    std::cerr << "  file.gs2pack: extract a machine and its disks, then launch machine.gs2\n";
                     std::cerr << "        or Neil Profiles Settings.txt file, skip the system-selector UI,\n";
                     std::cerr << "        and auto-launch that system.\n";
                     std::cerr << "        Closing the emulator window then quits the app rather\n";
@@ -1183,12 +2112,30 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
                     std::cerr << "        Unix-domain socket PATH (see Docs/DebugProtocol.md).\n";
                     std::cerr << "  --no-quit-confirm: skip QuitModal / dirty-disk prompts on\n";
                     std::cerr << "        SDL_EVENT_QUIT (useful for tests that SIGTERM/kill the process).\n";
+                    std::cerr << "  --ntsc-cpu: decode composite/monochrome video on the CPU instead\n";
+                    std::cerr << "        of the GPU NTSC shader (for A/B comparison and bug reports).\n";
                     return SDL_APP_FAILURE;
             }
         }
         if (optind < argc) {
             config_path = argv[optind];
         }
+    }
+
+#ifndef __EMSCRIPTEN__
+    {
+        std::string file_url_path;
+        if (gs2url::is_gssquared_url(config_path)) {
+            state->pending_pack_url = config_path;
+            config_path.clear();
+        } else if (gs2url::decode_file_url(config_path, file_url_path)) {
+            config_path = file_url_path;
+        }
+    }
+#endif
+
+    if (debug_socket_path.empty()) {
+        register_gs2_file_association();
     }
 
     if (!config_path.empty()) {
@@ -1241,7 +2188,11 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     state->select_system = new SelectSystem(vs, state->aa);
 
     // Let vsync throttle the selection UI instead of spinning.
+    // On the web, RAF does that (gs2_web_lock_raf in SDL_AppIterate).
+    // SDL_SetRenderVSync(1) here would arm SDL's 60 Hz software fallback.
+#ifndef __EMSCRIPTEN__
     SDL_SetRenderVSync(vs->renderer, 1);
+#endif
     state->phase = PHASE_SYSTEM_SELECT;
 
     // If the caller passed a config file path, skip the system-selector UI and
@@ -1251,7 +2202,11 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
         transition_to_emulation(state, &state->loaded_config->config(), -1);
         state->auto_launched = true;
         vs->raise();
-    } else if (platform_explicit) {
+    } else if (platform_explicit
+#ifndef __EMSCRIPTEN__
+               && state->pending_pack_url.empty()
+#endif
+               ) {
         // If the caller passed `-p PLATFORM`, skip the system-selector UI
         // and jump straight into emulation using the first builtin system
         // whose platform_id matches.
@@ -1269,8 +2224,23 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 
     *appstate = state;
 
+#if defined(__EMSCRIPTEN__)
+    g_web_gesture_state = state;
+    // Safari opens a file picker only from the DOM click that started the
+    // gesture. Install the listener now that app state exists.
+    web_install_file_dialog_hook();
+#endif
+
     // Register callback so emulation continues during macOS menu tracking and window resize
     setMenuTrackingCallback(SDL_AppIterate, state);
+
+#ifndef __EMSCRIPTEN__
+    if (!state->pending_pack_url.empty()) {
+        const std::string url = std::move(state->pending_pack_url);
+        state->pending_pack_url.clear();
+        start_pack_url(state, url);
+    }
+#endif
 
     return SDL_APP_CONTINUE;
 }
@@ -1281,28 +2251,49 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     // Let the platform menu consume the event first (Linux hamburger/right-click)
     if (handleMenuEvent(event)) return SDL_APP_CONTINUE;
 
+    if (event->type == gs2_app_values.menu_event_type) {
+        BlankDiskType blank_type;
+        if (blank_disk_type_from_menu(event->user.code, &blank_type)) {
+            begin_new_disk_image(state, blank_type);
+            return SDL_APP_CONTINUE;
+        }
+    }
+
+    if (event->type == SDL_EVENT_DROP_FILE && event->drop.data) {
+#ifndef __EMSCRIPTEN__
+        if (gs2url::is_gssquared_url(event->drop.data)) {
+            start_pack_url(state, event->drop.data);
+            return SDL_APP_CONTINUE;
+        }
+        std::string file_url_path;
+        if (gs2url::decode_file_url(event->drop.data, file_url_path)) {
+            request_open_config(state, file_url_path.c_str());
+            return SDL_APP_CONTINUE;
+        }
+#endif
+        if (is_launchable_config_path(event->drop.data)) {
+            request_open_config(state, event->drop.data);
+            return SDL_APP_CONTINUE;
+        }
+    }
+
     if (state->phase == PHASE_SYSTEM_SELECT) {
+#ifndef __EMSCRIPTEN__
+        if (state->pack_fetch != nullptr && event->type != SDL_EVENT_QUIT) {
+            SDL_Event ev = *event;
+            if (state->computer != nullptr && state->computer->video_system != nullptr
+                && state->computer->video_system->renderer != nullptr) {
+                SDL_ConvertEventToRenderCoordinates(state->computer->video_system->renderer, &ev);
+            }
+            state->pack_fetch->handle_mouse_event(ev);
+            state->select_system->mark_dirty();
+            return SDL_APP_CONTINUE;
+        }
+#endif
         if (event->type == gs2_app_values.menu_event_type
             && event->user.code == MENU_OPEN_CONFIG) {
             open_system_config_dialog(state, false);
             return SDL_APP_CONTINUE;
-        }
-        if (event->type == SDL_EVENT_DROP_FILE && event->drop.data) {
-            const ConfigFileKind kind = detect_config_file_kind(event->drop.data);
-            if (kind == ConfigFileKind::Gs2 || kind == ConfigFileKind::Settings) {
-                std::string error;
-                if (!apply_system_config_file(state, event->drop.data, error)) {
-                    std::string diag = "Failed to load system config '" + std::string(event->drop.data) + "':\n" + error;
-                    std::cerr << diag << "\n";
-                    system_diag(diag.data());
-                    return SDL_APP_CONTINUE;
-                }
-                std::cout << "Auto-launching system config: " << event->drop.data << std::endl;
-                transition_to_emulation(state, &state->loaded_config->config(), -1);
-                state->auto_launched = true;
-                state->computer->video_system->raise();
-                return SDL_APP_CONTINUE;
-            }
         }
         state->select_system->event(*event);
         if (event->type == SDL_EVENT_QUIT) {
@@ -1323,6 +2314,11 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
         computer_t *computer = state->computer;
         cpu_state *cpu = computer->cpu;
 
+        if (event->type == gs2_app_values.menu_event_type
+            && event->user.code == MENU_FILE_SAVE_COLLECTION) {
+            save_collection_now(state);
+            return SDL_APP_CONTINUE;
+        }
         handle_single_event(computer, cpu, *event);
 
         // handled in computer now
@@ -1335,8 +2331,162 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     return SDL_APP_CONTINUE;
 }
 
+#if defined(__EMSCRIPTEN__)
+// Pull SDL events off the queue and run them through SDL_AppEvent. The main
+// loop does this on the next animation frame, which is too late for Safari's
+// file-picker check (it requires the DOM click call stack, not just transient
+// activation). Returns false when the queue was empty.
+static bool gs2_web_dispatch_queued(GS2AppState *state)
+{
+    SDL_PumpEvents();
+    bool any = false;
+    SDL_Event ev;
+    for (int n = 0; n < 64; ++n) {
+        const int got = SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST);
+        if (got <= 0)
+            break;
+        any = true;
+        const SDL_AppResult rc = SDL_AppEvent(state, &ev);
+        if (rc != SDL_APP_CONTINUE) {
+            // Direct SDL_AppEvent skips SDL's callback-result atomic. Remember
+            // it so the next iterate actually quits.
+            g_web_gesture_result = rc;
+            break;
+        }
+    }
+    return any;
+}
+
+// DOM click listener (see web_install_file_dialog_hook). ImGui trickles a
+// button down and the matching up onto separate frames, and File > Drives
+// then pushes another SDL event. Two frames plus a trailing drain turn that
+// click into web_open_file_dialog before this function returns.
+extern "C" EMSCRIPTEN_KEEPALIVE void gs2_web_user_gesture(void)
+{
+    if (g_web_gesture_depth)
+        return;
+    GS2AppState *state = g_web_gesture_state;
+    if (!state || !state->computer || !state->computer->video_system)
+        return;
+    video_system_t *vs = state->computer->video_system;
+    if (!vs->renderer)
+        return;
+
+    g_web_gesture_depth++;
+    for (int pass = 0; pass < 3; ++pass) {
+        const int generation = web_file_dialog_generation();
+        gs2_web_dispatch_queued(state);
+        if (g_web_gesture_result != SDL_APP_CONTINUE)
+            break;
+        if (web_file_dialog_generation() != generation)
+            break; // picker is up; don't synthesize a second one
+        if (pass == 2)
+            break;
+        const SDL_FRect content = vs->target_rect_in_window_points();
+        advanceMenuFrameForGesture(vs->renderer, &content);
+    }
+    g_web_gesture_depth--;
+}
+#endif
+
+/**
+ * Draw the menu bar for the SelectSystem / EditSystem phases.
+ *
+ * ImGui works in window points (handleMenuEvent feeds it raw SDL events;
+ * ImGui_ImplSDL3_NewFrame takes DisplaySize from SDL_GetWindowSize), so we
+ * switch to a points-sized STRETCH presentation for the overlay. The bar sits
+ * immediately above the letterboxed dest (or on its top edge when the canvas
+ * is wide), so present-time letterbox fill cannot erase it or its menus, and
+ * the selector / editor leave a strip so widgets are not covered. Callers
+ * re-apply their presentation afterwards, since event() converts mouse
+ * positions with it.
+ */
+static void render_menu_overlay_for_ui_phase(video_system_t *vs) {
+#if defined(__linux__) || defined(__EMSCRIPTEN__)   // ImGui menu (see menu.h)
+    SDL_FRect content = vs->target_rect_in_window_points();
+    int points_w = 0, points_h = 0;
+    SDL_GetWindowSize(vs->window, &points_w, &points_h);
+    SDL_SetRenderLogicalPresentation(vs->renderer, points_w, points_h,
+        SDL_LOGICAL_PRESENTATION_STRETCH);
+
+    renderMenuOverlay(vs->renderer, &content);
+
+    // Leave presentation DISABLED for present(): the opening SDL_RenderClear()
+    // already blacked the whole target. Callers restore LETTERBOX after present
+    // so event() conversion stays in design space.
+    SDL_SetRenderLogicalPresentation(vs->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+#else
+    // macOS / Windows have a native menu bar: this draws nothing into the
+    // renderer, so leave the caller's presentation alone and let SDL fill the
+    // letterbox bars at present() as before.
+    renderMenuOverlay(vs->renderer, nullptr);
+#endif
+}
+
+// Block display sleep only while a machine is running and the user is in this
+// app. Selector, editor, pause, a stopped debugger, and an unfocused window
+// follow the normal OS idle timer. SDL_Enable/DisableScreenSaver are no-ops
+// when already in the requested state, so this is safe to call every frame.
+static void update_display_sleep(GS2AppState *state) {
+    computer_t *computer = state->computer;
+    bool inhibit = false;
+    if (state->phase == PHASE_EMULATION && computer != nullptr
+        && computer->execution_mode == EXEC_NORMAL
+        && emulator_or_debugger_focused(computer)) {
+        inhibit = true;
+    }
+    if (inhibit) {
+        SDL_DisableScreenSaver();
+    } else {
+        SDL_EnableScreenSaver();
+    }
+}
+
+#ifndef __EMSCRIPTEN__
+// Freeze the guest while the main window is minimized when the user opted in.
+// A focused debugger window still counts as being in the app.
+static bool should_pause_for_minimize(computer_t *computer) {
+    if (computer == nullptr || !SystemSettings::instance().pause_when_minimized()) {
+        return false;
+    }
+    video_system_t *vs = computer->video_system;
+    if (vs == nullptr || vs->window == nullptr) {
+        return false;
+    }
+    if ((SDL_GetWindowFlags(vs->window) & SDL_WINDOW_MINIMIZED) == 0) {
+        return false;
+    }
+    if (computer->debug_window != nullptr && computer->debug_window->window_open
+        && window_has_input_focus(computer->debug_window->window)) {
+        return false;
+    }
+    return true;
+}
+#endif
+
 SDL_AppResult SDL_AppIterate(void *appstate) {
     GS2AppState *state = (GS2AppState *)appstate;
+
+#if defined(__EMSCRIPTEN__)
+    poll_web_collection_put(state);
+    if (state->web_exit_after_save && !web_collection_busy()) {
+        if (SystemSettings::instance().save_trace_on_exit()
+            && state->computer != nullptr && state->computer->cpu != nullptr
+            && state->computer->cpu->trace_buffer != nullptr) {
+            std::string tracepath;
+            Paths::calc_docs(tracepath, "gssquared-trace.bin");
+            state->computer->cpu->trace_buffer->save_to_file(tracepath);
+        }
+        return SDL_APP_SUCCESS;
+    }
+    if (g_web_gesture_result != SDL_APP_CONTINUE) {
+        const SDL_AppResult rc = g_web_gesture_result;
+        g_web_gesture_result = SDL_APP_CONTINUE;
+        return rc;
+    }
+    // After SDL_PumpEvents, which may have applied a deferred swap interval.
+    gs2_web_lock_raf();
+#endif
 
     // Pump any pending GTK/GDK events (Linux menu). Called here rather than
     // in SDL_AppEvent to avoid blocking SDL's X11 connection (deadlock risk).
@@ -1346,6 +2496,9 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     if (state->debug_protocol) {
         state->debug_protocol->process_main_thread(state->computer);
     }
+
+    // After debug commands, so a pause/continue this frame is reflected immediately.
+    update_display_sleep(state);
 
     if (state->phase == PHASE_SYSTEM_SELECT) {
         /* Render the selection UI (one frame). Events already dispatched by SDL_AppEvent. */
@@ -1357,12 +2510,33 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
         if (menuNeedsFrame()) {
             state->select_system->mark_dirty();
         }
+#ifndef __EMSCRIPTEN__
+        if (state->pack_fetch != nullptr) {
+            state->select_system->mark_dirty();
+            state->pack_fetch->update();
+            if (state->pack_fetch->is_completed()) {
+                finish_pack_fetch(state);
+                return SDL_APP_CONTINUE;
+            }
+        }
+        state->update_check.start();
+        state->update_check.poll();
+        if (state->update_check.available()) {
+            state->select_system->set_update_visible(true);
+        }
+#endif
         if (state->select_system->update()) {
             SDL_SetRenderDrawColor(vs->renderer, 0, 0, 0, 255);
             vs->clear();
             state->select_system->render();
-            renderMenuOverlay(vs->renderer, vs->window_width, vs->window_height);
+#ifndef __EMSCRIPTEN__
+            if (state->pack_fetch != nullptr) {
+                state->pack_fetch->render();
+            }
+#endif
+            render_menu_overlay_for_ui_phase(vs);
             vs->present();
+            state->select_system->apply_logical_presentation();
         }
 
         int system_id = state->select_system->get_selected_system();
@@ -1383,6 +2557,29 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
         if (system_id == SELECT_OPEN_EDIT) {
             state->select_system->clear_selection();
             open_system_config_dialog(state, true);
+            return SDL_APP_CONTINUE;
+        }
+        if (system_id >= SELECT_EDIT_RECENT_BASE) {
+            const std::string path = state->select_system->get_recent_path(system_id);
+            state->select_system->clear_selection();
+            if (path.empty()) {
+                return SDL_APP_CONTINUE;
+            }
+            if (gs2pack::is_pack_path(path)) {
+                std::string diag = "A .gs2pack launches a machine. Use Launch Config to open it.";
+                std::cerr << diag << "\n";
+                system_diag(diag.data());
+                return SDL_APP_CONTINUE;
+            }
+            std::string error;
+            if (!apply_system_config_file(state, path, error)) {
+                std::string diag = "Failed to load system config '" + path + "':\n" + error;
+                std::cerr << diag << "\n";
+                system_diag(diag.data());
+                return SDL_APP_CONTINUE;
+            }
+            transition_to_edit_system(state);
+            state->edit_system->start_from_config(*state->loaded_config);
             return SDL_APP_CONTINUE;
         }
         if (system_id >= SELECT_RECENT_BASE) {
@@ -1421,8 +2618,9 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
             SDL_SetRenderDrawColor(vs->renderer, 0, 0, 0, 255);
             vs->clear();
             state->edit_system->render();
-            renderMenuOverlay(vs->renderer, vs->window_width, vs->window_height);
+            render_menu_overlay_for_ui_phase(vs);
             vs->present();
+            state->edit_system->apply_logical_presentation();
         }
 
         int edit_result = state->edit_system->get_result();
@@ -1441,18 +2639,73 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
     if (state->phase == PHASE_EMULATION) {
         computer_t *computer = state->computer;
 
+#ifndef __EMSCRIPTEN__
+        // Opt-in: don't run the guest while minimized. SDL_AppIterate otherwise
+        // spins, and a bare pause return would peg a core. Leave execution_mode
+        // alone so a manual pause or debugger step is still there on restore.
+        static bool was_minimize_held = false;
+        if (should_pause_for_minimize(computer)) {
+            was_minimize_held = true;
+            SDL_Delay(16);
+            return SDL_APP_CONTINUE;
+        }
+        if (was_minimize_held) {
+            was_minimize_held = false;
+            if (computer != nullptr) {
+                computer->last_cycle_time = SDL_GetTicksNS();
+            }
+        }
+#endif
+
         osd->update();
 
+#ifndef __EMSCRIPTEN__
+        if (state->pack_fetch != nullptr && state->pack_fetch->is_completed()) {
+            finish_pack_fetch(state);
+        }
+#endif
+
         if (!run_one_frame(computer)) {
+            // Finder Open of another .gs2 while emulating: tear down and
+            // boot the pending config. Must not take the auto_launched exit
+            // path — that would quit the process before the switch.
+#if defined(__EMSCRIPTEN__)
+            if (state->web_exit_after_save) {
+                return SDL_APP_CONTINUE;
+            }
+#endif
+            if (state->switch_after_halt && !state->pending_config_path.empty()) {
+                const std::string path = std::move(state->pending_config_path);
+                state->pending_config_path.clear();
+                state->switch_after_halt = false;
+                transition_to_shutdown(state);
+                std::string error;
+                if (!launch_config_and_emulate(state, path, true, error)) {
+                    std::string diag = "Failed to load system config '" + path + "':\n" + error;
+                    std::cerr << diag << "\n";
+                    system_diag(diag.data());
+                }
+                return SDL_APP_CONTINUE;
+            }
             // User requested halt. Snapshot before transition_to_shutdown
             // clears auto_launched. When exiting the process, skip selector
             // recreation — SDL_AppQuit tears down; recreating first leaks
             // SDL objects and can hang on an assertion dialog.
             const bool exit_app = state->auto_launched || gs2_app_values.force_app_exit;
             if (exit_app) {
-                std::string tracepath;
-                Paths::calc_docs(tracepath, "gssquared-trace.bin");
-                computer->cpu->trace_buffer->save_to_file(tracepath);
+                finish_pack_session(state, computer);
+#if defined(__EMSCRIPTEN__)
+                if (web_collection_busy()) {
+                    state->web_exit_after_save = true;
+                    return SDL_APP_CONTINUE;
+                }
+#endif
+                if (SystemSettings::instance().save_trace_on_exit()
+                    && computer->cpu != nullptr && computer->cpu->trace_buffer != nullptr) {
+                    std::string tracepath;
+                    Paths::calc_docs(tracepath, "gssquared-trace.bin");
+                    computer->cpu->trace_buffer->save_to_file(tracepath);
+                }
                 return SDL_APP_SUCCESS;
             }
             transition_to_shutdown(state);
@@ -1466,6 +2719,9 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
 void SDL_AppQuit(void *appstate, SDL_AppResult result) {
     //(void)result;
     GS2AppState *state = (GS2AppState *)appstate;
+#if defined(__EMSCRIPTEN__)
+    g_web_gesture_state = nullptr;
+#endif
     if (!state) return;
 
     // Stop the debug protocol thread before tearing down computer/SDL objects;
@@ -1478,6 +2734,9 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result) {
         state->debug_protocol.reset();
     }
 
+#ifndef __EMSCRIPTEN__
+    clear_pack_fetch(state);
+#endif
     if (osd) {
         delete osd;
         osd = nullptr;

@@ -45,16 +45,13 @@
  */
 
 /**
- * Each input (start with two) will decay to 0 over time,
- * at which point we flip the high bit of the register on.
- * At each read of -any- inputs, we decrement -all- the input
- * counters.
- * 
- * The counters are measured in cycles.
- * 
- * Read the Mouse X,Y location.
- * 3ms is what the //e reference says the decay time is.
- * 3ms = 2800 cycles.
+ * Paddle axes are NE558 one-shots (Apple IIe Tech Note #6; MAME PR 8504).
+ * A $C070 strobe restarts an axis only after that axis has expired.
+ * A running axis is left alone. Each axis is independent, so a second
+ * read of a longer axis can return early.
+ *
+ * game_input_trigger[] is the 14 MHz cycle when the axis expires.
+ * Bit 7 of $C064–$C067 stays set until then. Full scale is ~3 ms.
  */
 
 // and scaled for 14M cycles
@@ -86,6 +83,16 @@ inline uint64_t paddle_trigger_at(gamec_state_t *ds, int apple_0_255) {
          + (GAME_INPUT_DECAY_TIME * apple_0_255) / 255;
 }
 
+// Restart one axis. A finite timer still running is not retriggerable.
+// UINT64_MAX is the open-input sentinel (no pot), not a timing cycle, so a
+// later real position — or another open strobe — may replace it.
+inline void arm_paddle_axis(gamec_state_t *ds, int axis, uint64_t trigger_at) {
+    uint64_t current = ds->game_input_trigger[axis];
+    if (current == UINT64_MAX || current <= ds->clock->get_c14m()) {
+        ds->game_input_trigger[axis] = trigger_at;
+    }
+}
+
 inline uint8_t bit7_with_float(gamec_state_t *ds, bool pressed) {
     return (pressed ? 0x80 : 0x00) | (ds->mmu->floating_bus_read() & 0x7F);
 }
@@ -94,6 +101,32 @@ inline uint8_t bit7_with_float(gamec_state_t *ds, bool pressed) {
 inline bool joyport_active(const gamec_state_t *ds) {
     return ds->joystick_mode == JOYSTICK_ATARI_DPAD
         && ds->clock->get_cycles() > ds->computer->last_reset + ds->joyport_suspend_cycles;
+}
+
+// Controller Select: Left=JS1, Right=JS2, Center=AN0 (on=JS1, off=JS2).
+// Missing gps[1] falls back to gps[0] so one host pad mirrors onto both ports.
+inline int joyport_selected_index(const gamec_state_t *ds) {
+    int idx;
+    switch (get_joyport_select()) {
+        case JOYPORT_SELECT_LEFT:
+            idx = 0;
+            break;
+        case JOYPORT_SELECT_RIGHT:
+            idx = 1;
+            break;
+        case JOYPORT_SELECT_CENTER:
+        default:
+            idx = ds->annunciators[0] ? 0 : 1;
+            break;
+    }
+    if (ds->gps[idx].gamepad) {
+        return idx;
+    }
+    return 0;
+}
+
+inline SDL_Gamepad *joyport_selected_pad(const gamec_state_t *ds) {
+    return ds->gps[joyport_selected_index(ds)].gamepad;
 }
 
 template <size_t N>
@@ -179,20 +212,21 @@ uint8_t strobe_game_inputs(void *context, uint32_t address) {
         int x = std::clamp(static_cast<int>(std::round(float(mouse_x) / WINDOW_WIDTH * 255)), 0, 255);
         int y = std::clamp(static_cast<int>(std::round(float(mouse_y) / WINDOW_HEIGHT * 255)), 0, 255);
         if (ds->paddle_flip_01) {
-            ds->game_input_trigger[0] = paddle_trigger_at(ds, 255 - y);
-            ds->game_input_trigger[1] = paddle_trigger_at(ds, 255 - x);
+            arm_paddle_axis(ds, 0, paddle_trigger_at(ds, 255 - y));
+            arm_paddle_axis(ds, 1, paddle_trigger_at(ds, 255 - x));
         } else {
-            ds->game_input_trigger[0] = paddle_trigger_at(ds, x);
-            ds->game_input_trigger[1] = paddle_trigger_at(ds, y);
+            arm_paddle_axis(ds, 0, paddle_trigger_at(ds, x));
+            arm_paddle_axis(ds, 1, paddle_trigger_at(ds, y));
         }
         if (DEBUG(DEBUG_GAME)) fprintf(stdout, "Strobe game inputs: %f, %f: %llu, %llu\n", mouse_x, mouse_y, u64_t(ds->game_input_trigger[0]), u64_t(ds->game_input_trigger[1]));
     } else if (ds->joystick_mode == JOYSTICK_APPLE_GAMEPAD /* ds->gps[0].game_type == GAME_INPUT_TYPE_GAMEPAD */) {
         JoystickValues jv;
         if (ds->gps[0].gamepad == nullptr) {
             if (SystemSettings::instance().disconnected_when_no_gamepad()) {
-                // Never expire: classic "no paddle connected" (bit 7 stays set).
+                // Open input: an expired axis never times out (bit 7 stays set).
+                // An axis still running keeps its original expiry.
                 for (int i = 0; i < 4; i++) {
-                    ds->game_input_trigger[i] = UINT64_MAX;
+                    arm_paddle_axis(ds, i, UINT64_MAX);
                 }
                 ds->last_jv = {0, 0};
                 return ds->mmu->floating_bus_read();
@@ -208,8 +242,8 @@ uint8_t strobe_game_inputs(void *context, uint32_t address) {
         }
 
         ds->last_jv = jv;
-        ds->game_input_trigger[0] = paddle_trigger_at(ds, jv.x);
-        ds->game_input_trigger[1] = paddle_trigger_at(ds, jv.y);
+        arm_paddle_axis(ds, 0, paddle_trigger_at(ds, jv.x));
+        arm_paddle_axis(ds, 1, paddle_trigger_at(ds, jv.y));
     }
     return ds->mmu->floating_bus_read();
 }
@@ -230,8 +264,10 @@ uint8_t read_game_switch_0(void *context, uint32_t address) {
     gamec_state_t *ds = (gamec_state_t *)context;
     
     if (joyport_active(ds)) { // reverse polarity for atari
-        bool val = ds->gps[0].gamepad
-            && SDL_GetGamepadButton(ds->gps[0].gamepad, SDL_GAMEPAD_BUTTON_EAST);
+        SDL_Gamepad *pad = joyport_selected_pad(ds);
+        // Xbox A (SOUTH) or B (EAST); either face button is the Atari fire button.
+        bool val = pad && (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST)
+                        || SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH));
         return bit7_with_float(ds, !val);
     } else if (ds->joystick_mode == JOYSTICK_APPLE_GAMEPAD) {
         ds->game_switch[0] = sample_apple_gamepad_switch(
@@ -242,7 +278,7 @@ uint8_t read_game_switch_0(void *context, uint32_t address) {
         ds->game_switch[0] = 0;
     }
 
-    if (SDL_GetModState() & KEYMOD_OPENAPPLE) { // TODO: restrict to Apple IIe and up
+    if (SDL_GetModState() & open_apple_mod()) { // TODO: restrict to Apple IIe and up
         ds->game_switch[0] = 1;
     }
     return bit7_with_float(ds, ds->game_switch[0]);
@@ -255,14 +291,15 @@ uint8_t read_game_switch_1(void *context, uint32_t address) {
         bool val = false;
 
         bool anc_1 = ds->annunciators[1];
-        if (ds->gps[0].gamepad) {
-            if (anc_1) { // up-1
-                val = SDL_GetGamepadButton(ds->gps[0].gamepad, SDL_GAMEPAD_BUTTON_DPAD_UP);
-            } else { // left-1
-                val = SDL_GetGamepadButton(ds->gps[0].gamepad, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+        SDL_Gamepad *pad = joyport_selected_pad(ds);
+        if (pad) {
+            if (anc_1) { // up
+                val = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP);
+            } else { // left
+                val = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
             }
         }
-        if (SDL_GetModState() & KEYMOD_CLOSEDAPPLE) { // TODO: restrict to Apple IIe
+        if (SDL_GetModState() & closed_apple_mod()) { // TODO: restrict to Apple IIe
             val = true;
         }
         return bit7_with_float(ds, !val);
@@ -275,7 +312,7 @@ uint8_t read_game_switch_1(void *context, uint32_t address) {
         ds->game_switch[1] = 0;
     }
     
-    if (SDL_GetModState() & KEYMOD_CLOSEDAPPLE) { // TODO: restrict to Apple IIe
+    if (SDL_GetModState() & closed_apple_mod()) { // TODO: restrict to Apple IIe
         ds->game_switch[1] = 1;
     }
     return bit7_with_float(ds, ds->game_switch[1]);
@@ -288,11 +325,12 @@ uint8_t read_game_switch_2(void *context, uint32_t address) {
         bool val = false;
 
         bool anc_1 = ds->annunciators[1];
-        if (ds->gps[0].gamepad) {
-            if (anc_1) { // down-1
-                val = SDL_GetGamepadButton(ds->gps[0].gamepad, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
-            } else { // right-1
-                val = SDL_GetGamepadButton(ds->gps[0].gamepad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+        SDL_Gamepad *pad = joyport_selected_pad(ds);
+        if (pad) {
+            if (anc_1) { // down
+                val = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+            } else { // right
+                val = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
             }
         }
         return bit7_with_float(ds, !val);
@@ -386,6 +424,33 @@ joystick_mode_t get_joystick_mode(gamec_state_t *gp_d) {
     return gp_d->joystick_mode;
 }
 
+const char *get_joyport_select_name(joyport_select_t select) {
+    switch (select) {
+        case JOYPORT_SELECT_LEFT:   return "Left";
+        case JOYPORT_SELECT_RIGHT:  return "Right";
+        case JOYPORT_SELECT_CENTER:
+        default:                    return "Center";
+    }
+}
+
+joyport_select_t get_joyport_select() {
+    int v = SystemSettings::instance().joyport_select();
+    if (v == JOYPORT_SELECT_LEFT || v == JOYPORT_SELECT_RIGHT) {
+        return (joyport_select_t)v;
+    }
+    return JOYPORT_SELECT_CENTER;
+}
+
+void set_joyport_select(gamec_state_t *gp_d, joyport_select_t select) {
+    SystemSettings::instance().set_joyport_select((int)select);
+    if (gp_d && gp_d->event_queue) {
+        static char buffer[256];
+        snprintf(buffer, sizeof(buffer), "Joyport Controller Select: %s",
+                 get_joyport_select_name(select));
+        gp_d->event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, buffer));
+    }
+}
+
 const char *get_mode_name(joystick_mode_t mode) {
     const char *mode_names[] = {
         "Apple Joystick (Gamepad)",
@@ -411,10 +476,14 @@ void toggle_joystick_mode(gamec_state_t *gp_d) {
 DebugFormatter *debug_gamecontroller(gamec_state_t *ds) {
     DebugFormatter *df = new DebugFormatter();
     df->addLine("Joystick mode: %s", get_mode_name(ds->joystick_mode));
+    df->addLine("Joyport Select: %s  AN0: %d  AN1: %d  Active pad: %d",
+                get_joyport_select_name(get_joyport_select()),
+                ds->annunciators[0], ds->annunciators[1],
+                joyport_selected_index(ds));
     df->addLine("Last Read");
     df->addLine("  Button 0: %d  Button 1: %d  Button 2: %d", ds->game_switch[0], ds->game_switch[1], ds->game_switch[2]);
     df->addLine("  Values  : %d, %d", ds->last_jv.x, ds->last_jv.y);
-    df->addLine("OpenApple: %d  ClosedApple: %d", (SDL_GetModState() & KEYMOD_OPENAPPLE) != 0, (SDL_GetModState() & KEYMOD_CLOSEDAPPLE) != 0);
+    df->addLine("OpenApple: %d  ClosedApple: %d", (SDL_GetModState() & open_apple_mod()) != 0, (SDL_GetModState() & closed_apple_mod()) != 0);
      
     for (int i = 0; i < MAX_GAMEPAD_COUNT; i++) {
         if (ds->gps[i].id == -1) {

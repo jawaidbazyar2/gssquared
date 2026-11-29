@@ -10762,7 +10762,7 @@ Outstanding bugs:
 
 Features pending:
 [X] .woz file support
-[ ] Multi-volume Hard Drive
+[X] Multi-volume Hard Drive
 [ ] ImageWriter printer
 
 User Interface stuff:
@@ -12566,3 +12566,291 @@ Discussion on how to set up ssh server to give me an msys2 shell!
 https://claude.ai/share/a73e36fd-c180-40b5-b47f-8eeff31319d7
 
 Getting there.. why so hard, Windoze.
+
+## Aug 27, 2026
+
+implemented a basic GPU - right now, it only does upload texture, free texture, render texture at x,y, clear and present. 
+
+Whipped out 80x25 and 80x43 text modes. That is some fun! 
+
+Thinking about how to dig in to testing video modes.
+
+https://man7.org/linux/man-pages/man4/console_codes.4.html
+https://en.wikipedia.org/wiki/ANSI_escape_code
+
+there are a couple approaches. First, implement a VT100/linux/ANSI console as a standalone GS/OS app - most broadly applicable.
+And/or build a GNO console the same way.
+
+The other main way, is to build the terminal type into the card, so that the card is doing -all- the processing. The Apple II simply chucks a byte-stream to the card, not doing much else but reading the keyboard. This has the following benefits: prototype rapidly in C++ emu-side; do it as a sub-thread that does all the code decoding, manipulating a frame buffer shared with the SS card code itself; 
+
+this would be yet another new SS mode. 
+
+This was a suggestion Rikkles put into AppleTini. I think he did VT100, but, we could do anything (I like ANSI for color support). 
+
+Once a solid C++ version was done, we could port that to 65816 assembly for the GNO console version. 
+
+Pro's/Con's: having it in 816 code is more flexible - you can implement any video regime you want. But it's slower for the 816 to move video memory around (even with hw scroll support).
+
+Reading the docs, GNO has like "delete line" and "insert line" commands, which can't be acclerated with hw scroll. 
+
+There's actually a THIRD approach we could take, which is to implement GPU commands for text mode. That would make quick work of scroll (vert and horz), even moving rectangles around. At the higher cost of sending chars to the card.
+
+How about a optimized interface - we activate a mode where we just accept an ongoing stream of bytes. Command "stream on"; then just bytes under command "stream off". So sending a byte to the card is just STA C0B1 instead of the whole command sequence and handshake thing... that could work well for the text mode generally.
+
+Scrolling a VGA buf in bank 0 RAM is very expensive - basically it costs us a whole frame (1/60th sec). No matter what we're eating a bunch of MegaII cycles.
+
+So maybe we can think about this as a mix of these two models: have a GPU-ish language, or another way to think of it, a terminal emulation language, but have some of it be handled host-side. So let's say we assume 16-bit writes to C0B1/C0B2. That lets us shove in a 16-bit attr+char at once.
+Primitives will be:
+char
+repeated char
+scroll up / scroll down
+insert line / delete line
+move cursor
+
+So "char" would be four bytes - 16-bit command and 16-bit char. 16 bits gives us lots of room for fancy encoded stuff like high byte is a code, low byte is a count.
+Four bytes for a char sounds crazy except it's literally just:
+```
+LDA #0100     ; char out + advance, 0 = 1 char
+STA C0B1
+LDA #0041     ; letter A, no attributes
+STA C0B2
+```
+In terms of cycles, this is 14 cycles per character.
+NOW. Don't get too fancy with the behavior here. If the card only does character advance under controlled circumstances, then we never have to read the cursor x/y back. Basically, the II would set the cursor - if we are end of line and send a char, it sticks at end of line - but the II has been keeping tracking of cursor. So in addition to the above, 
+```
+inc ch
+lda #40
+cmp ch
+branch if blah blah
+```
+the II is then responsible for translating its language to the card's language - but you see that it knows all its cursor info. One, to stay synced with Apple II land. Two, to prevent unintended behavior.
+
+```
+LDA #0101    ; three characters
+STA C0B1
+LDA #0041
+STA C0B1
+LDA #0042
+STA C0B1
+LDA #0043
+STA C0B1
+```
+
+Now what about cases where we need to readback data. OK, I guess we could just:
+
+```
+LDA #0200    ; readback chars from screen
+LDA C0B1     ; the next interaction is a read, not a write
+```
+
+I suppose there could be a operating mode where we use the split char/attributes.
+
+Now we're not going to SCROLL this way (you could, but it would be pretty slow). This is optimized for writing data to screen.
+
+OK, so we can optimize this somewhat: bit 15 (bit 7 of attribute portion) is a flag. If =0, means "this is a bare character". This gives up blink.
+If =1, means "this is a command code". Command codes are then $80 - $FF, and you can pass a full char (with blink) by using $80 - essentially like quoting it.
+
+Thus: a bunch of single character writes (non-blink) become just: a bunch of 16-bit stores, 2 bytes per character:
+```
+<-- enters with A=character in lo byte (no blink)
+ORA zp_attr   ; 3
+STA C0B1      ; 4
+```
+
+With replacement firmware say on a IIe, you just
+```
+STA C0B1
+LDA dp_saved_attribute
+STA C0B1
+```
+that's pretty crazy right there compared to everything the 80-col firmware has to do.
+
+## Sep 8, 2026
+
+tried having Grok iterate the IWMTEST. It DID clear the tests. However, it broke writing to 3.5's. So it's clearly important when taking this approach, to make sure you have ALL tests and ALL constraints put in.
+
+I think a good starting point is making sure the speed control when there's a disk motor-on is working correctly. That is likely to break some timers.
+
+Another thing: the AI itself waiting for input and switching disks is slow. This is a case where maybe the python tool would be better, as the AI can delegate wait, read screen, switch disks, etc. to it esp when you have to keep repeating testing. BUT perhaps it could by a python tool controlling the MCP interface. The Python is a higher level interface. Some commands can go straight through but others can be more sophisticated recipes, a specific test harness for a specific purpose.
+
+For example: re-testing is pretty slow when it's all manual. After each serious modification, we need to run a regression test. That should also be under control of a python. Some folks have done this with mame LUA scripting, but would python be more expressive and easier for an AI to write? The regression test can be simple like: boot, wait 20 seconds, snapshot screen. Or more complex, like exercising stuff.
+
+Anyway that work is on lappy branch iwmtest.
+
+## Sep 19, 2026
+
+Added a bunch of stuff related to serial/modems. improved the Hayes modem emulation. added V (for verbose), S0=n for auto answer, and especially, support around DCD, CTS/RTS, etc. Got GBBS running on both IIe/Super Serial and IIgs/builtin. 
+
+Oh, and of course, this means support for inbound telnet "calls", on port 6502 of course.
+
+If you use actual 'telnet' from the mac shell, it formats weird. It might be because we throw the telnet session into binary mode, and mac telnet doesn't know what to do with that. coolterm doesn't have the same issue around what happens on a CRLF. Yes, that was a bug, and is now fixed.
+
+## Sep 20, 2026
+
+ok! GSIRC demo intro plays weird : there is some cracking noise while the sound is played in one speaker, and then eventually the same/similar is played in the other speaker. 
+On real hardware, it plays correctly of course.
+The weird thing is, Crossrunner plays it wrong in exactly the same way. I wonder if this is a bug that is coming from MAME. having the AI set up MAME for me cuz it breaks my brain.
+
+There are other known defects:
+in No Hard Feelings: as we navigate the maze, the maze that is all windows/+'s has a big slowdown. The music playback slows down as well as the video. Check this on CR.
+Yes, well what do you know, GS2, CR, and Mame all share the exact same GSIRC playback error. I wonder why that is. tee hee. So I'm guessing CR is based on MAME also (for this part) and thus we all share the same bug.
+Uh, ok, KEGS has the exact same bug too. WTAF.
+
+there are some osc playing the wrong bytes.. something about paired osc is not right.
+
+The Kernkompetenz bug might be related to the scanline interrupts. Not fixed with this and not made worse.
+
+This is the Claude-applied fix:
+    // Reading $E0 acks the lowest pending oscillator IRQ. The ROM's IRQ
+    // dispatcher reads $C03D twice (priming read, then data read), which would
+    // ack two oscillators while servicing only one — the second oscillator's
+    // buffer then never gets refilled. Fetch $E0 at most once per transaction;
+    // the next $C03C/$C03E/$C03F write starts a new one.
+
+So far in my testing it's working well. This may have fixed the Wolf3D issue too. This was introduced when we did the big "fix other IRQ problems" push, and so we likely regressed to match this bug in MAME.
+
+This patch might be a little too specific. In the real soundglu, once a tx is kicked off, ANY tx won't be repeated until it's done. The timing here is squiggly due to us not really having an 895KHz clock (tho we sort of emulate it with 14Ms). 
+
+## Self-updating
+
+so I like the idea of self-updating by having users bounce back to the gssquared web site.
+They can go to a url that is:
+https://gssquared.net/updates/this-version-and-commit-number-and-platform
+
+Then it will tell the user whether there's a new version or not. And, periodically inform them of cool new stuff. It means I need to keep gssquared.net going indefinitely or eventually bounce users to somewhere else. but this is good for now.
+
+then they download and install manually.
+
+ok, so we'll do Help > Check For Updates
+
+## Emscripten
+
+it's coming together!!
+
+[ ] windows and alt may be reversed in the emscripten build? Something wacky when I hit ctrl-alt-reset, it tries to do the self-test or the "boot time menu" This might be the required way to get around CMD-Q etc. make user-settable.
+[ ] how to get around Cmd-Q closing browser? (this is a mac thing)
+[X] it wants to run at exactly 60fps. may not be a way around that.
+[X] but when we close and re-open an emulation, it wants to run 75. So there is a thing we're missing here on a re-start.
+[X] When running an emu, the menu is at the very top of window where it belongs. but in SelectSystem it's right next to the content area, and, the mouse is offset. So something needs to be tweaked there (or more likely, untweaked).
+[X] check menu on linux. gs2.cpp
+[ ] preferences storage: IDBFS in /prefs
+[ ] Document feature limitations for web build
+
+Geoff Body has a photo of the SOUNDGLU die. Follow up with him periodically. he says he will share when he's done, and, "has been working through the die when he has time".
+
+OK. So here's the final 1.0 roadmap.
+
+I'd *like* to test and validate:
+[ ] VOC
+[ ] GBBS / Captain's Quarters using real cables.
+
+Things that are strictly web bugs can wait, since we can instantly push web updates out.
+
+
+## Oct 8, 2026
+
+whee!! Making some what turn out to be easy display optimizations, as part of preparing for shader-rendered NTSC.
+
+First is using bit-packed field instead of byte. This reduces memory I/O. Another is including the bit field as a member of VSG, and not via a pointer, which enables all the bitpack stuff to be fully inlined. This is super efficient, I think. Having the agent look at the assembly has been a turning point in optimization.
+
+This is going to wreck the debug single-step stuff but that was all broken anyway. So we'll redo all this, then circle back to debugger later.
+
+Got the ntsc shader in. This is **bananas**. display_time is down to 95uS with CRT shader, or 85 uS without. the CRT shader only taking 10uS is also bananas. 
+
+Hm, so how to think about the monitor controls. We've got:
+
+* Hue
+* Saturation
+* H/V size/pos
+* CRT shadow mask (we'll have 2-3 types ultimately...)
+* Barrel
+* Chroma / Luma bandwidth
+
+## Oct 9, 2026
+
+doing some thinking about how to properly handle the GS 14/16MHz pixel clock shifts. This is in "NTSC pipeline performance optimizations". The short version is, it thinks it's best to do the scaling/mixing in CPU, that there is no benefit to moving the raw data to the GPU and then having the GPU do it. Probably correct.
+
+The short version of this recent work, is that the Composite and the GS RGB pipelines are diverging even more. And this is ok, because at this point figuring out what colors pixels are supposed to be isn't the hard part. 
+
+## Oct 17, 2026
+
+Implemented a GS Composite mode that takes the RGB output and converts it to NTSC. I think the bandwidths may be a little off as maybe the NTSC 3.58MHz beats might be a little too strong, but the desktop looks super close to real GS on AppleColor IIe! The beats might be on regular ntsc also, so this bears some further investigation. (They both look amazing on retina tho)
+
+Testing a "fix" for "screensaver never kicks in" report.
+[X] Screen should idle when System Select is on
+[X] Screen should idle when Emulation is running but window is not the focus
+[X] Screen should -not- idle when emulation running and window is focus.
+
+## Oct 21, 2026
+
+doing some of the same performance work on VSG_RGB that we did on VSG_Comp.
+
+Also cleaning up composite's handling and generation of colorburst. The timing of when we detect colorburst now matches IIe.
+
+## Oct 31, 2026
+
+boo!!
+
+So I refactored the iie mmu code to be hella cleaner by merging iiememory and mmu_iie. I had taken that approach with mmu_iigs, and this is definitely better. I executed an exhaustive test of all possible memory map combinations. So we had a baseline of operation. So far, the blast radius is pretty small and I can't find any errors.
+
+Working on the MMU is, of course, fraught with peril. 
+
+The AI here is thinking that switching mmu to struct-of-arrays could yield some significant performance benefits. and I'm inclined to do it. However, I am going to finish this cleanup first.
+
+The next step is for the iigs_mmu to use the new iie mmu for megaii. it should "just work". famous last words.
+
+Phase 2: Mega II is `MMU_IIe2` with `install_memory_switches` false. Aux and language-card pages still come from `megaii_compose_map` / `bsr_map_memory`. IIgs INTCXROM and SLOTC3ROM go through `megaii->set_intcxrom` / `set_slotc3rom` (those already call `compose_c1cf`).
+
+c024 , c02c; c027, c02f in SWITCHES do not behave the same way as the v1.0.0 release. I don't think this is going to be this MMU work.
+
+## Nov 2, 2026
+
+rikkles hit us with a big test report. cool! @IIGS-MMU-COMPARISONS.html is the file. First up, some low-hanging fruit.
+
+C029 should be masked with E1 on writes and reads, because C029[4-1] are unused bits "must be 0" according to firmware reference.
+
+C02D should be masked with F6. This is interesting. So even if I write C02D=81, it should come back 80. because C02D[0] and C02D[3] are "must be 0".
+
+C036 is the disk speed register aka CYAREG. This is saying we're good, and yes, I guess we are.
+
+Also, LC Bank 1 / 2 were flipped from where they ought to be. Bank 1 is at D000, Bank 2 is at C000. So it's Bank 2 that is the "odd man out". I have fixed this in the GS and in the IIe.
+
+## Nov 5, 2026
+
+I recently stumbled back across this discussion:
+
+Me: Does this seem accurate to you, Arekkusu? referring to C029
+
+in short: EITHER bit 6 or bit 7 will do the “linearization”.
+
+Bit 6 ($40) — Explicit Linearization: Exists so software can write to the Super Hi-Res (SHR) frame buffer linearly while the display is off ($41). This prevents screen tearing and visual jitter while building the initial display buffer off-screen.
+Bit 7 ($80) — SHR Display Enable: Enables the VGC’s Super Hi-Res video output. On real hardware, enabling SHR mode inherently forces linear address translation for CPU reads and writes to the $E1/2000–$E1/9FFF region.
+arekkusu  [11:16 PM]
+
+Arekkusu: Yes, that much of the HWRef appears to be correct ^_^;
+
+Regarding SHADOW'S testing of this, the question is: when does linearization happen?
+A) write to E1/2001, linearize, notice bank latch is off, redirect to E0/
+or
+B) write to E1/2001, notice bank latch is off, redirect to E0/, not linearize
+
+The HWRef doesn't say, but the hardware actually does B)
+
+ok, double checked and we already work that way.
+
+## Nov 17, 2026
+
+well wow a lot has happened. the mmu refactors were done, test cleanly. There are outstanding IWM and Ensoniq tests failing, that need fixin. I guess I can do that last bit before the 1.1 release.
+
+I don't know if I want to bundle gs2print in the main package. it's easy enough to grab and install if someone's using KEGS etc. Link to it? Unsure! Stew on this.
+
+## Nov 25, 2026
+
+I took a stab at attempting to walk memory management data structures as a way of finding out when programs write outside their own memory.
+It's slow, really slow. the Walks are probably really complex. And I was not able to see ssview write over GS/OS (viewing JPG seems fine, but GIF is broken and tends to break the system and cause the open file dialog to no longer work, message checker to flash purple border, or worse). I think a similar idea works better in goldengate because he is not doing that, he's just checking guard areas around the code; and, most of the meat of that OS is in C paravirtual and the only thing running in the emulator is the user's relatively simple shell programs.
+
+So, failure #1! There is rarely success before you've failed a few times.
+
+This is in branch 1.2/debugmemory
+
+I also did a lot of work on the proper paging/vm mmu.

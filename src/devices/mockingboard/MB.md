@@ -331,9 +331,10 @@ it should be vid_cycles. Why would it have changed this..
 
 # Phasor Card
 
-The system configuration editor exposes this device as **Phasor**, and new
-`.gs2` files serialize it as `card = "phasor"`. Existing configurations that
-use `card = "mockingboard"` remain valid as a legacy alias.
+Select **Phasor** in the system configuration editor or set `card = "phasor"`
+in the `.gs2` file to use the four-AY card with two SSI-263 chips.
+The separate `card = "mockingboard"` setting selects the Mockingboard C with
+two AY chips and one SSI-263.
 
 The emulated Applied Engineering Phasor powers up in mode 0, so existing
 software sees an ordinary two-VIA, two-AY Mockingboard unless it deliberately

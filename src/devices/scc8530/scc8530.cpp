@@ -56,7 +56,7 @@ void init_scc8530_slot(computer_t *computer, SlotType_t slot) {
     scc8530_state_t *st = new scc8530_state_t();
     st->irq_control = computer->irq_control;
 
-    Z85C30 *scc = new Z85C30(st->irq_control, computer->event_timer, computer->clock);
+    Z85C30 *scc = new Z85C30(st->irq_control, &computer->clock->c14m);
     st->scc = scc;
 
     for (uint32_t i = 0xC038; i <= 0xC03B; i++) {
@@ -86,22 +86,24 @@ void init_scc8530_slot(computer_t *computer, SlotType_t slot) {
         "Serial Slot 1",
         connection_port_kind_t::SERIAL,
         connection_device_type_t::FILE,
-        [st](SerialDevice *dev) {
+        [st](SerialDevice *dev, connection_device_type_t) {
             st->channel_a_device = dev;
             st->scc->set_device_channel(SCC_CHANNEL_A, dev);
         },
-        "A");
+        "A",
+        true);
 
     computer->connections->register_port(
         connection_key_t{2, "a"},
         "Serial Slot 2",
         connection_port_kind_t::SERIAL,
         default_b,
-        [st](SerialDevice *dev) {
+        [st](SerialDevice *dev, connection_device_type_t) {
             st->channel_b_device = dev;
             st->scc->set_device_channel(SCC_CHANNEL_B, dev);
         },
-        "B");
+        "B",
+        true);
 
     computer->register_shutdown_handler([st]() {
         // SerialDevices are owned by Connections; only clear chip pointers here.
@@ -112,8 +114,19 @@ void init_scc8530_slot(computer_t *computer, SlotType_t slot) {
         return true;
     });
 
+    computer->device_frame_dispatcher->registerHandler([st]() {
+        st->scc->poll_modem_inputs();
+        return true;
+    });
+
     computer->register_reset_handler([st](bool cold_start) {
         (void)cold_start;
+        if (st->channel_a_device) {
+            st->channel_a_device->q_host.send(SerialMessage{MESSAGE_CLOSE, 0});
+        }
+        if (st->channel_b_device) {
+            st->channel_b_device->q_host.send(SerialMessage{MESSAGE_CLOSE, 0});
+        }
         st->scc->reset();
         return true;
     });

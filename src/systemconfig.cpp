@@ -50,9 +50,8 @@ DeviceMap_t DeviceMap_IIPLUS[] = {
 };
 
 DeviceMap_t DeviceMap_IIE[] = {
-    /* {DEVICE_ID_DISPLAY, SLOT_NONE}, // display must be before IIE_MEMORY
-    {DEVICE_ID_KEYBOARD_IIE, SLOT_NONE}, // Keyboard should be before IIE_MEMORY
-    {DEVICE_ID_IIE_MEMORY, SLOT_NONE},
+    /* {DEVICE_ID_DISPLAY, SLOT_NONE},
+    {DEVICE_ID_KEYBOARD_IIE, SLOT_NONE},
     {DEVICE_ID_SPEAKER, SLOT_NONE},
     {DEVICE_ID_CASSETTE, SLOT_NONE},
     {DEVICE_ID_GAMECONTROLLER, SLOT_NONE}, */
@@ -66,9 +65,8 @@ DeviceMap_t DeviceMap_IIE[] = {
 
 DeviceMap_t DeviceMap_IIE_MOUSE[] = {
     /* {DEVICE_ID_SPEAKER, SLOT_NONE}, // speaker must be before display so iigs can override some things.
-    {DEVICE_ID_DISPLAY, SLOT_NONE}, // display must be before IIE_MEMORY
-    {DEVICE_ID_KEYBOARD_IIE, SLOT_NONE}, // Keyboard should be before IIE_MEMORY
-    {DEVICE_ID_IIE_MEMORY, SLOT_NONE},
+    {DEVICE_ID_DISPLAY, SLOT_NONE},
+    {DEVICE_ID_KEYBOARD_IIE, SLOT_NONE},
     {DEVICE_ID_CASSETTE, SLOT_NONE},
     {DEVICE_ID_GAMECONTROLLER, SLOT_NONE}, */
     {DEVICE_ID_MEM_EXPANSION, SLOT_2},
@@ -80,9 +78,8 @@ DeviceMap_t DeviceMap_IIE_MOUSE[] = {
 
 DeviceMap_t DeviceMap_IIX[] = {
     /* {DEVICE_ID_SPEAKER, SLOT_NONE}, // speaker must be before display so iigs can override some things.
-    {DEVICE_ID_DISPLAY, SLOT_NONE}, // display must be before IIE_MEMORY
-    {DEVICE_ID_KEYBOARD_IIE, SLOT_NONE}, // Keyboard should be before IIE_MEMORY
-    {DEVICE_ID_IIE_MEMORY, SLOT_NONE},
+    {DEVICE_ID_DISPLAY, SLOT_NONE},
+    {DEVICE_ID_KEYBOARD_IIE, SLOT_NONE},
     {DEVICE_ID_CASSETTE, SLOT_NONE},
     {DEVICE_ID_GAMECONTROLLER, SLOT_NONE}, */
     {DEVICE_ID_MEM_EXPANSION, SLOT_2},
@@ -94,9 +91,8 @@ DeviceMap_t DeviceMap_IIX[] = {
 };
 
 DeviceMap_t DeviceMap_IIE_ENH_2MB[] = {
-    /* {DEVICE_ID_DISPLAY, SLOT_NONE}, // display must be before IIE_MEMORY
-    {DEVICE_ID_KEYBOARD_IIE, SLOT_NONE}, // Keyboard should be before IIE_MEMORY
-    {DEVICE_ID_IIE_MEMORY, SLOT_NONE},
+    /* {DEVICE_ID_DISPLAY, SLOT_NONE},
+    {DEVICE_ID_KEYBOARD_IIE, SLOT_NONE},
     {DEVICE_ID_SPEAKER, SLOT_NONE},
     {DEVICE_ID_CASSETTE, SLOT_NONE},
     {DEVICE_ID_GAMECONTROLLER, SLOT_NONE}, */
@@ -160,7 +156,7 @@ SystemConfig_t BuiltinSystemConfigs[] = {
         true,
         CLOCK_SET_US,
         Scanner_AppleII,
-        "64K RAM (incl Lang Card); Disk II; Clock; Parallel Port; VIDEX 80-col; Phasor",
+        "64K RAM (incl Lang Card); Disk II; Clock; Parallel Port; VIDEX 80-col; Mockingboard",
         "6b2f0c1a-8e4d-4a91-9c3b-1f7e2d4a5b02",
         {
             DEVICE_ID_LANGUAGE_CARD,
@@ -180,7 +176,7 @@ SystemConfig_t BuiltinSystemConfigs[] = {
         true,
         CLOCK_SET_US,
         Scanner_AppleIIe,
-        "128K RAM; Disk II; AppleMouse II; Phasor",
+        "128K RAM; Disk II; AppleMouse II; Mockingboard",
         "6b2f0c1a-8e4d-4a91-9c3b-1f7e2d4a5b03",
         {
             DEVICE_ID_NONE,
@@ -200,7 +196,7 @@ SystemConfig_t BuiltinSystemConfigs[] = {
         true,
         CLOCK_SET_US,
         Scanner_AppleIIe,
-        "128K RAM; Disk II; Clock; AppleMouse II; Phasor",
+        "128K RAM; Disk II; Clock; AppleMouse II; Mockingboard",
         "6b2f0c1a-8e4d-4a91-9c3b-1f7e2d4a5b04",
         {
             DEVICE_ID_NONE,
@@ -213,8 +209,8 @@ SystemConfig_t BuiltinSystemConfigs[] = {
             DEVICE_ID_PD_BLOCK3
         },
     },
-    /* Extra configs (Dual Phasor, IIe 65816, IIe PAL, IIgs Disk II)
-       ship as .gs2 under assets/gs2/ and are seeded into PrefPath/SystemConfigs. */
+    /* Extra configs (Dual Mockingboard, IIe 65816, IIe PAL, IIgs Disk II)
+       ship as .gs2 under assets/gs2/ and are seeded into Documents/GSSquared. */
     {
         "Apple IIgs",
         PLATFORM_APPLE_IIGS,

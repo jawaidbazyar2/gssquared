@@ -36,9 +36,14 @@ constexpr uint8_t SSC_CONTROL = 0x0B;
  *
  * DIPSW1 packing: S1 S2 S3 S4 Z Z S5 S6
  *   9600 baud = OFF OFF OFF ON → 1 1 1 0
- *   Communications mode = OFF OFF → S5=1 S6=1
  *   Unused Z bits open → 1
- *   → 0b11101111 = 0xEF
+ *   Mode (SW1-5, SW1-6), ON reads as 0:
+ *     Communications  ON  ON  → S5=0 S6=0
+ *     Printer         OFF ON  → S5=1 S6=0
+ *     SIC P8          ON  OFF → S5=0 S6=1
+ *     SIC P8A         OFF OFF → S5=1 S6=1
+ *   Default $EF is 9600 + SIC P8A. File and Modem keep that.
+ *   Printer attachment replaces the mode bits with SIC P8 ($ED).
  *
  * DIPSW2 packing: S1 Z S2 Z S3 S4 S5 CTS
  *   Modem 8N1: SW2-1 ON, SW2-2 ON, SW2-3 OFF, SW2-4 ON → S1=0 S2=0 S3=1 S4=0
@@ -49,6 +54,10 @@ constexpr uint8_t SSC_CONTROL = 0x0B;
  */
 constexpr uint8_t SSC_DEFAULT_DIPSW1 = 0xEF;
 constexpr uint8_t SSC_DEFAULT_DIPSW2 = 0x5A;
+/** Low two bits of DIPSW1 are SW1-5 (bit 1) and SW1-6 (bit 0). */
+constexpr uint8_t SSC_DIPSW1_MODE_MASK = 0x03;
+/** SIC P8: SW1-5 ON, SW1-6 OFF. Firmware skips ETX/ACK. */
+constexpr uint8_t SSC_DIPSW1_P8 = 0x01;
 
 struct ssc_state_t : public SlotData {
     ResourceFile *rom_file = nullptr;
@@ -60,7 +69,6 @@ struct ssc_state_t : public SlotData {
     char port_id[16] = {};
     uint8_t dipsw1 = SSC_DEFAULT_DIPSW1;
     uint8_t dipsw2 = SSC_DEFAULT_DIPSW2;
-    bool cts_ready = true; /* live CTS into DIPSW2 bit 0; ready = 0 */
     bool dip_irq_enabled = true;
 };
 
@@ -83,7 +91,7 @@ uint8_t ssc_read_c0xx(void *context, uint32_t address) {
             return st->dipsw1;
         case SSC_DIPSW2: {
             uint8_t v = st->dipsw2 & 0xFE;
-            if (!st->cts_ready) {
+            if (!st->acia || !st->acia->cts_asserted()) {
                 v |= 0x01;
             }
             return v;
@@ -132,7 +140,6 @@ void init_slot_ssc(computer_t *computer, SlotType_t slot) {
     st->irq_control = computer->irq_control;
     st->dipsw1 = SSC_DEFAULT_DIPSW1;
     st->dipsw2 = SSC_DEFAULT_DIPSW2;
-    st->cts_ready = true;
     st->dip_irq_enabled = true;
 
     ResourceFile *rom = new ResourceFile("roms/cards/ssc/341-0065-A.bin", READ_ONLY);
@@ -154,8 +161,7 @@ void init_slot_ssc(computer_t *computer, SlotType_t slot) {
 
     const device_irq_id irq_id = static_cast<device_irq_id>(slot);
     const uint64_t timer_base = 0x65510000ull | (static_cast<uint64_t>(slot) << 8);
-    st->acia = new MOS6551(st->irq_control, computer->event_timer, computer->clock, irq_id,
-                           timer_base);
+    st->acia = new MOS6551(st->irq_control, &computer->clock->c14m, irq_id, timer_base);
     st->acia->set_dip_irq_enabled(st->dip_irq_enabled);
 
     /* $Cn00 is the last page of the 2K image. */
@@ -182,28 +188,46 @@ void init_slot_ssc(computer_t *computer, SlotType_t slot) {
         display_name,
         connection_port_kind_t::SERIAL,
         ssc_default,
-        [st](SerialDevice *dev) {
+        [st](SerialDevice *dev, connection_device_type_t type) {
             st->serial_device = dev;
             if (st->acia) {
                 st->acia->set_device(dev);
             }
+            if (type == connection_device_type_t::PRINTER ||
+                type == connection_device_type_t::NET_PRINTER) {
+                st->dipsw1 = static_cast<uint8_t>((SSC_DEFAULT_DIPSW1 & ~SSC_DIPSW1_MODE_MASK) |
+                                                  SSC_DIPSW1_P8);
+            } else {
+                st->dipsw1 = SSC_DEFAULT_DIPSW1;
+            }
         },
-        st->port_id);
+        st->port_id,
+        true);
 
     computer->register_debug_display_handler(
         "ssc", DH_SSC,
         [st]() -> DebugFormatter * {
             DebugFormatter *df = new DebugFormatter();
             df->addLine("SSC slot %d  DIPSW1=%02X DIPSW2=%02X cts=%d irq_dip=%d",
-                        static_cast<int>(st->_slot), st->dipsw1, st->dipsw2, st->cts_ready,
-                        st->dip_irq_enabled);
+                        static_cast<int>(st->_slot), st->dipsw1, st->dipsw2,
+                        st->acia ? st->acia->cts_asserted() : 0, st->dip_irq_enabled);
             if (st->acia) {
                 st->acia->debug_output(df);
             }
             return df;
         });
 
+    computer->device_frame_dispatcher->registerHandler([st]() {
+        if (st->acia) {
+            st->acia->poll_modem_inputs();
+        }
+        return true;
+    });
+
     computer->register_reset_handler([st](bool /*cold_start*/) {
+        if (st->serial_device) {
+            st->serial_device->q_host.send(SerialMessage{MESSAGE_CLOSE, 0});
+        }
         if (st->acia) {
             st->acia->reset();
         }

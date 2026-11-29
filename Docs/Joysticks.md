@@ -1,6 +1,6 @@
 # Joysticks
 
-We support and emulate:
+GS2 supports and emulate:
 
 * Joystick & Paddles - Gamepad
 * Joystick & Paddles - Mouse
@@ -18,7 +18,7 @@ When **Joystick - Gamepad** mode is selected but no gamepad is connected, GSSqua
 
 If you prefer hardware-accurate behavior — paddle timers that never expire, so the machine looks like no joystick is connected — enable **Settings → Game Controller → Disconnected When No Gamepad**. The preference is stored in the app-level `system_settings.toml` file and persists across sessions.
 
-Gamepad support: I have and have tested a 8BitDo Pro2 Gamepad. However, the underlying SDL library is known to work with hundreds of Gamepad models.
+Gamepad support: I have personally tested only an 8BitDo Pro2 Gamepad. However, the underlying SDL library is known to work with hundreds of Gamepad models.
 
 Joystick axes and buttons are mapped like so:
 
@@ -49,14 +49,20 @@ In Joyport mode, GS2 emulates a Sirius Joyport. A variety of early to mid 80s ga
 
 The real Joyport had a compatibility problem which would cause control-reset to always throw the machine into self-test mode, on IIes and IIgs.
 
-Unlike the real Joyport, GS2's Joyport is compatible with II+, IIe, AND IIgs by disabling Joyport functions after a reset (~100ms on II/IIe, ~200ms on IIgs).
+Unlike the real Joyport, GS2's Joyport is compatible with II+, IIe, AND IIgs as it automatically disables Joyport functions for a time after a reset (~100ms on II/IIe, ~200ms on IIgs).
 
 Enable Atari Joyport mode by using the menu, the OSD Buttons, or by pressing F6 on your keyboard until the message says Joyport mode is activated. (Switch back to regular Apple Joystick mode by pressing F6 again).
 
 Joyport emulation only works with Gamepads, not the Mouse.
 
-The Gamepad D-PAD (+ shaped control) is what is used for the Atari Joystick - NOT the regular joystick. 
+The Gamepad D-PAD (+ shaped control) is what is used for the Atari Joystick - NOT the regular joystick. The A and B face buttons (Xbox A/B, Switch B/A, PlayStation Cross/Circle) both act as the Atari fire button. 
 
-Currently, only the first Gamepad is recognized by the system for Joyport mode, so no multi-player games.
+Joyport can use one or two host gamepads. **Settings → Game Controller → Joyport Controller Select** emulates the physical switch on the Sirius box (grayed out unless Joyport mode is active):
+
+* **Left** — always joystick 1 (first gamepad). Annunciator 0 is ignored.
+* **Right** — always joystick 2 (second gamepad, or the first if only one is attached).
+* **Center** (default) — Annunciator 0 selects the stick (on = joystick 1, off = joystick 2). Two-player games that poll both ports need this setting.
+
+If only one gamepad is connected, its D-pad and fire button are mirrored onto both Atari ports, so turn-based two-player games work by passing the pad. With two gamepads and Select set to Center, pad 0 is joystick 1 and pad 1 is joystick 2.
 
 Almost all Joyport games will require configuration in-game to enable Joyport support. Many Sirius Software games use Control-Shift-@ (Apple IIe Emulation) or Control-Shift-P (Apple II+ Emulation) to enable Joyport. Other games have setup menus. You will have to check the manual for the game.
