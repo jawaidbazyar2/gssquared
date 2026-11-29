@@ -70,10 +70,16 @@ private:
     // TODO: this is an undimensioned vector, which will be doing all kinds of memory allocation
     std::vector<float> audio_buffer;
     std::vector<float> secondary_audio_buffer;
-    std::vector<float> speech_audio_buffer;
+    struct SpeechFrame {
+        float secondary;
+        float primary;
+        uint8_t secondary_passes;
+        uint8_t primary_passes;
+    };
+    std::vector<SpeechFrame> speech_frames;
     std::vector<float> output_audio_buffer;
     uint64_t speech_sample_phase = 0;
-    size_t max_speech_values_per_frame = 0;
+    size_t max_frame_samples = 0;
     // Appletini colors the physical L/R socket paths before GSSquared's
     // requested speech centering.  A parallel AY-only path lets us extract
     // the exact post-warmth contribution of each SSI without collapsing AY
@@ -574,19 +580,17 @@ private:
             // Single-step mode can suppress frame delivery while cycle
             // callbacks continue. Keep at most two frames of recent samples;
             // delivery below discards any older, now-inaudible history.
-            if (max_speech_values_per_frame != 0 &&
-                speech_audio_buffer.size() >=
-                    max_speech_values_per_frame * 2) {
-                speech_audio_buffer.erase(
-                    speech_audio_buffer.begin(),
-                    speech_audio_buffer.begin() +
-                        max_speech_values_per_frame);
+            if (max_frame_samples != 0 &&
+                speech_frames.size() >= max_frame_samples * 2) {
+                speech_frames.erase(speech_frames.begin(),
+                                    speech_frames.begin() + max_frame_samples);
             }
             // Retain the two mono socket signals independently. The card
-            // mixer centers each one at constant power after the AY banks
-            // have rendered, rather than treating these as hard L/R samples.
-            speech_audio_buffer.push_back(secondary);
-            speech_audio_buffer.push_back(primary);
+            // mixer routes them after the AY banks have rendered: the
+            // secondary to the left channel, the primary to the right.
+            speech_frames.push_back({secondary, primary,
+                                     ssi_secondary.renderedSamplePasses(),
+                                     ssi_primary.renderedSamplePasses()});
         }
 
         // NClock's video-cycle callback is the effective SSI XCK cadence
@@ -700,11 +704,10 @@ public:
 
         vid_cycles_rate = clock->get_vid_cycles_per_second();
         speech_sample_phase = vid_cycles_rate - PhasorAY::OUTPUT_SAMPLE_RATE_INT;
-        const uint64_t max_frame_samples =
+        max_frame_samples =
             (clock->get_vid_cycles_per_frame() * PhasorAY::OUTPUT_SAMPLE_RATE_INT +
              vid_cycles_rate - 1) / vid_cycles_rate + 1;
-        max_speech_values_per_frame =
-            static_cast<size_t>(max_frame_samples) * 2;
+        speech_frames.reserve(max_frame_samples * 2);
 
         output_sample_rate = audio_system->get_device_sample_rate();
         if (output_sample_rate == 0) {
@@ -855,18 +858,16 @@ public:
     void generate_frame() {
         static int frames = 0;
 
-        if (max_speech_values_per_frame != 0 &&
-            speech_audio_buffer.size() > max_speech_values_per_frame) {
-            speech_audio_buffer.erase(
-                speech_audio_buffer.begin(),
-                speech_audio_buffer.end() - max_speech_values_per_frame);
+        if (max_frame_samples != 0 && speech_frames.size() > max_frame_samples) {
+            speech_frames.erase(speech_frames.begin(),
+                                speech_frames.end() - max_frame_samples);
         }
 
         // Use the exact count produced by the shared cycle-to-sample phase.
         // This keeps both SSI streams and both AY banks sample-aligned even
         // when the rational cadence alternates frame sizes.
         const uint32_t samples_this_frame = static_cast<uint32_t>(
-            speech_audio_buffer.size() / 2);
+            speech_frames.size());
 
         last_cycle = clock->get_vid_cycles();
 
@@ -887,17 +888,18 @@ public:
         // residual afterward so speech reaches both speakers without changing
         // Appletini's socket-level timbre or collapsing the AY stereo image.
         const bool secondary_ay_audible = phasorNative() || echoPlus();
-        const size_t value_count = std::min(
-            audio_buffer.size(),
-            std::min(secondary_audio_buffer.size(),
-                     speech_audio_buffer.size()));
-        for (size_t i = 0; i + 1 < value_count; i += 2) {
+        const size_t frame_count = std::min({
+            audio_buffer.size() / 2, secondary_audio_buffer.size() / 2,
+            speech_frames.size()});
+        for (size_t frame = 0; frame < frame_count; ++frame) {
+            const size_t i = frame * 2;
+            const SpeechFrame &speech = speech_frames[frame];
             const PhasorLogic::StereoSample physical_input =
                 PhasorLogic::mixPhysicalCardSample(
                     audio_buffer[i], audio_buffer[i + 1],
                     secondary_ay_audible ? secondary_audio_buffer[i] : 0.0f,
                     secondary_ay_audible ? secondary_audio_buffer[i + 1] : 0.0f,
-                    speech_audio_buffer[i], speech_audio_buffer[i + 1]);
+                    speech.secondary, speech.primary);
             const PhasorLogic::StereoSample ay_input =
                 PhasorLogic::mixPhysicalCardSample(
                     audio_buffer[i], audio_buffer[i + 1],
@@ -906,9 +908,12 @@ public:
                     0.0f, 0.0f);
             const PhasorAudio::StereoSample physical_shaped =
                 physical_card_warmth_filter.process(
-                    physical_input.left, physical_input.right);
+                    physical_input.left, physical_input.right,
+                    speech.secondary_passes, speech.primary_passes);
             const PhasorAudio::StereoSample ay_shaped =
-                ay_only_warmth_filter.process(ay_input.left, ay_input.right);
+                ay_only_warmth_filter.process(
+                    ay_input.left, ay_input.right,
+                    speech.secondary_passes, speech.primary_passes);
             const PhasorLogic::StereoSample centered =
                 PhasorLogic::centerPostCardSpeech(
                     {physical_shaped.left, physical_shaped.right},
@@ -916,7 +921,7 @@ public:
             audio_buffer[i] = centered.left;
             audio_buffer[i + 1] = centered.right;
         }
-        speech_audio_buffer.clear();
+        speech_frames.clear();
 
         // Clear the audio buffer after each frame to prevent memory buildup
         // Send the generated audio data to the SDL audio stream
@@ -955,7 +960,7 @@ public:
         ssi_primary.reset(cold_start);
         ssi_secondary.reset(cold_start);
         if (cold_start) {
-            speech_audio_buffer.clear();
+            speech_frames.clear();
             speech_sample_phase = vid_cycles_rate - PhasorAY::OUTPUT_SAMPLE_RATE_INT;
             physical_card_warmth_filter.reset();
             ay_only_warmth_filter.reset();

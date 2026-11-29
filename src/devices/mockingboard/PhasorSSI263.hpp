@@ -60,8 +60,8 @@ public:
     // Registers 0..4 are DURPHON, INFLECT, RATEINF, CTTRAMP and FILFREQ.
     // The chip decodes registers 4..7 as aliases of FILFREQ.
     void write(uint8_t reg, uint8_t value);
-    // Timestamped production writes distinguish Appletini's 151-fabric-clock
-    // sample commit from the earlier effective-XCK boundary at accelerated
+    // Timestamped production writes distinguish Appletini's FILFREQ-dependent
+    // sample commit from an effective-XCK boundary at accelerated
     // CPU speeds. The timestamp is in NClock's absolute c14M units.
     void writeTimed(uint8_t reg, uint8_t value, uint64_t c14m_now,
                     uint64_t c14m_rate);
@@ -85,6 +85,13 @@ public:
     // driven exclusively by clockXck().
     float renderSample();
     float renderSampleTimed(uint64_t c14m_now, uint64_t c14m_rate);
+
+    // The tract passes (0, 1 or 2, from FILFREQ) of the sample the last
+    // renderSample() returned, the one computed from the previous tick. On
+    // Appletini that sample reaches the card mixer 9, 151 or 293 fabric
+    // clocks after that tick; the Phasor's warmth stage takes it with the
+    // sample (PhasorAudio::WarmthChannel).
+    uint8_t renderedSamplePasses() const;
 
     // Mix mono speech into an interleaved stereo Mockingboard frame.
     void mixSamples(std::vector<float> &stereo, uint32_t sample_count);

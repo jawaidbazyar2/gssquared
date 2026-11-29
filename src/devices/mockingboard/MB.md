@@ -300,7 +300,7 @@ continuous mode {
 	By loading the latches only, the CPU can access the timer during each countdown operation without affecting the timeout in progress.
 	This will then only affect the -next- countdown period.
 
-	The counter will start·counting down on the next C783K clock pulse following the load sequence into TlCH. The new value takes effect NEXT cycle.
+	The counter will startÂ·counting down on the next C783K clock pulse following the load sequence into TlCH. The new value takes effect NEXT cycle.
 }
 
 ok, let's think about this. I already know that I -have to- be called every cycle. So I might as well just use the cycle-at-a-time design, which is significantly simpler to write and think about. ok, let's try that.
@@ -321,7 +321,7 @@ So now we are initializing T1L and T1C with pseudo-random values, and I guess wh
 [ ] Also, while the "mono fix" helped a lot it's not perfect. I should try a longer period than 16 samples.  
 
 oops, test 11:14:02 was failing because of a CPU phantom read problem:
-The NMOS 6502 phantom read for STA (zp),Y in write_direct_ind_x (src/cpus/base_6502.cpp:1060) used (eaddr + index) & 0xFF, which evaluated to base_lo + 2·index — not the correct base_lo + index. On STA (MBBase),Y with Y=$84 to chip-B's T1L_L, that produced a spurious phantom read at $C408 (chip-A's T2C_L), whose read side-effect silently cleared chip-A's IFR.T2 between the underflow and the ISR, dropping the T2 interrupt mb-audit 11:14:02 was expecting. Fixed to (base & 0xFF00) | (eaddr & 0xFF) (same fix applied to the page-cross phantom in read_direct_ind_x for consistency).
+The NMOS 6502 phantom read for STA (zp),Y in write_direct_ind_x (src/cpus/base_6502.cpp:1060) used (eaddr + index) & 0xFF, which evaluated to base_lo + 2Â·index â€” not the correct base_lo + index. On STA (MBBase),Y with Y=$84 to chip-B's T1L_L, that produced a spurious phantom read at $C408 (chip-A's T2C_L), whose read side-effect silently cleared chip-A's IFR.T2 between the underflow and the ISR, dropping the T2 interrupt mb-audit 11:14:02 was expecting. Fixed to (base & 0xFF00) | (eaddr & 0xFF) (same fix applied to the page-cross phantom in read_direct_ind_x for consistency).
 
 need to check other code in CPU for the same problem.
 
@@ -373,8 +373,10 @@ bits are set reaches both VIAs; a read ORs their results. Echo+ mode mirrors
 VIA-B throughout the complete `$Cx00-$CxFF` slot page.
 
 Native-mode reads of either VIA's T1C-L or T2C-L advance that selected timer by
-one additional 1 MHz tick before returning its value, matching the Phasor
-detection timing. This extra tick does not apply in mode 0 or Echo+ mode.
+one additional 1 MHz tick, matching the Phasor detection timing. As on
+Appletini, the read returns the counter from before that extra tick (the value
+is served before the read strobe ticks the timer). This extra tick does not
+apply in mode 0 or Echo+ mode.
 
 Each VIA has a primary and a secondary AY-3-8913-compatible PSG. Port B bits 1
 and 0 remain BDIR and BC1, and bit 2 remains the active-low AY reset. In the
@@ -436,10 +438,12 @@ constant-power `1/sqrt(2)` coefficient, so software using only the usual
 primary socket is audible in both speakers without changing the total speech
 power or moving the AY stereo image. The final centered sum has one safety
 saturation for coherent dual-socket output. The warmth network provides a
-warm-band boost, one-quarter treble subtraction, and a soft knee at 20480 PCM;
-its three FPGA-rate one-poles are collapsed to deterministic Q1.31 updates on
-the 48 kHz card timeline. Both physical and AY-only filter histories survive
-an Apple warm reset and are cleared together by a cold/card reset.
+warm-band boost, one-quarter treble subtraction, and a soft knee at 20480 PCM.
+Its three FPGA-rate one-poles track the input at the 48 kHz card rate using
+the FPGA clock count and integer truncation of each pole. FILFREQ controls
+when each socket's sample enters the mixer (9, 151 or 293 fabric clocks after
+the audio tick for zero, one or two tract passes). Both physical and AY-only
+filter histories survive an Apple warm reset and clear on a cold/card reset.
 
 The exact 48 kHz synthesis stream is independent of the host audio device
 clock. The SDL output starts behind a 50 ms safety prefill, targets a 60 ms
@@ -494,8 +498,11 @@ progress. RATE controls public duration and response timing only; it does not
 speed up articulation.
 
 CTTRAMP bit 7 powers the output down, mutes it, clears the visible request, and
-suppresses new A/!R assertions. Lowering the bit starts the latched DURPHON
-again with a full response interval. The first transitioned-inflection phone
+suppresses new A/!R assertions. As on Appletini, the response and duration
+counters, the interrupt enable and the SC-01 control core keep running while
+it is set; only the excitation and A/!R are masked. Lowering the bit latches
+the mode and starts the latched DURPHON again with a full response interval.
+The first transitioned-inflection phone
 seeds its pitch from the first live 12-bit target instead of sweeping up from
 an artificial zero; subsequent transitioned phones retain the running upper
 pitch target.
@@ -506,15 +513,48 @@ Apple reset is a warm reset for the SSI-263AP: it powers speech down and
 releases D7/IRQ while preserving DURPHON, INFLECT, RATEINF, FILFREQ, and the
 transitioned-inflection seed/state.
 
-FILFREQ remains a readable/writable register latch, including the register 4-7
-aliases, and follows the reset-retention rules above. To match the Appletini
-backend, however, it is acoustically unused: it does not retune the fixed 20 kHz
-formant coefficient model, and no value (including `$FF`) is a mute command.
+FILFREQ (register 4 and its aliases 5-7, following the reset-retention rules
+above) sets the switched-capacitor tract clock, as in the Appletini backend
+since appletini-one cae426f. The tract runs at `(128 + FF) / 256` of the 48 kHz
+sample rate, linear over all 256 codes: `$00` is 0.5x, `$80` exactly 1x (the
+response before FILFREQ had an audio effect) and `$FF` 383/256x. A Q8 phase
+accumulator gives each audio sample zero, one or two passes through the F1, F2
+voice/noise, noise-shaping, F3, F4, closure and output filters; a second pass
+reuses the sample's excitation, gains and closure gain, and a sample with no
+pass holds the last tract output. FF=`$80` holds the phase at 0. The source,
+the control core, the timing and the amplitude, presence and slew stages still
+run once a sample, so FILFREQ changes the tract's brightness, not the pitch or
+the durations. A new value applies from the next sample; there is no glide. The
+power-on value `$00` is the half rate, so software must write `$80` for the
+neutral response. No value (including `$FF`) is a mute command. A phone start,
+a warm reset and a cold reset restart the phase and clear the held output.
+
 IIR history is invalidated at a phone boundary, matching the Appletini
 validity-mask behavior and avoiding stale-coefficient crackle without resetting
-the oscillator or interpolation state.
+the oscillator or interpolation state. A phone start that lands while
+Appletini's synthesis pipeline is still computing the sample launched by the
+last audio tick drops that sample. At zero, one and two tract passes, the
+commit is due after 9, 151 and 293 fabric clocks respectively. Timestamped CPU
+writes observe the commit on the first c14M tick at or after that deadline.
+
+The SC-01 control core has no enable, as in Appletini: its 20 kHz update phase,
+pitch counter, noise generator and formant interpolators run from power-on,
+toward the reset targets (F1=7, F2=9, F2Q=4, F3=C, silent) until the first
+phone, and keep running while CTL is high. The pitch period is reloaded from
+the inflection before each 20 kHz update.
 
 ## Speech synthesis fidelity
+
+The reference for this model is the hybrid formant backend from
+[`appletini-one` revision `d4d0499`](https://github.com/hasseily/appletini-one/tree/d4d0499da647179f7d21fbefcfe12c1ac0d9cf19).
+Later firmware uses a native SSI-263/SC-02 tract. Run the regular `ssi263`,
+`phasor` and `ay_envelope` CTest targets for self-contained regressions.
+To compare voice PCM sample by sample with the pinned RTL, install Verilator
+5 and a C++17 compiler, then run the following from the repository root.
+
+```sh
+bash scripts/compare_phasor_speech.sh /path/to/appletini-one
+```
 
 Speech is synthesized in real time from a glottal source and a 15-bit LFSR
 noise source. It never plays recorded phoneme samples. The exact active

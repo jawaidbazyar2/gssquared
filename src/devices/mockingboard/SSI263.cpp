@@ -57,12 +57,9 @@ constexpr int32_t kOutputSlewStep = 3000;
 constexpr uint8_t kSsiOutputScale = 10;
 constexpr uint8_t kNoiseShaperInputShift = 6;
 constexpr uint8_t kF2NoiseInputGainShift = 3;
-// The Appletini backend reaches SYNTH_OUT 151 clocks after audio_tick in its
-// 133.333 MHz fabric domain.  Production timing below converts this interval
-// into the emulator's absolute c14M clock instead of rounding it to whole XCK
-// periods; accelerated CPUs can issue more than one bus access per XCK.
+// Accelerated CPUs can write between effective XCK edges. Convert each
+// sample's fabric-domain latency to absolute c14M time for those writes.
 constexpr uint64_t kAppletiniFabricClockHz = 133333000;
-constexpr uint64_t kSynthPipelineFabricClocks = 151;
 
 // SSI-263 phoneme/allophone starting targets in the compatible SC-01A tract
 // parameter space.  Appletini's original inverse table left nineteen valid
@@ -508,6 +505,11 @@ struct FormantCore {
 
     bool filter_dirty = true;
     bool phone_done = false;
+    // The frame count the consonant-attack stage sees: the backend reads the
+    // live frame counter late in its pipeline (SYNTH_ATTACK_BOOST), after an
+    // XCK edge that follows the audio tick, so a frame boundary on that edge
+    // already counts (ssi263_formant_backend.sv:1521-1532, ticks_q).
+    uint8_t attack_ticks = 0;
 
     uint8_t noiseStopBurstGain() const {
         if (ticks <= phone.voice_delay) {
@@ -553,7 +555,22 @@ struct FormantCore {
         const uint16_t retained_inflection = active_inflection;
         const bool retained_seed = transitioned_inflection_seeded;
         *this = FormantCore{};
+        // sc01a_digital_core.sv reset_state: the ROM latches reset to these
+        // targets, and the core (which has no enable) interpolates toward
+        // them from power-on until the first phone.
         phone = decodePhone(0x3F);
+        phone.f1 = 0x7;
+        phone.f2 = 0x9;
+        phone.f2q = 0x4;
+        phone.f3 = 0xC;
+        phone.fa = 0;
+        phone.fc = 0;
+        phone.va = 0;
+        phone.closure_delay = 1;
+        phone.voice_delay = 1;
+        phone.duration = 0x0F;
+        phone.closure = true;
+        phone.pause = false;
         if (!cold_start) {
             active_inflection = retained_inflection;
             transitioned_inflection_seeded = retained_seed;
@@ -693,8 +710,10 @@ struct FormantCore {
         }
         control_accumulator -= SSI263::kSampleRate;
 
-        advanceInflection(current_function, registers);
+        // sc01a_digital_core.sv:713-714: pitch_limit_q is a non-blocking
+        // assignment, so it takes the inflection from before this update.
         pitch_limit = pitchPeriod(active_inflection);
+        advanceInflection(current_function, registers);
         // RATE controls the XCK response/duration counters only. Articulation
         // continues at the fixed 20 kHz digital-control cadence.
         advanceControl(registers);
@@ -713,29 +732,41 @@ public:
         noise_shaper_.reset();
         output_filter_.reset();
         presence_low_ = 0;
+        // clear_synth_pipeline (ssi263_formant_backend.sv:962-966) also
+        // restarts the tract-rate phase and zeroes the held tract output.
+        filter_phase_ = 0;
+        held_closed_ = 0;
+        held_lowpassed_ = 0;
     }
 
     void reset() {
         resetHistory();
         output_ = 0;
         visible_output_ = 0;
-        pipeline_pending_ = false;
-        pipeline_uses_absolute_time_ = false;
-        pipeline_xck_edges_remaining_ = 0;
+        output_passes_ = 0;
+        visible_passes_ = 0;
+        commitPipeline();
+    }
+
+    // The tract clock is (128 + FILFREQ) / 256 of the sample rate.
+    uint8_t schedulePasses(uint8_t filter_frequency) {
+        if (filter_frequency == 0x80) {
+            filter_phase_ = 0;
+            return 1;
+        }
+        const uint16_t sum = filter_phase_ + 128U + filter_frequency;
+        filter_phase_ = static_cast<uint8_t>(sum);
+        return static_cast<uint8_t>(sum >> 8);
     }
 
     void startPhone() {
-        // Appletini only discards the hidden look-ahead while its 151-fabric-
-        // clock pipeline is still in flight.  At 133.333 MHz that spans a
-        // little more than one effective XCK/video cycle.  Once SYNTH_OUT has
-        // committed, a later phone start clears the filter histories but
-        // retains the newer audio_q value.
+        // The audio register retains its previous value if a phone starts
+        // before the current zero-, one- or two-pass computation commits.
         if (pipeline_pending_) {
             output_ = visible_output_;
+            output_passes_ = visible_passes_;
         }
-        pipeline_pending_ = false;
-        pipeline_uses_absolute_time_ = false;
-        pipeline_xck_edges_remaining_ = 0;
+        commitPipeline();
         resetHistory();
     }
 
@@ -760,7 +791,7 @@ public:
 
     float render(const FormantCore &sample_core,
                  const FormantCore &filter_core, bool excitation,
-                 uint8_t amplitude, bool absolute_pipeline_time) {
+                 uint8_t amplitude, uint8_t passes, bool absolute_pipeline_time) {
         // Reaching the next audio tick also proves that the preceding sample's
         // hardware pipeline completed, including callers that render speech
         // without advancing the independent response clock.
@@ -771,6 +802,7 @@ public:
         // synthesized value a tick early.
         const int16_t visible_output = output_;
         visible_output_ = visible_output;
+        visible_passes_ = output_passes_;
         static constexpr std::array<int16_t, 9> glottal = {
             0, -4681, 8192, 7022, 5851, 4681, 3511, 2340, 1170,
         };
@@ -786,32 +818,55 @@ public:
             static_cast<int64_t>(scale4(noise_source, sample_core.filt_fa)) *
             (int64_t{1} << kNoiseShaperInputShift));
 
-        const int32_t f1 = f1_.process(
-            voice_input, coefficients.f1[filter_core.filt_f1 & 0x0F]);
-        const int32_t f2 = f2_voice_.process(
-            f1, coefficients.f2[((filter_core.filt_f2 & 0x1F) << 4) |
+        // Zero, one or two tract passes (schedulePasses). Both passes of a
+        // sample use the excitation, gains and closure gain latched at the
+        // tick; a skipped sample holds the last pass's output.
+        for (uint8_t pass = 0; pass < passes; ++pass) {
+            // The backend fetches F1's input-tap coefficient (tap 0) of the
+            // first pass before a control commit can land in this sample,
+            // and the other taps (and every tap of a second pass) after it
+            // (ssi263_formant_backend.sv:1191-1215).
+            std::array<int16_t, 7> f1_coefficients =
+                coefficients.f1[filter_core.filt_f1 & 0x0F];
+            if (pass == 0) {
+                f1_coefficients[0] =
+                    coefficients.f1[sample_core.filt_f1 & 0x0F][0];
+            }
+            const int32_t f1 = f1_.process(voice_input, f1_coefficients);
+            const int32_t f2 = f2_voice_.process(
+                f1, coefficients.f2[((filter_core.filt_f2 & 0x1F) << 4) |
+                                    (filter_core.filt_f2q & 0x0F)]);
+            const int32_t fn = noise_shaper_.process(noise_input, coefficients.fn);
+            const int32_t f2_noise_input = sat24(
+                // RTL evaluates the F2-noise scaling late in the pipeline
+                // from the live FC latch, after a pending control commit
+                // can land.
+                static_cast<int64_t>(scale4(fn, filter_core.filt_fc)) *
+                (int64_t{1} << kF2NoiseInputGainShift));
+            const int32_t f2_noise = f2_noise_.process(
+                f2_noise_input,
+                coefficients.f2[((filter_core.filt_f2 & 0x1F) << 4) |
                                 (filter_core.filt_f2q & 0x0F)]);
-        const int32_t fn = noise_shaper_.process(noise_input, coefficients.fn);
-        const int32_t f2_noise_input = sat24(
-            // RTL evaluates the F2-noise scaling late in the pipeline from
-            // the live FC latch, after a pending control commit can land.
-            static_cast<int64_t>(scale4(fn, filter_core.filt_fc)) *
-            (int64_t{1} << kF2NoiseInputGainShift));
-        const int32_t f2_noise = f2_noise_.process(
-            f2_noise_input,
-            coefficients.f2[((filter_core.filt_f2 & 0x1F) << 4) |
-                            (filter_core.filt_f2q & 0x0F)]);
 
-        const int32_t voice_noise = sat24(static_cast<int64_t>(f2) + f2_noise);
-        const int32_t f3 = f3_.process(
-            voice_noise, coefficients.f3[filter_core.filt_f3 & 0x0F]);
-        const int32_t mixed = sat24(
-            static_cast<int64_t>(f3) +
-            scale20(fn, static_cast<uint8_t>(
-                5 + (0x0F ^ sample_core.filt_fc))));
-        const int32_t f4 = f4_.process(mixed, coefficients.f4);
-        const int32_t closed = scale7(f4, sample_core.closureGain());
-        const int32_t lowpassed = output_filter_.process(closed, coefficients.fx);
+            const int32_t voice_noise =
+                sat24(static_cast<int64_t>(f2) + f2_noise);
+            const int32_t f3 = f3_.process(
+                voice_noise, coefficients.f3[filter_core.filt_f3 & 0x0F]);
+            const int32_t mixed = sat24(
+                static_cast<int64_t>(f3) +
+                // The noise-mix FC is latched as 0 while the excitation is
+                // muted (backend:1585-1594).
+                scale20(fn, static_cast<uint8_t>(
+                    5 + (0x0F ^ (excitation ? sample_core.filt_fc : 0)))));
+            const int32_t f4 = f4_.process(mixed, coefficients.f4);
+            held_closed_ = scale7(f4, sample_core.closureGain());
+            held_lowpassed_ =
+                output_filter_.process(held_closed_, coefficients.fx);
+        }
+        // synth_closed_q and synth_fx_q: SYNTH_SCALE onward runs once per
+        // sample, on the last pass's output.
+        const int32_t closed = held_closed_;
+        const int32_t lowpassed = held_lowpassed_;
 
         int32_t enhanced = lowpassed;
         if (chFricative(filter_core)) {
@@ -848,15 +903,19 @@ public:
             static_cast<int64_t>(output_scaled) * 2);
         const int16_t target = softLimit16(output_gain);
         output_ = slewLimit16(output_, target);
-        // mb2 renders before clockXck on a coincident emulated cycle.  Keep the
-        // result abortable through that immediate edge and commit it on the
-        // following one: 151 fabric clocks are about 1.156 effective-XCK
-        // periods.
-        pipeline_pending_ = true;
+        output_passes_ = passes;
+        pipeline_pending_ = absolute_pipeline_time || passes != 0;
         pipeline_uses_absolute_time_ = absolute_pipeline_time;
-        pipeline_xck_edges_remaining_ = absolute_pipeline_time ? 0 : 2;
+        pipeline_xck_edges_remaining_ = absolute_pipeline_time ? 0 : passes + 1;
         return static_cast<float>(visible_output) / 32768.0f;
     }
+
+    // The tract passes of the sample render() last returned (the one
+    // computed at the previous tick): Appletini's backend delivers it to
+    // the card mixer 9, 151 or 293 fabric clocks after that tick for 0, 1
+    // or 2 passes, which the card's warmth stage sees
+    // (PhasorAudio::WarmthChannel).
+    uint8_t visiblePasses() const { return visible_passes_; }
 
 private:
     static int32_t scale4(int32_t sample, uint8_t gain) {
@@ -982,10 +1041,10 @@ private:
                 ? core.phone.closure_delay
                 : (core.phone.fa != 0 ? core.phone.voice_delay
                                       : core.phone.closure_delay);
-        if (core.ticks < start_tick) {
+        if (core.attack_ticks < start_tick) {
             return 0;
         }
-        const uint8_t age = core.ticks - start_tick;
+        const uint8_t age = core.attack_ticks - start_tick;
         return age < 3 ? static_cast<uint8_t>(3 - age) : 0;
     }
 
@@ -1014,6 +1073,16 @@ private:
     bool pipeline_pending_ = false;
     bool pipeline_uses_absolute_time_ = false;
     uint8_t pipeline_xck_edges_remaining_ = 0;
+    // The tract passes output_ and visible_output_ were computed with. A
+    // phone start that idles the pipeline (resetHistory) does not change
+    // them: the sample already computed still reaches the mixer when it did.
+    uint8_t output_passes_ = 0;
+    uint8_t visible_passes_ = 0;
+    uint8_t filter_phase_ = 0;
+    // The last pass's output (synth_closed_q and synth_fx_q), which a
+    // sample with no pass reuses.
+    int32_t held_closed_ = 0;
+    int32_t held_lowpassed_ = 0;
 };
 
 } // namespace
@@ -1058,13 +1127,11 @@ public:
         }
     }
 
-    void armPipelineDeadline(uint64_t c14m_now, uint64_t c14m_rate) {
-        // Round the 151-fabric-clock interval upward to the first observable
-        // c14M tick at or after SYNTH_OUT.  At both NTSC and PAL rates this is
-        // 17 c14M ticks, preserving the two accelerated-CPU ticks between one
-        // effective XCK edge and the real Appletini commit.
+    void armPipelineDeadline(uint64_t c14m_now, uint64_t c14m_rate, uint8_t passes) {
+        // Round SYNTH_OUT upward to the first observable c14M tick.
+        const uint64_t fabric_clocks = PhasorAudio::speechLatencyClocks(passes);
         const uint64_t latency =
-            (kSynthPipelineFabricClocks * c14m_rate +
+            (fabric_clocks * c14m_rate +
              kAppletiniFabricClockHz - 1) /
             kAppletiniFabricClockHz;
         pipeline_commit_c14m = c14m_now + latency;
@@ -1073,25 +1140,16 @@ public:
 
     void controlPowerDown() {
         // CTL is a live audio/control gate, not the chip's AP reset input.
-        // Clear externally visible response state and stop this host-side
-        // timing phase, but retain the fixed-point pipeline so its already
-        // registered output follows the same staged, slew-limited path to
-        // zero as Appletini.  A later CTL falling edge starts the retained
-        // DURPHON value and masks the old filter histories.
+        // Appletini's wrapper only clears A/!R and the IRQ here
+        // (ssi263_bus_wrapper.sv SSI_CTTRAMP); the interrupt enable, the
+        // response and duration counters and the control core keep running,
+        // while the backend masks the excitation (backend:1585-1594). The
+        // fixed-point pipeline is retained, so its registered output follows
+        // the same staged, slew-limited path to zero as Appletini. A later
+        // CTL falling edge latches the mode, starts the retained DURPHON
+        // value and masks the old filter histories.
         ready = false;
-        active = false;
         completion_pending = false;
-        interrupts_enabled = false;
-        acknowledge_guard = false;
-        response_active = false;
-        duration_active = false;
-        response_ticks_left = 0;
-        duration_ticks_left = 0;
-        response_slot = 0;
-        duration_frame = 0;
-        samples_remaining = 0;
-        samples_total = 0;
-        samples_elapsed = 0;
     }
 
     void latchModeAndInterrupts() {
@@ -1224,16 +1282,32 @@ public:
         // filter pipeline is running. Keep both views so a coefficient commit
         // affects this sample's filters without retroactively changing the
         // excitation that was latched at its start.
-        const FormantCore sample_core = core;
-        if (active) {
-            core.advanceSample(current_function, registers);
-            core.filter_dirty = false;
+        FormantCore sample_core = core;
+        // The SC-01 control core has no enable (sc01a_digital_core.sv:623-725):
+        // its 20 kHz update phase, pitch, noise and interpolators run from
+        // power-on, before the first phone and while CTL is high.
+        core.advanceSample(current_function, registers);
+        core.filter_dirty = false;
+        const uint8_t passes = synth.schedulePasses(registers[4]);
+        // The XCK edges land about 69 and 196-202 fabric clocks after this
+        // tick. The attack stage runs at about 145 with one tract pass and
+        // 287 with two, so a duration-frame boundary on the first edge (one
+        // pass) or either of the first two (two passes) is already visible
+        // to it.
+        core.attack_ticks = core.ticks;
+        if (passes != 0 && active && duration_active &&
+            duration_ticks_left >= 1 && duration_ticks_left <= passes) {
+            core.attack_ticks = core.ticks == 0x0F ? 0 : core.ticks + 1;
         }
+        // With no tract pass the post stages run 1-3 fabric clocks after the
+        // tick, before the control commit and any XCK edge: they see the
+        // state latched at the tick.
+        sample_core.attack_ticks = sample_core.ticks;
         const float sample = synth.render(
-            sample_core, core, excite, excite ? amplitude : 0,
-            absolute_pipeline_time);
+            sample_core, passes == 0 ? sample_core : core, excite,
+            excite ? amplitude : 0, passes, absolute_pipeline_time);
         if (absolute_pipeline_time) {
-            armPipelineDeadline(c14m_now, c14m_rate);
+            armPipelineDeadline(c14m_now, c14m_rate, passes);
         }
 
         if (active) {
@@ -1376,6 +1450,10 @@ float SSI263::renderSample() {
 
 float SSI263::renderSampleTimed(uint64_t c14m_now, uint64_t c14m_rate) {
     return impl_->generateSample(true, c14m_now, c14m_rate);
+}
+
+uint8_t SSI263::renderedSamplePasses() const {
+    return impl_->synth.visiblePasses();
 }
 
 void SSI263::mixSamples(std::vector<float> &stereo, uint32_t sample_count) {

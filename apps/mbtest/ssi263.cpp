@@ -264,7 +264,7 @@ std::vector<int16_t> renderAppletiniChainReference() {
     SSI263 speech;
     // Match scripts/test_ssi263_history_mask.py: all six phones share these
     // registers, run for 30 ms, and start back-to-back without XCK edges.
-    speech.write(4, 0xE6);
+    speech.write(4, 0x80);
     speech.write(2, 0xB8);
     speech.write(1, 0x52);
     speech.write(0, kAppletiniChainPhones.front());
@@ -534,9 +534,12 @@ int main() {
         std::fprintf(stderr, "SSI-263 power-down setup did not remain active\n");
         return 1;
     }
+    // CTL only clears the request and masks the excitation, as in Appletini's
+    // wrapper: the phone's timing keeps running underneath.
     power_down_speech.write(3, 0xDA);
-    if (power_down_speech.active() || power_down_speech.ready()) {
-        std::fprintf(stderr, "SSI-263 warm power-down did not stop timing\n");
+    if (!power_down_speech.active() || power_down_speech.ready()) {
+        std::fprintf(stderr,
+            "SSI-263 CTL did not clear D7 while keeping the phone timing\n");
         return 1;
     }
 
@@ -567,7 +570,7 @@ int main() {
         silent_run = output == 0 ? silent_run + 1 : 0;
         previous_output = output;
     }
-    if (silent_run != 64 || power_down_speech.active() ||
+    if (silent_run != 64 || !power_down_speech.active() ||
         power_down_speech.ready()) {
         std::fprintf(stderr,
             "SSI-263 CTL pipeline did not settle silently "
@@ -753,14 +756,16 @@ int main() {
         return 1;
     }
 
-    // A warm CTL stop cancels the active phase but retains registers. Waiting
-    // while stopped cannot shorten the first response after CTL falls again.
+    // A CTL stop masks the phone (its timing runs on, as in Appletini, but
+    // raises no request) and retains registers. Waiting while stopped cannot
+    // shorten the first response after CTL falls again: that restarts the
+    // phone with a full interval.
     SSI263 stopped;
     configureSpeech(stopped, 0xCB, 0x55, 0xF3, 0x0F, 0xE7);
     clockTicks(stopped, 1000);
     stopped.write(3, 0x80);
     clockTicks(stopped, 9000);
-    if (stopped.active() || stopped.ready() ||
+    if (!stopped.active() || stopped.ready() ||
         std::fabs(stopped.pitchHz() - 20000.0f / 533.0f) > 0.001f) {
         std::fprintf(stderr, "SSI-263 warm reset did not retain registers\n");
         return 1;
@@ -860,28 +865,33 @@ int main() {
         return 1;
     }
 
-    // Match the verified Appletini RTL sample-for-sample. FILFREQ is retained
-    // as a register/alias on SSI-263, but Appletini's formant coefficients use
-    // the fixed 20 kHz capacitor clock; fresh cold streams must therefore be
-    // identical for every FILFREQ value rather than ear-tuned per value.
-    const std::vector<int16_t> p08_ff00 =
-        renderAppletiniReference(0x08, 0x00);
-    const std::vector<int16_t> p08_ffe7 =
-        renderAppletiniReference(0x08, 0xE7);
-    const std::vector<int16_t> p08_ffff =
-        renderAppletiniReference(0x08, 0xFF);
-    const std::vector<int16_t> p30_ff00 =
-        renderAppletiniReference(0x30, 0x00);
-    if (p08_ff00 != p08_ffe7 || p08_ff00 != p08_ffff) {
-        std::fprintf(stderr,
-            "SSI-263 FILFREQ changed Appletini's fixed formant path\n");
-        return 1;
-    }
-    if (!verifyAppletiniReference("P08", p08_ff00, kP08WindowOffset,
+    // Match the verified Appletini RTL sample-for-sample. FILFREQ runs the
+    // tract at (128 + FF) / 256 of the 48 kHz sample rate (appletini-one
+    // cae426f); FF=$80 is exactly one pass per sample, the response these
+    // goldens were generated with before FILFREQ had an audio effect. Every
+    // other value must change the stream and stay audible and in range.
+    const std::vector<int16_t> p08_ff80 =
+        renderAppletiniReference(0x08, 0x80);
+    const std::vector<int16_t> p30_ff80 =
+        renderAppletiniReference(0x30, 0x80);
+    if (!verifyAppletiniReference("P08", p08_ff80, kP08WindowOffset,
                                   kP08Window, kP08Metrics) ||
-        !verifyAppletiniReference("P30", p30_ff00, kP30WindowOffset,
+        !verifyAppletiniReference("P30", p30_ff80, kP30WindowOffset,
                                   kP30Window, kP30Metrics)) {
         return 1;
+    }
+    for (uint8_t filter_frequency : {0x00, 0x7F, 0x81, 0xE7, 0xFF}) {
+        const std::vector<int16_t> p08 =
+            renderAppletiniReference(0x08, filter_frequency);
+        const auto audible = std::count_if(p08.begin(), p08.end(),
+            [](int16_t sample) { return sample > 256 || sample < -256; });
+        if (p08 == p08_ff80 || audible < 1000) {
+            std::fprintf(stderr,
+                "SSI-263 FILFREQ %02X did not retune the formant path "
+                "(audible samples %ld)\n",
+                filter_frequency, static_cast<long>(audible));
+            return 1;
+        }
     }
 
     // A phone-start pulse aborts Appletini's in-flight multi-cycle sample but
@@ -920,15 +930,15 @@ int main() {
     // after the commit it must retain the newer audio_q value.  The chained
     // hash above exercises only the immediate-abort phase.
     constexpr size_t phase_probe_sample = kP08WindowOffset + 10;
-    const int16_t phase_probe_visible = p08_ff00[phase_probe_sample];
-    const int16_t phase_probe_committed = p08_ff00[phase_probe_sample + 1];
+    const int16_t phase_probe_visible = p08_ff80[phase_probe_sample];
+    const int16_t phase_probe_committed = p08_ff80[phase_probe_sample + 1];
     if (phase_probe_visible == phase_probe_committed) {
         std::fprintf(stderr, "SSI-263 phone-start phase probe is degenerate\n");
         return 1;
     }
 
     const auto preparePhoneStartPhase = [](SSI263 &speech) {
-        speech.write(4, 0x00);
+        speech.write(4, 0x80);
         speech.write(2, 0xA8);
         speech.write(1, 0x40);
         speech.write(0, 0x08);
@@ -979,85 +989,63 @@ int main() {
         return 1;
     }
 
-    // One effective NTSC XCK/video interval is about 14 c14M ticks, while
-    // Appletini reaches SYNTH_OUT after 151 clocks at 133.333 MHz: the first
-    // observable committed instant is c14M tick 17.  A 7/14 MHz CPU can issue
-    // a DURPHON write in the otherwise invisible ticks 15 and 16, so the
-    // production timestamp path must not round the pipeline down to one XCK.
+    // At the NTSC c14M rate 9, 151 and 293 fabric clocks round up to 1,
+    // 17 and 32 ticks. A DURPHON write before SYNTH_OUT aborts the sample;
+    // a write on the commit tick must retain it.
     constexpr uint64_t kNtscC14mRate = 14318180;
-    constexpr uint64_t kAppletiniFabricRate = 133333000;
-    constexpr uint64_t kPipelineFabricClocks = 151;
-    constexpr uint64_t kPipelineC14mTicks =
-        (kPipelineFabricClocks * kNtscC14mRate +
-         kAppletiniFabricRate - 1) / kAppletiniFabricRate;
-    static_assert(kPipelineC14mTicks == 17);
-
-    const auto prepareTimedPhoneStartPhase = [](SSI263 &speech) {
-        speech.write(4, 0x00);
-        speech.write(2, 0xA8);
-        speech.write(1, 0x40);
-        speech.write(0, 0x08);
-        speech.write(3, 0x5A);
-
-        uint64_t c14m_now = 0;
-        uint64_t sample_phase = 0;
-        uint64_t xck_phase = 0;
-        int16_t visible = 0;
-        for (size_t sample = 0; sample <= phase_probe_sample; ++sample) {
-            visible = pcm16(speech.renderSampleTimed(
-                c14m_now, kNtscC14mRate));
-            if (sample != phase_probe_sample) {
-                xck_phase += kAppletiniEffectiveXckRate;
-                const uint64_t ticks = xck_phase / SSI263::kSampleRate;
-                xck_phase %= SSI263::kSampleRate;
-                clockTicks(speech, ticks);
-                sample_phase += kNtscC14mRate;
-                c14m_now += sample_phase / SSI263::kSampleRate;
-                sample_phase %= SSI263::kSampleRate;
+    struct DeadlineCase {
+        uint8_t filter;
+        uint8_t passes;
+        uint8_t c14m_ticks;
+    };
+    constexpr DeadlineCase deadline_cases[] = {
+        {0x00, 0, 1}, {0x80, 1, 17}, {0xFF, 2, 32}
+    };
+    for (const DeadlineCase &probe : deadline_cases) {
+        const auto pcm = renderAppletiniReference(0x08, probe.filter);
+        size_t launch_sample = 0;
+        for (; launch_sample + 1 < pcm.size(); ++launch_sample) {
+            const size_t step = 128U + probe.filter;
+            const size_t passes = (launch_sample + 1) * step / 256 -
+                                  launch_sample * step / 256;
+            if (passes == probe.passes && pcm[launch_sample] != pcm[launch_sample + 1]) {
+                break;
             }
         }
-        return std::pair<int16_t, uint64_t>{visible, c14m_now};
-    };
-
-    SSI263 before_fabric_commit;
-    SSI263 at_fabric_commit;
-    const auto [before_visible, before_launch] =
-        prepareTimedPhoneStartPhase(before_fabric_commit);
-    const auto [at_visible, at_launch] =
-        prepareTimedPhoneStartPhase(at_fabric_commit);
-    if (before_visible != phase_probe_visible ||
-        at_visible != phase_probe_visible || before_launch != at_launch) {
-        std::fprintf(stderr,
-            "SSI-263 absolute pipeline phase setup diverged\n");
-        return 1;
+        if (launch_sample + 1 == pcm.size()) {
+            std::fprintf(stderr, "No distinct %u-pass output to probe\n", probe.passes);
+            return 1;
+        }
+        for (int offset : {-1, 0}) {
+            SSI263 speech;
+            speech.write(4, probe.filter);
+            speech.write(2, 0xA8);
+            speech.write(1, 0x40);
+            speech.write(0, 0x08);
+            speech.write(3, 0x5A);
+            uint64_t xck_phase = 0;
+            for (size_t n = 0; n <= launch_sample; ++n) {
+                const uint64_t launch = n * kNtscC14mRate / SSI263::kSampleRate;
+                speech.renderSampleTimed(launch, kNtscC14mRate);
+                if (n == launch_sample) {
+                    const uint64_t now = launch + probe.c14m_ticks + offset;
+                    speech.writeTimed(0, 0x30, now, kNtscC14mRate);
+                    const auto output = pcm16(speech.renderSampleTimed(now, kNtscC14mRate));
+                    if (output != pcm[n + (offset == 0)]) {
+                        std::fprintf(stderr, "Incorrect %u-pass commit at tick %d\n",
+                                     probe.passes, probe.c14m_ticks + offset);
+                        return 1;
+                    }
+                } else {
+                    xck_phase += kAppletiniEffectiveXckRate;
+                    clockTicks(speech, xck_phase / SSI263::kSampleRate);
+                    xck_phase %= SSI263::kSampleRate;
+                }
+            }
+        }
     }
 
-    before_fabric_commit.writeTimed(
-        0, 0x30, before_launch + kPipelineC14mTicks - 1,
-        kNtscC14mRate);
-    at_fabric_commit.writeTimed(
-        0, 0x30, at_launch + kPipelineC14mTicks,
-        kNtscC14mRate);
-    const int16_t before_fabric_output = pcm16(
-        before_fabric_commit.renderSampleTimed(
-            before_launch + kPipelineC14mTicks - 1,
-            kNtscC14mRate));
-    const int16_t at_fabric_output = pcm16(
-        at_fabric_commit.renderSampleTimed(
-            at_launch + kPipelineC14mTicks,
-            kNtscC14mRate));
-    if (before_fabric_output != phase_probe_visible ||
-        at_fabric_output != phase_probe_committed) {
-        std::fprintf(stderr,
-            "SSI-263 absolute c14M commit mismatch "
-            "(visible=%d committed=%d before=%d at=%d)\n",
-            phase_probe_visible, phase_probe_committed,
-            before_fabric_output, at_fabric_output);
-        return 1;
-    }
-
-    // Registers 4..7 alias the same FILFREQ latch even though that latch does
-    // not retune Appletini's fixed-coefficient audio backend.
+    // Registers 4..7 alias the same FILFREQ latch.
     SSI263 filter_alias;
     filter_alias.write(7, 0xE7);
     filter_alias.write(2, 0xA8);
@@ -1066,10 +1054,68 @@ int main() {
     filter_alias.write(3, 0x5A);
     std::vector<float> alias_audio(4096 * 2, 0.0f);
     mixClocked(filter_alias, alias_audio, 4096);
+    SSI263 filter_direct;
+    filter_direct.write(4, 0xE7);
+    filter_direct.write(2, 0xA8);
+    filter_direct.write(1, 0x40);
+    filter_direct.write(0, 0x08);
+    filter_direct.write(3, 0x5A);
+    std::vector<float> direct_audio(4096 * 2, 0.0f);
+    mixClocked(filter_direct, direct_audio, 4096);
     if (!filter_alias.active() || !hasAudibleSamples(alias_audio) ||
-        !allSamplesInRange(alias_audio)) {
+        !allSamplesInRange(alias_audio) ||
+        waveformDifference(alias_audio, direct_audio) != 0.0f) {
         std::fprintf(stderr, "SSI-263 filter-register alias failed\n");
         return 1;
+    }
+
+    // renderedSamplePasses reports the tract passes of the sample each
+    // renderSample returns: the one computed at the previous tick, so the
+    // FILFREQ phase sequence one sample late (0 after a reset). The Phasor's
+    // warmth stage takes the sample when those passes deliver it.
+    for (const uint8_t filter : {0x00, 0x80, 0xE6, 0xFF}) {
+        SSI263 passes_speech;
+        configureSpeech(passes_speech, 0x08, 0xC0, 0xA8, 0x7F, filter);
+        uint64_t passes_phase = 0;
+        uint16_t filter_phase = 0;
+        uint8_t computed = 0;
+        bool matches = true;
+        for (uint32_t i = 0; i < 64; ++i) {
+            (void)passes_speech.renderSample();
+            matches = matches && passes_speech.renderedSamplePasses() == computed;
+            if (filter == 0x80) {
+                computed = 1;
+            } else {
+                const uint16_t sum = static_cast<uint16_t>(filter_phase + 128 + filter);
+                filter_phase = sum & 0xFF;
+                computed = static_cast<uint8_t>(sum >> 8);
+            }
+            advanceXckForSamples(passes_speech, 1, passes_phase);
+        }
+        if (!matches) {
+            std::fprintf(stderr,
+                "SSI-263 FILFREQ %02X: renderedSamplePasses is not the "
+                "previous sample's tract passes\n", filter);
+            return 1;
+        }
+    }
+    // A phone start after the sample's pipeline has finished idles the
+    // pipeline but does not change when that sample reaches the mixer.
+    {
+        SSI263 restart_speech;
+        configureSpeech(restart_speech, 0x08, 0xC0, 0xA8, 0x7F, 0x80);
+        uint64_t restart_phase = 0;
+        for (uint32_t i = 0; i < 8; ++i) {
+            (void)restart_speech.renderSample();
+            advanceXckForSamples(restart_speech, 1, restart_phase);
+        }
+        restart_speech.write(0, 0x08);
+        (void)restart_speech.renderSample();
+        if (restart_speech.renderedSamplePasses() != 1) {
+            std::fprintf(stderr,
+                "SSI-263 phone start dropped the computed sample's tract passes\n");
+            return 1;
+        }
     }
 
     // The synthesizer must retain exact state across host audio chunk
