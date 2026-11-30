@@ -123,3 +123,116 @@ Every bus cycle pays a memory RMW on `cpu->irq_pipe` (reading bitfield `cpu->I` 
 | Trace / debug | Compiled out (`LOG_*` empty macros) | `TraceEnabled` compiled into all 5 cores unconditionally |
 | Control checks | Handled outside inner loop | 5 flag checks + 2 `cpu->trace` checks every insn |
 | Specialization | 2 cores (`M=0/1`), smaller I-cache | 5 cores (`E/M/X`), fewer X/E branches, larger I-cache |
+
+---
+
+## Instruction & Data Contiguous Range Cache Design
+
+Superseding the initial 1-slot 256-byte `fetch_pc` page cache (`get_fetch_page` + `read_map_epoch`), instruction fetch (`fetch_pc`) and data accesses (`bus_read` / `bus_write`) share a unified **2-slot variable-size contiguous range cache** design without giving up 8-bit bus cycle accuracy or maintaining a large flat page table.
+
+### Constraints & Non-Goals
+
+* **Preserve 8-bit bus cycle granularity**: Do **not** coalesce 16-bit or 24-bit memory ops into single host loads/stores. The 65816 has an 8-bit data bus; each byte transfer must execute on its own cycle with its own cycle stamp and `incr_cycles()` step.
+* **No flat 64K-entry IIgs page table**: Materializing/rebuilding a 65,536-entry 256-byte table on map switches is too expensive for workloads that toggle memory soft switches frequently (8-bit code, interrupt handlers, ROM entry/exit).
+* **No duplicated region logic in MMUs**: Range discovery must derive directly from each MMU's authoritative page mapping / single-page resolver so cached ranges cannot diverge from `read()` / `write()`.
+
+### Range Representation & Hot-Path Check
+
+Each cache slot holds a contiguous guest-to-host extent aligned to 256-byte multiples (at least 256 bytes, arbitrary length — no power-of-2 restriction):
+
+```cpp
+struct MemRange {
+    uint8_t *ptr;   // host pointer corresponding to guest address `base` (const for reads)
+    uint32_t base;  // guest start address (256-byte aligned)
+    uint32_t len;   // byte length (multiple of 256); 0 means empty/invalid
+};
+```
+
+Hit test for a single slot:
+
+```cpp
+uint32_t off = addr - slot.base;
+if (__builtin_expect(off < slot.len, 1)) {
+    return slot.ptr[off];
+}
+```
+
+Compared to the fixed 256-byte page cache (`(addr >> 8) == page`, `ptr[addr & 0xFF]`):
+* Avoids the shift and mask on the hit path (`sub` + unsigned `cmp` + indexed load/store).
+* Eliminates the `$Cxxx` I/O check on hits because cached ranges never include I/O pages.
+* Naturally spans whole regions — 512B ALTZP, 1K text, 8K hires, 12K ROM, 48K flat RAM (`$0000-$BFFF`), 64K banks, or multi-MB contiguous unshadowed IIgs RAM (`$02..ram_banks-1`).
+* Eliminates `fetch_pc` misses on 256-byte page crossings and branches/calls within the same contiguous region.
+* Absorbs moving 65816 `D` (Direct Page) and `S` (Stack) anywhere inside bank `$00`'s `$0000-$BFFF` read range without needing separate `bus_read_*` call-site variants.
+
+### 2-Slot Fixed-Order Caches with 1-Bit MRU Replacement
+
+Instruction fetch, data reads, and data writes each maintain their own dedicated **2-slot** cache in `ExecCtx` (kept separate so data traffic never evicts instruction ranges and vice versa):
+
+* Instruction cache (`fetch_pc`): `icache0`, `icache1`, `icache_epoch`, `icache_mru` (1 bit: `0` or `1`)
+* Data read cache (`bus_read`): `dread0`, `dread1`, `dread_epoch`, `dread_mru` (1 bit: `0` or `1`)
+* Data write cache (`bus_write`): `dwrite0`, `dwrite1`, `dwrite_epoch`, `dwrite_mru` (1 bit: `0` or `1`)
+
+Two slots eliminate ping-ponging across dual-region workloads:
+* **Instruction fetch (`icache`)**: IIe RAM code (`$0000-$BFFF`) calling Monitor/Applesoft/LC routines (`$D000-$FFFF`), IIgs bank `$00` stubs calling bank `$02-$7F` code, or bank `$00` code calling LC RAM routines.
+* **Data reads (`dread`)**: IIgs bank `$00` DP/Stack vs. banks `$02-$7F` heap/buffers, or IIe ZP/Stack vs. aux/ROM tables.
+* **Data writes (`dwrite`)**: IIgs bank `$00` writes split around shadowed video (`$0400-$07FF` / `$2000-$5FFF`), or bank `$00` Stack/DP vs. banks `$02-$7F` buffers.
+
+**Lookup & replacement rules (identical across `icache`, `dread`, and `dwrite`; check slot `0` then slot `1` in fixed order):**
+
+1. **Epoch check** (once for both slots, gated by `FetchCacheTraits::check_epoch`):
+   * If `mmu->get_read_map_epoch() == cached_epoch` (for `icache` / `dread`) or `mmu->get_write_map_epoch() == dwrite_epoch` (for `dwrite`):
+     * Test `off = a - slot0.base; if (off < slot0.len)` → `mru = 0`, access `slot0.ptr[off]`.
+     * Else test `off = a - slot1.base; if (off < slot1.len)` → `mru = 1`, access `slot1.ptr[off]`.
+   * Testing `slot0` then `slot1` in fixed order (without dynamic `slot[mru]` indexing or struct swapping on hit) lets the compiler keep both slots as plain scalar registers and avoids copying structs on strictly alternating dual-region traffic.
+2. **Miss / stale-epoch refill (cold out-of-line helper)**:
+   * On stale epoch, invalidate both slots (`slot0.len = 0; slot1.len = 0; mru = 1;` so the refill lands in `slot0`) and sync `cached_epoch` to the current MMU epoch.
+   * Call `mmu->get_read_range(a)` (for `icache` and `dread`) or `mmu->get_write_range(a)` (for `dwrite`).
+   * If a cacheable range is returned (`r.len > 0`):
+     * Evict `victim = mru ^ 1`, write `r` into `slot[victim]`, set `mru = victim`, and perform the byte access directly through `r.ptr[a - r.base]`.
+   * If uncacheable (`r.len == 0`):
+     * Leave valid slots and `mru` untouched (an I/O touch, ROM-space `fetch_pc` in `$F0-$FF`, or shadowed video store does not evict warm RAM ranges).
+     * Fall back to `mmu->read(a)` / `mmu->write(a, data)` (using the existing `$Cxxx` fast-cycle commit / event-change path when `(a & 0xF000u) == 0xC000u`; for `fetch_pc` this also handles `fast_cycles_rem` commit/re-begin just like `fetch_pc_slow`).
+3. **WDM / MMU swap invalidation**:
+   * Whenever `icache` is invalidated (e.g., `WDM` handler), invalidate all six slots (`icache0/1`, `dread0/1`, `dwrite0/1` → `len = 0`).
+
+### MMU Contract & Scan-Outward Range Discovery
+
+Replace `MMU::get_fetch_page(uint32_t)` with unified virtual range methods on `MMU`:
+
+* `virtual MemRange get_read_range(uint32_t address)` (used by both `fetch_pc` and `bus_read`)
+* `virtual MemRange get_write_range(uint32_t address)` (used by `bus_write`)
+
+**Eligibility rules:**
+
+* **Reads (`icache` & `dread`)**: same semantics as the prior `get_fetch_page` — every byte in the returned range has no read side effects and uses default cycle timing.
+  * `MMU_II` / `MMU_IIe2`: excludes `$C000-$CFFF` (I/O and slot `$C1-$CF` C800 side effects).
+  * `MMU_IIgs`: excludes `$F00000-$FFFFFF` (`CYCLE_TYPE_FAST_ROM`), banks `$E0/$E1` (Mega II `CYCLE_TYPE_SYNC`), unpopulated banks, and when IOLC is shadowed: `$C0-$CF` (I/O + `SYNC`) and `$D0-$FF` when LC read is ROM (`CYCLE_TYPE_FAST_ROM`).
+* **Writes (`dwrite`)**: every byte in the returned range is writable RAM with no `write_h`, no `shadow_h` / no IIgs video shadowing (`shadow_is_enabled()`), and default cycle timing.
+  * `MMU` / `MMU_II` / `MMU_IIe2`: requires `write_p[page] != nullptr && write_h[page].write == nullptr && shadow_h[page].write == nullptr` (and not `$Cxxx` on `MMU_II`).
+  * `MMU_IIgs`: excludes `$F00000-$FFFFFF`, `$E0/$E1`, unpopulated banks; on shadowed banks excludes `$C0-$CF` (when IOLC shadowed), `$D0-$FF` when LC write is disabled, and any page where `shadow_is_enabled(eff)` is true (Text1, Text2 on ROM03, HGR1/2, SHR, odd-bank AUXHGR).
+
+**Deriving ranges without duplicated region logic (cold miss path only):**
+
+* **`MMU` / `MMU_II` / `MMU_IIe2`** (256-byte `read_p[]` / `write_p[]`):
+  * Check eligibility of `page = addr >> 8`. If ineligible, return `{nullptr, 0, 0}` immediately.
+  * Scan `lo` downward and `hi` upward across pages while each neighbor is eligible and host-pointer contiguous (`ptr[q] == p0 + (q - page) * 256`).
+  * Automatically discovers all contiguous runs from the live page table with zero soft-switch awareness.
+* **`MMU_IIgs`**:
+  * **Unshadowed banks** (`bank < 0xF0` and `read_p[bank] != nullptr` / writable with null `write_h` & `shadow_h`): scan adjacent banks `< 0xF0` while bank pointers are contiguous (`p[b] == p0 + (b - bank) * 65536`), returning the entire contiguous fast-RAM pool in one range.
+  * **Shadowed banks** (`bank < ram_banks`, `bank != 0xE0`, `bank != 0xE1`): use a single authoritative per-page helper (`resolve_read_page(bank, page)` / `resolve_write_page(bank, page)`), verify the target page first (returning `{nullptr, 0, 0}` immediately with zero scan if ineligible), then scan `lo`/`hi` within the 256 pages of that bank while `resolve(bank, q) == p0 + (q - page) * 256`.
+
+### Separate Read and Write Epochs
+
+Maintain independent monotonic generation counters on `MMU`:
+
+* `read_map_epoch` (existing): guards `icache` and `dread`.
+* `write_map_epoch` (new, with `get_write_map_epoch()` / `invalidate_write_cache()`): guards `dwrite`.
+  * Base `MMU`: increment in `map_page_both`, `map_page_read_only`, `map_page_write`, `set_page_write_h`, `set_page_shadow`, `set_page_table_entry`.
+  * `MMU_IIgs`: increment on `aux_write_flags` change, **any** bit change in `reg_shadow` (unlike reads, which only depend on `SHADOW_INH_IOLC`), `SPEED_SHADOW_ALL` change, `set_lc_bank1`, `set_lc_write_enable`, and `reset`.
+
+Keeping epochs separate ensures `RAMWRT` or video shadow-register changes do not invalidate `icache` or `dread` ranges.
+
+### Verification
+
+* Update `apps/iigsmmutest` (replacing the `get_fetch_page` check) to validate every byte of ranges returned by `get_read_range()` and `get_write_range()` against `read()` / `write()`, including stale-epoch invalidation across aux, LC, `SHADOW`, and `SPEED_SHADOW_ALL` transitions.
+* Benchmark via `apps/cpuperftest` (and real IIgs/IIe workloads) to confirm net gain and monitor register pressure across all three 2-slot caches (`icache`, `dread`, `dwrite`) on both ARM64 and x86-64.

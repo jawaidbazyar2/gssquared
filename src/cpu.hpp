@@ -26,8 +26,7 @@
 #include "debugger/trace.hpp"
 #include "cpus/processor_type.hpp"
 #include "cpus/cpu_traits.hpp"
-
-class MMU;
+#include "mmus/mmu.hpp"
 
 #define MAX_CPUS 1
 
@@ -207,6 +206,31 @@ struct cpu_state : public cpu_regs {
     bool rdy = false; /* if set, the RDY signal is asserted */
 
     MMU *mmu = nullptr; // cpu only needs to know about base interface with read() and write().
+
+    // Range slots live here, not in the CPU register snapshot. The cold miss
+    // path updates them through this pointer so fetch_pc/bus_read stay small
+    // enough to inline, and so the miss call does not take the address of the
+    // architectural registers.
+    struct ReadCaches {
+        ReadRange icache0{};
+        ReadRange icache1{};
+        ReadRange dread0{};
+        ReadRange dread1{};
+    };
+    ReadCaches read_caches;
+    uint32_t icache_epoch = 0;
+    uint8_t icache_mru = 1; // 1 so the first refill lands in slot 0
+    uint32_t dread_epoch = 0;
+    uint8_t dread_mru = 1;
+
+    void invalidate_read_caches() {
+        read_caches.icache0.len = 0;
+        read_caches.icache1.len = 0;
+        icache_mru = 1;
+        read_caches.dread0.len = 0;
+        read_caches.dread1.len = 0;
+        dread_mru = 1;
+    }
     
     processor_type cpu_type = PROCESSOR_6502;
 
@@ -228,7 +252,10 @@ struct cpu_state : public cpu_regs {
     void set_processor(processor_type new_cpu_type);
     void reset();
     
-    void set_mmu(MMU *mmu) { this->mmu = mmu; }
+    void set_mmu(MMU *mmu) {
+        this->mmu = mmu;
+        invalidate_read_caches();
+    }
     void set_wdm_handler(uint8_t operand, wdm_handler_t handler);
 };
 

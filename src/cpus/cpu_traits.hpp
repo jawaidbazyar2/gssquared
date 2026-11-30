@@ -180,10 +180,10 @@ using TraceRequested = TraceDisabled;
 using TraceRequested = TraceEnabled;
 #endif
 
-// Traits for 256-byte instruction fetch page caching.
+// Traits for 2-slot instruction fetch range caching (see Docs/CPUPerformance12.md).
 // FetchCacheNone:   always calls mmu->read() per byte.
-// FetchCacheStatic: caches 256-byte page pointer without checking MMU epoch (flat/static maps).
-// FetchCacheEpoch:  caches 256-byte page pointer and validates MMU read_map_epoch.
+// FetchCacheStatic: caches contiguous read ranges without checking MMU epoch (flat/static maps).
+// FetchCacheEpoch:  caches contiguous read ranges and validates MMU read_map_epoch.
 struct FetchCacheNone {
     static constexpr bool enabled = false;
     static constexpr bool check_epoch = false;

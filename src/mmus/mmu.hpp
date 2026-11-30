@@ -51,6 +51,14 @@ struct page_table_entry_t {
     const char *write_d;
 };
 
+// Contiguous guest-to-host extent for instruction/data range caches.
+// base and len are 256-byte aligned; len == 0 means uncacheable / empty.
+struct ReadRange {
+    const uint8_t *ptr = nullptr; // host pointer for guest address `base`
+    uint32_t base = 0;
+    uint32_t len = 0;
+};
+
 class MMU {
     protected:
         //cpu_state *cpu;
@@ -68,6 +76,17 @@ class MMU {
         uint32_t page_size_bits = 0;
         uint32_t page_size_mask = 0;
         uint32_t read_map_epoch = 1;
+
+        static bool read_ptr_contiguous(const uint8_t *p, const uint8_t *p0,
+                                        uint32_t q, uint32_t page, uint32_t stride) {
+            if (p == nullptr) return false;
+            const uintptr_t pu = reinterpret_cast<uintptr_t>(p);
+            const uintptr_t p0u = reinterpret_cast<uintptr_t>(p0);
+            if (q >= page) {
+                return pu == p0u + static_cast<uintptr_t>(q - page) * stride;
+            }
+            return p0u == pu + static_cast<uintptr_t>(page - q) * stride;
+        }
 
         /* static constexpr uint32_t PAGE_SIZE_BITS = __builtin_ctz(PAGE_SIZE);
         static constexpr uint32_t PAGE_MASK = PAGE_SIZE - 1; */
@@ -184,15 +203,45 @@ class MMU {
         inline uint32_t get_read_map_epoch() const { return read_map_epoch; }
         inline void invalidate_fetch_cache() { ++read_map_epoch; }
 
-        // Returns a pointer to the 256-byte host page containing `address` if all
-        // 256 bytes can be read directly with no side effects and default cycle
-        // timing; otherwise returns nullptr and the caller falls back to read().
-        virtual const uint8_t *get_fetch_page(uint32_t address) {
-            uint32_t page = address >> page_size_bits;
+        // Contiguous host-backed read extent containing `address`, if every byte
+        // in the run can be read with no side effects and default cycle timing.
+        // Returns {nullptr, 0, 0} when the caller must fall back to read().
+        virtual ReadRange get_read_range(uint32_t address) {
+            const uint32_t page = address >> page_size_bits;
             assert(page < static_cast<uint32_t>(num_pages));
-            uint8_t *p = read_p[page];
-            if (p == nullptr) return nullptr;
-            return p + ((address & page_size_mask) & ~0xFFu);
+            uint8_t *p0 = read_p[page];
+            if (p0 == nullptr) return {};
+
+            uint32_t lo = page;
+            uint32_t hi = page;
+            uint32_t scan_lo = 0;
+            uint32_t scan_hi = static_cast<uint32_t>(num_pages) - 1;
+            if (page_size < 0x10000u) {
+                const uint32_t pages_per_bank = 0x10000u >> page_size_bits;
+                const uint32_t bank_first = page - (page % pages_per_bank);
+                uint32_t bank_last = bank_first + pages_per_bank - 1;
+                if (bank_last > scan_hi) bank_last = scan_hi;
+                scan_lo = bank_first;
+                scan_hi = bank_last;
+            }
+
+            while (lo > scan_lo) {
+                uint8_t *p = read_p[lo - 1];
+                if (!read_ptr_contiguous(p, p0, lo - 1, page, page_size)) break;
+                --lo;
+            }
+            while (hi < scan_hi) {
+                uint8_t *p = read_p[hi + 1];
+                if (!read_ptr_contiguous(p, p0, hi + 1, page, page_size)) break;
+                ++hi;
+            }
+
+            const uint32_t span = hi - lo + 1;
+            const uint32_t off_in_page = address & page_size_mask;
+            const uint32_t range_base = (address - off_in_page) - (page - lo) * page_size;
+            const uint8_t *ptr = reinterpret_cast<const uint8_t *>(
+                reinterpret_cast<uintptr_t>(p0) - static_cast<uintptr_t>(page - lo) * page_size);
+            return {ptr, range_base, span * page_size};
         }
 
         void set_floating_bus(uint8_t val) { floating_bus_val = val; }

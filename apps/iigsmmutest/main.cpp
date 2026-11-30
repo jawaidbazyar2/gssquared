@@ -186,16 +186,27 @@ void EmitAssemblyPostamble(AsmFile *a) {
     }
 }
 
+static bool range_contains(const ReadRange &r, uint32_t address) {
+    uint32_t off = address - r.base;
+    return r.len != 0 && off < r.len;
+}
+
+static const uint8_t *range_byte(const ReadRange &r, uint32_t address) {
+    if (!range_contains(r, address)) return nullptr;
+    return r.ptr + (address - r.base);
+}
+
 int liveTest(const MMUTest::Test& test, MMU_IIgs *mmu_iigs) {
     int testnum = test.number;
     int failures = 0;
-    uint32_t cache_page = 0xFFFFFFFFu;
+    ReadRange icache0;
+    ReadRange icache1;
     uint32_t cache_epoch = 0;
-    const uint8_t *cache_ptr = nullptr;
+    uint8_t cache_mru = 1;
     printf("Running: %d - %s\n", testnum, test.description.c_str());
     
     for (const auto& op : test.operations) {
-        std::visit([mmu_iigs, &failures, &cache_page, &cache_epoch, &cache_ptr](auto&& operation) {
+        std::visit([mmu_iigs, &failures, &icache0, &icache1, &cache_epoch, &cache_mru](auto&& operation) {
             using T = std::decay_t<decltype(operation)>;
             if constexpr (std::is_same_v<T, MMUTest::WriteOp>) {
                 // Handle write
@@ -252,26 +263,57 @@ int liveTest(const MMUTest::Test& test, MMU_IIgs *mmu_iigs) {
                     } else {
                         printf("     good: %06X = %02X\n", address, val);
                     }
-                    // Verify fetch-page fast path agrees with read() and epoch invalidates stale entries.
-                    const uint32_t page = address >> 8;
+                    // Verify 2-slot get_read_range cache agrees with read() and epoch invalidates stale entries.
                     const uint32_t epoch = mmu_iigs->get_read_map_epoch();
-                    const uint8_t *cached = (page == cache_page && epoch == cache_epoch) ? cache_ptr : nullptr;
-                    if (cached != nullptr && cached[address & 0xFF] != val) {
+                    const uint8_t *cached = nullptr;
+                    if (epoch == cache_epoch) {
+                        cached = range_byte(icache0, address);
+                        if (cached == nullptr) cached = range_byte(icache1, address);
+                    }
+                    if (cached != nullptr && *cached != val) {
                         failures++;
                         printf("    failed: (stale fetch cache at %06X: cached %02X, read %02X, epoch %u)\n",
-                            address, cached[address & 0xFF], val, epoch);
+                            address, *cached, val, epoch);
                     }
-                    const uint8_t *fp = mmu_iigs->get_fetch_page(address);
-                    if (fp != nullptr) {
-                        if (fp[address & 0xFF] != val) {
+                    ReadRange rr = mmu_iigs->get_read_range(address);
+                    if (rr.len != 0) {
+                        if ((rr.base & 0xFFu) != 0 || (rr.len & 0xFFu) != 0 || rr.ptr == nullptr) {
                             failures++;
-                            printf("    failed: (get_fetch_page mismatch at %06X: fp %02X, read %02X)\n",
-                                address, fp[address & 0xFF], val);
+                            printf("    failed: (get_read_range misaligned at %06X: base %06X len %u ptr %p)\n",
+                                address, rr.base, rr.len, (const void *)rr.ptr);
+                        } else if (!range_contains(rr, address)) {
+                            failures++;
+                            printf("    failed: (get_read_range does not contain %06X: base %06X len %u)\n",
+                                address, rr.base, rr.len);
+                        } else if (rr.ptr[address - rr.base] != val) {
+                            failures++;
+                            printf("    failed: (get_read_range mismatch at %06X: range %02X, read %02X)\n",
+                                address, rr.ptr[address - rr.base], val);
+                        } else {
+                            const uint8_t first = mmu_iigs->read(rr.base);
+                            const uint32_t last_addr = rr.base + rr.len - 1;
+                            const uint8_t last = mmu_iigs->read(last_addr);
+                            if (rr.ptr[0] != first || rr.ptr[rr.len - 1] != last) {
+                                failures++;
+                                printf("    failed: (get_read_range endpoint mismatch at %06X: [%06X]=%02X/%02X [%06X]=%02X/%02X)\n",
+                                    address, rr.base, rr.ptr[0], first, last_addr, rr.ptr[rr.len - 1], last);
+                            }
                         }
-                        cache_page = page;
-                        cache_epoch = epoch;
-                        cache_ptr = fp;
-                    } else if (page == cache_page && epoch == cache_epoch) {
+                        if (epoch != cache_epoch) {
+                            icache0.len = 0;
+                            icache1.len = 0;
+                            cache_mru = 1;
+                            cache_epoch = epoch;
+                        }
+                        if (cache_mru == 0) {
+                            icache1 = rr;
+                            cache_mru = 1;
+                        } else {
+                            icache0 = rr;
+                            cache_mru = 0;
+                        }
+                    } else if (epoch == cache_epoch &&
+                               (range_contains(icache0, address) || range_contains(icache1, address))) {
                         failures++;
                         printf("    failed: (stale fetch cache not invalidated at %06X, epoch %u)\n",
                             address, epoch);

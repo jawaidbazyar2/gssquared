@@ -37,10 +37,33 @@ class MMU_II : public MMU {
         virtual ~MMU_II();
         uint8_t read(uint32_t address) override;
         void write(uint32_t address, uint8_t value) override;
-        const uint8_t *get_fetch_page(uint32_t address) override {
-            uint16_t eaddress = address & 0xFFFF;
-            if ((eaddress >> 12) == 0xC) return nullptr;
-            return MMU::get_fetch_page(eaddress);
+        ReadRange get_read_range(uint32_t address) override {
+            const uint32_t page = (address >> 8) & 0xFFu;
+            if ((page & 0xF0u) == 0xC0u) return {};
+            uint8_t *p0 = read_p[page];
+            if (p0 == nullptr) return {};
+
+            uint32_t lo = page;
+            uint32_t hi = page;
+            auto eligible = [&](uint32_t q) -> uint8_t * {
+                if ((q & 0xF0u) == 0xC0u) return nullptr;
+                return read_p[q];
+            };
+            while (lo > 0) {
+                uint8_t *p = eligible(lo - 1);
+                if (!read_ptr_contiguous(p, p0, lo - 1, page, 256u)) break;
+                --lo;
+            }
+            while (hi < 0xFFu) {
+                uint8_t *p = eligible(hi + 1);
+                if (!read_ptr_contiguous(p, p0, hi + 1, page, 256u)) break;
+                ++hi;
+            }
+            const uint32_t base = (address & 0xFF0000u) | (lo << 8);
+            const uint32_t len = (hi - lo + 1) << 8;
+            const uint8_t *ptr = reinterpret_cast<const uint8_t *>(
+                reinterpret_cast<uintptr_t>(p0) - static_cast<uintptr_t>(page - lo) * 256u);
+            return {ptr, base, len};
         }
         
         virtual void set_C8xx_handler(SlotType_t slot, void (*handler)(void *context, SlotType_t slot), void *context);

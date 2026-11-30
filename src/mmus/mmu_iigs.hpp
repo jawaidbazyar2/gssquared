@@ -123,20 +123,10 @@ class MMU_IIgs : public MMU {
             MMU::write(address, value);
         }
 
-        const uint8_t *get_fetch_page(uint32_t address) override {
-            if (address >= ROM_SPACE_BASE) return nullptr; // preserve CYCLE_TYPE_FAST_ROM timing
-            const uint32_t bank = address >> 16;
-            assert(bank < static_cast<uint32_t>(num_pages));
-            uint8_t *p = read_p[bank];
-            if (p != nullptr) {
-                return p + ((address & 0xFFFFu) & ~0xFFu);
-            }
-            // Shadowed fast RAM banks ($00/$01, or $00..ram_banks-1 when SPEED_SHADOW_ALL).
-            // Banks $E0/$E1 are Mega II (CYCLE_TYPE_SYNC) and unpopulated banks float.
-            if (bank >= ram_banks || bank == 0xE0u || bank == 0xE1u) return nullptr;
-
-            uint32_t eff = address;
-            const uint32_t page = (eff >> 8) & 0xFFu;
+        // Host pointer for one 256-byte page in a shadowed fast-RAM bank, or
+        // nullptr when the page has side effects / non-default cycle timing.
+        const uint8_t *resolve_shadow_read_page(uint32_t bank, uint32_t page) {
+            uint32_t eff = (bank << 16) | (page << 8);
             if (is_iolc_shadowed()) {
                 if (page >= 0xC0u && page <= 0xCFu) return nullptr; // I/O: side effects + CYCLE_TYPE_SYNC
                 if (page >= 0xD0u) {
@@ -149,6 +139,60 @@ class MMU_IIgs : public MMU {
             eff += calc_aux_read(eff);
             if (eff >= get_memory_size()) return nullptr;
             return main_ram + (eff & ~0xFFu);
+        }
+
+        ReadRange get_read_range(uint32_t address) override {
+            if (address >= ROM_SPACE_BASE) return {}; // preserve CYCLE_TYPE_FAST_ROM timing
+            const uint32_t bank = address >> 16;
+            assert(bank < static_cast<uint32_t>(num_pages));
+            uint8_t *p0 = read_p[bank];
+            if (p0 != nullptr) {
+                uint32_t lo = bank;
+                uint32_t hi = bank;
+                const uint32_t scan_hi =
+                    (0xEFu < static_cast<uint32_t>(num_pages) - 1) ? 0xEFu
+                                                                  : static_cast<uint32_t>(num_pages) - 1;
+                while (lo > 0 && (lo - 1) < 0xF0u) {
+                    uint8_t *p = read_p[lo - 1];
+                    if (!read_ptr_contiguous(p, p0, lo - 1, bank, BANK_SIZE)) break;
+                    --lo;
+                }
+                while (hi < scan_hi && (hi + 1) < 0xF0u) {
+                    uint8_t *p = read_p[hi + 1];
+                    if (!read_ptr_contiguous(p, p0, hi + 1, bank, BANK_SIZE)) break;
+                    ++hi;
+                }
+                const uint32_t base = lo << 16;
+                const uint32_t len = (hi - lo + 1) * BANK_SIZE;
+                const uint8_t *ptr = reinterpret_cast<const uint8_t *>(
+                    reinterpret_cast<uintptr_t>(p0) - static_cast<uintptr_t>(bank - lo) * BANK_SIZE);
+                return {ptr, base, len};
+            }
+            // Shadowed fast RAM banks ($00/$01, or $00..ram_banks-1 when SPEED_SHADOW_ALL).
+            // Banks $E0/$E1 are Mega II (CYCLE_TYPE_SYNC) and unpopulated banks float.
+            if (bank >= ram_banks || bank == 0xE0u || bank == 0xE1u) return {};
+
+            const uint32_t page = (address >> 8) & 0xFFu;
+            const uint8_t *sp0 = resolve_shadow_read_page(bank, page);
+            if (sp0 == nullptr) return {};
+
+            uint32_t lo = page;
+            uint32_t hi = page;
+            while (lo > 0) {
+                const uint8_t *p = resolve_shadow_read_page(bank, lo - 1);
+                if (!read_ptr_contiguous(p, sp0, lo - 1, page, 256u)) break;
+                --lo;
+            }
+            while (hi < 0xFFu) {
+                const uint8_t *p = resolve_shadow_read_page(bank, hi + 1);
+                if (!read_ptr_contiguous(p, sp0, hi + 1, page, 256u)) break;
+                ++hi;
+            }
+            const uint32_t base = (bank << 16) | (lo << 8);
+            const uint32_t len = (hi - lo + 1) << 8;
+            const uint8_t *ptr = reinterpret_cast<const uint8_t *>(
+                reinterpret_cast<uintptr_t>(sp0) - static_cast<uintptr_t>(page - lo) * 256u);
+            return {ptr, base, len};
         }
 
         /* Odd $2000-$3FFF: (HGR1 clear AND AUXHGR clear) OR SHR clear.

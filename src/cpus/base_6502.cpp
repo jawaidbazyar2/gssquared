@@ -99,11 +99,13 @@ private:
         NClock *clk;
         cpu_state *state;
         system_trace_entry_t &trace_entry;
-        const uint8_t *icache_ptr = nullptr;
-        uint32_t icache_page = 0xFFFFFFFFu;
+        cpu_state::ReadCaches *reads;
         uint32_t icache_epoch = 0;
+        uint8_t icache_mru = 1;
+        uint32_t dread_epoch = 0;
+        uint8_t dread_mru = 1;
 
-        GS2_FORCE_INLINE void load_from(const cpu_state *s) {
+        GS2_FORCE_INLINE void load_from(cpu_state *s) {
             pb_24 = static_cast<uint32_t>(s->pb) << 16;
             db_24 = static_cast<uint32_t>(s->db) << 16;
             pc = s->pc;
@@ -114,6 +116,11 @@ private:
             d = s->d;
             p = s->p;
             irq_pipe = s->irq_pipe;
+            reads = &s->read_caches;
+            icache_epoch = s->icache_epoch;
+            icache_mru = s->icache_mru;
+            dread_epoch = s->dread_epoch;
+            dread_mru = s->dread_mru;
         }
 
         GS2_FORCE_INLINE void store_back(cpu_state *s) const {
@@ -129,6 +136,10 @@ private:
             s->d = d;
             s->p = p;
             s->irq_pipe = irq_pipe;
+            s->icache_epoch = icache_epoch;
+            s->icache_mru = icache_mru;
+            s->dread_epoch = dread_epoch;
+            s->dread_mru = dread_mru;
         }
 
         GS2_FORCE_INLINE ExecCtx(cpu_state *s, NClock *c)
@@ -136,7 +147,8 @@ private:
               mmu(s->mmu),
               clk(c),
               state(s),
-              trace_entry(s->trace_entry) {
+              trace_entry(s->trace_entry),
+              reads(&s->read_caches) {
             load_from(s);
         }
 
@@ -169,11 +181,12 @@ private:
         GS2_FORCE_INLINE void    clear_xy_hi() { x &= 0x00FFu; y &= 0x00FFu; }
     };
 
-    struct FetchRefill {
-        const uint8_t *ptr;
+    struct ReadRefill {
+        ReadRange range;
         uint32_t epoch;
         uint32_t fast_rem;
         uint8_t byte;
+        bool event_changed;
     };
 
     struct BusReadIO {
@@ -186,24 +199,6 @@ private:
         uint32_t fast_rem;
         bool event_changed;
     };
-
-    // Kept out-of-line so the cold virtual MMU call isn't duplicated at every
-    // fetch_pc() site in the opcode switch, and takes only scalars/pointers so
-    // &ctx never escapes.
-    GS2_COLD
-    static FetchRefill fetch_pc_slow(MMU *mmu, NClock *clk, uint32_t fpc, uint32_t fast_rem) {
-        const uint8_t *ptr = mmu->get_fetch_page(fpc);
-        if (ptr != nullptr) {
-            uint32_t epoch = 0;
-            if constexpr (FetchCacheTraits::check_epoch) {
-                epoch = mmu->get_read_map_epoch();
-            }
-            return {ptr, epoch, fast_rem, ptr[fpc & 0xFF]};
-        }
-        clk->commit_fast_cycles(fast_rem);
-        uint8_t b = mmu->read(fpc);
-        return {nullptr, 0, clk->begin_fast_cycles(), b};
-    }
 
     GS2_COLD
     static uint32_t clock_slow_tick(NClock *clk) {
@@ -241,6 +236,68 @@ private:
             (clk->vid.next_event().v  < prev_vid)  ||
             (clk->cpu.next_event().v  < prev_cpu);
         return {clk->begin_fast_cycles(), event_changed};
+    }
+
+    // Scalar half of a cache miss. Range slots are updated in ReadCaches so this
+    // stays small enough to store from the inlined hit path.
+    struct RangeMiss {
+        uint32_t epoch;
+        uint32_t fast_rem;
+        BatchExit reason;
+        uint8_t mru;
+        uint8_t byte;
+    };
+
+    // Kept out-of-line so the cold virtual MMU call isn't duplicated at every
+    // fetch_pc()/bus_read() site in the opcode switch, and takes only
+    // scalars/pointers so &ctx never escapes.
+    GS2_COLD
+    static ReadRefill read_range_slow(MMU *mmu, NClock *clk, uint32_t addr, uint32_t fast_rem) {
+        ReadRange range = mmu->get_read_range(addr);
+        if (range.len != 0) {
+            uint32_t epoch = 0;
+            if constexpr (FetchCacheTraits::check_epoch) {
+                epoch = mmu->get_read_map_epoch();
+            }
+            return {range, epoch, fast_rem, range.ptr[addr - range.base], false};
+        }
+        if ((addr & 0xF000u) == 0xC000u) {
+            BusReadIO r = bus_read_io_slow(mmu, clk, addr, fast_rem);
+            return {{}, 0, r.fast_rem, r.data, r.event_changed};
+        }
+        clk->commit_fast_cycles(fast_rem);
+        uint8_t b = mmu->read(addr);
+        return {{}, 0, clk->begin_fast_cycles(), b, false};
+    }
+
+    // Epoch clear, range refill, and MRU install. `data` selects dread vs icache.
+    // Does not take ExecCtx*, so architectural registers are not escaped.
+    GS2_COLD
+    static RangeMiss range_cache_miss(cpu_state::ReadCaches *c, bool data, MMU *mmu, NClock *clk,
+                                       uint32_t addr, uint32_t epoch, uint32_t fast_rem,
+                                       BatchExit reason, uint8_t mru, bool epoch_ok) {
+        ReadRange *slot0 = data ? &c->dread0 : &c->icache0;
+        ReadRange *slot1 = data ? &c->dread1 : &c->icache1;
+        if (!epoch_ok) {
+            slot0->len = 0;
+            slot1->len = 0;
+            mru = 1;
+        }
+        ReadRefill r = read_range_slow(mmu, clk, addr, fast_rem);
+        if (r.range.len != 0) {
+            if (mru == 0) {
+                *slot1 = r.range;
+                mru = 1;
+            } else {
+                *slot0 = r.range;
+                mru = 0;
+            }
+            if constexpr (FetchCacheTraits::check_epoch) {
+                epoch = r.epoch;
+            }
+        }
+        if (r.event_changed) reason = BatchExit::EventChanged;
+        return {epoch, r.fast_rem, reason, mru, r.byte};
     }
 
     static GS2_FORCE_INLINE bool mode_mismatch(const ExecCtx *cpu) {
@@ -313,15 +370,46 @@ GS2_FORCE_INLINE word_t word(uint8_t lo, uint8_t hi) { return lo | (hi << 8); }
 GS2_FORCE_INLINE uint8_t bus_read(ExecCtx *cpu, uint32_t addr) {
     uint32_t a = addr & 0xFFFFFFu;
     uint8_t data;
-    if (__builtin_expect((a & 0xF000u) == 0xC000u, 0)) {
-        BusReadIO r = bus_read_io_slow(cpu->mmu, cpu->clk, a, cpu->fast_cycles_rem);
-        data = r.data;
-        cpu->fast_cycles_rem = r.fast_rem;
-        if (__builtin_expect(r.event_changed, 0)) {
-            cpu->reason = BatchExit::EventChanged;
+    if constexpr (FetchCacheTraits::enabled) {
+        cpu_state::ReadCaches *c = cpu->reads;
+        bool epoch_ok = true;
+        if constexpr (FetchCacheTraits::check_epoch) {
+            epoch_ok = (cpu->mmu->get_read_map_epoch() == cpu->dread_epoch);
         }
+        if (__builtin_expect(epoch_ok, 1)) {
+            const uint32_t off0 = a - c->dread0.base;
+            if (__builtin_expect(off0 < c->dread0.len, 1)) {
+                cpu->dread_mru = 0;
+                data = c->dread0.ptr[off0];
+                incr_cycles(cpu);
+                return data;
+            }
+            const uint32_t off1 = a - c->dread1.base;
+            if (__builtin_expect(off1 < c->dread1.len, 0)) {
+                cpu->dread_mru = 1;
+                data = c->dread1.ptr[off1];
+                incr_cycles(cpu);
+                return data;
+            }
+        }
+        RangeMiss m = range_cache_miss(c, true, cpu->mmu, cpu->clk, a,
+            cpu->dread_epoch, cpu->fast_cycles_rem, cpu->reason, cpu->dread_mru, epoch_ok);
+        cpu->dread_epoch = m.epoch;
+        cpu->fast_cycles_rem = m.fast_rem;
+        cpu->reason = m.reason;
+        cpu->dread_mru = m.mru;
+        data = m.byte;
     } else {
-        data = cpu->mmu->read(a);
+        if (__builtin_expect((a & 0xF000u) == 0xC000u, 0)) {
+            BusReadIO r = bus_read_io_slow(cpu->mmu, cpu->clk, a, cpu->fast_cycles_rem);
+            data = r.data;
+            cpu->fast_cycles_rem = r.fast_rem;
+            if (__builtin_expect(r.event_changed, 0)) {
+                cpu->reason = BatchExit::EventChanged;
+            }
+        } else {
+            data = cpu->mmu->read(a);
+        }
     }
     incr_cycles(cpu);
     return data;
@@ -640,27 +728,36 @@ GS2_FORCE_INLINE uint8_t fetch_pc(ExecCtx *cpu) {
     uint32_t fpc = _PC(cpu);
     uint8_t b;
     if constexpr (FetchCacheTraits::enabled) {
-        uint32_t page = fpc >> 8;
-        bool hit = (page == cpu->icache_page);
+        cpu_state::ReadCaches *c = cpu->reads;
+        bool epoch_ok = true;
         if constexpr (FetchCacheTraits::check_epoch) {
-            hit = hit && (cpu->mmu->get_read_map_epoch() == cpu->icache_epoch);
+            epoch_ok = (cpu->mmu->get_read_map_epoch() == cpu->icache_epoch);
         }
-        if (__builtin_expect(hit, 1)) {
-            b = cpu->icache_ptr[fpc & 0xFF];
-        } else {
-            FetchRefill r = fetch_pc_slow(cpu->mmu, cpu->clk, fpc, cpu->fast_cycles_rem);
-            cpu->fast_cycles_rem = r.fast_rem;
-            if (r.ptr != nullptr) {
-                cpu->icache_ptr = r.ptr;
-                cpu->icache_page = page;
-                if constexpr (FetchCacheTraits::check_epoch) {
-                    cpu->icache_epoch = r.epoch;
-                }
-            } else {
-                cpu->icache_page = 0xFFFFFFFFu;
+        if (__builtin_expect(epoch_ok, 1)) {
+            const uint32_t off0 = fpc - c->icache0.base;
+            if (__builtin_expect(off0 < c->icache0.len, 1)) {
+                cpu->icache_mru = 0;
+                b = c->icache0.ptr[off0];
+                incr_cycles(cpu);
+                cpu->pc++;
+                return b;
             }
-            b = r.byte;
+            const uint32_t off1 = fpc - c->icache1.base;
+            if (__builtin_expect(off1 < c->icache1.len, 0)) {
+                cpu->icache_mru = 1;
+                b = c->icache1.ptr[off1];
+                incr_cycles(cpu);
+                cpu->pc++;
+                return b;
+            }
         }
+        RangeMiss m = range_cache_miss(c, false, cpu->mmu, cpu->clk, fpc,
+            cpu->icache_epoch, cpu->fast_cycles_rem, cpu->reason, cpu->icache_mru, epoch_ok);
+        cpu->icache_epoch = m.epoch;
+        cpu->fast_cycles_rem = m.fast_rem;
+        cpu->reason = m.reason;
+        cpu->icache_mru = m.mru;
+        b = m.byte;
     } else {
         if (__builtin_expect((fpc & 0xF000u) == 0xC000u, 0)) {
             BusReadIO r = bus_read_io_slow(cpu->mmu, cpu->clk, fpc, cpu->fast_cycles_rem);
@@ -4323,7 +4420,12 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                     cpu->mmu = cpu->state->mmu;
                     cpu->fast_cycles_rem = cpu->clk->begin_fast_cycles();
                     if constexpr (FetchCacheTraits::enabled) {
-                        cpu->icache_page = 0xFFFFFFFFu;
+                        cpu->reads->icache0.len = 0;
+                        cpu->reads->icache1.len = 0;
+                        cpu->icache_mru = 1;
+                        cpu->reads->dread0.len = 0;
+                        cpu->reads->dread1.len = 0;
+                        cpu->dread_mru = 1;
                     }
                     if ((cpu->state->E != static_cast<uint8_t>(CPUTraits::e_mode)) || mode_mismatch(cpu)) {
                         cpu->reason = BatchExit::ModeChange;
