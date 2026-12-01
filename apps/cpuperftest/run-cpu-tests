@@ -74,11 +74,11 @@ run_test "65816 cpuperftest" "$root" "cycles match" \
     "$build/cpuperftest" --warmup 1 --runs 10 --repeat 500 \
     --log "$build/cpuperftest-suite.log" -m "cpu suite"
 run_test "cycletest 6502" "$root" "Failed tests: 0" \
-    "$build/cycletest" 6502
+    "$build/cycletest" quiet 6502
 run_test "cycletest 65c02" "$root" "Failed tests: 0" \
-    "$build/cycletest" 65c02
+    "$build/cycletest" quiet 65c02
 run_test "cycletest816" "$root" "Failed tests: 0" \
-    "$build/cycletest816"
+    "$build/cycletest816" quiet
 
 echo
 echo "======== summary ========"

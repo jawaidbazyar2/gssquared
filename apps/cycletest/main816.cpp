@@ -1527,12 +1527,15 @@ bool test_instruction(std::unique_ptr<BaseCPU> &cpux, cpu_state *cpu, test_recor
 
 int main(int argc, char **argv) {
     bool trace_on = true;
+    bool quiet = false;
     processor_type cputype = PROCESSOR_65816;
 
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "trace") == 0) {
             trace_on = true;
+        } else if (strcmp(argv[i], "quiet") == 0) {
+            quiet = true;
         } else if (strcmp(argv[i], "6502") == 0) {
             cputype = PROCESSOR_6502;
         } else if (strcmp(argv[i], "65c02") == 0) {
@@ -1540,7 +1543,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "65816") == 0) {
             cputype = PROCESSOR_65816;
         } else {
-            printf("usage: cputest [trace] [6502|65c02] [test6502|test65c02|testdecimal]\n");
+            printf("usage: cycletest816 [trace] [quiet] [6502|65c02|65816]\n");
         }
     }
 
@@ -1561,7 +1564,7 @@ int main(int argc, char **argv) {
     }
 
     printf("Starting CPU Cycle Counts test...\n");
-    if (argc > 1) {
+    if (argc > 1 && argv[1][0] >= '0' && argv[1][0] <= '9') {
         trace_on = atoi(argv[1]);
     }
 
@@ -1617,6 +1620,9 @@ int main(int argc, char **argv) {
 
         uint64_t start_cycles = clock->get_cycles();
         bool result = test_instruction(cpu->cpun, cpu, &test_records[i], clock);
+        if (quiet && result) {
+            continue;
+        }
         char * trace_entry = cpu->trace_buffer->decode_trace_entry(&cpu->trace_entry);
         // trim the start (cycles always 0 is not informative)
         trace_entry[90] = '\0';
