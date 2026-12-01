@@ -34,6 +34,93 @@ binfiles=$(find_dir \
 fail=0
 summary=()
 
+# Mach-O symbol tables have no sizes. Text size is the gap to the next
+# text symbol. 6502/65C02 come from cputest; both 65816 trace modes come
+# from cpuperftest.
+dump_core_sizes() {
+    local bin=$1 which=$2
+    local nm size_tool arch_label=""
+    nm=$(xcrun -f llvm-nm 2>/dev/null || true)
+    size_tool=$(xcrun -f llvm-size 2>/dev/null || true)
+    if [[ -z $nm || -z $size_tool || ! -x $bin ]]; then
+        echo "core code size: skipped (missing $(basename "$bin") or llvm-nm)"
+        return
+    fi
+    local nm_args=(-n --defined-only "$bin")
+    local size_args=(-m -l "$bin")
+    if "$nm" --arch=arm64 --defined-only "$bin" >/dev/null 2>&1; then
+        nm_args=(-n --arch=arm64 --defined-only "$bin")
+        size_args=(-m -l --arch=arm64 "$bin")
+        arch_label=" (arm64)"
+    fi
+
+    local text_info
+    text_info=$("$size_tool" "${size_args[@]}" 2>/dev/null | awk '/__text:/ { print $3, $5; exit }')
+
+    echo
+    echo "======== core code size${arch_label}: $(basename "$bin") ========"
+    echo "core              mode        execute_batch     all text"
+    "$nm" "${nm_args[@]}" | awk -v info="$text_info" -v which="$which" '
+        function hex(s,    i, c, v, d) {
+            v = 0
+            for (i = 1; i <= length(s); i++) {
+                c = substr(s, i, 1)
+                if (c >= "0" && c <= "9") d = c - "0"
+                else if (c >= "a" && c <= "f") d = 9 + index("abcdef", c)
+                else if (c >= "A" && c <= "F") d = 9 + index("ABCDEF", c)
+                else continue
+                v = v * 16 + d
+            }
+            return v
+        }
+        function kb(n) { return sprintf("%7.1f KB", n / 1024) }
+        BEGIN {
+            split(info, a, " ")
+            gsub(/[^0-9a-fA-Fx]/, "", a[2])
+            text_end = hex(a[2]) + a[1]
+            norder = split("6502 trace,65C02 trace,65816 E 8/8 untraced,65816 E 8/8 trace,65816 N 8/8 untraced,65816 N 8/8 trace,65816 N 8/16 untraced,65816 N 8/16 trace,65816 N 16/8 untraced,65816 N 16/8 trace,65816 N 16/16 untraced,65816 N 16/16 trace", want, ",")
+        }
+        $2 ~ /^[tT]$/ {
+            addrs[++n] = hex($1)
+            names[n] = $3
+        }
+        END {
+            for (i = 1; i <= n; i++) {
+                end = (i < n ? addrs[i+1] : text_end)
+                sz = end - addrs[i]
+                if (sz < 0) sz = 0
+                name = names[i]
+                key = ""
+                if (name ~ /CPU6502CoreI13CPU6502Traits/) key = "6502"
+                else if (name ~ /CPU6502CoreI14CPU65C02Traits/) key = "65C02"
+                else if (name ~ /CPU6502CoreI21CPU65816_E_8_8_Traits/) key = "65816 E 8/8"
+                else if (name ~ /CPU6502CoreI21CPU65816_N_8_8_Traits/) key = "65816 N 8/8"
+                else if (name ~ /CPU6502CoreI22CPU65816_N_8_16_Traits/) key = "65816 N 8/16"
+                else if (name ~ /CPU6502CoreI22CPU65816_N_16_8_Traits/) key = "65816 N 16/8"
+                else if (name ~ /CPU6502CoreI23CPU65816_N_16_16_Traits/) key = "65816 N 16/16"
+                else continue
+                if (which == "8bit" && key !~ /^(6502|65C02)$/) continue
+                if (which == "65816" && key !~ /^65816/) continue
+                mode = (name ~ /13TraceDisabled/) ? "untraced" : "trace"
+                id = key " " mode
+                total[id] += sz
+                if (name ~ /18execute_batch_core/) batch[id] += sz
+            }
+            for (i = 1; i <= norder; i++) {
+                id = want[i]
+                if (!(id in total)) continue
+                nfields = split(id, f, " ")
+                mode = f[nfields]
+                key = substr(id, 1, length(id) - length(mode) - 1)
+                printf "  %-16s %-9s %s      %s\n", key, mode, kb(batch[id]), kb(total[id])
+            }
+        }
+    '
+}
+
+dump_core_sizes "$build/cputest" 8bit
+dump_core_sizes "$build/cpuperftest" 65816
+
 run_test() {
     local name=$1 cwd=$2 pass_pat=$3
     shift 3
