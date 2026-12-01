@@ -1352,6 +1352,8 @@ int main(int argc, char **argv) {
     cpu->set_mmu(mmu);
 
     cpu->reset(); // reset the CPU - AFTER setting MMU - required to set additional registers etc on powerup/reset.
+    // Each case plants its own opcode at $1000. Leave the deferred reset sequence unrun so the first execute_next fetches that opcode instead of a fake BRK from $FFFC.
+    cpu->_reset_pending = false;
 
     uint64_t start_time = SDL_GetTicksNS();
 

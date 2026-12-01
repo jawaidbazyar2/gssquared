@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Run the CPU correctness suites:
+#   cputest      6502 functional, 65C02 extended opcodes, 6502 decimal
+#   cpuperftest  65816 snes payload, many iterations, traced and untraced
+#   cycletest    6502 and 65C02 cycle counts
+#   cycletest816 65816 cycle counts
+#
+# Binaries are taken from ./build. Override with BUILD=/path/to/build.
+# Exits 0 when every suite passes.
+
+set -u
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+build=${BUILD:-$root/build}
+
+find_dir() {
+    local d
+    for d in "$@"; do
+        if [[ -d $d ]]; then
+            printf '%s\n' "$d"
+            return 0
+        fi
+    done
+    return 1
+}
+
+binfiles=$(find_dir \
+    "$root/../6502_65C02_functional_tests/bin_2025" \
+    "$root/../6502_65c02_functional_tests/bin_2025") || {
+    echo "6502/65C02 functional-test bin_2025 not found next to the repo" >&2
+    exit 1
+}
+
+fail=0
+summary=()
+
+run_test() {
+    local name=$1 cwd=$2 pass_pat=$3
+    shift 3
+    local log rc
+    log=$(mktemp)
+    echo
+    echo "======== $name ========"
+    if [[ ! -x $1 ]]; then
+        echo "missing binary: $1"
+        summary+=("FAIL  $name  (missing binary)")
+        fail=1
+        rm -f "$log"
+        return
+    fi
+    (cd "$cwd" && "$@") >"$log" 2>&1
+    rc=$?
+    cat "$log"
+    if [[ $rc -eq 0 ]] && grep -q -F -- "$pass_pat" "$log"; then
+        echo "-------- $name PASS"
+        summary+=("PASS  $name")
+    else
+        echo "-------- $name FAIL (exit $rc)"
+        summary+=("FAIL  $name")
+        fail=1
+    fi
+    rm -f "$log"
+}
+
+run_test "6502 functional" "$binfiles" "+++ Test passed!" \
+    "$build/cputest" 6502 test6502
+run_test "65C02 extended" "$binfiles" "+++ Test passed!" \
+    "$build/cputest" 65c02 test65c02
+if [[ -f $binfiles/6502_decimal_test.bin ]]; then
+    run_test "6502 decimal" "$binfiles" "+++ Test passed!" \
+        "$build/cputest" 6502 testdecimal
+fi
+run_test "65816 cpuperftest" "$root" "cycles match" \
+    "$build/cpuperftest" --warmup 1 --runs 10 --repeat 500 \
+    --log "$build/cpuperftest-suite.log" -m "cpu suite"
+run_test "cycletest 6502" "$root" "Failed tests: 0" \
+    "$build/cycletest" 6502
+run_test "cycletest 65c02" "$root" "Failed tests: 0" \
+    "$build/cycletest" 65c02
+run_test "cycletest816" "$root" "Failed tests: 0" \
+    "$build/cycletest816"
+
+echo
+echo "======== summary ========"
+printf '%s\n' "${summary[@]}"
+exit "$fail"
