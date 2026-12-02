@@ -216,20 +216,16 @@ struct cpu_state : public cpu_regs {
         ReadRange icache1{};
         ReadRange dread0{};
         ReadRange dread1{};
+        uint32_t icache_epoch = 0;
+        uint32_t dread_epoch = 0;
     };
     ReadCaches read_caches;
-    uint32_t icache_epoch = 0;
-    uint8_t icache_mru = 1; // 1 so the first refill lands in slot 0
-    uint32_t dread_epoch = 0;
-    uint8_t dread_mru = 1;
 
     void invalidate_read_caches() {
         read_caches.icache0.len = 0;
         read_caches.icache1.len = 0;
-        icache_mru = 1;
         read_caches.dread0.len = 0;
         read_caches.dread1.len = 0;
-        dread_mru = 1;
     }
     
     processor_type cpu_type = PROCESSOR_6502;

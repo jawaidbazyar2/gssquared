@@ -26,7 +26,7 @@
 #include <functional>
 
 // Max CPU cycles per 14M tick in ludicrous (auto) mode (~573 MHz).
-static constexpr uint32_t LUDICROUS_CPU_PER_14M_MAX = 40;
+static constexpr uint32_t LUDICROUS_CPU_PER_14M_MAX = 50;
 static constexpr uint32_t LUDICROUS_CPU_PER_14M_MIN = 1;
 
 typedef enum {
