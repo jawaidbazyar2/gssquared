@@ -57,6 +57,28 @@ ARTIFACT_PATTERNS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# SDL's CMake silently drops features whose -dev packages are missing, and the
+# build still succeeds. Check the ones the Linux AppImage needs before building.
+# Keep in step with the check after configure_sdl_builds() in CMakeLists.txt.
+LINUX_DEPS_CHECK = r"""
+if [ "$(uname -s)" = Linux ]; then
+  if ! command -v pkg-config >/dev/null 2>&1; then
+    echo "LINUX_DEPS_FAIL: pkg-config not installed (sudo apt install pkg-config)"
+    exit 1
+  fi
+  missing=""
+  for spec in "libdecor-0:libdecor-0-dev" "libudev:libudev-dev" "libpipewire-0.3:libpipewire-0.3-dev"; do
+    pkg-config --exists "${spec%%:*}" || missing="$missing ${spec##*:}"
+  done
+  if [ -n "$missing" ]; then
+    echo "LINUX_DEPS_FAIL: missing build packages:$missing"
+    echo "  sudo apt install$missing"
+    exit 1
+  fi
+  echo LINUX_DEPS_OK
+fi
+"""
+
 BUILD_SCRIPT: dict[str, str] = {
     "macos": """
 set -euo pipefail
@@ -73,6 +95,7 @@ cmake --build build --parallel --target package
 """,
     "linux": """
 set -euo pipefail
+""" + LINUX_DEPS_CHECK + """
 cmake -DCMAKE_BUILD_TYPE=Release -DGS2_PROGRAM_FILES=OFF -S . -B build
 cmake --build build --parallel
 cmake --build build --target appimage
@@ -90,6 +113,7 @@ cmake --version | head -n 1
 if command -v clang >/dev/null 2>&1; then clang --version | head -n 1; fi
 test -d .git
 test -f CMakeLists.txt
+""" + LINUX_DEPS_CHECK + r"""
 echo PING_OK
 """
 

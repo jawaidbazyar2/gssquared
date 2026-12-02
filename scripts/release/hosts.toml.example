@@ -18,8 +18,10 @@ repo = "/c/Users/YOU/src/gssquared"
 remote_shell = "msys2"
 
 [linux]
+# Ubuntu 24.04. Needs the build packages from README.md (Linux); `ping` checks the
+# ones SDL silently drops (libdecor, libudev, PipeWire).
 kind = "ssh"
-host = "YOUR-UBUNTU22-SSH-ALIAS"
+host = "YOUR-UBUNTU24-SSH-ALIAS"
 user = "ubuntu"   # optional; omit to use your local ssh default / ~/.ssh/config
 repo = "/home/ubuntu/src/gssquared"
 remote_shell = "unix"

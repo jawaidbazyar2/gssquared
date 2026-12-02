@@ -279,6 +279,36 @@ endif()
 
 configure_sdl_builds()
 
+# SDL's CMake quietly turns features off when a system -dev package is missing,
+# and the build still succeeds. Read what the vendored SDL actually enabled and
+# say so loudly, so a release isn't shipped without them. Missing libdecor means
+# no title bar or border on GNOME/Wayland, so a Release build stops on it.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT EMSCRIPTEN)
+    option(GS2_ALLOW_MISSING_LIBDECOR "Allow a Linux Release build without libdecor (no title bar on GNOME/Wayland)" OFF)
+    set(_sdl_dir ${CMAKE_SOURCE_DIR}/vendored/SDL)
+    get_directory_property(_have_libdecor DIRECTORY ${_sdl_dir} DEFINITION HAVE_WAYLAND_LIBDECOR)
+    get_directory_property(_have_udev     DIRECTORY ${_sdl_dir} DEFINITION HAVE_LIBUDEV)
+    get_directory_property(_have_pipewire DIRECTORY ${_sdl_dir} DEFINITION HAVE_PIPEWIRE)
+
+    set(_apt_hint "On Ubuntu/Debian: sudo apt install libdecor-0-dev libudev-dev libpipewire-0.3-dev\nOn Fedora: sudo dnf install libdecor-devel systemd-devel pipewire-devel\nThen delete ${CMAKE_BINARY_DIR}/CMakeCache.txt and configure again.")
+
+    if(NOT _have_udev)
+        message(WARNING "SDL was configured without libudev (libudev dev package not found). Gamepad and joystick detection and hot-plugging will be less reliable.\n${_apt_hint}")
+    endif()
+    if(NOT _have_pipewire)
+        message(WARNING "SDL was configured without PipeWire (libpipewire-0.3 dev package not found). Audio will go through PipeWire's PulseAudio layer instead.\n${_apt_hint}")
+    endif()
+    # Last, so the warnings above still print when this one stops the configure.
+    if(NOT _have_libdecor)
+        set(_msg "SDL was configured without libdecor (libdecor-0 dev package not found). Windows will have no title bar or border on GNOME and other Wayland desktops without server-side decorations.\n${_apt_hint}\nTo build anyway, pass -DGS2_ALLOW_MISSING_LIBDECOR=ON.")
+        if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT GS2_ALLOW_MISSING_LIBDECOR)
+            message(FATAL_ERROR "${_msg}")
+        else()
+            message(WARNING "${_msg}")
+        endif()
+    endif()
+endif()
+
 # SDL target names differ between the shared (native) and static (Emscripten)
 # builds. Use these variables everywhere instead of hard-coding the suffix.
 if(EMSCRIPTEN)
