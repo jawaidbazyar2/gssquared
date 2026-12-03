@@ -45,6 +45,20 @@ scripts/compile_shaders_macos.sh   # default: ntsc gscomposite
 
 The script compiles HLSL → SPIR-V (glslang) → MSL (spirv-cross), then compile-checks with `xcrun metal` when Xcode's Metal Toolchain is installed (`xcodebuild -downloadComponent MetalToolchain`). DXIL and SPIR-V for `ntsc` and `gscomposite` come from `scripts/compile_crt_shader.sh` (see Windows, below). `crt.frag.metal` is hand-maintained; do not regenerate it with this script.
 
+### Linux
+
+Install the build packages listed under **Linux** in `README.md` (Ubuntu/Debian and Fedora commands). The vendored SDL silently drops any feature whose `-dev` package is missing, so CMake reads what SDL actually enabled after `configure_sdl_builds()`:
+
+- No **libdecor** (`libdecor-0-dev`): Release configure fails, because Wayland windows on GNOME would have no title bar or border. `-DGS2_ALLOW_MISSING_LIBDECOR=ON` overrides; Debug builds only warn.
+- No **libudev** (`libudev-dev`) or **PipeWire** (`libpipewire-0.3-dev`): warning only.
+
+After installing a missing package, delete `build/CMakeCache.txt` before reconfiguring; SDL caches some of these checks. `scripts/release/gs2-release` checks the same packages on the Linux host in `ping` and before the AppImage build; keep its `LINUX_DEPS_CHECK` in step with the CMake check.
+
+```
+cmake -DCMAKE_BUILD_TYPE=Release -S . -B build
+cmake --build build --parallel
+```
+
 ### Windows (MSYS2 / MinGW64)
 
 Windows development uses **MSYS2** with the MinGW64 toolchain (not a native PowerShell/`cmd` environment).
