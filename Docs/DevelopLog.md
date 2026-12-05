@@ -12893,3 +12893,48 @@ ahh. a much more effective means presented itself.
 1. PV - we detect whenever a memory manager call is made, and when that happens, we walk and cache the whole memory manager in-memory data.
 2. Then we can walk it super-fast. Loses no performance up to at least 7mhz.
 
+## Dec 4, 2026
+
+lots of CPU optimizations! This wasn't really my plan, but, there is this crazy 2 line applesoft program that draws a thanksgiving turkey in hires (how???? no clue!) and it's very slow with tons of math. KEGS runs it at around 850MHz which was about 6x what GS2 was doing. So I got mad and started thinking about how to optimize the CPU.
+
+The method has been to have Clod dump the assembly output of the compiler; make an improvement, then iterate to next thing that seems to cause a lot of ASM instructions.
+
+--
+detailed summary:
+
+On 1.2/cpuperf (14 commits vs main), the CPU core was rewritten so it can run many instructions without bouncing through virtual calls and memory. The five biggest wins:
+
+1. Batched execution instead of one instruction per virtual call
+
+The old path paid two virtual dispatches plus an E/M/X mode check on every instruction. execute_batch_core now runs a while (rem > 0) loop inside one core, and the 65816 dispatcher only re-indexes the five E/M/X cores on an actual mode change. The emulator loop in gs2.cpp feeds that with max_safe_batch_insns (up to 128), so video/clock events still fire on time without one-instruction round trips.
+
+2. Architectural registers live in host registers for the batch
+
+A/X/Y/PC/P/SP/D/DB/PB are snapshotted into a local Regs struct at batch entry and written back on exit. Combined with a const BusCtx* that never aliases those fields, the compiler can keep guest state in host registers across instructions instead of reloading cpu_state* after every mmu->read() / clock->incr_cycles(). Later work specialized Registers_M8_X8 vs M16_X16 so unused high bytes do not occupy extra registers, and packed P as a byte with bitwise ops after C++ bitfield unions blocked that.
+
+3. Two-slot contiguous range cache for fetch and data reads
+
+fetch_pc and bus_read no longer call virtual mmu->read() on the hit path. They subtract against a cached guest range and load from a host pointer (off = addr - base; if (off < len) return ptr[off]). Two slots avoid ping-pong between RAM and ROM / bank 0 and bank 2. An MMU epoch invalidates the cache on map changes. IIgs shadowed RAM banks now return real host pointers, so typical IIgs code actually hits. Misses and I/O are GS2_COLD so they stay out of the inlined hot path.
+
+4. Local cycle down-counter and lazy IRQ pipe
+
+Every bus cycle used to do a virtual clock->incr_cycles() plus an irq_pipe shift. The hot path is now --r.fast_cycles_rem, with a rare slow tick only on wrap or $Cxxx I/O. The two-cycle IRQ pipeline is materialized at instruction boundaries (or when I / irq_asserted changes), not on every cycle. NClock keeps that down-counter next to the CPU rail to cut register pressure.
+
+5. Compile-time specialization of the hot path
+
+The five 65816 cores are selected by an E/M/X index instead of branching on flags. e_mode is if constexpr, so emulation vs native wrapping is compiled out per core. TraceTraits compiles TRACE stores out of the web/perf cores so disabled tracing is not still writing trace_entry every instruction. Together with the packed P and per-width Regs layouts, the inner loop loses a lot of runtime branches and extra stores.
+
+Supporting work on the branch (harness, run-cpu-tests, core-size reporting) did not itself make the CPU faster; it made these changes measurable. One experiment — inlining the clock increment into the core — blew the inlining budget and was walked back. Ludicrous-speed calibration now hunts a higher cpu_per_14m (cap raised to 50) so the core wins show up as higher free-run MHz.
+--
+
+I removed the IRQ pipe thing, which did get us up to 650MHz, because while it was quite effective at removing code and shrinking the core sizes, it was ugly. It was an uncharacteristic miss by Neon.
+
+So other things that still need to be investigated:
+
+irqpipe - the key insight was we were updating this thing all the time even though it is rarely checked. So change the recording to be much cheaper - by storing cycle-of-irq-status-change 
+
+try a cycle-by-cycle switch. Instead of switch (opcode), do switch (opcode<<3+instruction_cycle). (This is in a super-simplified test harness on lappy where I'm experimenting with different architectures).
+
+"write caching" - cache 2 mmu ranges like we do for read/fetch.
+
+regarding the caching: the overall algorithm is good. on GS, however, it needs to allow ROM caching (right now it does not). check to see if it is also 
