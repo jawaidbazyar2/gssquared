@@ -107,6 +107,8 @@ protected:
     clock_mode_info_t current = us_clock_mode_info[CLOCK_1_024MHZ];
 
     clock_mode_t clock_mode = INVALID_CLOCK_MODE;
+    void (*ludicrous_notify)(void *) = nullptr;
+    void *ludicrous_notify_ctx = nullptr;
 
     // tight integration aka cross-dependency here.
     uint64_t video_cycle_14M_count = 0;  // 14MHz cycles since last video cycle
@@ -263,7 +265,15 @@ public:
 
     clock_mode_t get_clock_mode() { return clock_mode; }
 
+    // Fired when the mode crosses the ludicrous boundary, so a map cache that
+    // treats ROM as fast RAM can drop those ranges.
+    void set_ludicrous_notify(void (*fn)(void *), void *ctx) {
+        ludicrous_notify = fn;
+        ludicrous_notify_ctx = ctx;
+    }
+
     void set_clock_mode(clock_mode_t mode) {
+        const bool was_ludicrous = clock_mode == CLOCK_FREE_RUN;
         clock_mode = mode;
         if (mode == CLOCK_FREE_RUN) {
             // Same 14.3 physics; cpu_per_14m is owned by the calibrator.
@@ -273,6 +283,8 @@ public:
             cpu_per_14m = 1;
         }
         reload_fast_cycles();
+        if (was_ludicrous != (mode == CLOCK_FREE_RUN) && ludicrous_notify)
+            ludicrous_notify(ludicrous_notify_ctx);
     }
 
     // I forget who uses this.

@@ -679,7 +679,11 @@ uint8_t iolc_rom_read(void *context, uint32_t address) {
 void MMU_IIgs::toggle_rombank() {
     g_rombank = !g_rombank;
     // ROM 03 tracks the latch. CYA pin 60 is grounded, so the windows stay put.
-    if (map_initialized && !is_rom03) sync_rom_windows();
+    if (map_initialized && !is_rom03) {
+        // Ludicrous may be holding the language-card ROM window. A14 just moved.
+        if (cache_fast_rom()) invalidate_fetch_cache();
+        sync_rom_windows();
+    }
 }
 
 void MMU_IIgs::map_internal_cx_rom() {

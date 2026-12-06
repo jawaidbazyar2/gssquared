@@ -123,6 +123,16 @@ class MMU_IIgs : public MMU {
             MMU::write(address, value);
         }
 
+        // Ludicrous bills ROM as fast RAM, so those bytes may live in the read cache.
+        // Any other speed keeps CYCLE_TYPE_FAST_ROM (no refresh stretch).
+        inline bool cache_fast_rom() const {
+            return clock != nullptr && clock->get_clock_mode() == CLOCK_FREE_RUN;
+        }
+
+        static void on_ludicrous(void *self) {
+            static_cast<MMU_IIgs *>(self)->invalidate_fetch_cache();
+        }
+
         // Host pointer for one 256-byte page in a shadowed fast-RAM bank, or
         // nullptr when the page has side effects / non-default cycle timing.
         const uint8_t *resolve_shadow_read_page(uint32_t bank, uint32_t page) {
@@ -130,7 +140,10 @@ class MMU_IIgs : public MMU {
             if (is_iolc_shadowed()) {
                 if (page >= 0xC0u && page <= 0xCFu) return nullptr; // I/O: side effects + CYCLE_TYPE_SYNC
                 if (page >= 0xD0u) {
-                    if (!is_lc_read_enable()) return nullptr; // LC ROM: preserve CYCLE_TYPE_FAST_ROM
+                    if (!is_lc_read_enable()) {
+                        if (!cache_fast_rom()) return nullptr; // LC ROM: preserve CYCLE_TYPE_FAST_ROM
+                        return main_rom + rom_bank_ff_offset() + mega_rom_offset(static_cast<uint16_t>(page << 8));
+                    }
                     if (!is_lc_bank1() && page <= 0xDFu) {
                         eff -= 0x1000u; // bank 2 lives at $C000
                     }
@@ -142,22 +155,26 @@ class MMU_IIgs : public MMU {
         }
 
         ReadRange get_read_range(uint32_t address) override {
-            if (address >= ROM_SPACE_BASE) return {}; // preserve CYCLE_TYPE_FAST_ROM timing
+            const bool rom_space = address >= ROM_SPACE_BASE;
+            if (rom_space && !cache_fast_rom()) return {}; // preserve CYCLE_TYPE_FAST_ROM timing
             const uint32_t bank = address >> 16;
             assert(bank < static_cast<uint32_t>(num_pages));
             uint8_t *p0 = read_p[bank];
             if (p0 != nullptr) {
                 uint32_t lo = bank;
                 uint32_t hi = bank;
-                const uint32_t scan_hi =
-                    (0xEFu < static_cast<uint32_t>(num_pages) - 1) ? 0xEFu
-                                                                  : static_cast<uint32_t>(num_pages) - 1;
-                while (lo > 0 && (lo - 1) < 0xF0u) {
+                // RAM scans stop at $EF. ROM scans stay inside $F0-$FF.
+                const uint32_t scan_lo = rom_space ? 0xF0u : 0u;
+                const uint32_t scan_hi = rom_space
+                    ? static_cast<uint32_t>(num_pages) - 1
+                    : ((0xEFu < static_cast<uint32_t>(num_pages) - 1) ? 0xEFu
+                                                                     : static_cast<uint32_t>(num_pages) - 1);
+                while (lo > scan_lo) {
                     uint8_t *p = read_p[lo - 1];
                     if (!read_ptr_contiguous(p, p0, lo - 1, bank, BANK_SIZE)) break;
                     --lo;
                 }
-                while (hi < scan_hi && (hi + 1) < 0xF0u) {
+                while (hi < scan_hi) {
                     uint8_t *p = read_p[hi + 1];
                     if (!read_ptr_contiguous(p, p0, hi + 1, bank, BANK_SIZE)) break;
                     ++hi;
@@ -380,7 +397,10 @@ class MMU_IIgs : public MMU {
         virtual void reset(bool cold_start = false) override;
         void debug_dump(DebugFormatter *df);
 
-        inline void set_clock(NClockII *clock) { this->clock = clock; }
+        inline void set_clock(NClockII *clock) {
+            this->clock = clock;
+            if (clock) clock->set_ludicrous_notify(&MMU_IIgs::on_ludicrous, this);
+        }
         inline void set_clock_mode(clock_mode_t mode) { clock->set_clock_mode(mode); }
         inline void set_next_cycle_type(cycle_type_t type) { if (clock) ((NClockIIgs *)clock)->set_next_cycle_type(type); }
         inline void set_slow_mode(bool value) { ((NClockIIgs *)clock)->set_slow_mode(value); }
