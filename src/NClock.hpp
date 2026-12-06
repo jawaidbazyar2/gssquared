@@ -109,6 +109,11 @@ protected:
     clock_mode_t clock_mode = INVALID_CLOCK_MODE;
     void (*ludicrous_notify)(void *) = nullptr;
     void *ludicrous_notify_ctx = nullptr;
+    // NClockIIgs publishes &cycle_type. The hot-path pointer aliases it only
+    // in CLOCK_FREE_RUN, so a cache-hit read can latch FAST_ROM without a
+    // virtual call. Null on every other clock and at every other speed.
+    cycle_type_t *gs_cycle_type = nullptr;
+    cycle_type_t *ludicrous_cached_read_type = nullptr;
 
     // tight integration aka cross-dependency here.
     uint64_t video_cycle_14M_count = 0;  // 14MHz cycles since last video cycle
@@ -283,8 +288,23 @@ public:
             cpu_per_14m = 1;
         }
         reload_fast_cycles();
+        // A FAST_ROM latch left by a ludicrous cache hit is a batch charge,
+        // not a per-cycle MMU request. Drop it when leaving ludicrous.
+        if (was_ludicrous && mode != CLOCK_FREE_RUN && gs_cycle_type
+            && *gs_cycle_type == CYCLE_TYPE_FAST_ROM) {
+            *gs_cycle_type = CYCLE_TYPE_FAST;
+        }
+        ludicrous_cached_read_type = (mode == CLOCK_FREE_RUN) ? gs_cycle_type : nullptr;
         if (was_ludicrous != (mode == CLOCK_FREE_RUN) && ludicrous_notify)
             ludicrous_notify(ludicrous_notify_ctx);
+    }
+
+    // Ludicrous only. A read served from the cache (RAM or ROM) is charged as
+    // FAST_ROM when this batch closes. SYNC already latched by the MMU stays.
+    inline void note_cached_read() {
+        cycle_type_t *t = ludicrous_cached_read_type;
+        if (t != nullptr && *t == CYCLE_TYPE_FAST)
+            *t = CYCLE_TYPE_FAST_ROM;
     }
 
     // I forget who uses this.
@@ -426,6 +446,8 @@ protected:
     public:
     NClockIIgs(clock_set_t clock_set = CLOCK_SET_US, clock_mode_t clock_mode = CLOCK_2_8MHZ) : NClockII(clock_set, clock_mode) {
         clock_mode = CLOCK_2_8MHZ;
+        gs_cycle_type = &cycle_type;
+        ludicrous_cached_read_type = (get_clock_mode() == CLOCK_FREE_RUN) ? &cycle_type : nullptr;
         NClockIIgs::reload_fast_cycles();
     }
 

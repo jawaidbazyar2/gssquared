@@ -279,6 +279,13 @@ private:
         uint32_t fast_cycles_rem;
     };
 
+    // A byte served from a read-cache range. In ludicrous this latches FAST_ROM
+    // for the batch; every other speed the call is a null check.
+    static GS2_FORCE_INLINE ColdReadResult cached_read_byte(const BusCtx *bus, uint8_t data, uint32_t fast_cycles_rem) {
+        bus->clk->note_cached_read();
+        return {data, fast_cycles_rem};
+    }
+
     GS2_COLD
     static uint32_t clock_slow_tick(NClock *clk) {
         return clk->slow_tick_fast_cycles();
@@ -336,7 +343,7 @@ private:
                 ReadRange hit = *slot1;
                 *slot1 = *slot0;
                 *slot0 = hit;
-                return {hit.ptr[off1], fast_cycles_rem};
+                return cached_read_byte(bus, hit.ptr[off1], fast_cycles_rem);
             }
         } else {
             slot0->len = 0;
@@ -349,7 +356,7 @@ private:
             if constexpr (FetchCacheTraits::check_epoch) {
                 epoch = bus->mmu->get_read_map_epoch();
             }
-            return {range.ptr[addr - range.base], fast_cycles_rem};
+            return cached_read_byte(bus, range.ptr[addr - range.base], fast_cycles_rem);
         }
         if ((addr & 0xF000u) == 0xC000u) {
             return bus_read_io_slow(bus, addr, fast_cycles_rem);
@@ -449,7 +456,7 @@ static GS2_FORCE_INLINE ColdReadResult bus_read_raw(const BusCtx *bus, uint32_t 
         if (__builtin_expect(epoch_ok, 1)) {
             const uint32_t off0 = a - c->dread0.base;
             if (__builtin_expect(off0 < c->dread0.len, 1)) {
-                return {c->dread0.ptr[off0], fast_cycles_rem};
+                return cached_read_byte(bus, c->dread0.ptr[off0], fast_cycles_rem);
             }
         }
         return range_cache_miss(bus, true, a, epoch_ok, fast_cycles_rem);
@@ -743,7 +750,7 @@ static GS2_FORCE_INLINE ColdReadResult fetch_byte_raw(const BusCtx *bus, uint32_
         if (__builtin_expect(epoch_ok, 1)) {
             const uint32_t off0 = fpc - c->icache0.base;
             if (__builtin_expect(off0 < c->icache0.len, 1)) {
-                return {c->icache0.ptr[off0], fast_cycles_rem};
+                return cached_read_byte(bus, c->icache0.ptr[off0], fast_cycles_rem);
             }
         }
         return range_cache_miss(bus, false, fpc, epoch_ok, fast_cycles_rem);

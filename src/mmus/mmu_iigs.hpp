@@ -123,8 +123,8 @@ class MMU_IIgs : public MMU {
             MMU::write(address, value);
         }
 
-        // Ludicrous bills ROM as fast RAM, so those bytes may live in the read cache.
-        // Any other speed keeps CYCLE_TYPE_FAST_ROM (no refresh stretch).
+        // Ludicrous cache-hit reads (RAM and ROM) are charged as FAST_ROM.
+        // Any other speed leaves ROM uncached so each access sets FAST_ROM itself.
         inline bool cache_fast_rom() const {
             return clock != nullptr && clock->get_clock_mode() == CLOCK_FREE_RUN;
         }
