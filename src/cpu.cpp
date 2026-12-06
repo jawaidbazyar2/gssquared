@@ -45,6 +45,7 @@ void cpu_state::set_processor(processor_type new_cpu_type) {
 void cpu_state::reset() {
     halt = 0; // if we were STPed etc.
     clock_stopped = false;
+    const bool old_i = (p & FLAG_I) != 0;
     I = 1; // set interrupt flag.
     //skip_next_irq_check = 0;
     //ICHANGE = false;
@@ -52,6 +53,8 @@ void cpu_state::reset() {
     rdy = false;
     //pc = read_word(RESET_VECTOR);
     core->reset(this);
+    if (core)
+        core->note_i_changed(this, old_i);
 }
 
 void cpu_state::set_wdm_handler(uint8_t operand, wdm_handler_t handler) {

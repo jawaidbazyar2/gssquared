@@ -81,8 +81,11 @@ computer_t::computer_t(NClockII *clock) {
     // allocate IRQ controller
     irq_control = new InterruptController();
     // On update, force change in CPU.
-    irq_control->register_irq_receiver([this](bool irq_asserted) {
-        cpu->irq_asserted = irq_asserted;
+    irq_control->register_irq_receiver([this](bool level) {
+        if (cpu->cpun)
+            cpu->cpun->set_irq_level(cpu, level);
+        else
+            cpu->irq_asserted = level;
     });
     register_debug_display_handler(
         "irq",

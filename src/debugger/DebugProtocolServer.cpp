@@ -900,7 +900,10 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
                     cpu->d = d;
                 }
                 if (mask & kRegP) {
+                    const bool old_i = (cpu->p & FLAG_I) != 0;
                     cpu->p = p;
+                    if (cpu->core)
+                        cpu->core->note_i_changed(cpu, old_i);
                 }
                 if (mask & kRegE) {
                     cpu->E = e;

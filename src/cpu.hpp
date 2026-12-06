@@ -186,7 +186,6 @@ struct cpu_regs {
         uint8_t p;  /* Processor Status Register */
     };
     uint8_t E : 1;  /* Emulation Flag */
-    uint8_t irq_pipe = 0;
 };
 
 struct cpu_state : public cpu_regs {
@@ -194,7 +193,11 @@ struct cpu_state : public cpu_regs {
 
     uint8_t halt = 0; /* == 1 is HLT instruction halt; == 2 is user halt */
 
-    bool irq_asserted = 0; /** bits 0-7 correspond to various IRQ sources */
+    bool irq_asserted = false; /* live IRQ line */
+    bool irq_active = false; /* a stamp may still disagree with the live level at the penultimate */
+    uint64_t irq_change_cycle = 0; /* architectural cycle of the last real IRQ-line edge */
+    uint64_t irq_change_cycle_prev = 0; /* stamp restored when a same-cycle edge cancels */
+    uint64_t i_change_cycle = 0; /* architectural cycle of the last I-bit edge */
     uint64_t reset_asserted = 0; /** bits 0-10 correspond to various RESET sources. */
     bool _reset_pending = false; /* if set, the CPU is in the process of resetting */
 
@@ -266,6 +269,30 @@ struct cpu_state : public cpu_regs {
 #define FLAG_UNUSED   0b00100000 /* 0x20 */
 #define FLAG_V        0b01000000 /* 0x40 */
 #define FLAG_N        0b10000000 /* 0x80 */
+
+inline void BaseCPU::set_irq_level(cpu_state *cpu, bool level) {
+    if (level == cpu->irq_asserted)
+        return;
+    const uint64_t c = clock->get_cycles();
+    if (c == cpu->irq_change_cycle) {
+        cpu->irq_asserted = level;
+        cpu->irq_change_cycle = cpu->irq_change_cycle_prev;
+        cpu->irq_active = true;
+        return;
+    }
+    cpu->irq_change_cycle_prev = cpu->irq_change_cycle;
+    cpu->irq_asserted = level;
+    cpu->irq_change_cycle = c;
+    cpu->irq_active = true;
+}
+
+inline void BaseCPU::note_i_changed(cpu_state *cpu, bool old_i) {
+    const bool now = (cpu->p & FLAG_I) != 0;
+    if (now == old_i)
+        return;
+    cpu->i_change_cycle = clock->get_cycles();
+    cpu->irq_active = true;
+}
 
 extern struct cpu_state *CPUs[MAX_CPUS];
 

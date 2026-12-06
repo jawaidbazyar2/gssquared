@@ -39,6 +39,16 @@ public:
     virtual void reset(cpu_state *cpu) = 0;
     virtual const char *get_name() = 0;
     virtual void set_clock(NClock *clock) { this->clock = clock; }
+
+    // IRQ line edges. Callers run only after a clock commit or after cpu.add,
+    // so get_cycles() is the architectural cycle. A second edge with the same
+    // cycle restores the previous stamp: a raise and a clear in one flush
+    // never reach a sample.
+    void set_irq_level(cpu_state *cpu, bool level);
+
+    // I-bit edge outside the instruction batch (reset, debugger). The batch
+    // is committed, so get_cycles() matches the architectural cycle.
+    void note_i_changed(cpu_state *cpu, bool old_i);
 };
 
 // cpu_traits.hpp

@@ -104,7 +104,6 @@ struct Registers_M8_X8 {
     uint8_t y_dummy;
     uint16_t d;
     uint8_t p;
-    uint8_t irq_pipe;
 };
 
 struct Registers_M8_X16 {
@@ -123,7 +122,6 @@ struct Registers_M8_X16 {
     uint16_t y;
     uint16_t d;
     uint8_t p;
-    uint8_t irq_pipe;
 };
 
 struct Registers_M16_X8 {
@@ -141,7 +139,6 @@ struct Registers_M16_X8 {
     uint8_t y_dummy;
     uint16_t d;
     uint8_t p;
-    uint8_t irq_pipe;
 };
 
 struct Registers_M16_X16 {
@@ -157,7 +154,6 @@ struct Registers_M16_X16 {
     uint16_t y;
     uint16_t d;
     uint8_t p;
-    uint8_t irq_pipe;
 };
 
 static_assert(offsetof(Registers_M8_X8, a) == offsetof(Registers_M8_X8, c));
@@ -190,7 +186,6 @@ private:
         using Registers::y;
         using Registers::d;
         using Registers::p;
-        using Registers::irq_pipe;
         uint32_t fast_cycles_rem; // local down-counter synced to clk on slow-path/I/O/exit
 
         GS2_FORCE_INLINE void load_from(cpu_state *s) {
@@ -203,7 +198,6 @@ private:
             y = static_cast<decltype(y)>(s->y);
             d = s->d;
             p = s->p;
-            irq_pipe = s->irq_pipe;
         }
 
         GS2_FORCE_INLINE void store_back(cpu_state *s) const {
@@ -218,7 +212,6 @@ private:
             s->y = y;
             s->d = d;
             s->p = p;
-            s->irq_pipe = irq_pipe;
         }
 
         GS2_FORCE_INLINE Regs(cpu_state *s, NClock *clock)
@@ -380,9 +373,17 @@ public:
     CPU6502Core(NClock *clock) : BaseCPU(clock) {
     }
 
+    // Stamp only a real I edge. The architectural cycle includes uncommitted
+    // fast cycles, so a CLI/SEI/PLP write on the last cycle compares equal to
+    // `end` and the penultimate still sees the old I.
+    GS2_FORCE_INLINE void note_i_edge(Regs &r, const BusCtx *bus, bool old_i) {
+        if (r.get_I() == old_i)
+            return;
+        bus->state->i_change_cycle = bus->clk->get_cycles_with_rem(r.fast_cycles_rem);
+        bus->state->irq_active = true;
+    }
+
     GS2_FORCE_INLINE void incr_cycles(Regs &r, const BusCtx *bus) {
-        // this has the loss down to 13emhz.
-        r.irq_pipe = static_cast<uint8_t>((r.irq_pipe << 1) | ((!r.get_I()) & bus->state->irq_asserted)); // T2: Test IRQ and I penultimate
         if (__builtin_expect(--r.fast_cycles_rem == 0, 0)) {
             r.fast_cycles_rem = clock_slow_tick(bus->clk);
         }
@@ -405,7 +406,10 @@ public:
             cpu->rdy = false;
             cpu->_reset_pending = true;
         } else { // TODO: confirm this is correct for all CPUs and then take out of the if above.
+            const bool old_i = (cpu->p & FLAG_I) != 0;
             cpu->I = 1;
+            if (!old_i)
+                cpu->i_change_cycle = clock->get_cycles();
             cpu->_reset_pending = true;
             //cpu->EFFI = 1;    
         }
@@ -2269,13 +2273,17 @@ GS2_FORCE_INLINE void brk_cop(Regs &r, const BusCtx *bus, uint16_t vector) {
         if constexpr (CPUTraits::e_mode) push_byte(r, bus, r.p | FLAG_B | FLAG_UNUSED);
         else push_byte(r, bus, r.p); 
         
+        const bool old_i = r.get_I();
         r.p = static_cast<uint8_t>((r.p | FLAG_I) & ~FLAG_D); // interrupt disable = 1, decimal = 0
+        note_i_edge(r, bus, old_i);
         r.pc = read_word_bank0(r, bus, vector);
         r.pb_24 = 0;
     } else {
         push_word(r, bus, r.pc); // pc of BRK signature byte
         push_byte(r, bus, r.p | FLAG_B | FLAG_UNUSED); // break flag and Unused bit set to 1.
+        const bool old_i = r.get_I();
         r.set_I(true); // interrupt disable flag set to 1.
+        note_i_edge(r, bus, old_i);
         if constexpr (CPUTraits::has_65c02_ops) {
             r.set_D(false); // turn off decimal mode on brk and interrupts
         }
@@ -2409,9 +2417,23 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
         continue;
     }
 
-    //if (!cpu->EFFI && cpu->irq_asserted) { // if IRQ is not disabled, and IRQ is asserted, handle it.
-    //if (!cpu->I && (cpu->irq_pipe & 0x02)) { // T1: look back 2 cycles for IRQ assertion
-    if (r.irq_pipe & 0x02) { // T2: look back 2 cycles for IRQ assertion AND I
+    // T2: the handler runs when the penultimate cycle sampled I clear and the line high.
+    // irq_active means a stamp may still disagree with the live level. While it is
+    // clear, both stamps are already older than the penultimate, so the live levels apply.
+    bool take_irq = false;
+    if (__builtin_expect(bus->state->irq_active, 0)) {
+        const uint64_t end = bus->clk->get_cycles_with_rem(r.fast_cycles_rem);
+        if (end >= 2) {
+            const bool irq_pen = (bus->state->irq_change_cycle < end - 1) ? bus->state->irq_asserted : !bus->state->irq_asserted;
+            const bool i_pen = (bus->state->i_change_cycle < end - 1) ? r.get_I() : !r.get_I();
+            take_irq = !i_pen && irq_pen;
+            if (bus->state->irq_change_cycle < end - 1 && bus->state->i_change_cycle < end - 1)
+                bus->state->irq_active = false;
+        }
+    } else if (__builtin_expect((r.p & FLAG_I) == 0, 0) && bus->state->irq_asserted) {
+        take_irq = true;
+    }
+    if (take_irq) {
         if constexpr ((CPUTraits::has_65816_ops)) {
             // Discarded opcode fetch: native IRQ is 8 cycles (incl. push PB),
             // e-mode is 7. Without this, both are one cycle short.
@@ -2424,7 +2446,9 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::e_mode) push_byte(r, bus, (r.p & ~FLAG_B) | FLAG_UNUSED); // break flag and Unused bit set to 1.
             else push_byte(r, bus, r.p);
 
+            const bool old_i = r.get_I();
             r.p = static_cast<uint8_t>((r.p | FLAG_I) & ~FLAG_D); // interrupt disable = 1, decimal = 0
+            note_i_edge(r, bus, old_i);
             if constexpr (!CPUTraits::e_mode) r.pc = read_word_bank0(r, bus, N_IRQ_VECTOR);
             else r.pc = read_word_bank0(r, bus, IRQ_VECTOR);
             r.pb_24 = 0;
@@ -2436,7 +2460,9 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             phantom_read_ign(r, bus, make_pc_long(r, r.pc));
             push_word(r, bus, r.pc); // push current PC
             push_byte(r, bus, (r.p & ~FLAG_B) | FLAG_UNUSED); // break flag = 0, Unused bit set to 1.
+            const bool old_i = r.get_I();
             r.set_I(true); // interrupt disable flag set to 1.
+            note_i_edge(r, bus, old_i);
             if constexpr (CPUTraits::has_65c02_ops) {
                 r.set_D(false); // turn off decimal mode on brk and interrupts
             }
@@ -3589,7 +3615,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_PLP_IMP: /* PLP Implied */
             {
-                //cpu->EFFI = cpu->I;
+                const bool old_i = r.get_I();
                 if constexpr (CPUTraits::has_65816_ops && !CPUTraits::e_mode) {
                     stack_pull(r, bus, r.p);
                     // TODO: perform x mode switch check here.
@@ -3607,10 +3633,8 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 } else {
                     stack_pull(r, bus, r.p);
                     r.p &= ~FLAG_B; // break flag is cleared.
-                }               
-                if constexpr (CPUTraits::has_65816_ops) {
-                    //cpu->EFFI = cpu->I;
                 }
+                note_i_edge(r, bus, old_i);
             }
             break;
 
@@ -4091,6 +4115,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 if constexpr (CPUTraits::has_65816_ops) {
                     // "different order from N6502"
                     byte_t oldp = r.p & (FLAG_B | FLAG_UNUSED);
+                    const bool old_i = r.get_I();
 
                     phantom_read_ign(r, bus, make_pc_long(r, r.pc));
                     phantom_read_ign(r, bus, make_pc_long(r, r.pc));
@@ -4101,6 +4126,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                         p = p & ~(FLAG_B | FLAG_UNUSED);
                         r.p = p | oldp;
                     }
+                    note_i_edge(r, bus, old_i);
                     if (r.get_X_flag()) {
                         r.clear_xy_hi();
                     }
@@ -4115,12 +4141,14 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                     // pop status register "ignore B | unused" which I think means don't change them.
                     // can't find reference for order of RTI bus operations on 6502.
                     byte_t oldp = r.p & (FLAG_B | FLAG_UNUSED);
+                    const bool old_i = r.get_I();
                     
                     phantom_read_ign(r, bus, make_pc_long(r, r.pc));
                     phantom_read_ign(r, bus, make_pc_long(r, r.pc));
 
                     byte_t p = pop_byte(r, bus) & ~(FLAG_B | FLAG_UNUSED);
                     r.p = p | oldp;
+                    note_i_edge(r, bus, old_i);
 
                     r.pc = pop_word(r, bus);
 
@@ -4175,14 +4203,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_CLI_IMP: /* CLI Implied */
             {
-                //cpu->EFFI = cpu->I;
-                //if (cpu->I) cpu->skip_next_irq_check = 1; // TODO: this can be cpu->skip_next_irq_check = cpu->I; test after change.
-                
+                const bool old_i = r.get_I();
                 phantom_read_ign(r, bus, make_pc_long(r, r.pc));
                 r.set_I(false);
-                /* if constexpr (CPUTraits::has_65816_ops) {
-                    cpu->EFFI = cpu->I;
-                } */
+                note_i_edge(r, bus, old_i);
             }
             break;
 
@@ -4202,12 +4226,10 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
 
         case OP_SEI_IMP: /* SEI Implied */
             {
-                //FI = cpu->I;
+                const bool old_i = r.get_I();
                 phantom_read_ign(r, bus, make_pc_long(r, r.pc));
                 r.set_I(true);
-                /* if constexpr (CPUTraits::has_65816_ops) {
-                    cpu->EFFI = cpu->I;
-                } */
+                note_i_edge(r, bus, old_i);
             }
             break;
 
@@ -4345,11 +4367,13 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
             if constexpr (CPUTraits::has_65816_ops) {
                 byte_t N;
                 read_imm(r, bus, N);
+                const bool old_i = r.get_I();
                 r.p &= ~N;
                 if constexpr (CPUTraits::e_mode) {
                     r.p |= 0x30; // "if e flag is 1 m and x flags are forced to 1". this will not change register width.
                     r.force_sp_page1();
                 }
+                note_i_edge(r, bus, old_i);
                 phantom_read_ign(r, bus, make_pc_long(r, r.pc)); // 2a
                 if constexpr (!CPUTraits::e_mode) {
                     if (mode_mismatch(r)) {
@@ -4366,6 +4390,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                 byte_t N;
                 read_imm(r, bus, N);
 
+                const bool old_i = r.get_I();
                 r.p |= N;
                 if constexpr (CPUTraits::e_mode) {
                     r.p |= 0x30; // "if e flag is 1 m and x flags are forced to 1". this will not change register width.
@@ -4374,6 +4399,7 @@ int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason
                         r.clear_xy_hi();
                     }
                 }
+                note_i_edge(r, bus, old_i);
                 phantom_read_ign(r, bus, make_pc_long(r, r.pc)); // 2a
                 if constexpr (!CPUTraits::e_mode) {
                     if (mode_mismatch(r)) {
