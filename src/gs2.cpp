@@ -552,9 +552,11 @@ bool run_one_frame(computer_t *computer) {
                     }
                 }
             } else {
+                constexpr int kCpuBatchMax = 128;
                 while (SDL_GetTicksNS() < deadline) {
                     clock->process_due();
-                    (cpu->cpun->execute_next)(cpu);
+                    const int batch = clock->max_safe_batch_insns(kCpuBatchMax);
+                    (cpu->cpun->execute_batch)(cpu, batch);
                     if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
                         clock->next_frame();
                     }
@@ -632,9 +634,11 @@ bool run_one_frame(computer_t *computer) {
 
             }
         } else { // skip all debug checks if debug window is not open - this may seem repetitious but it saves all kinds of cycles where every cycle counts 
+            constexpr int kCpuBatchMax = 128;
             while (clock->get_c14m() < clock->get_frame_end_c14M()) {
                 clock->process_due();
-                (cpu->cpun->execute_next)(cpu);
+                const int batch = clock->max_safe_batch_insns(kCpuBatchMax);
+                (cpu->cpun->execute_batch)(cpu, batch);
             }
         }
 

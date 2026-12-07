@@ -123,6 +123,95 @@ class MMU_IIgs : public MMU {
             MMU::write(address, value);
         }
 
+        // Ludicrous cache-hit reads (RAM and ROM) are charged as FAST_ROM.
+        // Any other speed leaves ROM uncached so each access sets FAST_ROM itself.
+        inline bool cache_fast_rom() const {
+            return clock != nullptr && clock->get_clock_mode() == CLOCK_FREE_RUN;
+        }
+
+        static void on_ludicrous(void *self) {
+            static_cast<MMU_IIgs *>(self)->invalidate_fetch_cache();
+        }
+
+        // Host pointer for one 256-byte page in a shadowed fast-RAM bank, or
+        // nullptr when the page has side effects / non-default cycle timing.
+        const uint8_t *resolve_shadow_read_page(uint32_t bank, uint32_t page) {
+            uint32_t eff = (bank << 16) | (page << 8);
+            if (is_iolc_shadowed()) {
+                if (page >= 0xC0u && page <= 0xCFu) return nullptr; // I/O: side effects + CYCLE_TYPE_SYNC
+                if (page >= 0xD0u) {
+                    if (!is_lc_read_enable()) {
+                        if (!cache_fast_rom()) return nullptr; // LC ROM: preserve CYCLE_TYPE_FAST_ROM
+                        return main_rom + rom_bank_ff_offset() + mega_rom_offset(static_cast<uint16_t>(page << 8));
+                    }
+                    if (!is_lc_bank1() && page <= 0xDFu) {
+                        eff -= 0x1000u; // bank 2 lives at $C000
+                    }
+                }
+            }
+            eff += calc_aux_read(eff);
+            if (eff >= get_memory_size()) return nullptr;
+            return main_ram + (eff & ~0xFFu);
+        }
+
+        ReadRange get_read_range(uint32_t address) override {
+            const bool rom_space = address >= ROM_SPACE_BASE;
+            if (rom_space && !cache_fast_rom()) return {}; // preserve CYCLE_TYPE_FAST_ROM timing
+            const uint32_t bank = address >> 16;
+            assert(bank < static_cast<uint32_t>(num_pages));
+            uint8_t *p0 = read_p[bank];
+            if (p0 != nullptr) {
+                uint32_t lo = bank;
+                uint32_t hi = bank;
+                // RAM scans stop at $EF. ROM scans stay inside $F0-$FF.
+                const uint32_t scan_lo = rom_space ? 0xF0u : 0u;
+                const uint32_t scan_hi = rom_space
+                    ? static_cast<uint32_t>(num_pages) - 1
+                    : ((0xEFu < static_cast<uint32_t>(num_pages) - 1) ? 0xEFu
+                                                                     : static_cast<uint32_t>(num_pages) - 1);
+                while (lo > scan_lo) {
+                    uint8_t *p = read_p[lo - 1];
+                    if (!read_ptr_contiguous(p, p0, lo - 1, bank, BANK_SIZE)) break;
+                    --lo;
+                }
+                while (hi < scan_hi) {
+                    uint8_t *p = read_p[hi + 1];
+                    if (!read_ptr_contiguous(p, p0, hi + 1, bank, BANK_SIZE)) break;
+                    ++hi;
+                }
+                const uint32_t base = lo << 16;
+                const uint32_t len = (hi - lo + 1) * BANK_SIZE;
+                const uint8_t *ptr = reinterpret_cast<const uint8_t *>(
+                    reinterpret_cast<uintptr_t>(p0) - static_cast<uintptr_t>(bank - lo) * BANK_SIZE);
+                return {ptr, base, len};
+            }
+            // Shadowed fast RAM banks ($00/$01, or $00..ram_banks-1 when SPEED_SHADOW_ALL).
+            // Banks $E0/$E1 are Mega II (CYCLE_TYPE_SYNC) and unpopulated banks float.
+            if (bank >= ram_banks || bank == 0xE0u || bank == 0xE1u) return {};
+
+            const uint32_t page = (address >> 8) & 0xFFu;
+            const uint8_t *sp0 = resolve_shadow_read_page(bank, page);
+            if (sp0 == nullptr) return {};
+
+            uint32_t lo = page;
+            uint32_t hi = page;
+            while (lo > 0) {
+                const uint8_t *p = resolve_shadow_read_page(bank, lo - 1);
+                if (!read_ptr_contiguous(p, sp0, lo - 1, page, 256u)) break;
+                --lo;
+            }
+            while (hi < 0xFFu) {
+                const uint8_t *p = resolve_shadow_read_page(bank, hi + 1);
+                if (!read_ptr_contiguous(p, sp0, hi + 1, page, 256u)) break;
+                ++hi;
+            }
+            const uint32_t base = (bank << 16) | (lo << 8);
+            const uint32_t len = (hi - lo + 1) << 8;
+            const uint8_t *ptr = reinterpret_cast<const uint8_t *>(
+                reinterpret_cast<uintptr_t>(sp0) - static_cast<uintptr_t>(page - lo) * 256u);
+            return {ptr, base, len};
+        }
+
         /* Odd $2000-$3FFF: (HGR1 clear AND AUXHGR clear) OR SHR clear.
            Odd $4000-$5FFF: (HGR2 clear AND AUXHGR clear) OR SHR clear. */
         inline bool shadow_is_enabled(uint32_t address) {
@@ -197,7 +286,11 @@ class MMU_IIgs : public MMU {
             return 0x1'0000 | a16;
         }
 
-        inline void set_shadow_register(uint8_t value) { if (DEBUG(DEBUG_MMUGS)) printf("setting shadow register: %02X\n", value); reg_shadow = value; }
+        inline void set_shadow_register(uint8_t value) {
+            if (DEBUG(DEBUG_MMUGS)) printf("setting shadow register: %02X\n", value);
+            if ((reg_shadow ^ value) & SHADOW_INH_IOLC) invalidate_fetch_cache();
+            reg_shadow = value;
+        }
         inline void set_speed_register(uint8_t value) { 
             if (DEBUG(DEBUG_MMUGS)) printf("setting speed register: %02X\n", value); 
             reg_speed = value;
@@ -209,6 +302,7 @@ class MMU_IIgs : public MMU {
             reg_state = value; 
             ll.FF_READ_ENABLE = !g_rdrom; // sync LC state with state reg 
             ll.FF_BANK_1 = !g_lcbnk2; // this was missing.. 
+            if (changed != 0) invalidate_fetch_cache();
             if (!map_initialized) return;
             // ROM 03 keeps ROMBANK in this register and does not rebuild ROM for it.
             if (is_rom03 && (changed & ~0x02) == 0) return;
@@ -228,9 +322,17 @@ class MMU_IIgs : public MMU {
         void set_ram_shadow_banks();
         //void shadow_register(uint16_t address, bool rw); // track accesses to softswitches the FPI also tracks.
         inline bool is_lc_bank1() { return ll.FF_BANK_1 == 1; }
-        inline void set_lc_bank1(bool value) { ll.FF_BANK_1 = value; g_lcbnk2 = !value; }
+        inline void set_lc_bank1(bool value) {
+            if (ll.FF_BANK_1 != value || g_lcbnk2 != !value) invalidate_fetch_cache();
+            ll.FF_BANK_1 = value;
+            g_lcbnk2 = !value;
+        }
         inline bool is_lc_read_enable() { return ll.FF_READ_ENABLE == 1; }
-        inline void set_lc_read_enable(bool value) { ll.FF_READ_ENABLE = value; g_rdrom = !value; }
+        inline void set_lc_read_enable(bool value) {
+            if (ll.FF_READ_ENABLE != value || g_rdrom != !value) invalidate_fetch_cache();
+            ll.FF_READ_ENABLE = value;
+            g_rdrom = !value;
+        }
         inline bool is_lc_pre_write() { return ll.FF_PRE_WRITE == 1; }
         inline void set_lc_pre_write(bool value) { ll.FF_PRE_WRITE = value; }
         inline bool is_lc_write_enable() { return ll._FF_WRITE_ENABLE == 0; } // reverse sense since this is active low
@@ -295,7 +397,10 @@ class MMU_IIgs : public MMU {
         virtual void reset(bool cold_start = false) override;
         void debug_dump(DebugFormatter *df);
 
-        inline void set_clock(NClockII *clock) { this->clock = clock; }
+        inline void set_clock(NClockII *clock) {
+            this->clock = clock;
+            if (clock) clock->set_ludicrous_notify(&MMU_IIgs::on_ludicrous, this);
+        }
         inline void set_clock_mode(clock_mode_t mode) { clock->set_clock_mode(mode); }
         inline void set_next_cycle_type(cycle_type_t type) { if (clock) ((NClockIIgs *)clock)->set_next_cycle_type(type); }
         inline void set_slow_mode(bool value) { ((NClockIIgs *)clock)->set_slow_mode(value); }
