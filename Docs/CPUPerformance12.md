@@ -207,9 +207,9 @@ Replace `MMU::get_fetch_page(uint32_t)` with unified virtual range methods on `M
 * **Reads (`icache` & `dread`)**: same semantics as the prior `get_fetch_page` — every byte in the returned range has no read side effects and uses default cycle timing.
   * `MMU_II` / `MMU_IIe2`: excludes `$C000-$CFFF` (I/O and slot `$C1-$CF` C800 side effects).
   * `MMU_IIgs`: excludes `$F00000-$FFFFFF` (`CYCLE_TYPE_FAST_ROM`), banks `$E0/$E1` (Mega II `CYCLE_TYPE_SYNC`), unpopulated banks, and when IOLC is shadowed: `$C0-$CF` (I/O + `SYNC`) and `$D0-$FF` when LC read is ROM (`CYCLE_TYPE_FAST_ROM`).
-* **Writes (`dwrite`)**: every byte in the returned range is writable RAM with no `write_h`, no `shadow_h` / no IIgs video shadowing (`shadow_is_enabled()`), and default cycle timing.
-  * `MMU` / `MMU_II` / `MMU_IIe2`: requires `write_p[page] != nullptr && write_h[page].write == nullptr && shadow_h[page].write == nullptr` (and not `$Cxxx` on `MMU_II`).
-  * `MMU_IIgs`: excludes `$F00000-$FFFFFF`, `$E0/$E1`, unpopulated banks; on shadowed banks excludes `$C0-$CF` (when IOLC shadowed), `$D0-$FF` when LC write is disabled, and any page where `shadow_is_enabled(eff)` is true (Text1, Text2 on ROM03, HGR1/2, SHR, odd-bank AUXHGR).
+* **Writes (`dwrite`)**: every byte in the returned range is one plain store to writable RAM. No `write_h`, no `shadow_h`, no IIgs video shadow copy, and no cycle-type change. See [Write Cache Requirements](#write-cache-requirements).
+  * `MMU` / `MMU_II` / `MMU_IIe2`: requires `write_p[page] != nullptr && write_h[page].write == nullptr && shadow_h[page].write == nullptr` (and not `$Cxxx` on `MMU_II` / `MMU_IIe`).
+  * `MMU_IIgs`: excludes `$F00000-$FFFFFF`, `$E0/$E1`, unpopulated banks. On shadowed banks (`write_p` null, `write_h` = `bank_shadow_write`), exclude `$C0-$CF` while IOLC is shadowed, `$D0-$FF` while LC write is disabled, and any page where `shadow_is_enabled(eff)` is true (Text1, Text2 on ROM03, HGR1/2, SHR, odd-bank AUXHGR). Flat `write_p` banks do not consult `shadow_is_enabled`.
 
 **Deriving ranges without duplicated region logic (cold miss path only):**
 
@@ -227,12 +227,63 @@ Maintain independent monotonic generation counters on `MMU`:
 
 * `read_map_epoch` (existing): guards `icache` and `dread`.
 * `write_map_epoch` (new, with `get_write_map_epoch()` / `invalidate_write_cache()`): guards `dwrite`.
-  * Base `MMU`: increment in `map_page_both`, `map_page_read_only`, `map_page_write`, `set_page_write_h`, `set_page_shadow`, `set_page_table_entry`.
-  * `MMU_IIgs`: increment on `aux_write_flags` change, **any** bit change in `reg_shadow` (unlike reads, which only depend on `SHADOW_INH_IOLC`), `SPEED_SHADOW_ALL` change, `set_lc_bank1`, `set_lc_write_enable`, and `reset`.
+  * Base `MMU`: increment in `map_page_both`, `map_page_read_only` (it clears `write_p`), `map_page_write`, `set_page_write_h`, `set_page_shadow`, `set_page_table_entry`. `map_page_read` leaves the write epoch alone.
+  * `MMU_IIgs`: increment on the `MMU_IIgs` object when `aux_write_flags` changes inside `megaii_compose_map`, on **any** bit change in `reg_shadow` (reads only depend on `SHADOW_INH_IOLC`), on `SPEED_SHADOW_ALL` / `set_ram_shadow_banks`, in `set_lc_bank1`, in `set_lc_write_enable`, and on `reset`.
+  * Mega II `map_page_write` bumps that object's epoch only. Bank `$00`/`$01` CPU stores resolve through `aux_write_flags` and `bank_shadow_write`, so a bump on the Mega II page table does not invalidate the CPU's `dwrite` slots.
 
-Keeping epochs separate ensures `RAMWRT` or video shadow-register changes do not invalidate `icache` or `dread` ranges.
+Keeping epochs separate ensures `RAMWRT` or video shadow-register changes do not invalidate `icache` or `dread` ranges. `megaii_compose_map` already invalidates the read cache only when `aux_read_flags` changes, then stores `aux_write_flags` unconditionally. A `RAMWRT`-only flip, or an `80STORE` / `PAGE2` change that moves text or hires writes, has to bump the write epoch on that same path.
+
+`set_lc_write_enable` bumps nothing today. `$C08x` is uncacheable, and the write epoch has to move inside that handler before the next instruction stores to `$D000`.
+
+### Write Cache Requirements
+
+A `dwrite` hit is one `uint8_t` store at the host address `write()` would have used, followed by the same `incr_cycles` a slow store takes. The slots live next to the read slots in `cpu_state::ReadCaches` (`uint8_t *ptr`, not `const uint8_t *`). The hit test is inline in `bus_write`, matching `bus_read_raw` / `range_cache_miss`: slot 0 in the inline path, slot-1 promote, epoch clear, and refill in a cold `GS2_PRESERVE_MOST` helper. `bus_write_raw` is `GS2_NOINLINE` for every store today; leaving the hit test inside that function makes the cache invisible.
+
+The slot check runs before `(addr & 0xF000) == 0xC000`. A flat fast-RAM range legally contains `$02C000`, and that store is RAM. Bank `$00` `$C000` misses, then the existing commit / event-changed path runs. An uncacheable miss (`len == 0`) leaves warm slots in place, so a text-page store or a soft switch does not evict the stack range. A 16-bit store stays two `bus_write`s. `$03FF`/`$0400` is a hit and then a miss when `$0400` is shadowed.
+
+`get_write_range` is not `get_read_range` with a non-const pointer. The host address is the write destination. An `INC` with `RAMRD` and `RAMWRT` aimed at different banks reads one pointer and writes the other.
+
+| Guest access | Read lands in | Write lands in |
+|---|---|---|
+| `RAMRD` ≠ `RAMWRT`, or `80STORE` / `PAGE2` / `HIRES` splitting text and hires | `aux_read_flags` / `read_p` | `aux_write_flags` / `write_p` |
+| Language card, write enable off | ROM or LC RAM, from read enable | nowhere (`write_p == nullptr`) |
+| Language card bank 2, `$D000–$DFFF` | the `$D000` image | the image parked at `$C000` (`address - 0x1000`) |
+| IIgs shadowed text / hires / SHR | one fast-RAM byte | fast RAM, plus Mega II, plus `CYCLE_TYPE_SYNC` |
+
+Both caches hold pointers into the same RAM, not copies of bytes. A store through the write pointer is visible to the next fetch when that fetch maps at the same host address, so a RAM store does not flush `icache` or `dread`. Neither pointer is `restrict`. Flush the read caches only when the store is a soft switch that already bumps `read_map_epoch`. `invalidate_read_caches()` (`WDM`, `set_mmu`) clears the write slots too.
+
+#### What stays a miss
+
+`write()` does more than a store on the pages below. Caching them drops a side effect or a cycle-type request. The miss path calls `mmu->write` and keeps today's fast-cycle behavior.
+
+* **Video shadow is two stores.** On a shadowed IIgs bank, `bank_shadow_write` stores to fast RAM and, when `shadow_is_enabled` is true on the address after `calc_aux_write`, also calls `megaiiWrite`. `VideoScannerIIgs` reads Mega II RAM, so skipping the copy leaves the screen stale while a later CPU read of bank `$00` still sees the byte. `megaiiWrite` forces `CYCLE_TYPE_SYNC`. `shadow_h` on the base `MMU` is the same shape (a second write after the direct store). Checking `shadow_h` alone misses the IIgs case: production shadowing lives inside `bank_shadow_write`, and `write_h` is set for the whole bank.
+* **Cycle type stays on the slow path.** A cached read calls `note_cached_read()`, which latches `FAST_ROM` for the ludicrous batch. A fast-RAM store does not request a cycle type. A write hit does not call `note_cached_read` and does not clear a latch the fetch already set. `$F00000+` is a no-op store that still sets `FAST_ROM` in `MMU_IIgs::write`. `$E0` / `$E1` always set `SYNC`. `$E1` with the bank latch on is a raw pointer only after that `SYNC`, the linear/SHR remap, and the language-card write check.
+* **Language-card write enable off is a no-op with no cycle-type request.** The read resolver may hand back LC ROM in ludicrous mode. The write resolver returns empty. There is no negative "discard this store" cache: ROM space and write-protected LC RAM are both empty ranges, and only the real `write()` knows which one sets `FAST_ROM`.
+* **`$Cxxx` on `MMU_II` / `MMU_IIe`.** `$C0xx` handlers rewrite the map and move clock events. A write to `$C100–$C7FF` or `$CFFF` also runs the `$C8xx` slot map, including pages that otherwise have a `write_p`.
+
+#### IIgs `resolve_write_page`
+
+Banks `$00` and `$01` (and every bank while `SPEED_SHADOW_ALL` is set) have `write_p == nullptr` and `write_h == bank_shadow_write`. A `write_p` scan returns empty for all of bank `$00`, including zero page and the stack. The shadowed-bank path uses a per-page helper, parallel to `resolve_shadow_read_page`, then scans outward while the host pointers stay contiguous.
+
+`resolve_write_page` follows `bank_shadow_write`:
+
+* Apply `calc_aux_write` before the host pointer and before `shadow_is_enabled`.
+* Language-card gating uses `is_lc_write_enable()`. Bank 2 subtracts `0x1000` from `$D0–$DF` only while writes are enabled, so the `$D000` range stops at `$DFFF` and does not join `$E000`.
+* Drop `$C0–$CF` only while IOLC shadow is on. With IOLC inhibited those pages are ordinary RAM and belong in the range.
+* Drop every page `shadow_is_enabled` accepts after aux resolution. With text and hires shadow on, bank `$00` breaks into runs such as `$0000–$03FF`, `$0800–$1FFF`, and `$6000–$BFFF`.
+* Write enable off yields `nullptr` for `$D0–$FF`. It does not yield a ROM pointer.
+
+Banks with a non-null `write_p` and a null `write_h` (banks `$02+` while `SPEED_SHADOW_ALL` is off) take the flat scan and do not call `shadow_is_enabled`. Those stores do not shadow today; excluding `$0400` there would refuse a plain RAM range. `$E0`, `$E1`, unpopulated banks, and `$F0–$FF` stay empty. A page with both `write_h` and `write_p` set is empty: `write()` calls the handler instead of the pointer.
+
+Clearing a shadow inhibit bit (shadow turns on) makes a previously cached range too long: `$0400` would still hit and skip the Mega II copy. That is why every `reg_shadow` bit bumps the write epoch. Setting the inhibit bit (shadow turns off) leaves the old, shorter range correct until the next miss refills it.
 
 ### Verification
 
-* Update `apps/iigsmmutest` (replacing the `get_fetch_page` check) to validate every byte of ranges returned by `get_read_range()` and `get_write_range()` against `read()` / `write()`, including stale-epoch invalidation across aux, LC, `SHADOW`, and `SPEED_SHADOW_ALL` transitions.
-* Benchmark via `apps/cpuperftest` (and real IIgs/IIe workloads) to confirm net gain and monitor register pressure across all three 2-slot caches (`icache`, `dread`, `dwrite`) on both ARM64 and x86-64.
+* `get_read_range()` against `read()`, as `apps/iigsmmutest` does now.
+* `get_write_range()` against `write()`, with a different oracle than `read()`:
+  * Cacheable address: a direct store to `ptr[addr - base]` and `mmu->write` change the same single byte, leave Mega II unchanged, and leave the cycle type alone.
+  * Shadowed text / hires / SHR address: the range is empty, and `write()` updates both fast RAM and Mega II.
+  * `RAMWRT` only, and a text or hires bit in `$C035`: the read epoch stays put, the write epoch changes, and the write pointer moves.
+  * Language-card bank 2: the `$D000` write pointer is the `$C000` image. Write enable off: empty range, including when the read range is live ROM.
+  * Stale-epoch rejection across aux, LC write enable, LC bank, `SHADOW`, and `SPEED_SHADOW_ALL`.
+* Benchmark via `apps/cpuperftest` (and real IIgs/IIe workloads) to confirm net gain and monitor register pressure across all three 2-slot caches (`icache`, `dread`, `dwrite`) on both ARM64 and x86-64. The write-cache win is zero page, stack, and non-video bank `$00` / `$02+` RAM. Shadowed text and hires stay on `mmu->write`.
