@@ -97,6 +97,9 @@ private:
     bool bridge_pending_{false};
     bool bridge_done_{false};
     uint32_t bridge_type_{0};
+    // Last MOUSEEVENT position (protocol thread), for motion xrel/yrel.
+    float mouse_x_{0.0f};
+    float mouse_y_{0.0f};
     uint32_t bridge_seq_{0};
     uint32_t bridge_arg0_{0};
     uint32_t bridge_arg1_{0};

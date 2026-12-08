@@ -70,6 +70,8 @@ Import path: `clients/python/src` on `PYTHONPATH`, or `pip install -e clients/py
 | `key_event(down, scancode, mod=0)` | One SDL key down/up |
 | `key_down` / `key_up` | Same, for modifiers |
 | `tap_key(scancode, mod=0, hold_s=0.02)` | Down, optional hold, then up |
+| `mouse_event(kind, x, y, button=1)` | One SDL mouse event in window coordinates (`0` move, `1` down, `2` up) |
+| `mouse_move` / `mouse_down` / `mouse_up` | Same, by kind |
 | `type_text(text, delay_s=0.05, hold_s=0.02)` | ASCII US layout KEYEVENT taps; `\n` → Return; `hold_s` between down/up; `delay_s` after each char (**3×** after Return) |
 | `paste_text(text)` | Fill IIe/IIgs paste buffer (`PASTE_TEXT`); one round-trip; guest paces drain. Prefer for long strings |
 | `request(type, payload)` | Raw framed call; raises `ProtocolError` on ERROR |
@@ -246,6 +248,7 @@ IIe-only soft-switch **status** reads (`$C01A` TEXT, `$C01D` HIRES, …) are inv
 | `examples/test_load_mem.py` | `LOADMEM` binary file load (whole file, slice, raw domain, error paths) |
 | `examples/test_video_text.py` | `VIDEO_TEXT` CURRENT + TEXT40/TEXT80 (IIe Enhanced `-p 3`) |
 | `examples/test_media_mount.py` | `MOUNT` / `UNMOUNT` Disk II slot 6 unit 0 (IIe Enhanced `-p 3`) |
+| `examples/test_mouse_event.py` | `MOUSEEVENT` bounds; with `--desktop`, IIgs pointer follows it (GS/OS desktop up) |
 
 All under `clients/python/`. Each file’s header has concrete Usage lines.
 
