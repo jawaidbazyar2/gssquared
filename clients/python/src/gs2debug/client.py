@@ -40,6 +40,7 @@ from .types import (
     GET_TRACE,
     HELLO,
     KEYEVENT,
+    MOUSEEVENT,
     LOADMEM,
     PASTE_TEXT,
     PAUSE,
@@ -639,6 +640,25 @@ class Client:
 
     def key_up(self, scancode: int, mod: int = 0) -> None:
         self.key_event(False, scancode, mod)
+
+    def mouse_event(self, kind: int, x: float, y: float, button: int = 1) -> None:
+        """Send MOUSEEVENT: kind 0 = move to window (x, y), 1 = button down,
+        2 = button up (SDL button number, 1 = left)."""
+        if not self._handshaked:
+            raise RuntimeError("hello() required before mouse_event()")
+        payload = struct.pack("<IffI", kind, float(x), float(y), button)
+        reply = self.request(MOUSEEVENT, payload)
+        if reply:
+            raise ProtocolError(0, f"MOUSEEVENT reply not empty ({len(reply)} bytes)")
+
+    def mouse_move(self, x: float, y: float) -> None:
+        self.mouse_event(0, x, y)
+
+    def mouse_down(self, x: float, y: float, button: int = 1) -> None:
+        self.mouse_event(1, x, y, button)
+
+    def mouse_up(self, x: float, y: float, button: int = 1) -> None:
+        self.mouse_event(2, x, y, button)
 
     def tap_key(self, scancode: int, mod: int = 0, *, hold_s: float = 0.02) -> None:
         """Send keydown then keyup with the same scancode/mod."""

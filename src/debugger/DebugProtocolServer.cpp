@@ -77,6 +77,7 @@ constexpr uint32_t kTypeBpEnable  = 0x00000404;
 constexpr uint32_t kTypeBpList    = 0x00000405;
 constexpr uint32_t kTypeKeyEvent  = 0x00000501;
 constexpr uint32_t kTypePasteText = 0x00000502;
+constexpr uint32_t kTypeMouseEvent = 0x00000503;
 constexpr uint32_t kTypeVideoText = 0x00000701;
 constexpr uint32_t kTypeMount     = 0x00000801;
 constexpr uint32_t kTypeUnmount   = 0x00000802;
@@ -2459,6 +2460,50 @@ next_request:
                 REJECT(client_fd, hdr.seq, kEInternal, "SDL_PushEvent failed");
             }
             REPLY_OK(kTypeKeyEvent, hdr.seq, nullptr, 0);
+            break;
+        }
+        case kTypeMouseEvent: {
+            if (hdr.length != 16) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT requires 16-byte payload");
+            }
+            uint32_t kind = 0, button = 0;
+            float x = 0.0f, y = 0.0f;
+            std::memcpy(&kind, payload.data() + 0, 4);
+            std::memcpy(&x, payload.data() + 4, 4);
+            std::memcpy(&y, payload.data() + 8, 4);
+            std::memcpy(&button, payload.data() + 12, 4);
+            if (kind > 2) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT kind must be 0, 1 or 2");
+            }
+            if (kind != 0 && (button < 1 || button > 5)) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT button must be 1..5");
+            }
+
+            // Window coordinates, as a real mouse reports them.  Relative
+            // motion is taken from the last injected position, so paths that
+            // read xrel/yrel (mouse cards, captured ADB) see the same move.
+            SDL_Event ev{};
+            if (kind == 0) {
+                ev.type = SDL_EVENT_MOUSE_MOTION;
+                ev.motion.x = x;
+                ev.motion.y = y;
+                ev.motion.xrel = x - mouse_x_;
+                ev.motion.yrel = y - mouse_y_;
+            } else {
+                ev.type = kind == 1 ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+                ev.button.button = static_cast<Uint8>(button);
+                ev.button.down = (kind == 1);
+                ev.button.clicks = 1;
+                ev.button.x = x;
+                ev.button.y = y;
+            }
+            mouse_x_ = x;
+            mouse_y_ = y;
+
+            if (!SDL_PushEvent(&ev)) {
+                REJECT(client_fd, hdr.seq, kEInternal, "SDL_PushEvent failed");
+            }
+            REPLY_OK(kTypeMouseEvent, hdr.seq, nullptr, 0);
             break;
         }
         case kTypePasteText: {
