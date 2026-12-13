@@ -225,6 +225,8 @@ function(configure_sdl_builds)
         set(SDLIMAGE_WEBP OFF)
         set(SDLIMAGE_JPG OFF)
         set(SDLIMAGE_BMP ON)
+        # VOC overlay uses SDL3 camera on native builds only.
+        set(SDL_CAMERA OFF)
     else()
         set(BUILD_SHARED_LIBS ON)
 
@@ -336,6 +338,15 @@ target_include_directories(gs2_headers
 target_compile_definitions(gs2_headers INTERFACE
     $<$<CONFIG:Debug>:GS2_DEBUG_BUILD>
 )
+# -DGS2_TRACE_REQUESTED=0 compiles CPU cores without TRACE() stores (perf).
+# Default is native on, Emscripten off (see TraceRequested in cpu_traits.hpp).
+if(DEFINED GS2_TRACE_REQUESTED)
+    target_compile_definitions(gs2_headers INTERFACE GS2_TRACE_REQUESTED=${GS2_TRACE_REQUESTED})
+endif()
+# -DGS2_FETCH_CACHE_MODE=0|1|2 selects FetchCacheNone / FetchCacheStatic / FetchCacheEpoch.
+if(DEFINED GS2_FETCH_CACHE_MODE)
+    target_compile_definitions(gs2_headers INTERFACE GS2_FETCH_CACHE_MODE=${GS2_FETCH_CACHE_MODE})
+endif()
 
 # all following targets will link to SDL3
 link_libraries(gs2_headers ${GS2_SDL3} ${GS2_SDL3_NET})
@@ -545,8 +556,8 @@ add_library(gs2_ui src/ui/AssetAtlas.cpp src/ui/Container.cpp src/ui/DiskII_Butt
     src/ui/MousePositionTile.cpp src/ui/OSD.cpp src/ui/Tile.cpp src/ui/Button.cpp src/ui/MainAtlas.cpp src/ui/ModalContainer.cpp
     src/ui/FadeButton.cpp src/ui/Clipboard.cpp src/ui/ScreenshotWriter.cpp src/ui/TextInput.cpp src/ui/SelectSystem.cpp src/ui/SystemButton.cpp
     src/ui/LabeledButton.cpp src/ui/FaceButton.cpp src/ui/FadeContainer.cpp src/ui/SlotButton.cpp src/ui/StatusMessage.cpp src/ui/DrivesHUD.cpp
-    src/ui/SpeedSelect.cpp src/ui/HoverControls.cpp src/ui/DisplaySelect.cpp src/ui/DrivesOSD.cpp src/ui/HD20SC_Button.cpp
-    src/ui/DirtyDiskSave.cpp src/ui/QuitModal.cpp src/ui/LaunchConfigModal.cpp src/ui/PackDiskBrowser.cpp src/ui/ScrollBar.cpp src/ui/WrapContainer.cpp
+    src/ui/SpeedSelect.cpp src/ui/HoverControls.cpp src/ui/DisplaySelect.cpp src/ui/AdjustPicture.cpp src/ui/DrivesOSD.cpp src/ui/HD20SC_Button.cpp
+    src/ui/DirtyDiskSave.cpp src/ui/QuitModal.cpp src/ui/LaunchConfigModal.cpp src/ui/PackDiskBrowser.cpp src/ui/ScrollBar.cpp src/ui/Slider.cpp src/ui/WrapContainer.cpp
     src/ui/StorageButtonFactory.cpp src/ui/SlotsPanel.cpp src/ui/SystemBadge.cpp src/ui/ConfigSelectors.cpp
     src/ui/EditSystem.cpp
     src/ui/SerialPortButton.cpp src/ui/SerialPortsOSD.cpp
@@ -822,6 +833,8 @@ if(NOT EMSCRIPTEN)
     add_subdirectory(apps/binprint)
 
     add_subdirectory(apps/cpu816test)
+
+    add_subdirectory(apps/cpuperftest)
 
     add_subdirectory(apps/ui)
 

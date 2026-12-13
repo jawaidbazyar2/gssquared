@@ -12,6 +12,7 @@
 #include "util/applekeys.hpp"
 #include "devices/game/gamecontroller.hpp"
 #include "Module_ID.hpp"
+#include "display/display.hpp"
 
 static void pushMenuEvent(Sint32 code) {
 	SDL_Event event = {};
@@ -115,6 +116,26 @@ void MenuInterface::setScaling(bool sharp) {
 		computer_->video_system->set_display_pixel_mode(sharp ? DM_PIXEL_SQUARE : DM_PIXEL_FUZZ);
 }
 
+void MenuInterface::setMonitorControls(const MonitorControls &c) {
+	SystemSettings::instance().set_monitor_controls(c);
+	if (computer_ && computer_->cached_display_state) {
+		display_apply_monitor_controls(
+			static_cast<display_state_t *>(computer_->cached_display_state), c);
+	}
+}
+
+MonitorControls MenuInterface::getMonitorControls() const {
+	return SystemSettings::instance().monitor_controls();
+}
+
+void MenuInterface::persistMonitorControls() {
+	SystemSettings::instance().save();
+}
+
+void MenuInterface::toggleAdjustPicture() {
+	pushMenuEvent(MENU_DISPLAY_ADJUST_PICTURE);
+}
+
 void MenuInterface::toggleHudStats() {
 	SystemSettings::instance().toggle_hud_stats();
 }
@@ -129,6 +150,10 @@ void MenuInterface::toggleDisconnectedWhenNoGamepad() {
 
 void MenuInterface::toggleSsTextMode() {
 	SystemSettings::instance().toggle_ss_text_mode();
+}
+
+void MenuInterface::setCardMonitorSeparate(bool separate) {
+	SystemSettings::instance().set_card_monitor_separate(separate);
 }
 
 int MenuInterface::getCurrentSpeed() {
@@ -220,6 +245,10 @@ bool MenuInterface::getSsTextMode() {
 	return SystemSettings::instance().ss_text_mode();
 }
 
+bool MenuInterface::getCardMonitorSeparate() {
+	return SystemSettings::instance().card_monitor_separate();
+}
+
 bool MenuInterface::isEmulationRunning() {
 	return computer_ != nullptr;
 }
@@ -230,6 +259,11 @@ bool MenuInterface::hasBazFast() {
 
 bool MenuInterface::hasSecondSight() {
 	return computer_ && computer_->has_second_sight();
+}
+
+bool MenuInterface::hasCardOutput() {
+	return computer_ && computer_->video_system
+		&& computer_->video_system->has_card_output();
 }
 
 bool MenuInterface::getMountDrivers() {

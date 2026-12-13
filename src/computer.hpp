@@ -162,22 +162,13 @@ struct computer_t {
     uint64_t clock_slip = 0;
     bool frame_slipped = false;  // set by frame_sleep for this frame only
 
-    // Ludicrous (N×14M) auto-calibration — session-sticky once locked.
+    // Ludicrous (N×14M) adaptive multiplier controller.
     ludicrous_cal_state_t ludicrous_cal_state = LS_CAL_IDLE;
     uint32_t ludicrous_slip_streak = 0;
     uint32_t ludicrous_stable_frames = 0;
+    uint32_t ludicrous_idle_samples = 0;
+    float ludicrous_idle_sum = 0.0f;
     uint32_t ludicrous_saved_n = 1; // preserved across temporary 14.3 boost (INSERT / RMB)
-#ifdef LUDICROUS_BINARY_SEARCH_PROBE
-    uint32_t ludicrous_search_low = LUDICROUS_CPU_PER_14M_MIN;
-    uint32_t ludicrous_search_high = LUDICROUS_CPU_PER_14M_MAX;
-    uint32_t ludicrous_search_best = LUDICROUS_CPU_PER_14M_MIN;
-    uint32_t ludicrous_search_samples = 0;
-    float ludicrous_search_idle_sum = 0.0f;
-    bool ludicrous_search_slipped = false;
-    uint64_t ludicrous_search_cycle_sum = 0;
-    uint64_t ludicrous_plateau_target_cycles = 0;
-    bool ludicrous_searching_plateau = false;
-#endif
 
     // Frame-timing state used by the emulation loop (run_cpus / SDL_AppIterate).
     // Moved here from run_cpus() locals so iterations can be driven externally.

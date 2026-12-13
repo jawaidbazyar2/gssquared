@@ -8,7 +8,9 @@
 #include "ui/ScreenshotWriter.hpp"
 #include "paths.hpp"
 #include "util/Event.hpp"
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include "util/dialog.hpp"
 #include "util/SystemSettings.hpp"
 #include "display/NtscGpu.hpp"
@@ -17,6 +19,248 @@
 #include <emscripten.h>
 #endif
 
+// Create one video output's window, renderer, and CRT pass.
+// GPU renderer when possible; classic fallback leaves crt_pass unused.
+bool video_system_t::init_output(video_output_t &out, const char *title, int nom_w, int nom_h, float aspect, bool is_primary) {
+    out.window_width = nom_w;
+    out.window_height = nom_h;
+    out.aspect_ratio = aspect;
+    out.primary = is_primary;
+    out.double_scanlines = is_primary;
+
+    const std::string decorated = gs2_window_title(title);
+    out.window = SDL_CreateWindow(
+        decorated.c_str(),
+        nom_w,
+        nom_h,
+        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
+    );
+
+    if (!out.window) {
+        fprintf(stderr, "Window could not be created! SDL_Error: %s\n", SDL_GetError());
+        return false;
+    }
+
+    // Set minimum window size to half nominal dimensions.
+    SDL_SetWindowMinimumSize(out.window, std::max(1, nom_w / 2), std::max(1, nom_h / 2));
+
+    // Pin the window's aspect ratio to the monitor aspect.
+    // Not on the web: the "window" is the <canvas>, whose size the page stylesheet
+    // owns, and SDL enforces this by writing the canvas CSS size itself.
+#if !defined(__EMSCRIPTEN__)
+    if (aspect > 0.0f) {
+        SDL_SetWindowAspectRatio(out.window, aspect, aspect);
+    }
+#endif
+
+    // Prefer the SDL GPU-backed renderer so we can attach custom fragment
+    // shaders (CRT post-processing). macOS uses Metal/MSL; Windows uses
+    // D3D12/DXIL; Linux uses Vulkan/SPIR-V. If none of those backends is
+    // available, fall back to the classic renderer; gpu_device stays null
+    // and CRT shader effects are disabled.
+    out.renderer = SDL_CreateGPURenderer(out.window,
+        SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_SPIRV, &out.gpu_device);
+    if (!out.renderer) {
+        printf("GPU renderer unavailable (%s); falling back to classic renderer\n", SDL_GetError());
+        out.gpu_device = nullptr;
+    }
+    if (!out.renderer) {
+        out.renderer = SDL_CreateRenderer(out.window, NULL);
+    }
+
+    if (!out.renderer) {
+        fprintf(stderr, "Error creating renderer: %s\n", SDL_GetError());
+        if (!is_primary) {
+            SDL_DestroyWindow(out.window);
+            out.window = nullptr;
+        }
+        return false;
+    }
+
+    const char *rname = SDL_GetRendererName(out.renderer);
+    printf("Renderer (%s): %s (GPU device: %s)\n",
+        is_primary ? "primary" : "secondary", rname, out.gpu_device ? "yes" : "no");
+
+    init_crt_shader(out);
+    init_voc_shader(out);
+
+    // Start the window cleared to black.
+    SDL_SetRenderDrawColor(out.renderer, 0, 0, 0, 255);
+    SDL_RenderClear(out.renderer);
+    SDL_RenderPresent(out.renderer);
+    return true;
+}
+
+// Tear down one output. GPU fragment passes must die before the renderer/device
+// they are bound to; scene_target likewise before the renderer that created it.
+void video_system_t::destroy_output(video_output_t &out) {
+    if (out.scene_target) {
+        SDL_DestroyTexture(out.scene_target);
+        out.scene_target = nullptr;
+        out.scene_target_w = 0;
+        out.scene_target_h = 0;
+    }
+    out.last_texture = nullptr;
+    out.exclusives.clear();
+    out.bases.clear();
+    out.overlays.clear();
+    if (out.upload_texture) {
+        SDL_DestroyTexture(out.upload_texture);
+        out.upload_texture = nullptr;
+        out.upload_w = 0;
+        out.upload_h = 0;
+    }
+    if (out.chroma_keyed) {
+        SDL_DestroyTexture(out.chroma_keyed);
+        out.chroma_keyed = nullptr;
+        out.chroma_keyed_w = 0;
+        out.chroma_keyed_h = 0;
+    }
+    out.voc_pass.destroy(out.gpu_device);
+    out.crt_pass.destroy(out.gpu_device);
+    if (out.renderer) {
+        SDL_DestroyRenderer(out.renderer);
+        out.renderer = nullptr;
+        out.gpu_device = nullptr;
+    }
+    if (out.window) {
+        SDL_DestroyWindow(out.window);
+        out.window = nullptr;
+    }
+}
+
+// Copy outputs[0] into the legacy window/renderer/target/crt_pass members.
+// crt_pass is a shallow copy of GPU pointers; only destroy_output() frees them.
+void video_system_t::sync_primary_aliases() {
+    if (outputs.empty() || !outputs[0]) {
+        window = nullptr;
+        renderer = nullptr;
+        gpu_device = nullptr;
+        scene_target = nullptr;
+        scene_target_w = 0;
+        scene_target_h = 0;
+        crt_pass = GpuFragmentPass{};
+        return;
+    }
+    const video_output_t &primary = *outputs[0];
+    window = primary.window;
+    renderer = primary.renderer;
+    gpu_device = primary.gpu_device;
+    target = primary.target;
+    aspect_ratio = primary.aspect_ratio;
+    window_width = primary.window_width;
+    window_height = primary.window_height;
+    scene_target = primary.scene_target;
+    scene_target_w = primary.scene_target_w;
+    scene_target_h = primary.scene_target_h;
+    crt_pass = primary.crt_pass;
+}
+
+// Map an SDL window event onto the output that owns that window (primary or extra).
+video_output_t *video_system_t::find_output_by_window_id(SDL_WindowID id) const {
+    if (id == 0) {
+        return nullptr;
+    }
+    for (const auto &out : outputs) {
+        if (out && out->window && SDL_GetWindowID(out->window) == id) {
+            return out.get();
+        }
+    }
+    return nullptr;
+}
+
+// Focused video window, or primary if none (debugger is not a video output).
+video_output_t *video_system_t::focused_video_output() const {
+    for (const auto &out : outputs) {
+        if (out && out->window && (SDL_GetWindowFlags(out->window) & SDL_WINDOW_INPUT_FOCUS) != 0) {
+            return out.get();
+        }
+    }
+    if (!outputs.empty()) {
+        return outputs[0].get();
+    }
+    return nullptr;
+}
+
+// Register a secondary guest-video window (native only). Same 4:3 pin as primary.
+// Caller owns lifetime (on_close / remove_output); videosystem presents it.
+video_output_t *video_system_t::add_output(const char *title, int nom_w, int nom_h, std::function<void()> on_close) {
+#if defined(__EMSCRIPTEN__)
+    (void)title;
+    (void)nom_w;
+    (void)nom_h;
+    (void)on_close;
+    return nullptr;
+#else
+    if (nom_w <= 0 || nom_h <= 0 || outputs.empty() || !outputs[0]) {
+        return nullptr;
+    }
+    auto out = std::make_unique<video_output_t>();
+    // All retro monitor outputs use the same aspect pin as the primary window.
+    const float out_aspect = aspect_ratio > 0.0f ? aspect_ratio : ((float)nom_w / (float)nom_h);
+    if (!init_output(*out, title, nom_w, nom_h, out_aspect, false)) {
+        return nullptr;
+    }
+    out->on_close = std::move(on_close);
+
+    // Place beside the primary window, clamped to the display's usable bounds
+    // so the title bar stays reachable and the two windows do not stack.
+    if (window) {
+        int px = 0, py = 0, pw = 0, ph = 0;
+        SDL_GetWindowPosition(window, &px, &py);
+        SDL_GetWindowSize(window, &pw, &ph);
+        SDL_Rect bounds{};
+        SDL_DisplayID disp = SDL_GetDisplayForWindow(window);
+        if (disp != 0 && SDL_GetDisplayUsableBounds(disp, &bounds)) {
+            int x = std::max(bounds.x, std::min(px + pw, bounds.x + bounds.w - nom_w));
+            int y = std::max(bounds.y, std::min(py, bounds.y + bounds.h - nom_h));
+            SDL_SetWindowPosition(out->window, x, y);
+        } else {
+            SDL_SetWindowPosition(out->window, px + pw, py);
+        }
+    }
+
+    update_target_from_output(*out);
+
+    if (mouse_captured) {
+        SDL_SetWindowRelativeMouseMode(out->window, true);
+        SDL_SetWindowMouseGrab(out->window, true);
+        SDL_SetWindowKeyboardGrab(out->window, true);
+    }
+
+    video_output_t *raw = out.get();
+    outputs.push_back(std::move(out));
+    return raw;
+#endif
+}
+
+// Unregister a secondary output. Primary cannot be removed this way.
+void video_system_t::remove_output(video_output_t *output) {
+    if (!output || output->primary) {
+        return;
+    }
+    for (size_t i = 1; i < outputs.size(); ++i) {
+        if (outputs[i].get() == output) {
+            destroy_output(*outputs[i]);
+            outputs.erase(outputs.begin() + static_cast<ptrdiff_t>(i));
+            return;
+        }
+    }
+}
+
+// True if the primary or any extra video window has input focus.
+// Used for busy-wait vs sleep and pause-when-minimized (debugger is separate).
+bool video_system_t::any_video_output_focused() const {
+    for (const auto &out : outputs) {
+        if (out && out->window && (SDL_GetWindowFlags(out->window) & SDL_WINDOW_INPUT_FOCUS) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Boot SDL video, create output 0 (the Apple window), and wire resize/close/
+// display hotkeys. NTSC/GS-composite GPU stay primary-only.
 video_system_t::video_system_t(computer_t *computer) {
 
     // SDL disables the screensaver on video init unless this is set. GSSquared
@@ -40,88 +284,49 @@ video_system_t::video_system_t(computer_t *computer) {
     event_queue = computer->event_queue;
 
     // TODO: calculate an initial window size that will get us an integral scale starting out.
-    window_width = (BASE_WIDTH + border_width*2) * SCALE_X;
-    window_height = (BASE_HEIGHT + border_height*2) * SCALE_Y;
-    aspect_ratio = (float)window_width / (float)window_height;
+    const int nom_w = (BASE_WIDTH + border_width*2) * SCALE_X;
+    const int nom_h = (BASE_HEIGHT + border_height*2) * SCALE_Y;
+    const float nom_aspect = (float)nom_w / (float)nom_h;
 
-    const std::string initial_title = gs2_window_title("GSSquared - Apple ][ Emulator");
-    window = SDL_CreateWindow(
-        initial_title.c_str(),
-        (BASE_WIDTH + border_width*2) * SCALE_X, 
-        (BASE_HEIGHT + border_height*2) * SCALE_Y, 
-        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
-    );
+    auto primary = std::make_unique<video_output_t>();
+    init_output(*primary, "GSSquared - Apple ][ Emulator", nom_w, nom_h, nom_aspect, true);
+    outputs.push_back(std::move(primary));
+    sync_primary_aliases();
 
-    if (!window) {
-        fprintf(stderr, "Window could not be created! SDL_Error: %s\n", SDL_GetError());
-    }
-
-    // Set minimum and maximum window sizes to maintain reasonable dimensions
-    SDL_SetWindowMinimumSize(window, window_width / 2, window_height / 2);  // Half size
-    //SDL_SetWindowMaximumSize(window, window_width * 2, window_height * 2);  // 4x size
-    
-    // Set the window's aspect ratio to match the Apple II display (560:384).
-    // Not on the web: the "window" is the <canvas>, whose size the page stylesheet
-    // owns, and SDL enforces this by writing the canvas CSS size itself.
-#if !defined(__EMSCRIPTEN__)
-    SDL_SetWindowAspectRatio(window, aspect_ratio, aspect_ratio);
-#endif
-
-    /* for (int i = 0; i < SDL_GetNumRenderDrivers(); i++) {
-        const char *name = SDL_GetRenderDriver(i);
-        printf("Render driver %d: %s\n", i, name);
-    } */
-
-    // Prefer the SDL GPU-backed renderer so we can attach custom fragment
-    // shaders (CRT post-processing). macOS uses Metal/MSL; Windows uses
-    // D3D12/DXIL; Linux uses Vulkan/SPIR-V. If none of those backends is
-    // available, fall back to the classic renderer; gpu_device stays null
-    // and CRT shader effects are disabled.
-    renderer = SDL_CreateGPURenderer(window,
-        SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_SPIRV, &gpu_device);
-    if (!renderer) {
-        printf("GPU renderer unavailable (%s); falling back to classic renderer\n", SDL_GetError());
-        gpu_device = nullptr;
-    }
-    if (!renderer) {
-        renderer = SDL_CreateRenderer(window, NULL);
-    }
-
-    if (!renderer) {
-        fprintf(stderr, "Error creating renderer: %s\n", SDL_GetError());
-    }
-
-    const char *rname = SDL_GetRendererName(renderer);
-    printf("Renderer: %s (GPU device: %s)\n", rname, gpu_device ? "yes" : "no");
-
-    init_crt_shader();
     init_ntsc_gpu();
     init_gscomposite_gpu();
-
-    screencap_texture = SDL_CreateTexture(renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, 910, 263);
-    if (!screencap_texture) {
-        printf("Failed to create txt_shr\n");
-        printf("SDL Error: %s\n", SDL_GetError());
-        system_failure("Failed to create screencap texture");
-    }
-
-    // Set scaling quality to nearest neighbor for sharp pixels
-    //SDL_SetRenderScale(renderer, SCALE_X, SCALE_Y);
-
-    // Clear the texture to black
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-    clear();
-    present();
 
     SDL_RaiseWindow(window);
 
     computer->dispatch->registerHandler(SDL_EVENT_WINDOW_RESIZED, [this](const SDL_Event &event) {
+        if (!find_output_by_window_id(event.window.windowID)) {
+            return false;
+        }
         window_resize(event);
         return true;
     });
     computer->dispatch->registerHandler(SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, [this](const SDL_Event &event) {
+        if (!find_output_by_window_id(event.window.windowID)) {
+            return false;
+        }
         window_resize(event);
         return true;
+    });
+
+    // Closing a secondary video window notifies its owner and removes the
+    // output without quitting the emulator. Primary close stays on the existing
+    // quit path.
+    computer->sys_event->registerHandler(SDL_EVENT_WINDOW_CLOSE_REQUESTED, [this](const SDL_Event &event) {
+        video_output_t *out = find_output_by_window_id(event.window.windowID);
+        if (out && !out->primary) {
+            auto cb = out->on_close;
+            if (cb) {
+                cb();
+            }
+            remove_output(out);
+            return true;
+        }
+        return false;
     });
 
 #if defined(__EMSCRIPTEN__)
@@ -145,6 +350,7 @@ video_system_t::video_system_t(computer_t *computer) {
     }
 
     update_target_from_output();
+
     computer->sys_event->registerHandler(SDL_EVENT_KEY_UP, [this, computer](const SDL_Event &event) {
         int key = event.key.key;
         if (key == SDLK_F3) {
@@ -205,23 +411,39 @@ video_system_t::video_system_t(computer_t *computer) {
     });
 }
 
+// Extras first, then primary-only GPU decoders, then output 0 (its CRT pass).
 video_system_t::~video_system_t() {
+    card_output = nullptr;
+    card_exclusive_output = nullptr;
+    composing = nullptr;
     if (screenshot_writer) {
         delete screenshot_writer;
         screenshot_writer = nullptr;
     }
-    if (scene_target) SDL_DestroyTexture(scene_target);
+    // Destroy secondary outputs first, then primary GPU resources and primary output.
+    for (size_t i = outputs.size(); i > 1; --i) {
+        if (outputs[i - 1]) {
+            destroy_output(*outputs[i - 1]);
+        }
+    }
+    if (outputs.size() > 1) {
+        outputs.resize(1);
+    }
     if (ntsc_gpu) {
         ntsc_gpu->shutdown(gpu_device);
         delete ntsc_gpu;
+        ntsc_gpu = nullptr;
     }
     if (gscomposite_gpu) {
         gscomposite_gpu->shutdown(gpu_device);
         delete gscomposite_gpu;
+        gscomposite_gpu = nullptr;
     }
-    crt_pass.destroy(gpu_device);
-    if (renderer) SDL_DestroyRenderer(renderer);
-    if (window) SDL_DestroyWindow(window);
+    if (!outputs.empty() && outputs[0]) {
+        destroy_output(*outputs[0]);
+    }
+    outputs.clear();
+    sync_primary_aliases();
     if (clip) delete clip;
     SDL_Quit();
 }
@@ -235,18 +457,49 @@ struct crt_uniforms_t {
     float pad1;
 };
 
-bool video_system_t::init_crt_shader() {
-    if (!gpu_device) {
+// Matches voc.frag.hlsl cbuffer Voc (32 bytes, D3D12 cbuffer alignment).
+struct voc_chroma_uniforms_t {
+    float key_r;
+    float key_g;
+    float key_b;
+    float slop;
+    float key_alpha;
+    float nonkey_alpha;
+    float key_on;
+    float pad;
+};
+static_assert(sizeof(voc_chroma_uniforms_t) == 32, "must match cbuffer Voc");
+
+static float voc_dissolve_alpha(uint8_t d) {
+    return static_cast<float>((7 - d) * 255 / 7) / 255.0f;
+}
+
+// Bind a CRT fragment pass to this output's renderer/device. Not shareable
+// across CreateGPURenderer instances. No-op on classic (non-GPU) renderers.
+bool video_system_t::init_crt_shader(video_output_t &out) {
+    if (!out.gpu_device) {
         return false; // classic renderer: no shader support.
     }
 
-    if (!crt_pass.create(renderer, gpu_device, "crt", 1, 1)) {
+    if (!out.crt_pass.create(out.renderer, out.gpu_device, "crt", 1, 1)) {
         return false;
     }
-    printf("CRT shader: initialized\n");
+    printf("CRT shader: initialized (%s)\n", out.primary ? "primary" : "secondary");
     return true;
 }
 
+bool video_system_t::init_voc_shader(video_output_t &out) {
+    if (!out.gpu_device) {
+        return false;
+    }
+    if (!out.voc_pass.create(out.renderer, out.gpu_device, "voc", 1, 1)) {
+        return false;
+    }
+    printf("VOC overlay shader: initialized (%s)\n", out.primary ? "primary" : "secondary");
+    return true;
+}
+
+// Primary-only GPU NTSC decoder. --ntsc-cpu or a missing shader falls back to CPU.
 bool video_system_t::init_ntsc_gpu() {
     if (!gpu_device) {
         return false;
@@ -267,6 +520,7 @@ bool video_system_t::init_ntsc_gpu() {
     return true;
 }
 
+// Primary-only IIgs RGB-to-composite GPU path. Same availability rules as NTSC GPU.
 bool video_system_t::init_gscomposite_gpu() {
     if (!gpu_device || gs2_app_values.ntsc_cpu) {
         return false;
@@ -283,6 +537,7 @@ bool video_system_t::init_gscomposite_gpu() {
     return true;
 }
 
+// Swap the primary window. Polls the screenshot worker on this thread.
 void video_system_t::present() {
     // Drain screenshot worker status on the main thread (SPSC ring → EventQueue).
     if (screenshot_writer) {
@@ -291,6 +546,8 @@ void video_system_t::present() {
     SDL_RenderPresent(renderer);
 }
 
+// Convert the primary letterbox `target` from backbuffer pixels to window points
+// so OSD/menu can sit on the picture rather than in the black bars.
 SDL_FRect video_system_t::target_rect_in_window_points() const {
     int points_w = 0, points_h = 0;
     int pixel_w = 0, pixel_h = 0;
@@ -304,38 +561,51 @@ SDL_FRect video_system_t::target_rect_in_window_points() const {
     return { target.x * sx, target.y * sy, target.w * sx, target.h * sy };
 }
 
+// Set the primary window title (debug builds append " [Debug]").
 void video_system_t::set_window_title(const char *title) {
     const std::string decorated = gs2_window_title(title);
     SDL_SetWindowTitle(window, decorated.c_str());
 }
 
-void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj, bool respect_mode,
-        const SDL_FRect *content_inset_src) {
+// Blit a guest texture into this output's letterbox. Records last_srcrect /
+// double_scanlines on that output so CRT uniforms and capture match the source.
+void video_system_t::render_frame(video_output_t &out, SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj,
+        bool respect_mode, const SDL_FRect *content_inset_src, bool double_scanlines) {
 
     SDL_FRect adj_target;
     if (dstadj) {
-        float scale_x = target.w / srcrect->w; // recalc the scale
-        float scale_y = target.h / srcrect->h; // recalc the scale
-        
+        float scale_x = out.target.w / srcrect->w; // recalc the scale
+        float scale_y = out.target.h / srcrect->h; // recalc the scale
+
         float xadj = dstadj->w * scale_x;
         float yadj = dstadj->h * scale_y;
-        adj_target.x = target.x + xadj;
-        adj_target.y = target.y + yadj;
-        adj_target.w = target.w - xadj*2;
-        adj_target.h = target.h - yadj*2;
+        adj_target.x = out.target.x + xadj;
+        adj_target.y = out.target.y + yadj;
+        adj_target.w = out.target.w - xadj*2;
+        adj_target.h = out.target.h - yadj*2;
     } else {
-        adj_target = target;
+        adj_target = out.target;
     }
 
     if (content_inset_src && srcrect->w > 0.0f && srcrect->h > 0.0f) {
         const float scale_x = adj_target.w / srcrect->w;
         const float scale_y = adj_target.h / srcrect->h;
-        content.x = adj_target.x + content_inset_src->x * scale_x;
-        content.y = adj_target.y + content_inset_src->y * scale_y;
-        content.w = content_inset_src->w * scale_x;
-        content.h = content_inset_src->h * scale_y;
+        out.content.x = adj_target.x + content_inset_src->x * scale_x;
+        out.content.y = adj_target.y + content_inset_src->y * scale_y;
+        out.content.w = content_inset_src->w * scale_x;
+        out.content.h = content_inset_src->h * scale_y;
     } else {
-        content = adj_target;
+        out.content = adj_target;
+    }
+    if (out.primary) {
+        content = out.content;
+    }
+
+    if (!out.primary) {
+        texture = adopt_texture(out, texture);
+        if (!texture) {
+            return;
+        }
     }
 
     if (respect_mode) {
@@ -346,11 +616,121 @@ void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_
         }
     }
 
-    SDL_RenderTexture(renderer, texture, srcrect, &adj_target);
-    last_texture = texture;
-    last_srcrect = *srcrect;
+    if (blending_overlay && overlay_chroma_blit(out, texture, srcrect, adj_target, respect_mode)) {
+        out.last_dstrect = adj_target;
+        out.double_scanlines = double_scanlines;
+        return;
+    }
+
+    SDL_RenderTexture(out.renderer, texture, srcrect, &adj_target);
+    out.last_texture = texture;
+    out.last_srcrect = *srcrect;
+    out.last_dstrect = adj_target;
+    out.double_scanlines = double_scanlines;
 }
 
+// Blit onto the output currently being composed (output 0 unless a producer is
+// running on an extra). Mega II always lives on output 0.
+void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj, bool respect_mode,
+        const SDL_FRect *content_inset_src) {
+    video_output_t *out = active_compose_output();
+    if (out) {
+        render_frame(*out, texture, srcrect, dstadj, respect_mode, content_inset_src, true);
+    }
+}
+
+void video_system_t::set_overlay_chroma_key(bool key_on, uint8_t r4, uint8_t g4, uint8_t b4,
+        uint8_t key_dissolve, uint8_t nonkey_dissolve) {
+    chroma_key_on = key_on;
+    chroma_r4 = static_cast<uint8_t>(r4 & 0x0F);
+    chroma_g4 = static_cast<uint8_t>(g4 & 0x0F);
+    chroma_b4 = static_cast<uint8_t>(b4 & 0x0F);
+    chroma_key_dissolve = static_cast<uint8_t>(key_dissolve > 7 ? 7 : key_dissolve);
+    chroma_nonkey_dissolve = static_cast<uint8_t>(nonkey_dissolve > 7 ? 7 : nonkey_dissolve);
+}
+
+bool video_system_t::overlay_chroma_blit(video_output_t &out, SDL_Texture *texture, SDL_FRect *srcrect,
+        const SDL_FRect &adj_target, bool respect_mode) {
+    const uint8_t key_d = chroma_key_on ? chroma_key_dissolve : chroma_nonkey_dissolve;
+    const uint8_t nonkey_d = chroma_nonkey_dissolve;
+    if (!chroma_key_on && nonkey_d == 0) {
+        return false; // opaque Apple
+    }
+    if (!chroma_key_on && nonkey_d == 7) {
+        return true; // 100% video: skip Apple blit
+    }
+    if (chroma_key_on && key_d == 0 && nonkey_d == 0) {
+        return false;
+    }
+    if (!out.voc_pass.ok() || !texture || !srcrect || !out.renderer) {
+        return false;
+    }
+
+    const int w = static_cast<int>(srcrect->w);
+    const int h = static_cast<int>(srcrect->h);
+    if (w <= 0 || h <= 0) {
+        return false;
+    }
+
+    if (!out.chroma_keyed || out.chroma_keyed_w != w || out.chroma_keyed_h != h) {
+        if (out.chroma_keyed) {
+            if (out.last_texture == out.chroma_keyed) {
+                out.last_texture = nullptr;
+            }
+            SDL_DestroyTexture(out.chroma_keyed);
+            out.chroma_keyed = nullptr;
+        }
+        out.chroma_keyed = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
+        if (!out.chroma_keyed) {
+            return false;
+        }
+        out.chroma_keyed_w = w;
+        out.chroma_keyed_h = h;
+    }
+
+    voc_chroma_uniforms_t uniforms = {};
+    uniforms.key_r = static_cast<float>(chroma_r4 * 17) / 255.0f;
+    uniforms.key_g = static_cast<float>(chroma_g4 * 17) / 255.0f;
+    uniforms.key_b = static_cast<float>(chroma_b4 * 17) / 255.0f;
+    uniforms.slop = 20.0f / 255.0f;
+    uniforms.key_alpha = voc_dissolve_alpha(key_d);
+    uniforms.nonkey_alpha = voc_dissolve_alpha(nonkey_d);
+    uniforms.key_on = chroma_key_on ? 1.0f : 0.0f;
+    SDL_SetGPURenderStateFragmentUniforms(out.voc_pass.state, 0, &uniforms, sizeof(uniforms));
+
+    SDL_BlendMode saved_blend = SDL_BLENDMODE_NONE;
+    SDL_ScaleMode saved_scale = SDL_SCALEMODE_NEAREST;
+    SDL_GetTextureBlendMode(texture, &saved_blend);
+    SDL_GetTextureScaleMode(texture, &saved_scale);
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+
+    SDL_Texture *prev_target = SDL_GetRenderTarget(out.renderer);
+    SDL_SetRenderTarget(out.renderer, out.chroma_keyed);
+    SDL_SetRenderGPUState(out.renderer, out.voc_pass.state);
+    SDL_RenderTexture(out.renderer, texture, srcrect, nullptr);
+    SDL_SetRenderGPUState(out.renderer, nullptr);
+    SDL_SetRenderTarget(out.renderer, prev_target);
+
+    SDL_SetTextureBlendMode(texture, saved_blend);
+    SDL_SetTextureScaleMode(texture, saved_scale);
+
+    SDL_SetTextureBlendMode(out.chroma_keyed, SDL_BLENDMODE_BLEND);
+    if (respect_mode && display_pixel_mode == DM_PIXEL_FUZZ) {
+        SDL_SetTextureScaleMode(out.chroma_keyed, SDL_SCALEMODE_LINEAR);
+    } else {
+        SDL_SetTextureScaleMode(out.chroma_keyed, SDL_SCALEMODE_PIXELART);
+    }
+    SDL_FRect src = { 0.0f, 0.0f, (float)w, (float)h };
+    SDL_RenderTexture(out.renderer, out.chroma_keyed, &src, &adj_target);
+
+    out.last_texture = out.chroma_keyed;
+    out.last_srcrect = src;
+    return true;
+}
+
+// Blit a 1:1 framebuffer (VGA/text) into the Apple content hole, filling the bezel.
+// Source is not double-scanned; CRT Y scale on output 0 is 1.
 void video_system_t::render_frame_vga(SDL_Texture *texture, SDL_FRect *srcrect,
         uint8_t border_r, uint8_t border_g, uint8_t border_b, bool respect_mode) {
     const float canvas_w = (float)(BASE_WIDTH + border_width * 2);
@@ -380,21 +760,31 @@ void video_system_t::render_frame_vga(SDL_Texture *texture, SDL_FRect *srcrect,
 
     SDL_RenderTexture(renderer, texture, srcrect, &dest);
     content = dest;
-    last_texture = texture;
-    last_srcrect = *srcrect;
+    if (!outputs.empty() && outputs[0]) {
+        outputs[0]->content = content;
+        outputs[0]->last_texture = texture;
+        outputs[0]->last_srcrect = *srcrect;
+        outputs[0]->last_dstrect = dest;
+        outputs[0]->double_scanlines = false;
+    }
 }
 
+// Clear the primary renderer's current target (scene_target or swapchain).
 void video_system_t::clear() {
     SDL_RenderClear(renderer);
 }
 
+// Raise the primary Apple window.
 void video_system_t::raise() {
     SDL_RaiseWindow(window);
 }
+
+// Raise an arbitrary SDL window (debugger, extras).
 void video_system_t::raise(SDL_Window *windowp) {
     SDL_RaiseWindow(windowp);
 }
 
+// Hide/show an SDL window we own (primary, extra, or debugger helper).
 void video_system_t::hide(SDL_Window *window) {
     SDL_HideWindow(window);
 }
@@ -403,80 +793,133 @@ void video_system_t::show(SDL_Window *window) {
     SDL_ShowWindow(window);
 }
 
-/* Given new window width and height, calculate the target rectangle for the display. */
-void video_system_t::calculate_target_rect(int new_w, int new_h) {
+// Letterbox this output's `target` into (new_w × new_h) while keeping its stored
+// monitor aspect. Pixel size comes from the renderer, not window points.
+void video_system_t::calculate_target_rect(video_output_t &out, int new_w, int new_h) {
+    if (new_w <= 0 || new_h <= 0 || out.aspect_ratio <= 0.0f) {
+        return;
+    }
     float new_aspect = (float)new_w / new_h;
     constexpr float aspect_epsilon = 0.001f;
-    if (std::fabs(new_aspect - aspect_ratio) <= aspect_epsilon) {
+    if (std::fabs(new_aspect - out.aspect_ratio) <= aspect_epsilon) {
         printf("aspect match ");   
         // how accurate will a float be here?
-        target.w = new_w;
-        target.h = new_h;
-        target.x = 0.0f;
-        target.y = 0.0f;
-    } else if (new_aspect > aspect_ratio) { 
+        out.target.w = new_w;
+        out.target.h = new_h;
+        out.target.x = 0.0f;
+        out.target.y = 0.0f;
+    } else if (new_aspect > out.aspect_ratio) { 
         printf("aspect wide ");
         // wider than our aspect ratio.
-        target.h = new_h;
-        target.w = (float) new_h * aspect_ratio;        
-        target.y = 0.0f;
-        target.x = ((float)new_w - target.w) / 2.0f;
+        out.target.h = new_h;
+        out.target.w = (float) new_h * out.aspect_ratio;        
+        out.target.y = 0.0f;
+        out.target.x = ((float)new_w - out.target.w) / 2.0f;
     } else {
         // narrower than our aspect ratio.
         printf("aspect tall ");
-        target.w = new_w;
-        target.h = (float) new_w / aspect_ratio;
-        target.x = 0.0f;
-        target.y = ((float)new_h - target.h) / 2.0f;
+        out.target.w = new_w;
+        out.target.h = (float) new_w / out.aspect_ratio;
+        out.target.x = 0.0f;
+        out.target.y = ((float)new_h - out.target.h) / 2.0f;
     }
-    printf("calculate_target_rect: (%f, %f) [%f x %f] @ %f\n", target.x, target.y, target.w, target.h, (float)target.w/target.h);
+    printf("calculate_target_rect: (%f, %f) [%f x %f] @ %f\n",
+        out.target.x, out.target.y, out.target.w, out.target.h, (float)out.target.w/out.target.h);
+    if (out.primary) {
+        target = out.target;
+    }
 }
 
-void video_system_t::update_target_from_output() {
+// Primary-only wrapper around calculate_target_rect(outputs[0], ...).
+void video_system_t::calculate_target_rect(int new_w, int new_h) {
+    if (!outputs.empty() && outputs[0]) {
+        calculate_target_rect(*outputs[0], new_w, new_h);
+    }
+}
+
+// Recompute letterbox + scene_target from this output's current pixel size.
+// Extra outputs default to 1:1 source geometry until a producer writes last_srcrect.
+void video_system_t::update_target_from_output(video_output_t &out) {
+    if (!out.renderer) {
+        return;
+    }
     int pixel_w = 0, pixel_h = 0;
-    SDL_GetCurrentRenderOutputSize(renderer, &pixel_w, &pixel_h);
-    calculate_target_rect(pixel_w, pixel_h);
-    ensure_scene_target(pixel_w, pixel_h);
+    SDL_GetCurrentRenderOutputSize(out.renderer, &pixel_w, &pixel_h);
+    calculate_target_rect(out, pixel_w, pixel_h);
+    if (!out.primary && out.last_srcrect.w <= 0.0f) {
+        out.last_srcrect = { 0.0f, 0.0f, out.target.w, out.target.h };
+        out.last_dstrect = out.target;
+    }
+    ensure_scene_target(out, pixel_w, pixel_h);
+    if (out.primary) {
+        sync_primary_aliases();
+    }
 }
 
-void video_system_t::ensure_scene_target(int w, int h) {
-    if (!crt_pass.ok()) {
+// Primary-only wrapper around update_target_from_output(*outputs[0]).
+void video_system_t::update_target_from_output() {
+    if (!outputs.empty() && outputs[0]) {
+        update_target_from_output(*outputs[0]);
+    }
+}
+
+// Offscreen compose target for Shadow Mask on this output. Sized to the
+// renderer's pixel output; skipped when that output has no CRT pass.
+void video_system_t::ensure_scene_target(video_output_t &out, int w, int h) {
+    if (!out.crt_pass.ok() || !out.renderer) {
         return; // shader unavailable: scene_target is never used.
     }
     if (w <= 0 || h <= 0) {
         return;
     }
-    if (scene_target && scene_target_w == w && scene_target_h == h) {
+    if (out.scene_target && out.scene_target_w == w && out.scene_target_h == h) {
         return; // already the right size.
     }
-    if (scene_target) {
-        SDL_DestroyTexture(scene_target);
-        scene_target = nullptr;
+    if (out.scene_target) {
+        SDL_DestroyTexture(out.scene_target);
+        out.scene_target = nullptr;
     }
-    scene_target = SDL_CreateTexture(renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
-    if (!scene_target) {
+    out.scene_target = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
+    if (!out.scene_target) {
         printf("CRT shader: failed to create scene_target %dx%d: %s\n", w, h, SDL_GetError());
-        scene_target_w = scene_target_h = 0;
+        out.scene_target_w = out.scene_target_h = 0;
+        if (out.primary) {
+            sync_primary_aliases();
+        }
         return;
     }
-    SDL_SetTextureBlendMode(scene_target, SDL_BLENDMODE_NONE);
-    scene_target_w = w;
-    scene_target_h = h;
+    SDL_SetTextureBlendMode(out.scene_target, SDL_BLENDMODE_NONE);
+    out.scene_target_w = w;
+    out.scene_target_h = h;
+    if (out.primary) {
+        sync_primary_aliases();
+    }
 }
 
+// Primary-only wrapper around ensure_scene_target(*outputs[0], ...).
+void video_system_t::ensure_scene_target(int w, int h) {
+    if (!outputs.empty() && outputs[0]) {
+        ensure_scene_target(*outputs[0], w, h);
+    }
+}
+
+// Resize/pixel-size event for whichever output owns the window ID.
 void video_system_t::window_resize(const SDL_Event &event) {
-    if (event.window.windowID != SDL_GetWindowID(window)) {
+    video_output_t *out = find_output_by_window_id(event.window.windowID);
+    if (!out) {
         return;
     }
-    // The emulator renders in real output pixels, so size the target from the
-    // renderer's pixel output rather than the event's point dimensions.
-    update_target_from_output();
+    // Each video output renders in real output pixels, so size its target from
+    // its renderer's pixel output rather than the event's point dimensions.
+    update_target_from_output(*out);
 }
 
+// Primary windowed vs borderless-desktop-fullscreen state (F3).
 display_fullscreen_mode_t video_system_t::get_window_fullscreen() {
     return display_fullscreen_mode;
 }
 
+// Borderless desktop fullscreen on the primary; restores the 4:3 pin on exit.
 void video_system_t::set_window_fullscreen(display_fullscreen_mode_t mode) {
     if (mode == DISPLAY_FULLSCREEN_MODE) {
         // Borderless "fullscreen desktop": a NULL fullscreen mode tells SDL not to
@@ -496,30 +939,37 @@ void video_system_t::set_window_fullscreen(display_fullscreen_mode_t mode) {
     } 
 }
 
+// Block until the primary window's last size/fullscreen change is applied.
 void video_system_t::sync_window() {
     SDL_SyncWindow(window);
 }
 
+// F3: cycle windowed / fullscreen on the primary Apple window.
 void video_system_t::toggle_fullscreen() {
     display_fullscreen_mode = (display_fullscreen_mode_t)((display_fullscreen_mode + 1) % NUM_FULLSCREEN_MODES);
     set_window_fullscreen(display_fullscreen_mode);
 }
 
+// Relative mouse + grab on every video output, not only the primary.
 bool video_system_t::display_capture_mouse(bool capture) {
     printf("display_capture_mouse: %d\n", capture);
     mouse_captured = capture;
-    if (!SDL_SetWindowRelativeMouseMode(window, capture)) {
-        printf("SDL_SetWindowRelativeMouseMode failed: %s\n", SDL_GetError());
-    }
-    if (!SDL_SetWindowMouseGrab(window, capture)) {
-        printf("SDL_SetWindowMouseGrab failed: %s\n", SDL_GetError());
-    }
-    if (!SDL_SetWindowKeyboardGrab(window, capture)) {
-        printf("SDL_SetWindowKeyboardGrab failed: %s\n", SDL_GetError());
+    for (const auto &out : outputs) {
+        if (!out || !out->window) continue;
+        if (!SDL_SetWindowRelativeMouseMode(out->window, capture)) {
+            printf("SDL_SetWindowRelativeMouseMode failed: %s\n", SDL_GetError());
+        }
+        if (!SDL_SetWindowMouseGrab(out->window, capture)) {
+            printf("SDL_SetWindowMouseGrab failed: %s\n", SDL_GetError());
+        }
+        if (!SDL_SetWindowKeyboardGrab(out->window, capture)) {
+            printf("SDL_SetWindowKeyboardGrab failed: %s\n", SDL_GetError());
+        }
     }
     return capture;
 }
 
+// Capture/release plus a one-shot "press F1 to release" OSD hint.
 bool video_system_t::display_capture_mouse_message(bool capture) {
     bool oldstate = mouse_captured;
     bool result = display_capture_mouse(capture);
@@ -529,15 +979,18 @@ bool video_system_t::display_capture_mouse_message(bool capture) {
     return true;
 }
 
+// Stash current capture so a modal/OSD can force the host cursor, then restore.
 void video_system_t::push_mouse_capture(bool capture) {
     old_mouse_captured = mouse_captured;
     display_capture_mouse(capture);
 }
 
+// Restore capture saved by push_mouse_capture().
 void video_system_t::pop_mouse_capture() {
     display_capture_mouse(old_mouse_captured);
 }
 
+// OSD toast for the current color engine (NTSC / RGB / mono / GS composite).
 void video_system_t::send_engine_message() {
     static char buffer[256];
     const char *display_color_engine_names[] = {
@@ -551,6 +1004,7 @@ void video_system_t::send_engine_message() {
     event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, buffer));
 }
 
+// Cycle F2 engines; skip GS Composite on machines that are not IIgs.
 void video_system_t::toggle_display_engine() {
     display_color_engine = (display_color_engine_t)((display_color_engine + 1) % DM_NUM_COLOR_ENGINES);
     if (display_color_engine == DM_ENGINE_GSCOMPOSITE && !gscomposite_allowed) {
@@ -559,29 +1013,36 @@ void video_system_t::toggle_display_engine() {
     send_engine_message();
 }
 
+// Menu/API setter for the color engine; same toast as F2.
 void video_system_t::set_display_engine(display_color_engine_t mode) {
     display_color_engine = mode;
     send_engine_message();
 }
 
+// Phosphor tint for DM_ENGINE_MONO (white / green / amber).
 void video_system_t::set_display_mono_color(display_mono_color_t mode) {
     display_mono_color = mode;
 }
 
+// F5: toggle fuzzy vs sharp pixel scaling.
 void video_system_t::flip_display_scale_mode() {
     set_display_pixel_mode(display_pixel_mode == DM_PIXEL_FUZZ ? DM_PIXEL_SQUARE : DM_PIXEL_FUZZ);
 }
 
+// Sharp (nearest/pixel-art) vs fuzzy (linear) blit; persisted in SystemSettings.
 void video_system_t::set_display_pixel_mode(display_pixel_mode_t mode) {
     display_pixel_mode = mode;
     SystemSettings::instance().set_scaling_sharp(mode == DM_PIXEL_SQUARE);
 }
 
+// GPU mono phosphor persistence on/off; persisted in SystemSettings.
 void video_system_t::set_mono_persistence(bool enabled) {
     mono_persistence_enabled = enabled;
     SystemSettings::instance().set_mono_persistence(enabled);
 }
 
+// Global Shadow Mask toggle. Applies on the next frame() to every output that
+// has a working CRT pass; extras without GPU present unmasked.
 void video_system_t::set_crt_shader_enabled(bool enabled, bool show_message) {
     if (!crt_shader_available()) {
         if (show_message) {
@@ -596,6 +1057,7 @@ void video_system_t::set_crt_shader_enabled(bool enabled, bool show_message) {
     }
 }
 
+// OSD reason the Shadow Mask toggle did nothing (no GPU / no shader / no state).
 void video_system_t::show_crt_shader_unavailable() {
     const char *message;
     if (!gpu_device) {
@@ -608,6 +1070,7 @@ void video_system_t::show_crt_shader_unavailable() {
     event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, message));
 }
 
+// F7: flip Shadow Mask, or explain why it is unavailable.
 void video_system_t::toggle_crt_shader() {
     if (!crt_shader_available()) {
         show_crt_shader_unavailable();
@@ -616,29 +1079,45 @@ void video_system_t::toggle_crt_shader() {
     set_crt_shader_enabled(!crt_shader_enabled, true);
 }
 
-SDL_Surface *video_system_t::capture_screen_surface() {
-    if (!last_texture || !screencap_texture) {
+// GPU readback of this output's last guest blit (not Shadow Mask). Caller owns the surface.
+SDL_Surface *video_system_t::capture_output_surface(video_output_t &out) {
+    if (!out.last_texture || !out.renderer) {
         return nullptr;
     }
-    SDL_Rect srect = { (int)last_srcrect.x, (int)last_srcrect.y, (int)last_srcrect.w, (int)last_srcrect.h };
-    SDL_FRect trect = { last_srcrect.x, last_srcrect.y, last_srcrect.w, last_srcrect.h };
-    SDL_SetRenderTarget(renderer, screencap_texture);
-    SDL_SetTextureBlendMode(last_texture, SDL_BLENDMODE_NONE);
-    SDL_RenderTexture(renderer, last_texture, &trect, &trect); // ensure no scaling.
-    SDL_Surface *surface = SDL_RenderReadPixels(renderer, &srect);
-    SDL_SetRenderTarget(renderer, nullptr);
+    const int w = static_cast<int>(out.last_srcrect.w);
+    const int h = static_cast<int>(out.last_srcrect.h);
+    if (w <= 0 || h <= 0) {
+        return nullptr;
+    }
+
+    SDL_Texture *staging = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
+    if (!staging) {
+        return nullptr;
+    }
+    SDL_SetTextureBlendMode(out.last_texture, SDL_BLENDMODE_NONE);
+    SDL_SetRenderTarget(out.renderer, staging);
+    SDL_RenderTexture(out.renderer, out.last_texture, &out.last_srcrect, nullptr);
+    SDL_Surface *surface = SDL_RenderReadPixels(out.renderer, nullptr);
+    SDL_SetRenderTarget(out.renderer, nullptr);
+    SDL_DestroyTexture(staging);
     return surface;
 }
 
+// Copy Screen: focused video output's last guest frame onto the clipboard.
 void video_system_t::copy_screen() {
-    SDL_Surface *surface = capture_screen_surface();
+    video_output_t *out = focused_video_output();
+    if (!out || !clip) {
+        return;
+    }
+    SDL_Surface *surface = capture_output_surface(*out);
     if (!surface) {
         return;
     }
-    clip->Clip(surface);
+    clip->Clip(surface, out->double_scanlines);
     SDL_DestroySurface(surface);
 }
 
+// PNG via ScreenshotWriter on a worker; surface is submitted then freed here.
 void video_system_t::save_screenshot() {
     if (!screenshot_writer) {
         return;
@@ -647,64 +1126,407 @@ void video_system_t::save_screenshot() {
         event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "Screenshot busy"));
         return;
     }
-    SDL_Surface *surface = capture_screen_surface();
+    video_output_t *out = focused_video_output();
+    if (!out) {
+        event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "Screenshot capture failed"));
+        return;
+    }
+    SDL_Surface *surface = capture_output_surface(*out);
     if (!surface) {
         event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "Screenshot capture failed"));
         return;
     }
     const std::string path = Paths::make_screenshot_path();
-    if (!screenshot_writer->try_submit(surface, path)) {
+    if (!screenshot_writer->try_submit(surface, path, out->double_scanlines)) {
         event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "Screenshot busy"));
     }
     SDL_DestroySurface(surface);
 }
 
-void video_system_t::register_frame_processor(int weight, FrameHandler handler) {
-    frame_handlers.insert({weight, handler});
+uint64_t video_system_t::add_layer(video_output_t &out, video_layer_mode mode, int z, FrameHandler handler) {
+    const uint64_t id = next_layer_id++;
+    video_output_t::layer_t layer{id, mode, std::move(handler)};
+    switch (mode) {
+        case video_layer_mode::exclusive:
+            out.exclusives.insert({z, std::move(layer)});
+            break;
+        case video_layer_mode::base:
+            out.bases.insert({z, std::move(layer)});
+            break;
+        case video_layer_mode::overlay:
+            out.overlays.insert({z, std::move(layer)});
+            break;
+    }
+    return id;
 }
 
-void video_system_t::update_display(bool force_full_frame) {
-    // When the CRT shader is active, draw the emulator frame into the offscreen
-    // scene_target so it can be post-processed during present_scene(). Otherwise
-    // draw straight to the swapchain exactly as before.
-    bool use_scene = crt_shader_enabled && crt_pass.ok() && scene_target;
-    if (use_scene) {
-        SDL_SetRenderTarget(renderer, scene_target);
+void video_system_t::remove_layer(video_output_t &out, uint64_t id) {
+    auto erase_id = [id](auto &layers) {
+        for (auto it = layers.begin(); it != layers.end(); ++it) {
+            if (it->second.id == id) {
+                layers.erase(it);
+                return true;
+            }
+        }
+        return false;
+    };
+    if (erase_id(out.exclusives) || erase_id(out.bases) || erase_id(out.overlays)) {
+        return;
     }
+}
 
-    clear(); // clear the current render target (scene_target or swapchain).
+uint64_t video_system_t::add_exclusive(video_output_t &out, int weight, FrameHandler handler) {
+    return add_layer(out, video_layer_mode::exclusive, weight, std::move(handler));
+}
 
-    for (const auto& pair : frame_handlers) {
-        if (pair.second(force_full_frame)) {
-            break; // Stop processing if handler returns true
+void video_system_t::remove_exclusive(video_output_t &out, uint64_t id) {
+    remove_layer(out, id);
+}
+
+void video_system_t::unbind_card_layers() {
+    if (card_exclusive_output) {
+        if (card_exclusive_id) {
+            remove_layer(*card_exclusive_output, card_exclusive_id);
+        }
+        if (card_base_id) {
+            remove_layer(*card_exclusive_output, card_base_id);
+        }
+        if (card_overlay_id) {
+            remove_layer(*card_exclusive_output, card_overlay_id);
         }
     }
+    card_exclusive_id = 0;
+    card_base_id = 0;
+    card_overlay_id = 0;
+    card_exclusive_output = nullptr;
+}
 
-    if (use_scene) {
-        SDL_SetRenderTarget(renderer, nullptr);
+void video_system_t::bind_card_layers(video_output_t &out) {
+    if (card_exclusive_output == &out && card_exclusive_id != 0) {
+        return;
+    }
+    unbind_card_layers();
+    if (!card_picture_handler) {
+        return;
+    }
+    card_exclusive_id = add_layer(out, video_layer_mode::exclusive, card_picture_weight,
+        [this](bool force_full_frame) {
+            return card_picture_handler ? card_picture_handler(force_full_frame) : false;
+        });
+    if (card_base_handler) {
+        card_base_id = add_layer(out, video_layer_mode::base, 0,
+            [this](bool force_full_frame) {
+                return card_base_handler ? card_base_handler(force_full_frame) : false;
+            });
+    }
+    // Mega II overlay for VOC already lives on primary (display.cpp). Bind the
+    // card overlay only on the extra window so Separate can key over camera.
+    if (card_overlay_handler && !out.primary) {
+        card_overlay_id = add_layer(out, video_layer_mode::overlay, 0,
+            [this](bool force_full_frame) {
+                return card_overlay_handler ? card_overlay_handler(force_full_frame) : false;
+            });
+    }
+    card_exclusive_output = &out;
+}
+
+void video_system_t::register_card_picture(int weight, const char *window_title, FrameHandler handler,
+        FrameHandler base, FrameHandler overlay) {
+    unbind_card_layers();
+    card_picture_handler = std::move(handler);
+    card_base_handler = std::move(base);
+    card_overlay_handler = std::move(overlay);
+    card_picture_title = window_title && window_title[0] ? window_title : "GSSquared - Card Monitor";
+    card_picture_weight = weight;
+    sync_card_monitor_output();
+}
+
+void video_system_t::unregister_card_picture() {
+    unbind_card_layers();
+    card_picture_handler = {};
+    card_base_handler = {};
+    card_overlay_handler = {};
+    sync_card_monitor_output();
+}
+
+video_output_t *video_system_t::active_compose_output() {
+    if (composing) {
+        return composing;
+    }
+    if (!outputs.empty()) {
+        return outputs[0].get();
+    }
+    return nullptr;
+}
+
+void video_system_t::sync_card_monitor_output() {
+    const bool want_separate = SystemSettings::instance().card_monitor_separate()
+        && static_cast<bool>(card_picture_handler);
+    if (want_separate) {
+        if (!card_output) {
+            const int nom_w = window_width > 0 ? window_width
+                : (BASE_WIDTH + border_width * 2) * SCALE_X;
+            const int nom_h = window_height > 0 ? window_height
+                : (BASE_HEIGHT + border_height * 2) * SCALE_Y;
+            card_output = add_output(card_picture_title.c_str(), nom_w, nom_h, [this]() {
+                SystemSettings::instance().set_card_monitor_separate(false);
+                card_output = nullptr;
+                if (card_picture_handler && !outputs.empty() && outputs[0]) {
+                    bind_card_layers(*outputs[0]);
+                }
+            });
+        }
+        if (card_output) {
+            bind_card_layers(*card_output);
+        } else if (!outputs.empty() && outputs[0]) {
+            bind_card_layers(*outputs[0]);
+        }
+    } else {
+        if (card_output) {
+            card_output->on_close = {};
+            video_output_t *out = card_output;
+            card_output = nullptr;
+            if (card_picture_handler && !outputs.empty() && outputs[0]) {
+                bind_card_layers(*outputs[0]);
+            } else {
+                unbind_card_layers();
+            }
+            remove_output(out);
+        } else if (card_picture_handler && !outputs.empty() && outputs[0]) {
+            bind_card_layers(*outputs[0]);
+        } else {
+            unbind_card_layers();
+        }
     }
 }
 
-void video_system_t::present_scene() {
-    if (!(crt_shader_enabled && crt_pass.ok() && scene_target)) {
-        return; // shader disabled/unavailable: update_display drew to the swapchain.
+SDL_Texture *video_system_t::adopt_texture(video_output_t &out, SDL_Texture *texture) {
+    if (!texture || texture == out.upload_texture || texture == out.chroma_keyed
+        || texture == out.scene_target) {
+        return texture;
     }
-    // Feed the CRT shader a resolution that matches the emulated source texture
-    // mapped into scene_target. The shader tiles resolution.y/2 bands across the
-    // full texture; scale Y by the content-to-source ratio so each band aligns
-    // with one source scanline (last_srcrect.h lines in target.h pixels).
-    // Scale X similarly so the RGB grille tracks source pixels.
-    const float content_w = target.w > 0.0f ? target.w : (float)scene_target_w;
-    const float content_h = target.h > 0.0f ? target.h : (float)scene_target_h;
-    const float src_w = last_srcrect.w > 0.0f ? last_srcrect.w : content_w;
-    const float src_h = last_srcrect.h > 0.0f ? last_srcrect.h : content_h;
+    float tw = 0, th = 0;
+    SDL_GetTextureSize(texture, &tw, &th);
+    const int w = static_cast<int>(tw);
+    const int h = static_cast<int>(th);
+    if (!ensure_upload_texture(out, w, h)) {
+        return nullptr;
+    }
+
+    bool copied = false;
+    void *pixels = nullptr;
+    int pitch = 0;
+    if (SDL_LockTexture(texture, nullptr, &pixels, &pitch) && pixels) {
+        copied = SDL_UpdateTexture(out.upload_texture, nullptr, pixels, pitch);
+        SDL_UnlockTexture(texture);
+    }
+    if (!copied && !outputs.empty() && outputs[0] && outputs[0]->renderer) {
+        SDL_Renderer *src_r = outputs[0]->renderer;
+        SDL_Texture *prev = SDL_GetRenderTarget(src_r);
+        SDL_SetRenderTarget(src_r, texture);
+        SDL_Surface *surf = SDL_RenderReadPixels(src_r, nullptr);
+        SDL_SetRenderTarget(src_r, prev);
+        if (surf) {
+            copied = SDL_UpdateTexture(out.upload_texture, nullptr, surf->pixels, surf->pitch);
+            SDL_DestroySurface(surf);
+        }
+    }
+    if (!copied) {
+        fprintf(stderr, "Failed to import texture for extra output: %s\n", SDL_GetError());
+        return nullptr;
+    }
+
+    Uint8 r = 255, g = 255, b = 255, a = 255;
+    SDL_GetTextureColorMod(texture, &r, &g, &b);
+    SDL_GetTextureAlphaMod(texture, &a);
+    SDL_SetTextureColorMod(out.upload_texture, r, g, b);
+    SDL_SetTextureAlphaMod(out.upload_texture, a);
+    SDL_SetTextureBlendMode(out.upload_texture, SDL_BLENDMODE_NONE);
+    return out.upload_texture;
+}
+
+bool video_system_t::ensure_upload_texture(video_output_t &out, int w, int h) {
+    if (!out.renderer || w <= 0 || h <= 0) {
+        return false;
+    }
+    if (out.upload_texture && out.upload_w == w && out.upload_h == h) {
+        return true;
+    }
+    if (out.upload_texture) {
+        if (out.last_texture == out.upload_texture) {
+            out.last_texture = nullptr;
+        }
+        SDL_DestroyTexture(out.upload_texture);
+        out.upload_texture = nullptr;
+        out.upload_w = 0;
+        out.upload_h = 0;
+    }
+    out.upload_texture = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_STREAMING, w, h);
+    if (!out.upload_texture) {
+        fprintf(stderr, "Error creating card upload texture: %s\n", SDL_GetError());
+        return false;
+    }
+    out.upload_w = w;
+    out.upload_h = h;
+    return true;
+}
+
+void video_system_t::render_rgba(const void *pixels, int width, int height, SDL_FRect *dstadj,
+        bool double_scanlines, RGBA_t tint, const SDL_FRect *srcrect,
+        const SDL_FRect *content_inset_src, int pitch_bytes) {
+    video_output_t *out = active_compose_output();
+    if (!out || !pixels || width <= 0 || height <= 0) {
+        return;
+    }
+    if (!ensure_upload_texture(*out, width, height)) {
+        return;
+    }
+    const int pitch = pitch_bytes > 0 ? pitch_bytes : width * static_cast<int>(sizeof(RGBA_t));
+    if (!SDL_UpdateTexture(out->upload_texture, nullptr, pixels, pitch)) {
+        fprintf(stderr, "Failed to upload card frame: %s\n", SDL_GetError());
+        return;
+    }
+    SDL_SetTextureBlendMode(out->upload_texture, SDL_BLENDMODE_NONE);
+    SDL_SetTextureColorMod(out->upload_texture, tint.r, tint.g, tint.b);
+    SDL_FRect src = srcrect ? *srcrect : SDL_FRect{ 0.0f, 0.0f, (float)width, (float)height };
+    render_frame(*out, out->upload_texture, &src, dstadj, true, content_inset_src, double_scanlines);
+}
+
+// OSD/modals: drawn last on the primary, in window points, after Shadow Mask.
+void video_system_t::register_host_overlay(HostOverlayHandler handler) {
+    host_overlays.push_back(std::move(handler));
+}
+
+// Drop registered OSD/modal drawers (machine teardown).
+void video_system_t::clear_host_overlays() {
+    host_overlays.clear();
+}
+
+// Clear, run layers, leave the swapchain bound. Exclusive first-true-wins;
+// if none claimed, all bases then all overlays (false skips that layer only).
+void video_system_t::compose_output(video_output_t &out, bool force_full_frame) {
+    if (!out.renderer) {
+        return;
+    }
+    const bool use_scene = crt_shader_enabled && out.crt_pass.ok() && out.scene_target;
+    if (use_scene) {
+        SDL_SetRenderTarget(out.renderer, out.scene_target);
+    } else {
+        SDL_SetRenderTarget(out.renderer, nullptr);
+    }
+    SDL_SetRenderDrawColor(out.renderer, 0, 0, 0, 255);
+    SDL_RenderClear(out.renderer);
+
+    composing = &out;
+    // Separate card window is the VOC/Videx monitor. The Apple window stays
+    // Mega II; overlay_active is set later on the extra compose if mixing.
+    if (out.primary && card_output) {
+        overlay_active = false;
+    }
+    blending_overlay = false;
+    bool claimed = false;
+    for (const auto &pair : out.exclusives) {
+        if (pair.second.handler && pair.second.handler(force_full_frame)) {
+            claimed = true;
+            break;
+        }
+    }
+    if (!claimed) {
+        for (const auto &pair : out.bases) {
+            if (pair.second.handler) {
+                pair.second.handler(force_full_frame);
+            }
+        }
+        blending_overlay = true;
+        for (const auto &pair : out.overlays) {
+            if (pair.second.handler) {
+                pair.second.handler(force_full_frame);
+            }
+        }
+        blending_overlay = false;
+    }
+    composing = nullptr;
+
+    if (use_scene) {
+        SDL_SetRenderTarget(out.renderer, nullptr);
+    }
+}
+
+// One video tick: compose+CRT+OSD+present output 0, then the same for extras.
+void video_system_t::frame(bool force_full_frame) {
+    sync_card_monitor_output();
+    update_display(force_full_frame);
+
+    // If the CRT post-process shader is active, composite the offscreen scene
+    // onto the swapchain (through the shader) before host overlays are drawn.
+    present_scene();
+
+    // Host overlays (OSD, modals, HUD) are authored in window-point coordinates
+    // (laid out against SDL_GetWindowSize, which returns points). On a high-DPI
+    // backbuffer the renderer output is in real pixels, so render overlays through
+    // a points-sized logical presentation, then restore the emulator's real-pixel
+    // convention (DISABLED).
+    if (!host_overlays.empty()) {
+        int points_w = 0, points_h = 0;
+        SDL_GetWindowSize(window, &points_w, &points_h);
+        SDL_SetRenderLogicalPresentation(renderer, points_w, points_h,
+            SDL_LOGICAL_PRESENTATION_STRETCH);
+        for (const auto &overlay : host_overlays) {
+            overlay();
+        }
+        SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+    }
+
+    present();
+
+    for (size_t i = 1; i < outputs.size(); ++i) {
+        video_output_t *out = outputs[i].get();
+        if (!out || !out->renderer) continue;
+        compose_output(*out, force_full_frame);
+        if (crt_shader_enabled && out->crt_pass.ok() && out->scene_target) {
+            present_output(*out);
+        }
+        SDL_RenderPresent(out->renderer);
+    }
+}
+
+// Compose output 0 only (no present). Step-into scanner drain in gs2.cpp.
+void video_system_t::update_display(bool force_full_frame) {
+    if (!outputs.empty() && outputs[0]) {
+        compose_output(*outputs[0], force_full_frame);
+    }
+}
+
+// Blit this output's scene_target through its own CRT pass. Uniforms come from
+// that output's last source and blit dest, not the primary's globals.
+void video_system_t::present_output(video_output_t &out) {
+    if (!(crt_shader_enabled && out.crt_pass.ok() && out.scene_target)) {
+        return; // shader disabled/unavailable: composition drew to the swapchain.
+    }
+    // sin(uv.y * resolution.y * PI) completes one period every two resolution
+    // units, so 2 * src_h * scene / dest puts one scanline band on each source
+    // row in the blit dest (Mega II 232-row canvas, Videx 216-row 80-col, …).
+    // Dest is the actual blit rect (Videx dstadj inset), not the letterbox.
+    const float dest_w = out.last_dstrect.w > 0.0f ? out.last_dstrect.w
+        : (out.target.w > 0.0f ? out.target.w : (float)out.scene_target_w);
+    const float dest_h = out.last_dstrect.h > 0.0f ? out.last_dstrect.h
+        : (out.target.h > 0.0f ? out.target.h : (float)out.scene_target_h);
+    const float src_w = out.last_srcrect.w > 0.0f ? out.last_srcrect.w : dest_w;
+    const float src_h = out.last_srcrect.h > 0.0f ? out.last_srcrect.h : dest_h;
     crt_uniforms_t uniforms = {};
-    uniforms.texture_width = (float)scene_target_w * src_w / content_w;
-    uniforms.texture_height = 2.0f * (float)scene_target_h * src_h / content_h;
-    SDL_SetGPURenderStateFragmentUniforms(crt_pass.state, 0, &uniforms, sizeof(uniforms));
+    uniforms.texture_width = (float)out.scene_target_w * src_w / dest_w;
+    uniforms.texture_height = 2.0f * (float)out.scene_target_h * src_h / dest_h;
+    SDL_SetGPURenderStateFragmentUniforms(out.crt_pass.state, 0, &uniforms, sizeof(uniforms));
 
     // Blit the offscreen scene onto the swapchain 1:1 through the CRT shader.
-    SDL_SetRenderGPUState(renderer, crt_pass.state);
-    SDL_RenderTexture(renderer, scene_target, nullptr, nullptr);
-    SDL_SetRenderGPUState(renderer, nullptr);
+    SDL_SetRenderGPUState(out.renderer, out.crt_pass.state);
+    SDL_RenderTexture(out.renderer, out.scene_target, nullptr, nullptr);
+    SDL_SetRenderGPUState(out.renderer, nullptr);
+}
+
+// CRT present for output 0, before host overlays. Extra outputs call present_output themselves.
+void video_system_t::present_scene() {
+    if (!outputs.empty() && outputs[0]) {
+        present_output(*outputs[0]);
+    }
 }

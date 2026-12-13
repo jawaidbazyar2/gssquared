@@ -1,7 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
 #include <SDL3/SDL.h>
 #include <functional>
 #include <map>
@@ -58,19 +60,83 @@ typedef enum {
     DM_NUM_PIXEL_MODES
 } display_pixel_mode_t;
 
+enum class video_layer_mode {
+    exclusive,
+    base,
+    overlay
+};
+
+struct video_output_t {
+    SDL_Window *window = nullptr;
+    SDL_Renderer *renderer = nullptr;
+    SDL_GPUDevice *gpu_device = nullptr;
+
+    SDL_FRect target = { 0.0f, 0.0f, 0.0f, 0.0f };
+    // Guest-visible screen area within the render target (excludes bezel borders).
+    SDL_FRect content = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+    float aspect_ratio = 0.0f;
+    int window_width = 0;
+    int window_height = 0;
+
+    SDL_Texture *scene_target = nullptr;
+    int scene_target_w = 0;
+    int scene_target_h = 0;
+
+    // Per-renderer CRT pass. Bound to this output's gpu_device; not shared.
+    GpuFragmentPass crt_pass;
+    // VOC chroma-key overlay pass. Created on the primary GPU renderer only.
+    GpuFragmentPass voc_pass;
+    // Last guest blit. Producer-owned unless it aliases upload_texture.
+    SDL_Texture *last_texture = nullptr;
+    // Source geometry of the last guest blit, for CRT uniforms and capture.
+    SDL_FRect last_srcrect = { 0.0f, 0.0f, 0.0f, 0.0f };
+    // Destination of that blit in this output's pixel space (may be inset vs target).
+    SDL_FRect last_dstrect = { 0.0f, 0.0f, 0.0f, 0.0f };
+    // Capture/clipboard: Apple Mega II duplicates each source row. CRT pitch
+    // uses last_srcrect vs last_dstrect, not this flag.
+    bool double_scanlines = false;
+    // Videosystem-owned streaming texture for render_rgba() on this output.
+    SDL_Texture *upload_texture = nullptr;
+    int upload_w = 0;
+    int upload_h = 0;
+    // 1:1 keyed Apple overlay (VOC). Shader writes here; dest blit uses FUZZ/PIXELART.
+    SDL_Texture *chroma_keyed = nullptr;
+    int chroma_keyed_w = 0;
+    int chroma_keyed_h = 0;
+
+    std::function<void()> on_close;
+    // Guest layers on this output. Exclusive: first true wins, highest z first.
+    // Base then overlay run only when no exclusive claimed (back to front, lower z first).
+    struct layer_t {
+        uint64_t id = 0;
+        video_layer_mode mode = video_layer_mode::exclusive;
+        std::function<bool(bool)> handler;
+    };
+    std::multimap<int, layer_t, std::greater<int>> exclusives;
+    std::multimap<int, layer_t> bases;
+    std::multimap<int, layer_t> overlays;
+    bool primary = false;
+};
+
 
 struct video_system_t {
     using FrameHandler = std::function<bool(bool)>;
+    using HostOverlayHandler = std::function<void()>;
 
-    std::multimap<int, FrameHandler, std::greater<int>> frame_handlers;
+    std::vector<HostOverlayHandler> host_overlays;
+    // Output 0 is always the primary Apple window; additional outputs are
+    // registered via add_output() / remove_output() (card-monitor extra, later VOC).
+    std::vector<std::unique_ptr<video_output_t>> outputs;
 
-    SDL_Window *window; // primary emulated display window
-    SDL_Renderer* renderer;
+    // Compatibility aliases mirroring outputs[0] (the primary Apple window).
+    SDL_Window *window = nullptr; // primary emulated display window
+    SDL_Renderer* renderer = nullptr;
     // Non-null when the renderer is the SDL GPU-backed renderer (required for
     // custom fragment-shader post-processing). Null means we fell back to the
     // classic renderer and shader effects are unavailable.
     SDL_GPUDevice *gpu_device = nullptr;
-    // CRT post-process pass. Only created when gpu_device is non-null.
+    // Alias of outputs[0]->crt_pass. Only created when the primary GPU device is non-null.
     GpuFragmentPass crt_pass;
     // GPU NTSC / monochrome decoder for the composite path. Null when unavailable
     // (classic renderer, no shader for this backend, or --ntsc-cpu).
@@ -85,8 +151,7 @@ struct video_system_t {
     // User toggle for the CRT post-process shader. Only takes effect when the
     // GPU renderer + shader are available (crt_pass.ok()).
     bool crt_shader_enabled = false;
-    SDL_Texture *screencap_texture = nullptr;
-    
+
     display_fullscreen_mode_t display_fullscreen_mode = DISPLAY_WINDOWED_MODE;
     display_color_engine_t display_color_engine = DM_ENGINE_NTSC;
     // Set by the display for IIgs platforms; F2 skips GS Composite otherwise.
@@ -116,9 +181,6 @@ struct video_system_t {
     bool old_mouse_captured = false;
     // True while the OSD control panel or a modal dialog needs the host cursor visible.
     bool osd_control_panel_open = false;
-    
-    SDL_Texture *last_texture = nullptr;
-    SDL_FRect last_srcrect = { 0.0f, 0.0f, 0.0f, 0.0f };
 
     RGBA_t mono_color_table[DM_NUM_MONO_MODES] = {
         RGBA_t::make(0xFF, 0xFF, 0xFF), // white
@@ -133,32 +195,63 @@ struct video_system_t {
     };
 
 protected:
+    bool init_output(video_output_t &out, const char *title, int nom_w, int nom_h, float aspect, bool is_primary);
+    void destroy_output(video_output_t &out);
+    void sync_primary_aliases();
+    video_output_t *find_output_by_window_id(SDL_WindowID id) const;
+    // Focused video window, or primary if none (debugger is not a video output).
+    video_output_t *focused_video_output() const;
+    void calculate_target_rect(video_output_t &out, int new_w, int new_h);
     void calculate_target_rect(int new_w, int new_h);
-    // Create the CRT fragment shader and its GPU render state. No-op (returns
-    // false) when the GPU renderer is not in use. Safe to call once at init.
-    bool init_crt_shader();
+    // Create the CRT fragment shader and its GPU render state on this output.
+    // No-op (returns false) when the GPU renderer is not in use.
+    bool init_crt_shader(video_output_t &out);
+    bool init_voc_shader(video_output_t &out);
     // Create the GPU NTSC decoder when the backend has an ntsc shader and --ntsc-cpu is not set.
     bool init_ntsc_gpu();
     bool init_gscomposite_gpu();
-    // Create/recreate the offscreen scene_target to match (w x h) pixels. No-op
-    // when the CRT shader is unavailable. Called at init and on resize.
+    // Create/recreate an output's offscreen scene_target to match (w x h) pixels.
+    // No-op when GPU CRT is unavailable for that output. Called at init and on resize.
+    void ensure_scene_target(video_output_t &out, int w, int h);
     void ensure_scene_target(int w, int h);
     void show_crt_shader_unavailable();
-    // GPU readback of the last presented guest frame (+ borders). Caller owns the surface.
-    SDL_Surface *capture_screen_surface();
+    // GPU readback of this output's last guest blit. Caller owns the surface.
+    SDL_Surface *capture_output_surface(video_output_t &out);
+    // When the CRT shader is active, blit this output's scene_target onto its
+    // swapchain (through that output's shader). No-op otherwise.
+    void present_output(video_output_t &out);
+    // Primary-only wrapper: present_output(*outputs[0]). Called by frame() after
+    // guest composition and before host overlays are drawn.
+    void present_scene();
+    // Open/close the Card Monitor extra window from card_monitor_separate.
+    void sync_card_monitor_output();
+    bool ensure_upload_texture(video_output_t &out, int w, int h);
+    // Clear, run this output's layers, restore the swapchain target.
+    void compose_output(video_output_t &out, bool force_full_frame);
+    uint64_t add_exclusive(video_output_t &out, int weight, FrameHandler handler);
+    void remove_exclusive(video_output_t &out, uint64_t id);
+    void bind_card_layers(video_output_t &out);
+    void unbind_card_layers();
 
 public:
     video_system_t(computer_t *computer);
     ~video_system_t();
+    // Secondary video output registry (native only; returns nullptr on web or failure).
+    video_output_t *add_output(const char *title, int nom_w, int nom_h, std::function<void()> on_close = {});
+    void remove_output(video_output_t *output);
+    bool any_video_output_focused() const;
     void set_window_title(const char *title);
     void window_resize(const SDL_Event &event);
     // Recompute the target rect from the renderer's real pixel output size
     // (not window points), so the emulator image is sized for the high-DPI backbuffer.
+    void update_target_from_output(video_output_t &out);
     void update_target_from_output();
     void toggle_fullscreen();
     void set_window_fullscreen(display_fullscreen_mode_t mode);
     display_fullscreen_mode_t get_window_fullscreen();
     void sync_window();
+    void render_frame(video_output_t &out, SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj,
+        bool respect_mode = true, const SDL_FRect *content_inset_src = nullptr, bool double_scanlines = true);
     void render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_FRect *dstadj, bool respect_mode = true,
         const SDL_FRect *content_inset_src = nullptr);
     // Present a framebuffer with no baked-in bezel (Second Sight VGA, GPU, text).
@@ -197,14 +290,81 @@ public:
     bool get_crt_shader_enabled() const { return crt_shader_enabled; }
     void set_crt_shader_enabled(bool enabled, bool show_message = false);
     void toggle_crt_shader();
-    void register_frame_processor(int weight, FrameHandler handler);
+    // Guest layer on an output. Exclusive z is today's weight (higher first).
+    uint64_t add_layer(video_output_t &out, video_layer_mode mode, int z, FrameHandler handler);
+    void remove_layer(video_output_t &out, uint64_t id);
+    // Output currently being composed (output 0 if none).
+    video_output_t *active_compose_output();
+    // Register a host UI overlay (e.g. OSD) drawn last on the primary window
+    // in window-point coordinates, after guest composition and Shadow Mask.
+    void register_host_overlay(HostOverlayHandler handler);
+    void clear_host_overlays();
+    // Full video frame: compose guest layers, apply Shadow Mask (if active),
+    // draw registered host overlays, and present.
+    void frame(bool force_full_frame = false);
+    // Compose guest layers only (no Shadow Mask blit, host overlays, or present).
+    // Used internally by frame() and by step-into's end-of-frame scan drain.
     void update_display(bool force_full_frame = false);
-    // When the CRT shader is active, blit the offscreen scene_target onto the
-    // swapchain (through the shader). No-op otherwise. Called once per frame
-    // after update_display() and before the OSD is drawn.
-    void present_scene();
     void push_mouse_capture(bool capture);
     void pop_mouse_capture();
     RGBA_t get_mono_color() { return mono_color_table[display_mono_color]; };
     float get_mono_persistence() { return mono_persistence_table[display_mono_color]; };
+
+    // Two-monitor card picture (Videx, VOC). Exclusive claims the VOC/Videx
+    // picture; optional base/overlay run when exclusive returns false (VOC
+    // camera + Mega II key). Display > Card Monitor places those layers on
+    // the Apple window (Primary) or an extra output (Separate). Closing the
+    // extra window restores Primary.
+    void register_card_picture(int weight, const char *window_title, FrameHandler handler,
+        FrameHandler base = {}, FrameHandler overlay = {});
+    void unregister_card_picture();
+    bool has_card_output() const { return static_cast<bool>(card_picture_handler); }
+    // True when the card picture is on an extra window, not the Apple window.
+    bool card_monitor_is_separate() const { return card_output != nullptr; }
+    // True while composing a non-primary output (Videx AN0+TEXT is Primary-only).
+    bool composing_extra_output() const { return composing != nullptr && !composing->primary; }
+    // Upload CPU pixels onto the output currently being composed (card extra
+    // in Separate, primary otherwise). Tint is SDL color-mod (Videx phosphor).
+    // srcrect/content_inset crop the uploaded buffer like render_frame.
+    // pitch_bytes 0 means width * sizeof(RGBA_t).
+    void render_rgba(const void *pixels, int width, int height, SDL_FRect *dstadj,
+        bool double_scanlines, RGBA_t tint = RGBA_t::make(0xFF, 0xFF, 0xFF),
+        const SDL_FRect *srcrect = nullptr, const SDL_FRect *content_inset_src = nullptr,
+        int pitch_bytes = 0);
+
+    // VOC overlay: Mega II exclusive yields; camera is base; Mega II is overlay.
+    void set_base_overlay_active(bool active) { overlay_active = active; }
+    bool base_overlay_active() const { return overlay_active; }
+    // Key the Apple overlay (4-bit RGB nibbles, dissolve 0..7). key_on false
+    // uses nonkey_dissolve for every pixel.
+    void set_overlay_chroma_key(bool key_on, uint8_t r4, uint8_t g4, uint8_t b4,
+        uint8_t key_dissolve, uint8_t nonkey_dissolve);
+
+private:
+    bool overlay_chroma_blit(video_output_t &out, SDL_Texture *texture, SDL_FRect *srcrect,
+        const SDL_FRect &adj_target, bool respect_mode);
+    // Extra outputs cannot sample another window's SDL textures. Copy into this
+    // output's upload_texture (STREAMING lock, else ReadPixels on primary).
+    SDL_Texture *adopt_texture(video_output_t &out, SDL_Texture *texture);
+    FrameHandler card_picture_handler;
+    FrameHandler card_base_handler;
+    FrameHandler card_overlay_handler;
+    std::string card_picture_title;
+    int card_picture_weight = 1;
+    uint64_t card_exclusive_id = 0;
+    uint64_t card_base_id = 0;
+    uint64_t card_overlay_id = 0;
+    video_output_t *card_exclusive_output = nullptr;
+    uint64_t next_layer_id = 1;
+    video_output_t *card_output = nullptr;
+    // Output currently inside compose_output(); nullptr between composes.
+    video_output_t *composing = nullptr;
+    bool overlay_active = false;
+    bool blending_overlay = false;
+    bool chroma_key_on = false;
+    uint8_t chroma_r4 = 0;
+    uint8_t chroma_g4 = 0;
+    uint8_t chroma_b4 = 0;
+    uint8_t chroma_key_dissolve = 7;
+    uint8_t chroma_nonkey_dissolve = 0;
 };

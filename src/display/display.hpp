@@ -19,6 +19,7 @@
 
 #include "gs2.hpp"
 #include "videosystem.hpp"
+#include "util/MonitorControls.hpp"
 
 #define SCALE_X 2
 #define SCALE_Y 4
@@ -198,12 +199,17 @@ public:
 
 } display_state_t;
 
+void display_apply_monitor_controls(display_state_t *ds, const MonitorControls &c);
+
 void init_mb_device_display(computer_t *computer, SlotType_t slot);
 
 void display_dump_hires_page(MMU_II *mmu, int page);
 void display_dump_text_page(MMU_II *mmu, int page);
 
 void display_update_video_scanner(display_state_t *ds);
+
+bool update_display_apple2(display_state_t *ds);
+bool update_display_apple2_cycle(display_state_t *ds);
 
 void update_vgc_interrupt(display_state_t *ds, bool assert_now);
 void update_megaii_interrupt(display_state_t *ds, bool assert_now);

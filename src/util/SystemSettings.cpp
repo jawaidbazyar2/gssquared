@@ -125,6 +125,7 @@ bool SystemSettings::load() {
     disconnected_when_no_gamepad_ = false;
     joyport_select_ = 1; // center
     ss_text_mode_ = false;
+    card_monitor_separate_ = false;
     mono_persistence_ = true;
     scaling_sharp_ = false;
     pause_when_minimized_ = false;
@@ -134,6 +135,7 @@ bool SystemSettings::load() {
     last_disk_path_.clear();
     host_fst_dir_.clear();
     apple_keys_ = apple_key_layout_id(default_apple_key_layout());
+    monitor_ = MonitorControls{};
 
     const std::string path = settings_path();
     if (!file_exists(path)) {
@@ -187,6 +189,7 @@ bool SystemSettings::load() {
         }
         if (const auto* display = table["display"].as_table()) {
             ss_text_mode_ = (*display)["ss_text_mode"].value_or(false);
+            card_monitor_separate_ = (*display)["card_monitor_separate"].value_or(false);
             mono_persistence_ = (*display)["mono_persistence"].value_or(true);
             if (const auto s = (*display)["scaling"].value<std::string>()) {
                 scaling_sharp_ = (*s == "sharp");
@@ -216,6 +219,14 @@ bool SystemSettings::load() {
             if (const auto id = (*kb)["apple_keys"].value<std::string>()) {
                 apple_keys_ = apple_key_layout_id(apple_key_layout_from_id(*id));
             }
+        }
+        if (const auto* mon = table["monitor"].as_table()) {
+            monitor_.hue = static_cast<float>((*mon)["hue"].value_or(static_cast<double>(MonitorControls::kHueReset)));
+            monitor_.saturation = static_cast<float>((*mon)["saturation"].value_or(static_cast<double>(MonitorControls::kSatReset)));
+            monitor_.hpos = (*mon)["hpos"].value_or(0);
+            monitor_.vpos = (*mon)["vpos"].value_or(0);
+            monitor_.hsize = (*mon)["hsize"].value_or(0);
+            monitor_.vsize = (*mon)["vsize"].value_or(0);
         }
     } catch (const toml::parse_error& err) {
         std::cerr << "Failed to parse system_settings.toml: " << err.what() << std::endl;
@@ -259,6 +270,7 @@ bool SystemSettings::save() const {
 
     toml::table display;
     display.insert("ss_text_mode", ss_text_mode_);
+    display.insert("card_monitor_separate", card_monitor_separate_);
     display.insert("mono_persistence", mono_persistence_);
     display.insert("scaling", scaling_sharp_ ? "sharp" : "smooth");
     table.insert("display", std::move(display));
@@ -280,6 +292,15 @@ bool SystemSettings::save() const {
     debug.insert("cpu_trace", cpu_trace_);
     debug.insert("save_trace_on_exit", save_trace_on_exit_);
     table.insert("debug", std::move(debug));
+
+    toml::table monitor;
+    monitor.insert("hue", static_cast<double>(monitor_.hue));
+    monitor.insert("saturation", static_cast<double>(monitor_.saturation));
+    monitor.insert("hpos", monitor_.hpos);
+    monitor.insert("vpos", monitor_.vpos);
+    monitor.insert("hsize", monitor_.hsize);
+    monitor.insert("vsize", monitor_.vsize);
+    table.insert("monitor", std::move(monitor));
 
     toml::table keyboard;
     keyboard.insert("apple_keys", apple_keys_.empty()
@@ -359,6 +380,14 @@ void SystemSettings::set_ss_text_mode(bool enabled) {
         return;
     }
     ss_text_mode_ = enabled;
+    save();
+}
+
+void SystemSettings::set_card_monitor_separate(bool separate) {
+    if (card_monitor_separate_ == separate) {
+        return;
+    }
+    card_monitor_separate_ = separate;
     save();
 }
 
