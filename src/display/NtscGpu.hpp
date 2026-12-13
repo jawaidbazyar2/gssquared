@@ -7,7 +7,7 @@
 #include "display/shaders/GpuFragmentPass.hpp"
 
 // GPU composite / monochrome decoder: uploads a FrameBits and draws the decoded
-// display region into a 910x263 render-target texture with ntsc.frag.
+// display region into a FrameVSG-sized render target with ntsc.frag.
 class NtscGpu {
 public:
     // Uniform block of ntsc.frag.hlsl (cbuffer Ntsc).

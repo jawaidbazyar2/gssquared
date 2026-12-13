@@ -215,8 +215,7 @@ int main(int argc, char **argv) {
     //border_rect_array_t *modes_rects[2] = { ds.ii_borders, ds.shr_borders };
 
     // hsize and vsize:
-    // left and right arrows stretch (right) or shrink (left) the size of viewport; based on center of 910.
-    // up and down arrows stretch (up) or shrink (down) the size of the viewport; based on center of 263.
+    // Arrow keys stretch or shrink the viewport about its center.
 
     /* int32_t vsize = 237; // initial size
     int32_t hsize = 680; // initial size
@@ -292,7 +291,9 @@ int main(int argc, char **argv) {
     } */
 
     // used for partial updates, screen capture.
-    SDL_Texture *stage2 = SDL_CreateTexture(renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, 910, 263);
+    constexpr auto frame_width = FrameVSG::max_width();
+    constexpr auto frame_height = FrameVSG::max_height();
+    SDL_Texture *stage2 = SDL_CreateTexture(renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, frame_width, frame_height);
     if (!stage2) {
         printf("Failed to create txt_shr\n");
         printf("SDL Error: %s\n", SDL_GetError());
@@ -380,7 +381,7 @@ int main(int argc, char **argv) {
     video_scanner_iigs->initialize();
     video_scanner_iigs->set_border_color(0x0F);
 
-    FrameVSG *fr_vsg = new(std::align_val_t(64)) FrameVSG(910, 263, renderer, PIXEL_FORMAT);
+    FrameVSG *fr_vsg = new(std::align_val_t(64)) FrameVSG(frame_width, frame_height, renderer, PIXEL_FORMAT);
     fr_vsg->clear(RGBA_t::make(0xE0, 0x00, 0x00, 0xFF));
     VideoScanGenerator_RGB *vsgr = new VideoScanGenerator_RGB(&iie_rom, false, fr_vsg);
     VideoScanGenerator_Comp *vsgc = new VideoScanGenerator_Comp(&iie_rom, false, fr_vsg);
@@ -760,11 +761,13 @@ int main(int argc, char **argv) {
             SDL_SetRenderTarget(renderer, stage2);
             if (!SDL_RenderTexture(renderer, fr_vsg->get_texture(), nullptr, nullptr)) assert(false);
 
-            SDL_Rect irect = { 0, 0, 910, 263 };
-            SDL_Surface *surface = SDL_RenderReadPixels(renderer, &irect);
+            SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
             SDL_SetRenderTarget(renderer, nullptr);
             fr_vsg->open();
-            memcpy(fr_vsg->data(), surface->pixels, 910 * 263 * sizeof(RGBA_t));
+            for (uint32_t y = 0; y < frame_height; ++y) {
+                memcpy(fr_vsg->line(y), static_cast<const uint8_t *>(surface->pixels) + y * surface->pitch,
+                       frame_width * sizeof(RGBA_t));
+            }
             
             if (render_mode == 3) vsg->generate_frame(scanbuf);
             else vsgc->generate_frame(scanbuf);

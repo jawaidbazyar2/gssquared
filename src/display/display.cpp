@@ -910,7 +910,8 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
     }
 
     // Initialize the VideoScanGenerators with the CharRom, and frame.
-    ds->frame_vsg = new(std::align_val_t(64)) FrameVSG(910, 263, vs->renderer, PIXEL_FORMAT);
+    ds->frame_vsg = new(std::align_val_t(64)) FrameVSG(
+        FrameVSG::max_width(), FrameVSG::max_height(), vs->renderer, PIXEL_FORMAT);
     ds->vsgr = new VideoScanGenerator_RGB(charrom, true, ds->frame_vsg);
     ds->vsgc = new VideoScanGenerator_Comp(charrom, false, ds->frame_vsg);
     ds->vsgc->set_render(&ds->mon_ntsc);
@@ -945,7 +946,8 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
     // Apple II composite decodes FrameBits (IIgs borders draw black); IIgs GS Composite
     // and Monochrome encode and decode the RGB frame.
     if (vs->get_ntsc_gpu() || (ds->is_iigs && vs->get_gscomposite_gpu())) {
-        ds->frame_ntsc = SDL_CreateTexture(vs->renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, 910, 263);
+        ds->frame_ntsc = SDL_CreateTexture(vs->renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET,
+                                           FrameVSG::max_width(), FrameVSG::max_height());
         if (ds->frame_ntsc) {
             SDL_SetTextureBlendMode(ds->frame_ntsc, SDL_BLENDMODE_NONE);
             ds->persist = new PhosphorPersist();

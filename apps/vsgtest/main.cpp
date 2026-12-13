@@ -3,7 +3,7 @@
  *
  * Feeds identical scan streams through the frozen byte-per-dot reference
  * (RefComposite.hpp) and the packed-bitstream VideoScanGenerator_Comp, and
- * requires bit-identical 910x263 output from both NTSC560 and Monochrome560.
+ * requires bit-identical full-frame output from both NTSC560 and Monochrome560.
  *
  *   vsgtest          run all checks (exit 1 on any failure)
  *   vsgtest --bench  also time generate+render and render alone, old vs new
@@ -48,8 +48,8 @@ gs2_app_t gs2_app_values;
 
 namespace {
 
-constexpr uint32_t W = 910;
-constexpr uint32_t H = 263;
+constexpr uint32_t W = FrameVSG::max_width();
+constexpr uint32_t H = FrameVSG::max_height();
 constexpr uint32_t CYCLES_PER_FRAME = 17030;
 const RGBA_t SENTINEL = RGBA_t::make(0xDE, 0xAD, 0xBE, 0xEF);
 
@@ -120,7 +120,7 @@ struct Gpu {
     NtscGpu ntsc;
     GsCompositeGpu gs;
     bool gs_ok = false;
-    SDL_Texture *src = nullptr;    // synthetic 910x263 RGB frames for gs
+    SDL_Texture *src = nullptr;    // synthetic RGB frames for GS Composite
     SDL_Texture *target = nullptr;
     uint64_t ntsc_pixels = 0;   // NTSC pixels compared
     uint64_t ntsc_off1 = 0;     // NTSC pixels off by exactly 1 in some channel
@@ -169,13 +169,13 @@ struct Gpu {
         SDL_Quit();
     }
 
-    // Decodes bits on the GPU and reads the full 910x263 frame back into out.
+    // Decodes bits on the GPU and reads the full frame back into out.
     bool decode_readback(const FrameBits &bits, bool shift, bool mono, std::vector<RGBA_t> &out) {
         ntsc.decode(bits, target, shift ? 7 : 0, mono);
         return readback(out);
     }
 
-    // GS Composite of a 910x263 RGB texture.
+    // GS Composite of a full RGB texture.
     bool gs_readback(SDL_Texture *rgb, const VideoScanGenerator_RGB::LineInfo *lines, bool mono,
                      std::vector<RGBA_t> &out) {
         gs.decode(rgb, lines, target, mono);
@@ -188,7 +188,7 @@ struct Gpu {
         return gs_readback(src, lines, mono, out);
     }
 
-    // Plain 1:1 copy of a 910x263 texture.
+    // Plain 1:1 copy of the frame texture.
     bool copy_readback(SDL_Texture *tex, std::vector<RGBA_t> &out) {
         SDL_Texture *saved = SDL_GetRenderTarget(renderer);
         SDL_SetRenderTarget(renderer, target);
@@ -353,6 +353,40 @@ struct StreamBuilder {
     void data(uint8_t mode, uint8_t aux, uint8_t main, uint8_t flags = 0) { s.push_back({ mode, aux, main, flags, 0 }); }
     void load(ScanBuffer *b) const { for (const Scan_t &x : s) b->push(x); }
 };
+
+void check_shr_scanline(Context &ctx) {
+    printf("%-44s ", "RGB: SHR scanline including blanking");
+    static_assert(W >= 65 * 16);
+    SDL_Surface *surface = SDL_CreateSurface(1, 1, PIXEL_FORMAT);
+    SDL_Renderer *renderer = SDL_CreateSoftwareRenderer(surface);
+    if (!renderer) {
+        printf("FAIL software renderer: %s\n", SDL_GetError());
+        failures++;
+    } else {
+        FrameVSG frame(W, H, renderer, PIXEL_FORMAT);
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        StreamBuilder sb;
+        sb.data(VM_SHR, 0, 0); // switch the dot clock before HSYNC
+        sb.hsync();
+        for (int c = 0; c < 65; ++c) {
+            sb.data(c < 59 ? VM_BORDER_COLOR : VM_BLANK, 0, 0x0F);
+        }
+        auto buf = std::make_unique<ScanBuffer>();
+        sb.load(buf.get());
+        frame.open();
+        std::fill_n(frame.line(1), W, SENTINEL);
+        std::fill_n(frame.line(2), W, SENTINEL);
+        rgb.generate_frame(buf.get());
+        const bool ok = frame.line(1)[59 * 16 - 1] == RGBA_t::make(255, 255, 255, 255)
+                     && frame.line(1)[65 * 16 - 1] == RGBA_t::make(0, 0, 0, 255)
+                     && frame.line(2)[0] == SENTINEL;
+        frame.close();
+        if (!ok) failures++;
+        printf("%s\n", ok ? "ok" : "FAIL right border, blanking, or next row");
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}
 
 void check_bounds(Context &ctx) {
     printf("%-44s ", "bounds: >40 scans per line, >192 lines");
@@ -841,7 +875,7 @@ void bench(Context &ctx) {
         ctx.mono->set_shift_enabled(true);
         struct Fwd : Render {
             Render *to; RGBA_t *out;
-            void render_lines(const FrameBits &b, RGBA_t *, uint32_t p) override { to->render_lines(b, out, 910); (void)p; }
+            void render_lines(const FrameBits &b, RGBA_t *, uint32_t p) override { to->render_lines(b, out, p); }
         } fwd;
         fwd.to = ctx.ntsc; fwd.out = out.data();
         vsgc.set_render(&fwd);
@@ -960,6 +994,7 @@ int main(int argc, char **argv) {
     for (const Scenario &sc : scenarios()) run_scenario(ctx, sc, seed++);
     check_geometry(ctx);
     check_bounds(ctx);
+    check_shr_scanline(ctx);
     check_colorburst_latency(ctx);
     check_colorburst_partial(ctx);
     if (ctx.gpu && ctx.gpu->gs_ok && ctx.gpu->src) {
