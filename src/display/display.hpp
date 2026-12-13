@@ -170,7 +170,7 @@ public:
     CharRom *char_rom = nullptr;
 
     FrameVSG     *frame_vsg = nullptr;
-    // GPU NTSC/mono decode target (910x263); null when the CPU decoders are used.
+    // GPU NTSC/mono decode target (same size as frame_vsg); null for CPU decoders.
     SDL_Texture  *frame_ntsc = nullptr;
     // GPU monochrome phosphor persistence; null when frame_ntsc is null.
     PhosphorPersist *persist = nullptr;
