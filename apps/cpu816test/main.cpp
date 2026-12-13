@@ -181,7 +181,8 @@ int main(int argc, char **argv) {
 
     uint64_t start_time = SDL_GetTicksNS();
 
-    cpu->pc = 0x008000;
+    // Power-on PC is 00/0000. The first execute_next runs the reset sequence and loads the vector at $00FFFC.
+    cpu->full_pc = 0x000000;
 
     char msgbuf[32*32] = { ' ' }; // 32 x 32 tiles ?
     int tile_index = 0;
