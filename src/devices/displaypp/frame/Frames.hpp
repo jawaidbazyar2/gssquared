@@ -15,5 +15,6 @@ using Frame640 = Frame<RGBA_t, 200, 640, SDLTextureStorage>;
 // VOC 640x400 interlaced SHR (progressive composite of E0+E1)
 using Frame640x400 = Frame<RGBA_t, 400, 640, SDLTextureStorage>;
 
-// new omnibus buffer
-using FrameVSG = Frame<RGBA_t, 263, 910, SDLTextureStorage>;
+// One full scanline, including blanking, at the fastest IIgs dot clock.
+// Legacy cycles emit 14 dots and SHR cycles emit 16 into the same row.
+using FrameVSG = Frame<RGBA_t, 263, 65 * 16, SDLTextureStorage>;

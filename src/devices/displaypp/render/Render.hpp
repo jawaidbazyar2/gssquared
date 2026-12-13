@@ -15,12 +15,12 @@ class Render {
         void set_shift_enabled(bool shift_enabled) { this->shift_enabled = shift_enabled; }
         bool get_shift_enabled() const { return shift_enabled; }
 
-        // frame_vsg must be open (locked); its rows are 910 pixels.
+        // frame_vsg must be open (locked).
         void render(const FrameBits &bits, FrameVSG *frame_vsg) {
             render_lines(bits, frame_vsg ? frame_vsg->data() : nullptr, FrameVSG::max_width());
         }
 
-        // Writes rows 35..226 of a 910-wide RGBA buffer at base. base is null only for
+        // Writes rows 35..226 of the RGBA buffer at base. base is null only for
         // headless generators (tests), whose renderers capture bits instead of drawing.
         virtual void render_lines(const FrameBits &bits, RGBA_t *base, uint32_t pitch_pixels) = 0;
 
