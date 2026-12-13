@@ -134,6 +134,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)monitorMonoAmber:(id)sender;
 - (void)monitorMonoWhite:(id)sender;
 - (void)displayFullScreen:(id)sender;
+- (void)adjustPicture:(id)sender;
 - (void)toggleCrtShader:(id)sender;
 - (void)togglePersistence:(id)sender;
 - (void)scalingSmooth:(id)sender;
@@ -346,6 +347,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)monitorMonoAmber:(id)sender  { getMenuInterface()->setMonitor(MONITOR_MONO_AMBER); (void)sender; }
 - (void)monitorMonoWhite:(id)sender  { getMenuInterface()->setMonitor(MONITOR_MONO_WHITE); (void)sender; }
 - (void)displayFullScreen:(id)sender { getMenuInterface()->displayFullScreen(); (void)sender; }
+- (void)adjustPicture:(id)sender     { getMenuInterface()->toggleAdjustPicture(); (void)sender; }
 - (void)toggleCrtShader:(id)sender   { getMenuInterface()->toggleCrtShader(); (void)sender; }
 - (void)togglePersistence:(id)sender { getMenuInterface()->toggleMonoPersistence(); (void)sender; }
 - (void)scalingSmooth:(id)sender     { getMenuInterface()->setScaling(false); (void)sender; }
@@ -1005,6 +1007,13 @@ static void setupMenus(void) {
 		keyEquivalent:@""] autorelease];
 	[fullScreenItem setTarget:sMenuHandler];
 	[displayMenu addItem:fullScreenItem];
+
+	NSMenuItem *adjustPictureItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Adjust Picture…", nil)
+		       action:@selector(adjustPicture:)
+		keyEquivalent:@""] autorelease];
+	[adjustPictureItem setTarget:sMenuHandler];
+	[displayMenu addItem:adjustPictureItem];
 
 	NSMenu *cardMonitorMenu = [[[NSMenu alloc] initWithTitle:NSLocalizedString(@"Card Monitor", nil)] autorelease];
 	NSMenuItem *cardMonitorPrimaryItem = [[[NSMenuItem alloc]

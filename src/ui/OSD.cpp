@@ -56,6 +56,7 @@
 #include "PlatformIDs.hpp"
 #include "paths.hpp"
 #include "HoverControls.hpp"
+#include "AdjustPicture.hpp"
 #include "DirtyDiskSave.hpp"
 #include "QuitModal.hpp"
 #include "LaunchConfigModal.hpp"
@@ -520,6 +521,9 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
     hover_controls_con = new HoverControls_t(&ui_ctx, SB, computer);
     ncontainers.push_back(hover_controls_con);
 
+    adjust_picture_ = new AdjustPicture(&ui_ctx, computer);
+    ncontainers.push_back(adjust_picture_);
+
     system_config = computer->get_system();
     system_badge = new SystemBadge_t(&ui_ctx, computer->platform->image_id, SB,
         system_config->name ? system_config->name : "",
@@ -904,6 +908,17 @@ bool OSD::is_mouse_captured() {
 }
 
 bool OSD::event(const SDL_Event &event) {
+    if (event.type == gs2_app_values.menu_event_type
+        && event.user.code == MENU_DISPLAY_ADJUST_PICTURE) {
+        if (adjust_picture_ && !adjust_picture_->is_open() && is_control_panel_active()) {
+            close_panel();
+        }
+        if (adjust_picture_) {
+            adjust_picture_->toggle();
+        }
+        return true;
+    }
+
     if (event.type == SDL_EVENT_QUIT) {
         if (gs2_app_values.no_quit_confirm) {
             // Tests / automation: exit without confirmation or dirty-disk prompts.
@@ -959,8 +974,8 @@ bool OSD::event(const SDL_Event &event) {
         } */
         //hov_speed_con->handle_mouse_event(event);
         for (Container_t* container : ncontainers) {
-            if (container->handle_mouse_event(event) && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-                return(true);
+            if (container->handle_mouse_event(event)) {
+                return true;
             }
         }
     }
@@ -1021,6 +1036,9 @@ bool OSD::event(const SDL_Event &event) {
 }
 
 void OSD::open_panel() {
+    if (adjust_picture_) {
+        adjust_picture_->close();
+    }
     slideStatus = SLIDE_IN; // slide it in right to the top
     slidePosition = -slidePositionMax;
     slidePositionDelta = slidePositionDeltaMax;

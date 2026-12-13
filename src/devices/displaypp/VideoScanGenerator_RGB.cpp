@@ -219,8 +219,8 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
 
         switch (eff_mode) {
             case VM_BLANK:
-                frame_vsg->advance(scanner_freq); // advance by scanner_freq pixels
-                //frame_vsg->push_n(RGBA_t::make(0x00, 0x00, 0x00, 0xFF), scanner_freq);
+                //frame_vsg->advance(scanner_freq); // advance by scanner_freq pixels
+                frame_vsg->push_n(RGBA_t::make(0x00, 0x00, 0x00, 0xFF), scanner_freq);
                 break;
             case VM_VSYNC:
                 record_line();

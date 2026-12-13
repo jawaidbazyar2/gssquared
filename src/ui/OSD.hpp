@@ -32,6 +32,7 @@
 #include "ModalContainer.hpp"
 #include "MousePositionTile.hpp"
 #include "HoverControls.hpp"
+#include "AdjustPicture.hpp"
 #include "UIContext.hpp"
 #include "util/TextRenderer.hpp"
 #include "FadeButton.hpp"
@@ -112,6 +113,7 @@ protected:
     //ModalContainer_t *activeModal = nullptr;
 
     HoverControls_t *hover_controls_con = nullptr;
+    AdjustPicture *adjust_picture_ = nullptr;
     
     MousePositionTile_t* mouse_pos = nullptr;
     AssetAtlas_t *aa = nullptr;
@@ -221,7 +223,8 @@ public:
     }
 
     bool requires_host_cursor() const {
-        return is_control_panel_active() || !mstack.stack.empty();
+        return is_control_panel_active() || !mstack.stack.empty()
+            || (adjust_picture_ && adjust_picture_->is_open());
     }
 
     void set_clock(NClock *clock) { this->clock = clock; }

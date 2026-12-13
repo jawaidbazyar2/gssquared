@@ -388,7 +388,8 @@ static void updatePopupState(HMENU popup)
             } else if (id == static_cast<UINT>(MENU_DISPLAY_PERSISTENCE)) {
                 setItemCheck(g_displayPopup, i, mi->getMonoPersistence());
                 setItemEnable(g_displayPopup, i, running && mi->getMonoPersistenceAvailable());
-            } else if (id == static_cast<UINT>(MENU_DISPLAY_FULLSCREEN)) {
+            } else if (id == static_cast<UINT>(MENU_DISPLAY_FULLSCREEN)
+                       || id == static_cast<UINT>(MENU_DISPLAY_ADJUST_PICTURE)) {
                 setItemEnable(g_displayPopup, i, running);
             } else {
                 // Monitor / Scaling / HUD submenu parents
@@ -468,6 +469,7 @@ static void dispatchCommand(UINT id)
 
     // Display
     case MENU_DISPLAY_FULLSCREEN: mi->displayFullScreen(); return;
+    case MENU_DISPLAY_ADJUST_PICTURE: mi->toggleAdjustPicture(); return;
     case MENU_HUD_STATS:          mi->toggleHudStats();    return;
     case MENU_HUD_DRIVES:         mi->toggleHudDrives();   return;
     case MENU_DISPLAY_CARD_MONITOR_PRIMARY:  mi->setCardMonitorSeparate(false); return;
@@ -741,6 +743,7 @@ static void setupMenus()
                 reinterpret_cast<UINT_PTR>(g_hudMenu), L"HUD");
 
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_FULLSCREEN, L"Full Screen");
+    AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_ADJUST_PICTURE, L"Adjust Picture...");
     g_cardMonitorMenu = CreatePopupMenu();
     AppendMenuW(g_cardMonitorMenu, MF_STRING, MENU_DISPLAY_CARD_MONITOR_PRIMARY,  L"Primary");
     AppendMenuW(g_cardMonitorMenu, MF_STRING, MENU_DISPLAY_CARD_MONITOR_SEPARATE, L"Separate");

@@ -55,6 +55,8 @@ private:
     uint32_t beam_h = 0;
     uint32_t beam_v = 0;
     bool sawdata = false;
+    /** First VSYNC wipes the unsynced boot paint that VM_BLANK never overwrites. */
+    bool vsync_clear_pending_ = true;
     uint16_t scanner_freq = 14;
 
     uint8_t lastByte = 0x00; // for hires
@@ -92,6 +94,8 @@ private:
     void hires_start();
     void emit_hires_pixels(uint16_t shift);
     void render_hires_mono();
+    void clear_first_vsync();
+    void clear_recent_vsync();
     void build_mono_lut(RGBA_t *ct, RGBA_t *mt);
     inline bool pregray() const { return mono_mode && !composite_encode; }
     inline RGBA_t palette_rgb(SHRColor c) const {

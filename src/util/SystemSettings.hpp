@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+#include "util/MonitorControls.hpp"
+
 struct RecentConfigEntry {
     std::string path;
     double score = 0.0;
@@ -72,6 +74,8 @@ class SystemSettings {
      * command_open_apple, alt_open_apple, left_option_open_apple.
      */
     std::string apple_keys_;
+
+    MonitorControls monitor_;
 
     SystemSettings() = default;
 
@@ -146,6 +150,10 @@ public:
     void toggle_pause_when_minimized();
     void toggle_cpu_trace();
     void toggle_save_trace_on_exit();
+
+    const MonitorControls &monitor_controls() const { return monitor_; }
+    /** RAM only. Caller persists with save() when Adjust Picture closes. */
+    void set_monitor_controls(const MonitorControls &c) { monitor_ = c; }
 
     const std::string& last_config_path() const { return last_config_path_; }
     const std::string& last_disk_path() const { return last_disk_path_; }

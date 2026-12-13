@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "util/StorageDevice.hpp"
+#include "util/MonitorControls.hpp"
 
 struct MenuDriveInfo {
     storage_key_t key;
@@ -52,6 +53,10 @@ public:
 	void toggleCrtShader();
 	void toggleMonoPersistence();
 	void setScaling(bool sharp);
+	void setMonitorControls(const MonitorControls &c);
+	MonitorControls getMonitorControls() const;
+	void persistMonitorControls();
+	void toggleAdjustPicture();
 	void toggleHudStats();
 	void toggleHudDrives();
 	void toggleDisconnectedWhenNoGamepad();

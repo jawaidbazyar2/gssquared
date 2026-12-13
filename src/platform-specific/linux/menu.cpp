@@ -394,6 +394,8 @@ static void build_menu_bar()
 
         if (ImGui::MenuItem("Full Screen"))
             mi->displayFullScreen();
+        if (ImGui::MenuItem("Adjust Picture…"))
+            mi->toggleAdjustPicture();
 
         {
             bool has_card = mi->hasCardOutput();

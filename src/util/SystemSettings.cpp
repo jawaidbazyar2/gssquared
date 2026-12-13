@@ -135,6 +135,7 @@ bool SystemSettings::load() {
     last_disk_path_.clear();
     host_fst_dir_.clear();
     apple_keys_ = apple_key_layout_id(default_apple_key_layout());
+    monitor_ = MonitorControls{};
 
     const std::string path = settings_path();
     if (!file_exists(path)) {
@@ -219,6 +220,14 @@ bool SystemSettings::load() {
                 apple_keys_ = apple_key_layout_id(apple_key_layout_from_id(*id));
             }
         }
+        if (const auto* mon = table["monitor"].as_table()) {
+            monitor_.hue = static_cast<float>((*mon)["hue"].value_or(static_cast<double>(MonitorControls::kHueReset)));
+            monitor_.saturation = static_cast<float>((*mon)["saturation"].value_or(static_cast<double>(MonitorControls::kSatReset)));
+            monitor_.hpos = (*mon)["hpos"].value_or(0);
+            monitor_.vpos = (*mon)["vpos"].value_or(0);
+            monitor_.hsize = (*mon)["hsize"].value_or(0);
+            monitor_.vsize = (*mon)["vsize"].value_or(0);
+        }
     } catch (const toml::parse_error& err) {
         std::cerr << "Failed to parse system_settings.toml: " << err.what() << std::endl;
         recent_.clear();
@@ -283,6 +292,15 @@ bool SystemSettings::save() const {
     debug.insert("cpu_trace", cpu_trace_);
     debug.insert("save_trace_on_exit", save_trace_on_exit_);
     table.insert("debug", std::move(debug));
+
+    toml::table monitor;
+    monitor.insert("hue", static_cast<double>(monitor_.hue));
+    monitor.insert("saturation", static_cast<double>(monitor_.saturation));
+    monitor.insert("hpos", monitor_.hpos);
+    monitor.insert("vpos", monitor_.vpos);
+    monitor.insert("hsize", monitor_.hsize);
+    monitor.insert("vsize", monitor_.vsize);
+    table.insert("monitor", std::move(monitor));
 
     toml::table keyboard;
     keyboard.insert("apple_keys", apple_keys_.empty()

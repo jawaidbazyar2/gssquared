@@ -19,6 +19,7 @@
 
 #include "gs2.hpp"
 #include "videosystem.hpp"
+#include "util/MonitorControls.hpp"
 
 #define SCALE_X 2
 #define SCALE_Y 4
@@ -197,6 +198,8 @@ public:
     uint8_t border_color = 0x00;
 
 } display_state_t;
+
+void display_apply_monitor_controls(display_state_t *ds, const MonitorControls &c);
 
 void init_mb_device_display(computer_t *computer, SlotType_t slot);
 

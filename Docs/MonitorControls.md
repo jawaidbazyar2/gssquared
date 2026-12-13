@@ -2,7 +2,7 @@
 
 Picture calibration for the emulated monitor: NTSC hue and saturation, plus horizontal and vertical size and position. The controls are sliders drawn on the bezel while an adjust mode is open.
 
-Today the widgets in `src/ui/` are buttons. Hue and saturation are keypad chords in `handle_display_event` (`src/display/display.cpp`). Size and position exist as `hsize`, `vsize`, `hpos`, and `vpos` on `display_state_t` and are applied to the source crop, but nothing in the emulator writes them, so they stay at 0.
+Hue and saturation used to be keypad chords in `handle_display_event` (`src/display/display.cpp`). Those chords are removed. Size and position already exist as `hsize`, `vsize`, `hpos`, and `vpos` on `display_state_t` and are applied to the source crop; the sliders are what writes them.
 
 ## Slider tiles
 
@@ -75,26 +75,26 @@ Six sliders, shown only while adjust mode is open. The picture stays live and up
 | Vertical position | Vertical | symmetric | symmetric | 0 | 2 | every monitor |
 | Vertical size | Vertical | symmetric | symmetric | 0 | 2 | every monitor |
 
-Hue and saturation match the clamps and steps in `handle_display_event`, and the reset values match the startup writes in `ntsc.cpp` (`videoHue = 0.05`, `videoSaturation = 1.0`). Omit the color pair on RGB and monochrome. Changing either calls `ntsc_config_changed()`.
+Hue and saturation use the same extents as the old keypad path, and the reset values match the startup writes in `ntsc.cpp` (`videoHue = 0.05`, `videoSaturation = 1.0`). Omit the color pair on RGB and monochrome. Changing either rebuilds NTSC via `ntsc_config_changed()` inside display's apply function.
 
 Size and position are source-crop pixels, the same units as `hsize`, `vsize`, `hpos`, and `vpos`. Extents are symmetric about 0 and multiples of 2. Pick ends wide enough to be useful, and keep the adjusted source rect inside the frame texture.
 
-The keypad chords for hue and saturation (Alt or Shift with keypad plus and minus) go away when this panel exists. A MacBook has no keypad, and the function keys are already assigned. GS Composite phase, the held-dot model, and the luma trap stay on their keypad chords.
+There is no global shortcut and no keypad chord for these six values. GS Composite phase, the held-dot model, and the luma trap stay on their existing keypad chords.
 
 ### Placement
 
-Open adjust mode from **Display → Adjust Picture…**, from the hover **Display** key, or from a button on the Control Panel monitor row. No global shortcut.
+Open adjust mode from **Display → Adjust Picture…** or from the hover **Display** flyout. No global shortcut.
 
 Draw the sliders in the bezel, after the frame blit. The window is aspect-locked to the monitor, so that bezel is guest border, not empty margin. At the nominal window (`BORDER_WIDTH` 42 × `SCALE_X` 2, `BORDER_HEIGHT` 20 × `SCALE_Y` 4) it is about 84 points on the sides and 80 points on the top and bottom, and it scales with the window.
 
 Two plates, each the bounding box of its controls plus a few points of padding. They do not run the length of the edge.
 
 - **Right plate,** on the right edge and above the bottom plate: Vertical position, then Vertical size. Both slide up and down.
-- **Bottom plate,** along the bottom and only as wide as its controls: Hue and Saturation at the left when that monitor uses them, then Horizontal position and Horizontal size, then **Reset**.
+- **Bottom plate,** along the bottom and only as wide as its controls: Hue and Saturation at the left when that monitor uses them, then Horizontal position and Horizontal size, then **Reset** with **Close** under it.
 
 Leave this out of the sliding Control Panel. That panel covers the left of the screen, and size and position need the whole picture in view.
 
-**Reset** calls `reset()` on every visible slider. Escape, or choosing Adjust Picture again, closes both plates.
+**Reset** calls `reset()` on every visible slider. **Close**, Escape, or choosing Adjust Picture again, closes both plates.
 
 ### Drawing
 
@@ -121,10 +121,10 @@ Map the thumbs onto those fields so the picture follows the thumb:
 |---|---|---|
 | Horizontal position, toward the right | `hpos` decreases (`hpos = -amount`) | picture moves right |
 | Vertical position, toward the top | `vpos` increases (`vpos = amount`) | picture moves up |
-| Horizontal size, toward the right | `hsize` increases | more of the left and right border |
+| Horizontal size, toward the right | `hsize` decreases (`hsize = -amount`) | picture grows (less left and right border) |
 | Vertical size, toward the top | `vsize` increases | more of the top and bottom border |
 
-A larger size grows the source rect about its center, which reveals border and shrinks the guest content on screen.
+A larger stored size grows the source rect about its center, which reveals border and shrinks the guest content on screen. The H size thumb is inverted so sliding right makes the picture larger.
 
 ### Mouse inset
 
@@ -137,4 +137,39 @@ inset.y += vsize - vpos;
 
 ### Persistence
 
-These are host monitor preferences. Store them in `SystemSettings` (`system_settings.toml`) with scaling and phosphor persistence, not in the machine `.gs2`. Load at startup. Write when adjust mode closes, and if the app quits while it is open. The four geometry fields remain on `display_state_t` and keep feeding the crop.
+These are host monitor preferences. Store them in `SystemSettings` (`system_settings.toml`) with scaling and phosphor persistence, not in the machine `.gs2`. Load at startup. Save when adjust mode closes, and if the app quits while it is open.
+
+### Wiring
+
+OSD and `display.cpp` do not include each other. Display consumes values; it does not own the sliders or the keys that used to change hue and saturation.
+
+**Store.** The six numbers live in `SystemSettings`. That is RAM plus the toml file. Display does not read `SystemSettings` every frame.
+
+**Live copies.** The blit keeps using what it already reads: `hpos` / `hsize` / `vpos` / `vsize` on `display_state_t`, and `config.videoHue` / `config.videoSaturation` in the NTSC config. Apply copies store → live. Rebuild NTSC LUTs only when hue or saturation actually changed.
+
+**Apply** is the consumer, in display:
+
+```
+void display_apply_monitor_controls(display_state_t *ds, const MonitorControls &c);
+```
+
+It writes the four geometry fields, copies hue and saturation into `config`, and calls `ntsc_config_changed()` only if color changed. It also shifts `content_inset` as in [Mouse inset](#mouse-inset). OSD never calls this.
+
+**Writer.** `MenuInterface`, the same pattern as `setScaling` / `toggleMonoPersistence`, not the monitor-type SDL user-event bus.
+
+```
+OSD / hover / Display menu
+        │  set_hue, set_saturation, set_hpos, …
+        ▼
+  MenuInterface
+        │  SystemSettings (RAM)
+        │  display_apply_monitor_controls(cached_display_state)
+        ▼
+  display.cpp blit / NTSC decode
+```
+
+Slider `on_change` calls those setters. Opening the panel uses getters and `set_amount` (no notify). Boot calls apply once after settings load.
+
+Do not push an SDL menu event or an `EventQueue` item per tick. Those buses are for rare discrete actions. A slider fires continuously.
+
+`computer->cached_display_state` is how MenuInterface reaches display without OSD, the same pointer the debug protocol already uses.

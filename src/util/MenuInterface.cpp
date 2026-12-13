@@ -12,6 +12,7 @@
 #include "util/applekeys.hpp"
 #include "devices/game/gamecontroller.hpp"
 #include "Module_ID.hpp"
+#include "display/display.hpp"
 
 static void pushMenuEvent(Sint32 code) {
 	SDL_Event event = {};
@@ -113,6 +114,26 @@ void MenuInterface::toggleMonoPersistence() {
 void MenuInterface::setScaling(bool sharp) {
 	if (computer_ && computer_->video_system)
 		computer_->video_system->set_display_pixel_mode(sharp ? DM_PIXEL_SQUARE : DM_PIXEL_FUZZ);
+}
+
+void MenuInterface::setMonitorControls(const MonitorControls &c) {
+	SystemSettings::instance().set_monitor_controls(c);
+	if (computer_ && computer_->cached_display_state) {
+		display_apply_monitor_controls(
+			static_cast<display_state_t *>(computer_->cached_display_state), c);
+	}
+}
+
+MonitorControls MenuInterface::getMonitorControls() const {
+	return SystemSettings::instance().monitor_controls();
+}
+
+void MenuInterface::persistMonitorControls() {
+	SystemSettings::instance().save();
+}
+
+void MenuInterface::toggleAdjustPicture() {
+	pushMenuEvent(MENU_DISPLAY_ADJUST_PICTURE);
 }
 
 void MenuInterface::toggleHudStats() {
