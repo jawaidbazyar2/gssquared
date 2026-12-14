@@ -385,6 +385,11 @@ bool run_one_frame(computer_t *computer) {
     }
 
     if (computer->execution_mode == EXEC_PAUSED) {
+#ifndef __EMSCRIPTEN__
+        // Yield between event and debugger polls. The browser already uses RAF.
+        SDL_Delay(16);
+        computer->last_cycle_time = SDL_GetTicksNS();
+#endif
         return true;
     }
 
