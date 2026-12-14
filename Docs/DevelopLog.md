@@ -12944,3 +12944,20 @@ regarding the caching: the overall algorithm is good. on GS, however, it needs t
 So, I just did some timing/clocking fixes to make colorsbydeluxe work. This causes kernkompetenz to fail - overall some code is a little slower than it used to be, hence KK issue. However, KK uses 50Hz so we need to implement PAL timing on the GS.
 
 [ ] there's a weird bug where when we set higher gs cpu speeds the ensoniq filtering seems to change!
+
+fixed a bug where pause mode would burn 100% cpu.
+
+[ ] debugger bug:
+```
+The debugger has a separate execution path in run_one_frame() when execution_mode == EXEC_STEP_INTO.
+Even when no instructions are requested, it repeatedly:
+Processes events and device frame handlers.
+Generates an entire video frame.
+Renders the emulator and debugger windows.
+Attempts to sleep until the next frame deadline.
+The problem is that the deadline never advances.
+```
+
+Time to implement the GS RGB monitor PLL 14<->16 shift shader. That may be some work ;-)
+
+Time to fix the single-step debug thing - we do NOT want to consume frames via the video scanner in debugger.
