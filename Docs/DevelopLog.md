@@ -12937,4 +12937,10 @@ try a cycle-by-cycle switch. Instead of switch (opcode), do switch (opcode<<3+in
 
 "write caching" - cache 2 mmu ranges like we do for read/fetch.
 
-regarding the caching: the overall algorithm is good. on GS, however, it needs to allow ROM caching (right now it does not). check to see if it is also 
+regarding the caching: the overall algorithm is good. on GS, however, it needs to allow ROM caching (right now it does not). check to see if it is also
+
+## Dec 13, 2026
+
+So, I just did some timing/clocking fixes to make colorsbydeluxe work. This causes kernkompetenz to fail - overall some code is a little slower than it used to be, hence KK issue. However, KK uses 50Hz so we need to implement PAL timing on the GS.
+
+[ ] there's a weird bug where when we set higher gs cpu speeds the ensoniq filtering seems to change!
