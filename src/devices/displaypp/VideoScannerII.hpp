@@ -256,21 +256,18 @@ public:
     inline uint16_t get_vcount() { return scan_index / 65; }
     inline uint16_t get_hcount() { return scan_index % 65; }
 
-    inline uint16_t get_hcounter() {
-        uint16_t hcounter;
-        uint16_t horz = (scan_index % 65);
-        if (horz == 0) hcounter = 0;
-        else hcounter = (0x40 + horz - 1);
-        return hcounter;
+    struct Counters { uint16_t h, v; };
+    Counters get_counters(bool next_slot = false) const {
+        uint32_t index = scan_index;
+        if (next_slot && ++index == cycles_per_frame) index = 0;
+        const uint16_t horz = index % 65;
+        const uint16_t vert = index / 65;
+        // H: $00, $40..$7F. V: $100..$1FF, then $FA..$FF.
+        return {uint16_t(horz ? 0x40 + horz - 1 : 0),
+                uint16_t(vert < 256 ? 0x100 + vert : 0xFA + (vert - 256))};
     }
-    inline uint16_t get_vcounter() { 
-        uint16_t vcounter;
-        uint16_t vert = scan_index / 65;
-        if (vert < 192) vcounter = 0x100 + vert;
-        else if (vert < 256) vcounter = 0x1C0 + (vert - 192);
-        else vcounter = 0xFA + (vert - 256);
-        return vcounter;
-    }
+    uint16_t get_hcounter() const { return get_counters().h; }
+    uint16_t get_vcounter() const { return get_counters().v; }
 
     virtual void set_video_mode();
     inline void set_page_1() { queue_mode_change(vs_mode_switch_t::PAGE2, 0); }

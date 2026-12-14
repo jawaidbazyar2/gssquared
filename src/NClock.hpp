@@ -322,6 +322,7 @@ public:
 
 class NClockIIgs : public NClockII {
 protected:
+    static constexpr uint64_t RAM_REFRESH_PERIOD_14M = 50;
     uint64_t ram_refresh_cycles = 0;
     uint64_t vidlinecycles = 0;
     uint64_t video_c14m = 0;
@@ -335,6 +336,9 @@ protected:
 
     /* set the next cycle type. This is called by the MMU when it knows what kind of cycle it's doing. */
     inline void set_next_cycle_type(cycle_type_t type) { cycle_type = type; }
+
+    // A slow access starting partway through PH0 waits for the next slot.
+    bool needs_slow_sync() const { return video_cycle_14M_count != 0; }
 
     // IIgs
     // Fast path: N CPU cycles per 14M when ludicrous. SYNC / slow / 1 MHz ignore N.
@@ -355,33 +359,20 @@ protected:
             cpu_div = 0;
         }
         
-        uint64_t c14m_this_cycle;
+        // Sample refresh at PH2 start. A request arriving during this cycle
+        // stays pending for the next one, even if this is a long SYNC.
+        const bool refresh_pending = ram_refresh_cycles >= RAM_REFRESH_PERIOD_14M;
+        if (refresh_pending) ram_refresh_cycles -= RAM_REFRESH_PERIOD_14M;
+
+        uint64_t c14m_this_cycle = current.c_14M_per_cpu_cycle;
         if (sync_cycle) {
-    
-            c14m_this_cycle = 14;                                   // if PH2 start lines up with PH0 start.. 
-            if (video_cycle_14M_count) c14m_this_cycle += (14 - video_cycle_14M_count); // otherwise wait until end of next PH0, then 14 more C14s.
-            //ram_refresh_cycles = 0;                                 // our refresh needs are satisfied for a bit.
-            ram_refresh_cycles += c14m_this_cycle;
-            if (ram_refresh_cycles >= 50) {
-                ram_refresh_cycles -= 50;
-            }
-        } else if (cycle_type == CYCLE_TYPE_FAST_ROM) {
-    
-            c14m_this_cycle = current.c_14M_per_cpu_cycle;
-            //ram_refresh_cycles = 0;
-            ram_refresh_cycles += c14m_this_cycle;
-            if (ram_refresh_cycles >= 50) {
-                ram_refresh_cycles -= 50;
-            }
-        } else {  // regular "fast" cycle
-            
-            c14m_this_cycle = current.c_14M_per_cpu_cycle;
-            ram_refresh_cycles += c14m_this_cycle;
-            if (ram_refresh_cycles >= 50) {
-                ram_refresh_cycles -= 50;
-                c14m_this_cycle += 5; // a refresh cycle is 10 14M's long total.
-            } 
-        } 
+            // Wait for PH0 alignment, then occupy one full PH0 cycle.
+            c14m_this_cycle = 14;
+            if (needs_slow_sync()) c14m_this_cycle += 14 - video_cycle_14M_count;
+        } else if (refresh_pending && cycle_type != CYCLE_TYPE_FAST_ROM) {
+            c14m_this_cycle += 5; // Only fast RAM stalls; ROM and SYNC hide refresh.
+        }
+        ram_refresh_cycles += c14m_this_cycle;
         c14m.add(c14m_this_cycle);
     
         // if a slow cycle we can use 14-video_accum (or, 16-video_accum for h=64) to get the number of 14Ms to add to
@@ -415,6 +406,7 @@ protected:
                 vidlinecycles -= 65;
                 c14m.add(current.extra_per_scanline);
                 video_c14m += current.extra_per_scanline;
+                ram_refresh_cycles += current.extra_per_scanline;
             }
         }
         cycle_type = CYCLE_TYPE_FAST; // reset here so MMU doesn't have to set for all possible addresses
