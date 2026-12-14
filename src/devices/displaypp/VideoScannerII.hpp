@@ -11,7 +11,8 @@ class MMU_II;
 struct display_state_t;
 struct computer_t;
 
-constexpr uint16_t SCANNER_LUT_SIZE = 65*262;
+constexpr uint16_t SCANNER_LUT_SIZE = 65 * 262;
+constexpr uint16_t PAL_FRAME_CYCLES = 65 * 312;
 
 #define F_SHR    0b1000'0000
 #define F_80STORE 0b100'0000
@@ -138,7 +139,7 @@ protected:
 
     scan_address_t *video_addresses;
     
-    uint32_t cycles_per_frame = 17030;
+    uint32_t cycles_per_frame = SCANNER_LUT_SIZE;
 
     // video mode/memory data
     // 5*40*200: 40*200 video states for SHR, 1 mode byte + 4 data bytes for each state
@@ -190,7 +191,6 @@ protected:
     inline virtual bool supports_dblres() const { return false; }
 
     uint8_t current_scb = 0;
-    uint16_t h_counter = 0;
 
     // Delayed softswitch → display mode pipeline
     mode_change_t mode_q[MODE_Q_SIZE];
@@ -239,7 +239,8 @@ public:
 
     // Call this after construction to properly initialize video addresses
     virtual void initialize() { init_video_addresses(); }
-    virtual void allocate();
+    virtual void allocate() { allocate(cycles_per_frame); }
+    void allocate(uint32_t capacity);
 
     virtual void reset() {
         frame_scan->clear();
@@ -248,7 +249,11 @@ public:
     };
 
     virtual void video_cycle();
+    virtual void scan_debug_frame() {
+        for (uint32_t i = 0; i < cycles_per_frame; ++i) video_cycle();
+    }
     uint32_t get_scan_cycle() { return scan_index; }
+    uint32_t get_frame_cycles() const { return cycles_per_frame; }
     virtual void init_video_addresses();
 
     inline bool is_hbl()     { return (scan_index % 65) < 25;   }
@@ -256,21 +261,18 @@ public:
     inline uint16_t get_vcount() { return scan_index / 65; }
     inline uint16_t get_hcount() { return scan_index % 65; }
 
-    inline uint16_t get_hcounter() {
-        uint16_t hcounter;
-        uint16_t horz = (scan_index % 65);
-        if (horz == 0) hcounter = 0;
-        else hcounter = (0x40 + horz - 1);
-        return hcounter;
+    struct Counters { uint16_t h, v; };
+    Counters get_counters(bool next_slot = false) const {
+        uint32_t index = scan_index;
+        if (next_slot && ++index == cycles_per_frame) index = 0;
+        const uint16_t horz = index % 65;
+        const uint16_t vert = index / 65;
+        // H: $00, $40..$7F. V: $100..$1FF, then $FA (NTSC) or $C8 (PAL) through $FF.
+        return {uint16_t(horz ? 0x40 + horz - 1 : 0),
+                uint16_t(0x100 + vert - (vert < 256 ? 0 : cycles_per_frame / 65))};
     }
-    inline uint16_t get_vcounter() { 
-        uint16_t vcounter;
-        uint16_t vert = scan_index / 65;
-        if (vert < 192) vcounter = 0x100 + vert;
-        else if (vert < 256) vcounter = 0x1C0 + (vert - 192);
-        else vcounter = 0xFA + (vert - 256);
-        return vcounter;
-    }
+    uint16_t get_hcounter() const { return get_counters().h; }
+    uint16_t get_vcounter() const { return get_counters().v; }
 
     virtual void set_video_mode();
     inline void set_page_1() { queue_mode_change(vs_mode_switch_t::PAGE2, 0); }

@@ -91,6 +91,8 @@ Use full-screen mode to make your classic Apple II games the full size of your m
 
 II / II+ / IIe configs can use European **PAL** video timing (50 Hz) instead of NTSC. Shipped examples include a PAL //e `.gs2` in `Documents/GSSquared/`. In a hand-written config, set `clock = "pal"` (not valid on IIgs). See [Writing Config Files Manually](ConfigFiles.md).
 
+On the **IIgs**, software selects 50 Hz by setting bit 4 of `$C02B` (LANGSEL), and 60 Hz by clearing it. The 14.31818 MHz clock stays the same. The 50 Hz setting adds 50 lines of vertical blanking (3,250 video cycles) without resizing the picture. The actual rates are about 50.32 and 59.92 Hz.
+
 ## Video fidelity notes
 
 GSSquared runs the CPU in frame-sized chunks, then draws video. Titles that depend on **cycle-accurate mode switches** still work for the usual cases; the [debugger](UsingTheDebugger.md) Video pane can show a cycle-accurate beam view if you need to inspect timing.
