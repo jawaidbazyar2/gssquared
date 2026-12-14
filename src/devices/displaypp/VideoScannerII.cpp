@@ -421,15 +421,15 @@ VideoScannerII::~VideoScannerII() {
 }
 
 
-void VideoScannerII::allocate()
+void VideoScannerII::allocate(uint32_t capacity)
 {
-    lores_p1 = new scan_address_t[cycles_per_frame];
-    lores_p2 = new scan_address_t[cycles_per_frame];
-    hires_p1 = new scan_address_t[cycles_per_frame];
-    hires_p2 = new scan_address_t[cycles_per_frame];
-    mixed_p1 = new scan_address_t[cycles_per_frame];
-    mixed_p2 = new scan_address_t[cycles_per_frame];
-    shr_p1 = new scan_address_t[cycles_per_frame];
+    lores_p1 = new scan_address_t[capacity];
+    lores_p2 = new scan_address_t[capacity];
+    hires_p1 = new scan_address_t[capacity];
+    hires_p2 = new scan_address_t[capacity];
+    mixed_p1 = new scan_address_t[capacity];
+    mixed_p2 = new scan_address_t[capacity];
+    shr_p1 = new scan_address_t[capacity];
     video_addresses = lores_p1;
 }
 

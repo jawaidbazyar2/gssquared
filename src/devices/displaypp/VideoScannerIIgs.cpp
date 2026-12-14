@@ -6,9 +6,37 @@
 #include "mmus/iigs_aux_linear.hpp"
 #include "device_irq_id.hpp"
 
+void VideoScannerIIgs::set_pal(bool pal, bool next_slot)
+{
+    // LANGSEL drives the preset at $1FF -> $C8/$FA. After that edge,
+    // the counter must finish counting through $FF even if the bit changes.
+    requested_cycles = pal ? PAL_FRAME_CYCLES : SCANNER_LUT_SIZE;
+    if (scan_index + next_slot < PRESET_CYCLE) cycles_per_frame = requested_cycles;
+}
+
+void VideoScannerIIgs::reset()
+{
+    VideoScannerII::reset();
+    cycles_per_frame = requested_cycles;
+    lut_offset = 0;
+}
+
+void VideoScannerIIgs::scan_debug_frame()
+{
+    // The debugger repaints without clocking the machine. Return to the
+    // same slot even when a late LANGSEL write is waiting for the next frame.
+    const auto pending = requested_cycles;
+    const auto handler = irq_handler;
+    requested_cycles = cycles_per_frame;
+    irq_handler = {};
+    VideoScannerII::scan_debug_frame();
+    irq_handler = handler;
+    requested_cycles = pending;
+}
+
 void VideoScannerIIgs::init_video_addresses()
 {
-    allocate();
+    allocate(PAL_FRAME_CYCLES);
     init_mode_table();
     
     printf("IIgs init_video_addresses()\n"); fflush(stdout);
@@ -16,7 +44,9 @@ void VideoScannerIIgs::init_video_addresses()
     uint32_t hcount = 0;     // beginning of right border
     uint32_t vcount = 0x100; // first scanline at top of screen
 
-    for (int idx = 0; idx < SCANNER_LUT_SIZE; ++idx)
+    // One copy per mode in counter order: $100..$1FF, $C8..$F9, $FA..$FF.
+    // NTSC skips the middle section without skipping any logical scan indices.
+    for (uint32_t idx = 0; idx < PAL_FRAME_CYCLES; ++idx)
     {
         // hcount and vcount here are as they are defined inside the Apple II. They do not directly correspond to
         // the hcount and vcount values used in the video_cycle() function.
@@ -61,7 +91,7 @@ void VideoScannerIIgs::init_video_addresses()
             if (hcount == 0) {
                 vcount = (vcount + 1) & 0x1FF;
                 if (vcount == 0)
-                    vcount = 0xFA;
+                    vcount = 0xC8;
             }
         }
         else {
@@ -71,25 +101,17 @@ void VideoScannerIIgs::init_video_addresses()
         // set the flags for the current scan address
         uint16_t fl = 0;
         uint32_t hc = idx % 65;
-        uint32_t vc = idx / 65;
-        //if (hc < 25) fl |= SA_FLAG_HBL; // TODO: 7-18
-        if ((hc >= 7) && (hc <= 18)) fl |= SA_FLAG_HBL; // TODO: 7-18
-        if ((vc >= 221) && (vc <= 242)) fl |= SA_FLAG_VBL; // TODO: should be 221 - 242
-        //if (vc >= 192) fl |= SA_FLAG_VBL;
-
-        if (hc == 12) /* && (vc <= 261) )*/ fl |= SA_FLAG_HSYNC;
+        const bool extra = idx >= PRESET_CYCLE && idx < PRESET_CYCLE + EXTRA_CYCLES;
+        const uint32_t vc = idx / 65;
+        if (hc >= 7 && hc <= 18) fl |= SA_FLAG_HBL;
+        if (vc >= 221 && vc <= 242) fl |= SA_FLAG_VBL;
+        if (hc == 12) fl |= SA_FLAG_HSYNC;
         if ((hc == 64) && (vc == 227)) fl |= SA_FLAG_VSYNC;
 
-        // border during content area..
-        // TODO: this might be a dumb way of defining a rectangle?
-        if ( ((vc >= 0) && (vc < 192)) &&  
-            (((hc >= 0) && (hc <= 6)) || ((hc >= 19) && (hc <= 24)) )
-        ) fl |= SA_FLAG_BORDER;
-
-        if (
-            (((vc >= 243) && (vc <= 261)) || ((vc >= 192) && (vc <= 220)) ) && 
-            (((hc <= 6) || (hc>= 19)))
-        ) fl |= SA_FLAG_BORDER;
+        if (!(fl & SA_FLAG_BLANK) && (hc < 25 || vc >= 192)) fl |= SA_FLAG_BORDER;
+        // Even VM_BLANK paints pixels in the RGB generator. Keep the extra
+        // cycles on the bus but send neither pixels nor HSYNC to the texture.
+        if (extra) fl = SA_TIMING_ONLY | SA_FLAG_VBL;
 
         // SHR Mode: CPU sees $2000–$9FFF as linear (C029 bit 6); physical Mega II
         // aux is interleaved ($2000/$6000). Store physical $2000-half bases here so
@@ -129,12 +151,14 @@ void VideoScannerIIgs::init_video_addresses()
 void VideoScannerIIgs::dump_cycles()
 {
     FILE *f = fopen("bordercycles.txt", "w");
+    if (!f) return;
     int bordercycles = 0;
-    for (int idx = 0; idx < SCANNER_LUT_SIZE; ++idx) {
-        uint16_t h = idx % 65;
-        uint16_t v = idx / 65;
+    for (uint32_t cycle = 0; cycle < cycles_per_frame; ++cycle) {
+        const uint32_t idx = cycle < PRESET_CYCLE ? cycle : cycle + PAL_FRAME_CYCLES - cycles_per_frame;
+        uint16_t h = cycle % 65;
+        uint16_t v = cycle / 65;
 
-        fprintf(f, "%5d %04X [%3dH %3dV] ", idx, shr_p1[idx].addr, h, v);
+        fprintf(f, "%5u %04X [%3dH %3dV] ", cycle, shr_p1[idx].addr, h, v);
         if (lores_p1[idx].flags & SA_FLAG_BORDER) {
             bordercycles++;
             fprintf(f, "BORDER ");
@@ -151,31 +175,20 @@ void VideoScannerIIgs::dump_cycles()
     fprintf(f, "Border cycles: %d\n", bordercycles);
     fclose(f);
     printf("Border cycles: %d\n", bordercycles);
-    fclose(f);
 }
 
 void VideoScannerIIgs::video_cycle()
 {
     apply_due_mode_changes();
 
-    scan_address_t &sa = video_addresses[scan_index];
+    const scan_address_t &sa = video_addresses[scan_index + lut_offset];
     uint16_t address = sa.addr;
 
     video_byte = ram[address];
     mmu->set_floating_bus(video_byte);
 
     Scan_t scan;
-    /* if (sa.flags & SA_FLAG_BORDER) {
-        scan.mode = (uint8_t)VM_BORDER_COLOR;
-        scan.mainbyte = border_color;
-        scan.flags = mode_flags;
-        frame_scan->push(scan);
-    } */
-    /* if (sa.flags & SA_FLAG_SHR) {
-        scan.mode = static_cast<uint8_t>(video_mode); // SHR_PIXEL, SHR_PALETTE, SHR_MODE
-        scan.shr_bytes = *((uint32_t *)(ram + 0x1'0000 + address));
-        frame_scan->push(scan);
-    }  else */ if (sa.flags & SA_FLAG_SCB) {
+    if (sa.flags & SA_FLAG_SCB) {
         scan.mode = (uint8_t)VM_SHR_MODE;
         // LUT addr is already physical (interleaved); single byte.
         scan.mainbyte = ram[address + 0x10000];
@@ -195,13 +208,15 @@ void VideoScannerIIgs::video_cycle()
             (uint32_t(aux[phys + 0x4001]) << 24);
         scan.flags = mode_flags;
         frame_scan->push(scan);
-    } /* else */ 
+    }
     if (sa.flags & SA_FLAG_BLANK) {
-        scan.mode = (uint8_t)VM_BLANK;
-        scan.mainbyte = 0;
-        scan.flags = mode_flags;
-        tag_colorburst(scan);
-        frame_scan->push(scan);
+        if (!(sa.flags & SA_TIMING_ONLY)) {
+            scan.mode = (uint8_t)VM_BLANK;
+            scan.mainbyte = 0;
+            scan.flags = mode_flags;
+            tag_colorburst(scan);
+            frame_scan->push(scan);
+        }
     } else if (sa.flags & SA_FLAG_BORDER) {
         scan.mode = (uint8_t)VM_BORDER_COLOR;
         scan.mainbyte = border_color;
@@ -239,12 +254,7 @@ void VideoScannerIIgs::video_cycle()
         frame_scan->push(scan);
     }
 
-    // if in shr and this is cycle 64 of a scanline, and the SCB has bit 6 (interrupt) enabled, then assert scanline interrupt.
     if (irq_handler.handler) {
-        // old code that fires at end of scanline 
-        /* if (shr && (h_counter == 64) && (current_scb & 0x40)) {
-            irq_handler.handler(irq_handler.context, VS_EVENT_SCB_INTERRUPT);
-        } */
         // fire when the SCB is read for this scanline.
         if (shr && (sa.flags & SA_FLAG_SCB) && (current_scb & 0x40)) {
             irq_handler.handler(irq_handler.context, VS_EVENT_SCB_INTERRUPT);
@@ -254,15 +264,16 @@ void VideoScannerIIgs::video_cycle()
             irq_handler.handler(irq_handler.context, VS_EVENT_VBL);
         }
         // quarter-second IRQ triggers on scanline 256.
-        if (scan_index == (256*65)) {
+        if (scan_index == PRESET_CYCLE) {
             irq_handler.handler(irq_handler.context, VS_EVENT_QTR);
         }
     }
-    if (++scan_index == 17030) {
+    if (++scan_index == PRESET_CYCLE) {
+        lut_offset = PAL_FRAME_CYCLES - cycles_per_frame;
+    } else if (scan_index == cycles_per_frame) {
         scan_index = 0;
-    }
-    if (++h_counter == 65) {
-        h_counter = 0;
+        lut_offset = 0;
+        cycles_per_frame = requested_cycles;
     }
 }
 

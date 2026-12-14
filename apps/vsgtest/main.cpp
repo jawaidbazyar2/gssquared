@@ -36,15 +36,18 @@
 #include "devices/displaypp/VideoScanGenerator_Comp.hpp"
 #include "devices/displaypp/render/Monochrome560.hpp"
 #include "devices/displaypp/render/NTSC560.hpp"
+#include "mmus/iigs_aux_linear.hpp"
 #include "mmus/mmu_iie.hpp"
 #include "display/NtscGpu.hpp"
 #include "display/GsCompositeGpu.hpp"
 #include "devices/displaypp/VideoScanGenerator_RGB.hpp"
+#include "NClock.hpp"
 #include "gs2.hpp"
 
 #include "RefComposite.hpp"
 
 gs2_app_t gs2_app_values;
+uint64_t debug_level = 0;
 
 namespace {
 
@@ -343,6 +346,111 @@ void run_scenario(Context &ctx, const Scenario &sc, uint32_t seed,
     if (last_new_ntsc) *last_new_ntsc = newN;
     delete scanner;
     printf("%s\n", failures == before ? "ok" : "");
+}
+
+void check_iigs_timing(Context &ctx) {
+    const int before = failures;
+    VideoScannerIIgs scanner(ctx.mmu);
+    scanner.initialize();
+    NClockIIgs clock(CLOCK_SET_US, CLOCK_1_024MHZ);
+    clock.set_video_scanner(&scanner);
+    struct Events { int vbl = 0, qtr = 0, scb = 0; } events;
+    scanner.set_irq_handler({[](void *p, VideoScannerEvent event) {
+        auto &e = *static_cast<Events *>(p);
+        if (event == VS_EVENT_VBL) ++e.vbl;
+        if (event == VS_EVENT_QTR) ++e.qtr;
+        if (event == VS_EVENT_SCB_INTERRUPT) ++e.scb;
+    }, &events});
+    auto check = [&](bool ok, const char *what) {
+        if (!ok) {
+            printf("FAIL IIgs %s at cycle %u\n", what, scanner.get_scan_cycle());
+            ++failures;
+        }
+    };
+    auto select = [&](bool pal) {
+        scanner.set_pal(pal);
+        clock.sync_video_timing();
+    };
+    auto frame = [&](int lines, int switch_cycle, bool pal) {
+        const uint64_t start = clock.get_c14m();
+        events = {};
+        bool counters_ok = true;
+        for (int i = 0; i < lines * 65; ++i) {
+            if (i == switch_cycle) select(pal);
+            if (i == 256 * 65 - 1) scanner.set_graf();
+            if (i == lines * 65 - 1) scanner.set_text();
+            const auto now = scanner.get_counters();
+            const auto next = scanner.get_counters(true);
+            const int y = i / 65, x = i % 65;
+            const int v = y < 256 ? 0x100 + y : 0x100 + y - lines;
+            counters_ok &= scanner.get_scan_cycle() == i && scanner.is_vbl() == (y >= 192)
+                && now.v == v && now.h == (x ? 0x3f + x : 0);
+            clock.incr_cycles();
+            counters_ok &= next.v == scanner.get_vcounter() && next.h == scanner.get_hcounter();
+            if (i == 256 * 65) check(scanner.is_graf(), "delayed switch across preset");
+            if (i == 0) check(scanner.is_text(), "delayed switch across frame wrap");
+        }
+        check(counters_ok && scanner.get_scan_cycle() == 0, "counter sequence");
+        check(clock.get_c14m() == start + lines * 912 && clock.get_frame_end_c14M() == clock.get_c14m(),
+              "frame deadline");
+        check(clock.get_c14m_per_second() == 14318180 && clock.get_vid_cycles_per_frame() == lines * 65
+              && clock.get_us_per_frame_even() == (lines == 312 ? 19872916 : 16688154), "frame pacing");
+        check(events.vbl == 1 && events.qtr == 1 && events.scb == 0, "interrupts");
+        int hsync = 0, vsync = 0, picture = 0;
+        auto *buffer = scanner.get_frame_scan();
+        while (buffer->get_count()) {
+            const auto s = buffer->pull();
+            hsync += s.mode == VM_HSYNC;
+            vsync += s.mode == VM_VSYNC;
+            picture += s.mode <= VM_DHIRES;
+        }
+        check(hsync == 262 && vsync == 1 && picture == 192 * 40, "render geometry");
+        clock.next_frame();
+    };
+    frame(262, -1, false);
+    frame(312, 255 * 65 + 64, true);  // last cycle before the preset
+    frame(312, 281 * 65, false);      // in PAL-only blanking; finish the long frame
+    frame(262, 256 * 65, true);       // already reloaded $FA
+    frame(312, -1, true);
+    frame(262, 192 * 65, false);
+    clock.set_clock_mode(CLOCK_FREE_RUN);
+    clock.set_cpu_per_14m(4);
+    select(true);
+    clock.set_clock_mode(CLOCK_FREE_RUN);
+    check(clock.get_cpu_per_14m() == 4 && clock.get_cycles_per_frame() == 283920, "free run timing");
+    clock.set_clock_mode(CLOCK_2_8MHZ);
+    check(clock.get_cycles_per_frame() == 56784 && clock.get_c14m_per_frame() == 284544, "fast timing");
+
+    auto *ram = ctx.mmu->get_memory_base();
+    for (int y = 0; y < 200; ++y) ram[0x10000 + iigs_aux_linear_to_phys(0x9d00 + y)] = 0x40;
+    scanner.set_shr();
+    events = {};
+    while (clock.get_c14m() < clock.get_frame_end_c14M()) clock.incr_cycles();
+    int pixels = 0, palettes = 0, syncs = 0;
+    auto *buffer = scanner.get_frame_scan();
+    while (buffer->get_count()) {
+        const auto s = buffer->pull();
+        pixels += s.mode == VM_SHR;
+        palettes += s.mode == VM_SHR_PALETTE;
+        syncs += s.mode == VM_HSYNC;
+    }
+    check(pixels == 200 * 40 && palettes == 200 * 8 && syncs == 262 && events.scb == 200, "PAL SHR");
+    clock.next_frame();
+    clock.set_clock_mode(CLOCK_1_024MHZ);
+    while (scanner.get_scan_cycle() < 256 * 65 - 1) clock.incr_cycles();
+    scanner.set_pal(false, true);  // PH0 alignment places the write after the preset
+    clock.sync_video_timing();
+    clock.incr_cycles();
+    check(scanner.get_vcounter() == 0xC8, "alignment at preset");
+    buffer->clear();
+    events = {};
+    scanner.scan_debug_frame();
+    check(scanner.get_scan_cycle() == 256 * 65 && !events.vbl && !events.qtr && !events.scb,
+          "debug repaint during deferred switch");
+    while (clock.get_c14m() < clock.get_frame_end_c14M()) clock.incr_cycles();
+    clock.next_frame();
+    check(clock.get_vid_cycles_per_frame() == 17030, "deferred switch after repaint");
+    printf("%-44s %s\n", "IIgs: PAL/NTSC timing and live switches", failures == before ? "ok" : "FAIL");
 }
 
 // Synthetic stream: one VSYNC-terminated frame built by the caller.
@@ -995,6 +1103,7 @@ int main(int argc, char **argv) {
     check_geometry(ctx);
     check_bounds(ctx);
     check_shr_scanline(ctx);
+    check_iigs_timing(ctx);
     check_colorburst_latency(ctx);
     check_colorburst_partial(ctx);
     if (ctx.gpu && ctx.gpu->gs_ok && ctx.gpu->src) {

@@ -64,8 +64,8 @@ protected:
         uint64_t extra_per_scanline;        // this is the "stretched" cycle to keep video scanner in sync with CRT horizontal scan freq.
         uint64_t cycles_per_scanline;       // number CPU cycles per scanline.
         uint64_t c14M_per_frame;            // either 238944 (US) or 284544 (PAL)
-        uint64_t us_per_frame_even;         // microseconds per frame for even frames
-        uint64_t us_per_frame_odd;          // microseconds per frame for odd frames
+        uint64_t us_per_frame_even;         // nanoseconds per frame (historical name)
+        uint64_t us_per_frame_odd;          // nanoseconds per frame (historical name)
         uint64_t vid_cycles_per_frame;      // number of video cycles per frame.
         uint64_t vid_cycles_per_second;     // number of video cycles per second.
 
@@ -194,7 +194,7 @@ public:
     inline void adjust_c14m(uint64_t amount) { c14m.add(amount); }
     inline uint64_t get_frame_start_c14M() { return frame_start_c14M; }
     inline uint64_t get_frame_end_c14M() { return frame_end_c14M; }
-    inline void next_frame() {
+    virtual void next_frame() {
         frame_start_c14M = frame_end_c14M;
         frame_end_c14M += current.c14M_per_frame;
         frame_count++;
@@ -326,10 +326,38 @@ protected:
     uint64_t ram_refresh_cycles = 0;
     uint64_t vidlinecycles = 0;
     uint64_t video_c14m = 0;
+    clock_mode_info_t iigs_pal[NUM_CLOCK_MODES];
 
     public:
     NClockIIgs(clock_set_t clock_set = CLOCK_SET_US, clock_mode_t clock_mode = CLOCK_2_8MHZ) : NClockII(clock_set, clock_mode) {
-        clock_mode = CLOCK_2_8MHZ;
+        // LANGSEL changes only the vertical preset, not the crystal, CPU,
+        // refresh or audio rates. The IIe PAL clock set is different.
+        for (int i = 0; i < NUM_CLOCK_MODES; ++i) {
+            auto &line = iigs_pal[i];
+            line = us_clock_mode_info[i];
+            line.cycles_per_frame = line.cycles_per_frame * PAL_FRAME_CYCLES / line.vid_cycles_per_frame;
+            line.vid_cycles_per_frame = PAL_FRAME_CYCLES;
+            line.c14M_per_frame = (PAL_FRAME_CYCLES / 65) * get_c14m_per_scanline();
+            line.us_per_frame_even = line.c14M_per_frame * 1'000'000'000 / line.c14M_per_second;
+            line.us_per_frame_odd = line.us_per_frame_even + 1;
+        }
+    }
+
+    void sync_video_timing() {
+        // A CPU instruction can straddle the deadline. Never extend a frame
+        // already completed; next_frame() will pick up the new setting.
+        if (!video_scanner || get_c14m() >= frame_end_c14M) return;
+        const auto cycles = video_scanner->get_frame_cycles();
+        if (current.vid_cycles_per_frame == cycles) return;
+        system_clock_mode_info = cycles == PAL_FRAME_CYCLES ? iigs_pal : us_clock_mode_info;
+        current = system_clock_mode_info[clock_mode == CLOCK_FREE_RUN ? CLOCK_14_3MHZ : clock_mode];
+        frame_end_c14M = frame_start_c14M + current.c14M_per_frame;
+    }
+
+    void next_frame() override {
+        NClock::next_frame();
+        // A LANGSEL write after the preset takes effect only in the next frame.
+        sync_video_timing();
     }
 
     cycle_type_t cycle_type = CYCLE_TYPE_FAST;

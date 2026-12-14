@@ -327,7 +327,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
     [ ] SHR Shader to correctly render 14/16mhz pixel dot rate speed shifts
 
-    [ ] IIgs PAL timing mode (50Hz/60Hz switching)
+    [X] IIgs PAL timing mode (50Hz/60Hz switching)
 
     [ ] Bunch of postprocessor shaders (the ones I like!)
 

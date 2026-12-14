@@ -657,14 +657,20 @@ void set_langsel(display_state_t *ds, uint8_t value) {
     // set language for display. Only values 0-7 are valid.
     ds->vsg->set_char_set((ds->f_langsel & 0xE0) >> 5); // set LS scanner.
     
-    // TODO: set video mode timing ntsc vs pal.
+    // LANGSEL bit 4 selects the Mega II vertical counter preset.
+    if (ds->video_scanner_type == Scanner_AppleIIgs) {
+        auto *clock = static_cast<NClockIIgs *>(ds->clock);
+        auto *scanner = static_cast<VideoScannerIIgs *>(ds->video_scanner);
+        scanner->set_pal(ds->f_langsel & 0x10, clock->needs_slow_sync());
+        clock->sync_video_timing();
+    }
     // TODO: implement LANGUAGE switch (if 0, use lang 0. Otherwise use whatever lang selected.)
 }
 
 /* C02B - LANGSEL - IIgs specific */
 void display_write_C02B(void *context, uint32_t address, uint8_t value) {
     display_state_t *ds = (display_state_t *)context;
-    set_langsel(ds, value & 0b1111'1000);
+    set_langsel(ds, value);
 }
 
 uint8_t display_read_C02B(void *context, uint32_t address) {
