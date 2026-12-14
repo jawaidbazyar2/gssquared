@@ -94,4 +94,4 @@ One of the few Arekkusu tests GS2 gets completely right.
 
 | Platforms | Pass/Fail | Notes |
 |-|-|-|
-| IIgs | ✅❌ | We partially fail QTR and SEC IRQ tests due to missing support for PAL video mode |
+| IIgs | ✅❌ | We partially SEC IRQ test due to sync issue |
