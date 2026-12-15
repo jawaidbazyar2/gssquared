@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <new>
+#include <memory>
 
 #include "devices/displaypp/CharRom.hpp"
 #include "mmus/mmu.hpp"
@@ -202,10 +202,8 @@ void DebugVideoView::ensure_frames(SDL_Renderer *renderer) {
     frame_rgba_.reset();
     frame_shr_.reset();
 
-    frame_rgba_ = std::unique_ptr<Frame560RGBA>(
-        new (std::align_val_t(64)) Frame560RGBA(567, 192, renderer, PIXEL_FORMAT));
-    frame_shr_ = std::unique_ptr<Frame640>(
-        new (std::align_val_t(64)) Frame640(640, 200, renderer, PIXEL_FORMAT));
+    frame_rgba_ = std::make_unique<Frame560RGBA>(567, 192, renderer, PIXEL_FORMAT);
+    frame_shr_ = std::make_unique<Frame640>(640, 200, renderer, PIXEL_FORMAT);
 
     if (SDL_Texture *t = frame_rgba_->get_texture()) {
         SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);

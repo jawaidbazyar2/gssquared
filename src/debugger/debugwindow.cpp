@@ -204,8 +204,8 @@ debug_window_t::debug_window_t(computer_t *computer) {
 }
 
 debug_window_t::~debug_window_t() {
-    SDL_DestroyWindow(window);
-    SDL_DestroyRenderer(renderer);
+    // Drop video textures while the renderer is still alive.
+    video_views_.clear();
     delete text_renderer;
     delete tab_container;
     delete step_container;
@@ -218,6 +218,14 @@ debug_window_t::~debug_window_t() {
     delete video_scroll_;
     if (disasm) delete disasm;
     if (step_disasm) delete step_disasm;
+    if (renderer) {
+        SDL_DestroyRenderer(renderer);
+        renderer = nullptr;
+    }
+    if (window) {
+        SDL_DestroyWindow(window);
+        window = nullptr;
+    }
 }
 
 #include "debugger/disasm.hpp"
