@@ -47,7 +47,7 @@ The script compiles HLSL → SPIR-V (glslang) → MSL (spirv-cross), then compil
 
 ### Linux
 
-Install the build packages listed under **Linux** in `README.md` (Ubuntu/Debian and Fedora commands). The vendored SDL silently drops any feature whose `-dev` package is missing, so CMake reads what SDL actually enabled after `configure_sdl_builds()`:
+Install the build packages listed in `README.Linux.md` (Ubuntu/Debian and Fedora commands). The vendored SDL silently drops any feature whose `-dev` package is missing, so CMake reads what SDL actually enabled after `configure_sdl_builds()`:
 
 - No **libdecor** (`libdecor-0-dev`): Release configure fails, because Wayland windows on GNOME would have no title bar or border. `-DGS2_ALLOW_MISSING_LIBDECOR=ON` overrides; Debug builds only warn.
 - No **libudev** (`libudev-dev`) or **PipeWire** (`libpipewire-0.3-dev`): warning only.

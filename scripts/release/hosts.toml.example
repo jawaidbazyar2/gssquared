@@ -20,7 +20,7 @@ remote_shell = "msys2"
 [linux]
 # Ubuntu 22.04: the AppImage runs only on distros with a glibc at least as new
 # as the build host's, so build on the oldest one supported. Needs the build
-# packages from README.md (Linux); `ping` checks the ones SDL silently drops
+# packages from README.Linux.md; `ping` checks the ones SDL silently drops
 # (libdecor, libudev, PipeWire).
 kind = "ssh"
 host = "YOUR-UBUNTU22-SSH-ALIAS"
