@@ -11,12 +11,13 @@
  *                    compare to the CPU decoders: mono exact, NTSC within 1 per
  *                    channel. Skips when no GPU renderer / shader is available.
  *                    With --bench, also times the GPU decode.
- *                    Also checks the IIgs GS Composite encoder pass
- *                    (GsCompositeGpu) and the RGB generator's line info.
+ *                    Also checks GS Composite and IIgs RGB normalization
+ *                    against a slot-by-slot reference.
  */
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -40,6 +41,7 @@
 #include "mmus/mmu_iie.hpp"
 #include "display/NtscGpu.hpp"
 #include "display/GsCompositeGpu.hpp"
+#include "display/GsRgbGpu.hpp"
 #include "devices/displaypp/VideoScanGenerator_RGB.hpp"
 #include "NClock.hpp"
 #include "gs2.hpp"
@@ -123,7 +125,9 @@ struct Gpu {
     NtscGpu ntsc;
     GsCompositeGpu gs;
     bool gs_ok = false;
-    SDL_Texture *src = nullptr;    // synthetic RGB frames for GS Composite
+    GsRgbGpu rgb;
+    bool rgb_ok = false;
+    SDL_Texture *src = nullptr;    // synthetic RGB frames
     SDL_Texture *target = nullptr;
     uint64_t ntsc_pixels = 0;   // NTSC pixels compared
     uint64_t ntsc_off1 = 0;     // NTSC pixels off by exactly 1 in some channel
@@ -157,6 +161,8 @@ struct Gpu {
         SDL_SetTextureBlendMode(target, SDL_BLENDMODE_NONE);
         gs_ok = gs.init(renderer, device);
         if (!gs_ok) printf("gpu: GS Composite shader unavailable for this backend\n");
+        rgb_ok = rgb.init(renderer, device);
+        if (!rgb_ok) printf("gsrgb: SKIPPED (GS RGB shader unavailable)\n");
         src = SDL_CreateTexture(renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_STREAMING, W, H);
         if (src) SDL_SetTextureBlendMode(src, SDL_BLENDMODE_NONE);
         return true;
@@ -165,6 +171,7 @@ struct Gpu {
     void shutdown() {
         if (target) SDL_DestroyTexture(target);
         if (src) SDL_DestroyTexture(src);
+        rgb.shutdown(device);
         gs.shutdown(device);
         ntsc.shutdown(device);
         if (renderer) SDL_DestroyRenderer(renderer);
@@ -456,9 +463,14 @@ void check_iigs_timing(Context &ctx) {
 // Synthetic stream: one VSYNC-terminated frame built by the caller.
 struct StreamBuilder {
     std::vector<Scan_t> s;
-    void hsync() { s.push_back({ (uint8_t)VM_HSYNC, 0, 0, 0, 0 }); }
-    void vsync() { s.push_back({ (uint8_t)VM_VSYNC, 0, 0, 0, 0 }); }
-    void data(uint8_t mode, uint8_t aux, uint8_t main, uint8_t flags = 0) { s.push_back({ mode, aux, main, flags, 0 }); }
+    uint8_t clock = 0;
+    void hsync() { data(VM_HSYNC, 0, 0); }
+    void vsync() { data(VM_VSYNC, 0, 0); }
+    void data(uint8_t mode, uint8_t aux, uint8_t main, uint8_t flags = 0) {
+        // Synthetic transitions default to the first byte of the new mode.
+        if (mode <= VM_SHR) clock = mode == VM_SHR ? VS_FL_CLOCK16 : 0;
+        s.push_back({ mode, aux, main, uint8_t(flags | clock), 0 });
+    }
     void load(ScanBuffer *b) const { for (const Scan_t &x : s) b->push(x); }
 };
 
@@ -474,11 +486,12 @@ void check_shr_scanline(Context &ctx) {
         FrameVSG frame(W, H, renderer, PIXEL_FORMAT);
         VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
         StreamBuilder sb;
-        sb.data(VM_SHR, 0, 0); // switch the dot clock before HSYNC
+        sb.clock = VS_FL_CLOCK16; // No prior picture byte to establish the clock.
         sb.hsync();
         for (int c = 0; c < 65; ++c) {
             sb.data(c < 59 ? VM_BORDER_COLOR : VM_BLANK, 0, 0x0F);
         }
+        sb.hsync();
         auto buf = std::make_unique<ScanBuffer>();
         sb.load(buf.get());
         frame.open();
@@ -487,11 +500,672 @@ void check_shr_scanline(Context &ctx) {
         rgb.generate_frame(buf.get());
         const bool ok = frame.line(1)[59 * 16 - 1] == RGBA_t::make(255, 255, 255, 255)
                      && frame.line(1)[65 * 16 - 1] == RGBA_t::make(0, 0, 0, 255)
-                     && frame.line(2)[0] == SENTINEL;
+                     && frame.line(2)[0] == SENTINEL && rgb.get_line_info()[1].clock16;
         frame.close();
         if (!ok) failures++;
         printf("%s\n", ok ? "ok" : "FAIL right border, blanking, or next row");
     }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+}
+
+static const RGBA_t PLL_WHITE = RGBA_t::make(0xFF, 0xFF, 0xFF, 0xFF);
+static const RGBA_t PLL_BLACK = RGBA_t::make(0x00, 0x00, 0x00, 0xFF);
+static const RGBA_t PLL_RED = RGBA_t::make(0xDD, 0x00, 0x33, 0xFF);
+static const RGBA_t PLL_YELLOW = RGBA_t::make(0xFF, 0xFF, 0x00, 0xFF);
+constexpr double kTestPllDots = 20.8; // 1.3 cycles at 16 normalized dots per cycle
+constexpr double kTestPllAmp = kTestPllDots / 640.0;
+const double kTestPllDecay = std::exp(-1.0 / 4.27);
+
+void pll_palette(StreamBuilder &sb) {
+    for (int i = 0; i < 8; ++i) {
+        Scan_t s{};
+        s.mode = (uint8_t)VM_SHR_PALETTE;
+        s.shr_bytes = 0x0FFF0FFFu;
+        sb.s.push_back(s);
+    }
+}
+
+void pll_line(StreamBuilder &sb, uint8_t active, uint8_t color, int second_half = -1) {
+    sb.hsync();
+    for (int i = 0; i < 6; ++i) sb.data(VM_BLANK, 0, 0);
+    for (int i = 0; i < 6; ++i) sb.data(VM_BORDER_COLOR, 0, 0x01);
+    for (int i = 0; i < 40; ++i)
+        sb.data(i >= 20 && second_half >= 0 ? second_half : active, 0, color);
+    for (int i = 0; i < 7; ++i) sb.data(VM_BORDER_COLOR, 0, 0x01);
+    for (int i = 0; i < 6; ++i) sb.data(VM_BLANK, 0, 0);
+}
+
+void load_span(const std::vector<Scan_t> &src, ScanBuffer *dst, size_t a, size_t z) {
+    for (size_t i = a; i < z && i < src.size(); ++i) dst->push(src[i]);
+}
+
+int pll_run(const RGBA_t *row, RGBA_t color, int *width) {
+    int x = 0;
+    while (x < (int)W && row[x] != color) ++x;
+    int n = 0;
+    while (x + n < (int)W && row[x + n] == color) ++n;
+    *width = n;
+    return x < (int)W ? x : -1;
+}
+
+RGBA_t rgb_lerp(RGBA_t a, RGBA_t b, double weight) {
+    auto blend = [weight](int left, int right) {
+        return uint8_t(std::lround(left + weight * (right - left)));
+    };
+    return RGBA_t::make(blend(a.r, b.r), blend(a.g, b.g), blend(a.b, b.b), blend(a.a, b.a));
+}
+
+void check_rgb_composite_chain(Gpu &gpu, const GsRgbGpu::Timing &timing,
+                               const std::vector<RGBA_t> &packed, const std::vector<RGBA_t> &normalized) {
+    printf("%-44s ", "gsrgb -> gscomposite: clock, burst, scene");
+    const int before = failures;
+    VideoScanGenerator_RGB::LineInfo native[H], wide[H];
+    for (unsigned y = 0; y < H; ++y) {
+        // Alternate burst on/off; the PLL changes sample spacing, not burst.
+        const uint8_t burst = y & 1;
+        native[y] = {burst, 0};
+        wide[y] = {burst, 1};
+    }
+    std::vector<RGBA_t> want(W * H), got(W * H);
+    SDL_Texture *pll = SDL_CreateTexture(gpu.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, W, H);
+    SDL_Texture *decoded = SDL_CreateTexture(gpu.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, W, H);
+    SDL_Texture *saved = SDL_GetRenderTarget(gpu.renderer);
+    // Reference: decode the independently checked PLL readback as 16-dot RGB.
+    // Then run both passes back-to-back with the CRT scene target bound.
+    bool ok = pll && decoded && SDL_SetTextureBlendMode(pll, SDL_BLENDMODE_NONE) &&
+              SDL_SetTextureBlendMode(decoded, SDL_BLENDMODE_NONE) &&
+              gpu.gs_image(normalized, wide, false, want) &&
+              SDL_UpdateTexture(gpu.src, nullptr, packed.data(), W * sizeof(RGBA_t)) &&
+              SDL_SetRenderTarget(gpu.renderer, gpu.target) &&
+              gpu.rgb.draw(gpu.src, timing, pll);
+    if (ok) {
+        gpu.gs.decode(pll, native, decoded, false, true);
+        ok = SDL_GetRenderTarget(gpu.renderer) == gpu.target &&
+             SDL_RenderTexture(gpu.renderer, decoded, nullptr, nullptr) && gpu.readback(got);
+    }
+    if (!ok) {
+        ++failures;
+        printf("FAIL chained draw or scene restoration: %s", SDL_GetError());
+    } else {
+        compare(want, got, "PLL then composite", 0, "gscomposite");
+    }
+    SDL_SetRenderTarget(gpu.renderer, saved);
+    if (decoded) SDL_DestroyTexture(decoded);
+    if (pll) SDL_DestroyTexture(pll);
+    printf("%s\n", failures == before ? "ok" : "");
+}
+
+void check_rgb_mapping(Gpu &gpu) {
+    printf("%-44s ", "gsrgb: horizontal linear GPU vs slot walk");
+    const int before = failures;
+    GsRgbGpu::Timing timing;
+    timing.complete = true;
+    std::mt19937_64 rng(1416);
+    std::vector<RGBA_t> src(W * H), want(W * H, PLL_BLACK), got(W * H);
+    for (unsigned y = 0; y < H; ++y) {
+        // Alternating dots and rows expose nearest sampling and vertical bleed.
+        for (unsigned x = 0; x < W; ++x)
+            src[y * W + x] = RGBA_t::make((x & 1) * 255, (x * 73) & 255, (y & 1) * 255);
+        uint64_t mask = rng();
+        switch (y) {
+            case 0: mask = 0; break;
+            case 1: mask = UINT64_MAX; break;
+            case 2: mask = 0xFFFFFFFF00000000ULL; break;
+            case 3: mask = 0x00000000FFFFFFFFULL; break;
+            case 4: mask = 0xAAAAAAAAAAAAAAAAULL; break;
+            case 5: mask = 0x5555555555555555ULL; break;
+            case 261: mask = 1ULL << 63; break;
+            case 262: mask = 1; break;
+        }
+        timing.clock_mask[y] = mask;
+        const float shift = y < 6 ? 0.0f : float(int(rng() % 169) - 84) / 4.0f;
+        timing.shift[y] = shift;
+        unsigned packed = 0;
+        for (unsigned c = 0; c < 65; ++c) {
+            const unsigned width = c < 64 && ((mask >> c) & 1) ? 16 : 14;
+            if (c >= 6 && c < 59) {
+                const float left = 16 * c + shift;
+                for (int x = int(std::ceil(left - 0.5f)); x + 0.5f < left + 16; ++x) {
+                    const double center = packed + (x + 0.5 - left) * width / 16 - 0.5;
+                    const unsigned i = unsigned(std::floor(center));
+                    const auto *row = &src[y * W];
+                    want[y * W + x] = rgb_lerp(row[i], row[i + 1], center - i);
+                }
+            }
+            packed += width;
+        }
+    }
+    SDL_Texture *saved = SDL_GetRenderTarget(gpu.renderer);
+    SDL_SetTextureScaleMode(gpu.src, SDL_SCALEMODE_LINEAR);
+    SDL_ScaleMode scale;
+    if (!SDL_UpdateTexture(gpu.src, nullptr, src.data(), W * sizeof(RGBA_t)) ||
+        !gpu.rgb.draw(gpu.src, timing, gpu.target) || !gpu.readback(got) ||
+        !SDL_GetTextureScaleMode(gpu.src, &scale) || scale != SDL_SCALEMODE_LINEAR ||
+        SDL_GetRenderTarget(gpu.renderer) != saved) {
+        ++failures;
+        printf("FAIL draw/readback or SDL state: %s", SDL_GetError());
+    } else {
+        // Allow one quantization level for different tie-breaking on GPU stores.
+        compare_gpu(want, got, "linear RGB", 0, "gsrgb", 1, nullptr);
+        if (!std::equal(got.begin() + W + 96, got.begin() + W + 944, src.begin() + W + 96)) {
+            ++failures;
+            printf("FAIL unshifted SHR was filtered");
+        }
+    }
+    auto invalid = timing;
+    invalid.valid = false;
+    if (gpu.rgb.draw(gpu.src, invalid, gpu.target)) {
+        ++failures;
+        printf("FAIL invalid frame submitted");
+    }
+    printf("%s\n", failures == before ? "ok" : "");
+    if (gpu.gs_ok && failures == before) check_rgb_composite_chain(gpu, timing, src, got);
+}
+
+void check_packed_rgb(Context &ctx, FrameVSG &frame) {
+    const int before = failures;
+    auto check = [](bool ok, const char *name) {
+        if (!ok) {
+            ++failures;
+            printf("\n  FAIL gsrgb: %s", name);
+        }
+    };
+    GsRgbGpu::Timing uniform;
+    uniform.complete = true;
+    check(!uniform.needs_pass(false) && uniform.needs_pass(true), "legacy bypass vs final NEWVIDEO");
+    std::fill_n(uniform.clock_mask, H, UINT64_MAX);
+    check(!uniform.needs_pass(true) && uniform.needs_pass(false), "SHR bypass");
+    uniform.shift[42] = 0.25f;
+    check(uniform.needs_pass(true), "fractional shift bypassed");
+    uniform.shift[42] = 0;
+    uniform.clock_mask[42] ^= 1;
+    check(uniform.needs_pass(true), "mixed clock prefix bypassed");
+    uniform.valid = false;
+    check(!uniform.needs_pass(true), "invalid timing fallback");
+
+    // Check actual packed writes at each run boundary. Full HGR runs flush
+    // correctly; interrupted runs with lookahead still pending must fall back.
+    for (uint8_t legacy : {VM_LORES, VM_TEXT40, VM_TEXT80, VM_HIRES, VM_DHIRES}) {
+        for (bool split : {false, true}) {
+            VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+            rgb.set_pll_enabled(true, true);
+            StreamBuilder sb;
+            pll_palette(sb);
+            pll_line(sb, legacy, 0xFF, split ? VM_SHR : legacy);
+            pll_line(sb, VM_SHR, 0xFF, split ? legacy : VM_SHR);
+            sb.hsync();
+            auto buf = std::make_unique<ScanBuffer>();
+            for (size_t i = 0; i < sb.s.size(); i += 7) {
+                load_span(sb.s, buf.get(), i, i + 7);
+                rgb.generate_frame(buf.get());
+            }
+            const auto &t = rgb.get_rgb_timing();
+            const bool interrupted = split && (legacy == VM_HIRES || legacy == VM_DHIRES);
+            check(t.valid == !interrupted && !t.complete, "run validation or incomplete frame");
+            if (split) {
+                check(t.clock_mask[1] == 0xFFFFFFFF00000000ULL &&
+                      t.clock_mask[2] == 0x00000000FFFFFFFFULL, "midpoint mask or clock prefix");
+                if (legacy == VM_LORES) {
+                    check(frame.line(1)[447] == PLL_WHITE && frame.line(1)[768] == PLL_RED,
+                          "legacy to SHR packed end");
+                    check(frame.line(2)[792] == PLL_RED, "reverse packed end");
+                }
+            } else {
+                check(t.clock_mask[1] == 0 && t.clock_mask[2] == (UINT64_MAX << 12),
+                      "complete packed rows");
+                check(std::abs(t.shift[2] + kTestPllDots) < 1e-5 && frame.line(2)[168] == PLL_WHITE &&
+                      frame.line(2)[808] == PLL_RED, "packed frame was CPU shifted");
+            }
+        }
+    }
+
+    {
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        rgb.set_pll_enabled(true, true);
+        StreamBuilder sb;
+        pll_line(sb, VM_TEXT40, 'A');
+        const size_t start = sb.s.size() + 1 + 12;
+        pll_line(sb, VM_TEXT80, 'B');
+        for (int i : {19, 20}) {
+            sb.s[start + i].mode = VM_SHR;
+            sb.s[start + i].flags |= VS_FL_CLOCK16;
+        }
+        pll_line(sb, VM_TEXT40, 'C');
+        sb.data(VM_SHR_MODE, 0, 0);
+        pll_line(sb, VM_SHR, 0);
+        sb.data(VM_SHR_MODE, 0, 0x80);
+        pll_line(sb, VM_SHR, 0);
+        sb.hsync();
+        auto buf = std::make_unique<ScanBuffer>();
+        sb.load(buf.get());
+        rgb.generate_frame(buf.get());
+        const auto &t = rgb.get_rgb_timing();
+        check(t.valid && t.clock_mask[2] == (3ULL << 31) && !t.shift[2] && !t.shift[3],
+              "switch and return across mask words");
+        check(std::abs(t.shift[5] + kTestPllDots * kTestPllDecay) < 1e-5, "SHR 320/640 changed phase");
+    }
+
+    for (bool pal : {false, true}) {
+        VideoScannerIIgs scanner(ctx.mmu);
+        scanner.initialize();
+        scanner.set_pal(pal);
+        scanner.set_shr();
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        rgb.set_pll_enabled(true, true);
+        rgb.set_pll_pal(pal);
+        auto scan = [&](unsigned count) {
+            for (unsigned i = 0; i < count; ++i) {
+                const auto y = scanner.get_vcount(), h = scanner.get_hcount();
+                if (y == 188 && h == 9) scanner.reset_shr();
+                // SPLIT restores SHR in VBL, effective at h=31 after the PLL sample.
+                if (y == 227 && h == 30) scanner.set_shr();
+                if (y >= 195 && y < 220) {
+                    if (h == 23) scanner.set_border_color(2);
+                    if (h == 39) scanner.set_border_color(15);
+                    if (h == 55) scanner.set_border_color(1);
+                }
+                if (h == 6) scanner.set_border_color(0);
+                scanner.video_cycle();
+                if (i % 137 == 0) rgb.generate_frame(scanner.get_frame_scan());
+            }
+            rgb.generate_frame(scanner.get_frame_scan());
+        };
+        scan(228 * 65); // boot to first VSYNC
+        check(!rgb.get_rgb_timing().needs_pass(true), "partial startup scan normalized");
+        scan(scanner.get_frame_cycles());
+        const auto &t = rgb.get_rgb_timing();
+        check(t.needs_pass(true) && t.needs_pass(false), "SPLIT frame or VSYNC split invalid");
+        check(t.clock_mask[0] == (UINT64_MAX << 18) && t.clock_mask[35] == UINT64_MAX &&
+              t.clock_mask[222] == (UINT64_MAX >> 2) && t.clock_mask[223] == 0 &&
+              t.clock_mask[230] == 0, "SPLIT SCB/palette/clock masks");
+        check(std::abs(t.shift[1] + kTestPllDots) < 0.002 &&
+              std::abs(t.shift[35] - t.shift[1] * std::pow(kTestPllDecay, pal ? 84 : 34)) < 1e-8 &&
+              std::abs(t.shift[35]) < 0.01f, "SPLIT VBL step must settle before the top");
+        check(std::abs(t.shift[223] - kTestPllDots) < 1e-4 &&
+              std::abs(t.shift[230] - kTestPllDots * std::pow(kTestPllDecay, 7)) < 1e-5,
+              "SPLIT phase including border");
+        check(frame.line(230)[363] == AppleIIgs::TEXT_COLORS[2] && frame.line(230)[364] == PLL_WHITE,
+              "SPLIT native source layout");
+        check(frame.line(0)[0] == PLL_BLACK && frame.line(262)[W - 1] == PLL_BLACK,
+              "uninitialized VSYNC halves");
+        GsRgbGpu::Uniforms u;
+        u.pack(t);
+        check(u.masks[17][2] == UINT32_MAX && u.masks[17][3] == UINT32_MAX &&
+              u.shifts[57][2] == t.shift[230] && !u.masks[131][2] && !u.masks[131][3] &&
+              u.shifts[65][3] == 0, "uniform order/padding");
+        if (ctx.gpu && ctx.gpu->rgb_ok) {
+            auto &gpu = *ctx.gpu;
+            std::vector<RGBA_t> out(W * H);
+            check(SDL_UpdateTexture(gpu.src, nullptr, frame.data(), W * sizeof(RGBA_t)) &&
+                  gpu.rgb.draw(gpu.src, t, gpu.target) && gpu.readback(out), "SPLIT GPU draw");
+            for (int y = 230; y < 250; ++y) {
+                const auto *row = &out[y * W];
+                // The edge lies halfway between two 14-dot source centers.
+                const RGBA_t colors[] = {PLL_BLACK, AppleIIgs::TEXT_COLORS[2], PLL_WHITE, PLL_RED, PLL_BLACK};
+                for (int e = 0; e < 4; ++e) {
+                    const double edge = 160 + 256 * e + double(t.shift[y]);
+                    for (int x = int(edge) - 2; x <= int(edge) + 2; ++x) {
+                        const double weight = std::clamp(0.5 + (x + 0.5 - edge) * 14 / 16, 0.0, 1.0);
+                        check(channel_diff(row[x], rgb_lerp(colors[e], colors[e + 1], weight)) <= 1,
+                              "SPLIT fractional flag edge");
+                    }
+                }
+            }
+        }
+        const double phase = rgb.pll_phase();
+        const float flag_shift = t.shift[230];
+        rgb.set_pll_hold(true);
+        scan(scanner.get_frame_cycles());
+        scan(scanner.get_frame_cycles());
+        rgb.set_pll_hold(false);
+        check(phase == rgb.pll_phase() && t.needs_pass(true) && t.shift[230] == flag_shift,
+              "packed debugger repaint");
+    }
+
+    // At line 192 the legacy scanner already emits only border. The switch
+    // must start settling there, not when text pixels resume at line zero.
+    for (bool packed : {false, true}) {
+        VideoScannerIIgs scanner(ctx.mmu);
+        scanner.initialize();
+        scanner.set_border_color(1);
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        rgb.set_pll_enabled(true, packed);
+        for (unsigned i = 0; i < (228 + 262) * 65; ++i) {
+            if (scanner.get_hcount() == 9) {
+                if (scanner.get_vcount() == 100) scanner.set_shr();
+                if (scanner.get_vcount() == 192) scanner.reset_shr();
+            }
+            scanner.video_cycle();
+            if (scanner.get_hcount() == 0 && scanner.get_vcount() == 228)
+                rgb.generate_frame(scanner.get_frame_scan());
+        }
+        check(frame.line(35)[167] == PLL_RED && frame.line(35)[168] != PLL_RED,
+              "top text origin after line-192 switch");
+        if (packed) {
+            const auto &t = rgb.get_rgb_timing();
+            check(t.valid && t.complete && std::abs(t.shift[35]) < 0.01f &&
+                  std::abs(t.shift[135] + kTestPllDots) < 1e-4 && std::abs(t.shift[227] - kTestPllDots) < 1e-4 &&
+                  t.clock_mask[227] == 0, "line-192 border clock transition");
+        }
+    }
+    printf("%-44s %s\n", "gsrgb: packed timing, splits, PAL and flag", failures == before ? "ok" : "FAIL");
+}
+
+void check_iigs_rgb_pll(Context &ctx) {
+    printf("%-44s ", "RGB: IIgs 14/16 PLL displacement");
+    const int before = failures;
+    auto fail = [](const char *what) {
+        failures++;
+        printf("\n  FAIL %s", what);
+    };
+    auto near = [](double a, double b) {
+        return std::fabs(a - b) <= 1e-9 * std::max(1.0, std::fabs(b));
+    };
+
+    SDL_Surface *surface = SDL_CreateSurface(1, 1, PIXEL_FORMAT);
+    SDL_Renderer *renderer = SDL_CreateSoftwareRenderer(surface);
+    if (!renderer) {
+        fail(SDL_GetError());
+        printf("\n");
+        return;
+    }
+    FrameVSG frame(W, H, renderer, PIXEL_FORMAT);
+    frame.open();
+
+    auto render = [&](VideoScanGenerator_RGB &rgb, const StreamBuilder &sb, int y0, int y1) {
+        for (int y = y0; y <= y1; ++y) std::fill_n(frame.line(y), W, SENTINEL);
+        auto buf = std::make_unique<ScanBuffer>();
+        sb.load(buf.get());
+        rgb.generate_frame(buf.get());
+    };
+    auto expect_white = [&](int y, int x, int width, int red_after, const char *what) {
+        const RGBA_t *row = frame.line(y);
+        int got_w = 0;
+        const int got_x = pll_run(row, PLL_WHITE, &got_w);
+        int red = 0;
+        if (got_x >= 0) {
+            int p = got_x + got_w;
+            while (p + red < (int)W && row[p + red] == PLL_RED) ++red;
+        }
+        if (got_x != x || got_w != width || red != red_after) {
+            failures++;
+            printf("\n  FAIL %s: white x=%d w=%d red=%d (expected %d, %d, %d)",
+                   what, got_x, got_w, red, x, width, red_after);
+        }
+    };
+
+    {
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        rgb.set_pll_enabled(true);
+        StreamBuilder sb;
+        pll_palette(sb);
+        pll_line(sb, VM_LORES, 0xFF);
+        pll_line(sb, VM_SHR, 0);
+        pll_line(sb, VM_SHR, 0);
+        render(rgb, sb, 1, 4);
+        expect_white(1, 168, 560, 98, "settled legacy");
+        expect_white(2, 171, 640, 112, "legacy to SHR");
+        expect_white(3, 176, 640, 112, "SHR settling");
+        const RGBA_t *shr = frame.line(2);
+        if (shr[83] != PLL_BLACK || shr[84] != PLL_RED || shr[170] != PLL_RED || shr[1039] == SENTINEL)
+            fail("SHR transition border fill or row span");
+        if (frame.line(4)[0] != SENTINEL) fail("PLL write spilled into the next row");
+    }
+
+    {
+        // A settled SHR line, then the opposite step.
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        rgb.set_pll_enabled(true);
+        StreamBuilder sb;
+        pll_palette(sb);
+        sb.data(VM_SHR, 0, 0);
+        pll_line(sb, VM_SHR, 0);
+        pll_line(sb, VM_LORES, 0xFF);
+        pll_line(sb, VM_LORES, 0xFF);
+        render(rgb, sb, 0, 4);
+        expect_white(2, 186, 560, 98, "SHR to legacy");
+        expect_white(3, 182, 560, 98, "legacy settling");
+        if (frame.line(2)[910] != SENTINEL || frame.line(4)[0] != SENTINEL)
+            fail("legacy shift shortened the row out of bounds");
+    }
+
+    {
+        // A border-only SHR row carries the left shift. The next active
+        // line reverses it using the remaining phase, not a fresh full step.
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        rgb.set_pll_enabled(true);
+        StreamBuilder sb;
+        pll_palette(sb);
+        pll_line(sb, VM_LORES, 0xFF);
+        pll_line(sb, VM_SHR, 0);
+        pll_line(sb, VM_BORDER_COLOR, 0x0F);
+        pll_line(sb, VM_LORES, 0xFF);
+        render(rgb, sb, 1, 5);
+        expect_white(3, 176, 640, 112, "SHR border settling");
+        if (frame.line(3)[1039] != PLL_BLACK || frame.line(4)[910] != SENTINEL)
+            fail("SHR border shift changed the row length");
+        expect_white(4, 175, 560, 98, "reversal after border-only row");
+    }
+
+    {
+        // SPLIT switches to TEXT40 on line 188, then paints its flag entirely
+        // with border writes starting seven lines later, before active X.
+        VideoScannerIIgs scanner(ctx.mmu);
+        scanner.initialize();
+        scanner.set_shr();
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        rgb.set_pll_enabled(true);
+        for (int y = 195; y <= 209; ++y) std::fill_n(frame.line(y + 1), W, SENTINEL);
+        for (int y = 0; y <= 210; ++y) {
+            for (int h = 0; h < 65; ++h) {
+                if (y == 188 && h == 9) scanner.reset_shr();
+                if (y >= 195) {
+                    if (h == 6) scanner.set_border_color(0);
+                    if (h == 23) scanner.set_border_color(2);
+                    if (h == 39) scanner.set_border_color(15);
+                    if (h == 55) scanner.set_border_color(1);
+                }
+                scanner.video_cycle();
+                if (y == 195 && h == 24) rgb.generate_frame(scanner.get_frame_scan());
+            }
+        }
+        rgb.generate_frame(scanner.get_frame_scan());
+        for (int y = 195; y <= 209; ++y) {
+            const int shift = std::lround(560 * kTestPllAmp * std::pow(kTestPllDecay, y - 188));
+            const RGBA_t *row = frame.line(y + 1);
+            expect_white(y + 1, 26 * 14 + shift, 16 * 14, 16 * 14, "SPLIT flag");
+            const int blue = 10 * 14 + shift;
+            if (row[blue - 1] != PLL_BLACK || row[blue] != AppleIIgs::TEXT_COLORS[2])
+                fail("SPLIT left border did not move with the stripes");
+            if (row[909] != PLL_BLACK || row[910] != SENTINEL)
+                fail("SPLIT border shift changed the row length");
+        }
+    }
+
+    {
+        VideoScanGenerator_RGB on(ctx.rom_iie, true, &frame);
+        VideoScanGenerator_RGB off(ctx.rom_iie, true, &frame);
+        on.set_pll_enabled(true);
+        StreamBuilder sb;
+        pll_palette(sb);
+        pll_line(sb, VM_LORES, 0xFF);
+        pll_line(sb, VM_LORES, 0xFF);
+        render(off, sb, 1, 2);
+        std::vector<RGBA_t> saved(frame.line(1), frame.line(1) + W);
+        saved.insert(saved.end(), frame.line(2), frame.line(2) + W);
+        render(on, sb, 1, 2);
+        if (!std::equal(saved.begin(), saved.begin() + W, frame.line(1))
+            || !std::equal(saved.begin() + W, saved.end(), frame.line(2)))
+            fail("steady legacy changed by the PLL");
+    }
+
+    {
+        VideoScanGenerator_RGB on(ctx.rom_iie, true, &frame);
+        VideoScanGenerator_RGB off(ctx.rom_iie, true, &frame);
+        on.set_pll_enabled(true);
+        StreamBuilder sb;
+        pll_palette(sb);
+        pll_line(sb, VM_SHR, 0);
+        pll_line(sb, VM_SHR, 0);
+        render(off, sb, 1, 2);
+        std::vector<RGBA_t> settled(frame.line(2), frame.line(2) + W);
+        render(on, sb, 1, 2);
+        if (!std::equal(settled.begin(), settled.end(), frame.line(2)))
+            fail("steady SHR line changed by the PLL");
+    }
+
+    {
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        StreamBuilder sb;
+        pll_palette(sb);
+        pll_line(sb, VM_LORES, 0xFF);
+        pll_line(sb, VM_SHR, 0);
+        render(rgb, sb, 1, 3);
+        int width = 0;
+        if (pll_run(frame.line(2), PLL_WHITE, &width) != 168 || width != 640)
+            fail("disabled PLL did not keep the 14-dot prefix");
+    }
+
+    {
+        VideoScanGenerator_RGB whole(ctx.rom_iie, true, &frame);
+        VideoScanGenerator_RGB split(ctx.rom_iie, true, &frame);
+        whole.set_pll_enabled(true);
+        split.set_pll_enabled(true);
+        StreamBuilder sb;
+        pll_palette(sb);
+        pll_line(sb, VM_LORES, 0xFF);
+        const size_t legacy_end = sb.s.size();
+        pll_line(sb, VM_SHR, 0);
+        const size_t prefix_end = legacy_end + 1 + 12; // HSYNC plus six blank and six border
+        const size_t trail = sb.s.size() - 3;
+        render(whole, sb, 1, 3);
+        std::vector<RGBA_t> want(frame.line(1), frame.line(1) + W);
+        want.insert(want.end(), frame.line(2), frame.line(2) + W);
+
+        auto play = [&](VideoScanGenerator_RGB &rgb, size_t cut) {
+            for (int y = 1; y <= 3; ++y) std::fill_n(frame.line(y), W, SENTINEL);
+            auto a = std::make_unique<ScanBuffer>();
+            auto b = std::make_unique<ScanBuffer>();
+            load_span(sb.s, a.get(), 0, cut);
+            load_span(sb.s, b.get(), cut, sb.s.size());
+            rgb.generate_frame(a.get());
+            rgb.generate_frame(b.get());
+            return std::equal(want.begin(), want.begin() + W, frame.line(1))
+                && std::equal(want.begin() + W, want.end(), frame.line(2));
+        };
+        if (!play(split, prefix_end)) fail("split before active video moved the join");
+        VideoScanGenerator_RGB late(ctx.rom_iie, true, &frame);
+        late.set_pll_enabled(true);
+        if (!play(late, trail)) fail("split during trailing blank changed the line");
+    }
+
+    {
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        rgb.set_pll_enabled(true);
+        StreamBuilder sb;
+        pll_palette(sb);
+        sb.hsync();
+        for (int i = 0; i < 6; ++i) sb.data(VM_BLANK, 0, 0);
+        for (int i = 0; i < 6; ++i) sb.data(VM_BORDER_COLOR, 0, 0x01);
+        sb.data(VM_SHR_MODE, 0, 0);
+        pll_palette(sb);
+        for (int i = 0; i < 20; ++i) sb.data(VM_LORES, 0, 0x0D);
+        for (int i = 0; i < 20; ++i) sb.data(VM_SHR, 0, 0);
+        for (int i = 0; i < 7; ++i) sb.data(VM_BORDER_COLOR, 0, 0x01);
+        for (int i = 0; i < 6; ++i) sb.data(VM_BLANK, 0, 0);
+        render(rgb, sb, 1, 2);
+        int yellow_w = 0;
+        const int yellow_x = pll_run(frame.line(1), PLL_YELLOW, &yellow_w);
+        int white_w = 0;
+        const int white_x = pll_run(frame.line(1), PLL_WHITE, &white_w);
+        if (yellow_x != 168 || yellow_w != 280 || white_x != 448 || white_w != 320) {
+            failures++;
+            printf("\n  FAIL mid-line: yellow %d/%d white %d/%d", yellow_x, yellow_w, white_x, white_w);
+        }
+
+        StreamBuilder partial;
+        partial.hsync();
+        for (int i = 0; i < 3; ++i) partial.data(VM_BLANK, 0, 0);
+        partial.data(VM_LORES, 0, 0x0D);
+        VideoScanGenerator_RGB late(ctx.rom_iie, true, &frame);
+        late.set_pll_enabled(true);
+        render(late, partial, 1, 2);
+        int partial_w = 0;
+        if (pll_run(frame.line(1), PLL_YELLOW, &partial_w) != 42)
+            fail("partial prefix was rebased");
+    }
+
+    {
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        rgb.set_pll_enabled(true);
+        StreamBuilder sb;
+        pll_line(sb, VM_LORES, 0xFF);
+        pll_line(sb, VM_SHR, 0);
+        sb.vsync();
+        for (int i = 0; i < 29; ++i) sb.hsync();
+        auto buf = std::make_unique<ScanBuffer>();
+        sb.load(buf.get());
+        rgb.generate_frame(buf.get());
+        if (!near(rgb.pll_phase(), -kTestPllAmp)) fail("VSYNC cleared or decayed the PLL");
+        rgb.generate_frame(buf.get());
+        if (!near(rgb.pll_phase(), -kTestPllAmp * std::pow(kTestPllDecay, 29)))
+            fail("VSYNC split did not continue the same PLL");
+
+        rgb.set_pll_pal(true);
+        rgb.reset_pll();
+        rgb.set_pll_enabled(true);
+        sb.load(buf.get());
+        rgb.generate_frame(buf.get());
+        rgb.generate_frame(buf.get());
+        if (!near(rgb.pll_phase(), -kTestPllAmp * std::pow(kTestPllDecay, 79)))
+            fail("PAL gap did not decay the omitted lines");
+    }
+
+    {
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        rgb.set_pll_enabled(true);
+        StreamBuilder sb;
+        pll_line(sb, VM_LORES, 0xFF);
+        pll_line(sb, VM_TEXT40, 'A');
+        sb.hsync();
+        for (int i = 0; i < 65; ++i) sb.data(VM_BLANK, 0, 0);
+        pll_line(sb, VM_LORES, 0xFF);
+        render(rgb, sb, 1, 4);
+        if (rgb.pll_phase() != 0.0 || !rgb.pll_initialized())
+            fail("same-clock mode or a blank line stepped the PLL");
+
+        StreamBuilder step;
+        pll_line(step, VM_LORES, 0xFF);
+        pll_line(step, VM_SHR, 0);
+        for (int i = 0; i < 16; ++i) step.hsync();
+        render(rgb, step, 1, 20);
+        const double residual = rgb.pll_phase();
+        if (residual == 0.0 || std::lround(residual * 640.0) != 0)
+            fail("fractional residual was lost when the dot shift rounded to zero");
+        if (!near(residual, -kTestPllAmp * std::pow(kTestPllDecay, 16)))
+            fail("exponential decay mismatch");
+
+        const double held = residual;
+        rgb.set_pll_hold(true);
+        StreamBuilder more;
+        for (int i = 0; i < 8; ++i) more.hsync();
+        render(rgb, more, 1, 10);
+        rgb.set_pll_hold(false);
+        if (rgb.pll_phase() != held) fail("debugger repaint advanced the PLL");
+
+        rgb.reset_pll();
+        if (rgb.pll_phase() != 0.0 || rgb.pll_initialized()) fail("reset did not clear the PLL");
+        rgb.set_pll_enabled(false);
+        render(rgb, step, 1, 20);
+        rgb.set_pll_enabled(true);
+        if (rgb.pll_phase() != 0.0 || rgb.pll_initialized())
+            fail("disabling the PLL did not clear it");
+    }
+
+    printf("%s\n", failures == before ? "ok" : "");
+    check_packed_rgb(ctx, frame);
+    frame.close();
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
 }
@@ -1103,9 +1777,11 @@ int main(int argc, char **argv) {
     check_geometry(ctx);
     check_bounds(ctx);
     check_shr_scanline(ctx);
+    check_iigs_rgb_pll(ctx);
     check_iigs_timing(ctx);
     check_colorburst_latency(ctx);
     check_colorburst_partial(ctx);
+    if (ctx.gpu && ctx.gpu->rgb_ok && ctx.gpu->src) check_rgb_mapping(*ctx.gpu);
     if (ctx.gpu && ctx.gpu->gs_ok && ctx.gpu->src) {
         check_gscomposite_image(ctx);
         check_gscomposite_rgb(ctx);

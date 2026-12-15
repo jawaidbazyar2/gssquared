@@ -14,6 +14,12 @@ void VideoScannerIIgs::set_pal(bool pal, bool next_slot)
     if (scan_index + next_slot < PRESET_CYCLE) cycles_per_frame = requested_cycles;
 }
 
+void VideoScannerIIgs::set_video_mode()
+{
+    VideoScannerII::set_video_mode();
+    if (shr) mode_flags |= VS_FL_CLOCK16;
+}
+
 void VideoScannerIIgs::reset()
 {
     VideoScannerII::reset();
@@ -187,12 +193,13 @@ void VideoScannerIIgs::video_cycle()
     video_byte = ram[address];
     mmu->set_floating_bus(video_byte);
 
-    Scan_t scan;
+    // All commands emitted for this cycle share the post-delay dot clock.
+    Scan_t scan{};
+    scan.flags = mode_flags;
     if (sa.flags & SA_FLAG_SCB) {
         scan.mode = (uint8_t)VM_SHR_MODE;
         // LUT addr is already physical (interleaved); single byte.
         scan.mainbyte = ram[address + 0x10000];
-        scan.flags = mode_flags;
         frame_scan->push(scan);
         palette_index = (scan.mainbyte & 0x0F); // store palette index to control next palette read
         current_scb = scan.mainbyte;
@@ -206,21 +213,18 @@ void VideoScannerIIgs::video_cycle()
             (uint32_t(aux[phys + 0x4000]) << 8) |
             (uint32_t(aux[phys + 1]) << 16) |
             (uint32_t(aux[phys + 0x4001]) << 24);
-        scan.flags = mode_flags;
         frame_scan->push(scan);
     }
     if (sa.flags & SA_FLAG_BLANK) {
         if (!(sa.flags & SA_TIMING_ONLY)) {
             scan.mode = (uint8_t)VM_BLANK;
             scan.mainbyte = 0;
-            scan.flags = mode_flags;
             tag_colorburst(scan);
             frame_scan->push(scan);
         }
     } else if (sa.flags & SA_FLAG_BORDER) {
         scan.mode = (uint8_t)VM_BORDER_COLOR;
         scan.mainbyte = border_color;
-        scan.flags = mode_flags;
         frame_scan->push(scan);
     } else if (sa.flags & SA_FLAG_SHR) {
         scan.mode = static_cast<uint8_t>(video_mode); // SHR_PIXEL, SHR_PALETTE, SHR_MODE
@@ -236,7 +240,6 @@ void VideoScannerIIgs::video_cycle()
         scan.mode = static_cast<uint8_t>(video_mode); 
         scan.auxbyte = ram[address + 0x10000];
         scan.mainbyte = video_byte;
-        scan.flags = mode_flags;
         scan.shr_bytes = text_color;
         frame_scan->push(scan);
     }
@@ -244,13 +247,11 @@ void VideoScannerIIgs::video_cycle()
     if (sa.flags & SA_FLAG_VSYNC) {
         scan.mode = (uint8_t)VM_VSYNC;
         scan.mainbyte = 0;
-        scan.flags = mode_flags;
         frame_scan->push(scan);
     }
     if (sa.flags & SA_FLAG_HSYNC) {
         scan.mode = (uint8_t)VM_HSYNC;
         scan.mainbyte = 0;
-        scan.flags = mode_flags;
         frame_scan->push(scan);
     }
 

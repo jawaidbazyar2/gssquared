@@ -67,6 +67,8 @@ constexpr const char *video_mode_names[] = {
 #define VS_FL_COLORBURST 0x08
 // Set on the HBL scans that fall in the color-burst window (see tag_colorburst).
 #define VS_FL_BURST_WIN  0x10
+// Effective IIgs dot clock after the NEWVIDEO delay, including border and blanking.
+#define VS_FL_CLOCK16    0x20
 
 #define SA_FLAG_HBL 0x01
 #define SA_FLAG_VBL 0x02
