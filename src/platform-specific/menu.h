@@ -37,7 +37,7 @@ enum MenuEventCode {
 
 	MENU_OPEN_DEBUG_WINDOW = 501,
 
-	MENU_DISK_TOGGLE = 600,  // user.data1 = storage_key_t cast to void*
+	MENU_DISK_TOGGLE = 600,  // data1 = storage_key_t* (handler owns / deletes)
 
 	MENU_OPEN_CONFIG = 650,
 	MENU_FILE_SAVE_SCREENSHOT,

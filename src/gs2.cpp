@@ -121,12 +121,6 @@ OSD *osd = nullptr;
 void handle_disk_toggle(computer_t *computer, OSD *osd, storage_key_t key);
 
 void handle_single_event(computer_t *computer, cpu_state *cpu, SDL_Event &event) {
-    // Handle disk toggle from menu directly here where osd is accessible
-    if (event.type == gs2_app_values.menu_event_type && event.user.code == MENU_DISK_TOGGLE) {
-        storage_key_t key((uint64_t)(uintptr_t)event.user.data1);
-        handle_disk_toggle(computer, osd, key);
-        return;
-    }
     // check for system "pre" events
     if (computer->sys_event->dispatch(event)) {
         return;
@@ -2236,6 +2230,13 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
         BlankDiskType blank_type;
         if (blank_disk_type_from_menu(event->user.code, &blank_type)) {
             begin_new_disk_image(state, blank_type);
+            return SDL_APP_CONTINUE;
+        }
+        if (event->user.code == MENU_DISK_TOGGLE) {
+            std::unique_ptr<storage_key_t> key(static_cast<storage_key_t *>(event->user.data1));
+            if (key && state->phase == PHASE_EMULATION && state->computer) {
+                handle_disk_toggle(state->computer, osd, *key);
+            }
             return SDL_APP_CONTINUE;
         }
     }
