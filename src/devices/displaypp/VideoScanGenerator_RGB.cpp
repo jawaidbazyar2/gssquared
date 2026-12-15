@@ -2,6 +2,9 @@
 #include "Device_ID.hpp"
 #include "AppleIIgsColors.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 //#include "computer.hpp"
 #include "frame/Frames.hpp"
 #include "VideoScannerII.hpp"
@@ -179,6 +182,69 @@ inline void VideoScanGenerator_RGB::render_hires_mono() {
     }
 }
 
+void VideoScanGenerator_RGB::clear_vsync_tail()
+{
+    // VSYNC splits a blank line. The next lock may return different streaming
+    // memory, so clear the unwritten portion on each side of the split.
+    if (beam_v >= FrameVSG::max_height()) return;
+    const auto black = RGBA_t::make(0, 0, 0, 0xFF);
+    const unsigned written = frame_vsg->horizontal_position();
+    if (written < FrameVSG::max_width())
+        std::fill_n(frame_vsg->line(beam_v) + written, FrameVSG::max_width() - written, black);
+    // A partial boot frame still gets displayed with the native crop.
+    for (unsigned y = beam_v + 1; y < FrameVSG::max_height(); ++y)
+        std::fill_n(frame_vsg->line(y), FrameVSG::max_width(), black);
+}
+
+void VideoScanGenerator_RGB::pll_rebase(int slot, int dots_per_cycle)
+{
+    // The slot-12 clock sample can replace the shift used for the left
+    // border at slot 6, but must never add it a second time.
+    const int shift = (int)std::lround(raster_.phase() * (40 * dots_per_cycle));
+    const int target = std::clamp(slot * dots_per_cycle + shift,
+                                  0, (int)FrameVSG::max_width());
+    const int correction = target - (int)frame_vsg->horizontal_position();
+    if (correction > 0) {
+        const RGBA_t color = cpu_line_.have_border ? cpu_line_.last_border : RGBA_t::make(0, 0, 0, 0xFF);
+        frame_vsg->push_n(color, correction);
+    } else if (correction < 0) {
+        frame_vsg->set_line((int)beam_v);
+        frame_vsg->advance(target);
+    }
+    cpu_line_.blank_adjust = -shift;
+}
+
+int VideoScanGenerator_RGB::raster_dots(const Scan_t &scan)
+{
+    const bool clock16 = (scan.flags & VS_FL_CLOCK16) != 0;
+    const bool active = scan.mode <= VM_SHR;
+    if (active) sawdata = true;
+    auto [slot, dots] = raster_.advance(clock16, active, beam_v, frame_vsg->horizontal_position());
+    if (!raster_.cpu_displacement()) return dots;
+
+    if (slot < GsRasterTiming::kFirstPicture && scan.mode == VM_BORDER_COLOR) {
+        if (slot == GsRasterTiming::kFirstBorder && !cpu_line_.have_border) pll_rebase(slot, dots);
+        cpu_line_.last_border = txt_lut[scan.mainbyte & 0x0F];
+        cpu_line_.have_border = true;
+    } else if (slot == GsRasterTiming::kFirstPicture && cpu_line_.have_border && scan.mode != VM_BLANK) {
+        pll_rebase(slot, dots);
+    }
+    if (slot >= GsRasterTiming::kTrailingBlank && scan.mode == VM_BLANK && cpu_line_.blank_adjust != 0) {
+        const int adjusted = dots + cpu_line_.blank_adjust;
+        if (adjusted < 0) {
+            cpu_line_.blank_adjust = adjusted;
+            dots = 0;
+        } else {
+            dots = adjusted;
+            cpu_line_.blank_adjust = 0;
+        }
+    }
+
+    const int room = (int)FrameVSG::max_width() - (int)frame_vsg->horizontal_position();
+    if (dots > room) dots = room > 0 ? room : 0;
+    return dots;
+}
+
 /**
  * Processes ScanBuffer (which is all the )
  */
@@ -189,7 +255,12 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
         //printf("Warning: no data in ScanBuffer\n");
         return;
     }
-    
+
+    if (raster_.begin_drain()) {
+        std::fill_n(frame_vsg->line(0), frame_vsg->horizontal_position(),
+                    RGBA_t::make(0, 0, 0, 0xFF));
+    }
+
     if (dump_next_frame) {
         //frame_scan->saveToFile("scan_buffer.txt");
         dump_next_frame = false;
@@ -217,12 +288,19 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
             eff_mode = (scan.flags & VS_FL_80COL) ? VM_TEXT80 : VM_TEXT40; // or TEXT80 depending on mode..
         }
 
+        // SCB, palette and sync commands do not consume raster time.
+        const bool raster = eff_mode <= VM_SHR || eff_mode == VM_BLANK || eff_mode == VM_BORDER_COLOR;
+        const int dots = raster ? raster_dots(scan) : 0;
+
         switch (eff_mode) {
-            case VM_BLANK:
-                //frame_vsg->advance(scanner_freq); // advance by scanner_freq pixels
-                frame_vsg->push_n(RGBA_t::make(0x00, 0x00, 0x00, 0xFF), scanner_freq);
+            case VM_BLANK: {
+                const RGBA_t black = RGBA_t::make(0x00, 0x00, 0x00, 0xFF);
+                frame_vsg->push_n(black, dots);
                 break;
+            }
             case VM_VSYNC:
+                raster_.on_vsync(beam_v, frame_vsg->horizontal_position());
+                if (raster_.packed()) clear_vsync_tail();
                 record_line();
                 vcount = 0;
                 beam_v = 0;
@@ -233,6 +311,8 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 //break;
 
             case VM_HSYNC: {
+                    raster_.on_hsync(beam_v, frame_vsg->horizontal_position());
+                    cpu_line_ = {};
                     record_line();
                     lastByte = 0x00; // for hires
                     hcount = 0; if (sawdata) vcount++;
@@ -253,14 +333,12 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                     lastpixel = convert12bitTo24bit(palette.colors[fillmode_init[vcount & 0x1F]]);
                 }
                 break;
-            case VM_BORDER_COLOR:
-                // emit dots based on scanner_freq pixel clock.
-                frame_vsg->push_n(txt_lut[scan.mainbyte & 0x0F], scanner_freq);
+            case VM_BORDER_COLOR: {
+                const RGBA_t color = txt_lut[scan.mainbyte & 0x0F];
+                frame_vsg->push_n(color, dots);
                 break;
+            }
             case VM_SHR: {
-                    sawdata = true;
-                    scanner_freq = 16;
-                    uint8_t p_num = mode.p;
                     uint32_t shr_bytes = scan.shr_bytes; // 4 video bytes in 32 bits.
                     for (int x = 0; x < 4; x++) {
                         uint8_t pval = shr_bytes & 0xFF;
@@ -301,9 +379,6 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 }
                 break;
             case VM_TEXT40: {
-                    sawdata = true;
-                    scanner_freq = 14;
-                    
                     char_rom->set_char_set(char_set, scan.flags & VS_FL_ALTCHARSET);
 
                     uint8_t tchar = scan.mainbyte;
@@ -333,9 +408,6 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 hcount++;
                 break;
             case VM_TEXT80: {
-                    sawdata = true;
-                    scanner_freq = 14;
-
                     uint8_t invert;
 
                     uint8_t tchar = scan.auxbyte;
@@ -378,9 +450,6 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                         { 0, 3, 12, 15 },
                         { 0, 12, 3, 15 }
                     };
-                    sawdata = true;
-                    scanner_freq = 14;
-
                     uint8_t tchar = scan.mainbyte;
                     
                     if (vcount & 4) { // if we're in the second half of the scanline, shift the byte right 4 bits to get the other nibble
@@ -401,9 +470,6 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 break;
 
             case VM_LORES: {
-                    sawdata = true;
-                    scanner_freq = 14;
-
                     uint8_t tchar = scan.mainbyte;
                     
                     if (vcount & 4) { // if we're in the second half of the scanline, shift the byte right 4 bits to get the other nibble
@@ -420,9 +486,6 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 hcount++;
                 break;
             case VM_DLORES: {
-                    sawdata = true;
-                    scanner_freq = 14;
-                    
                     // To reproduce a motherboard color, store the motherboard color, rotated right one bit, in aux card ram. - Sather IIe 8-29
                     // So we want to rotate LEFT one bit to convert this to the mobo color.
                     uint8_t tchar = scan.auxbyte;
@@ -457,8 +520,6 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 color_delay_mask = 0x7F;
 
             case VM_HIRES: {
-                    sawdata = true;
-                    scanner_freq = 14;
                     if (hcount == 0) {
                         phase_offset = 0; // 0 or 1
                         hires_start();
@@ -473,8 +534,6 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 break;
 
             case VM_DHIRES: {
-                    sawdata = true;
-                    scanner_freq = 14;
                     if (hcount == 0) {
                         phase_offset = 1; // 0 or 1
                         hires_start();

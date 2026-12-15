@@ -170,7 +170,8 @@ public:
     CharRom *char_rom = nullptr;
 
     FrameVSG     *frame_vsg = nullptr;
-    // GPU NTSC/mono decode target (same size as frame_vsg); null for CPU decoders.
+    // IIgs PLL output can be the input to the composite/mono decoder.
+    SDL_Texture  *frame_rgb = nullptr;
     SDL_Texture  *frame_ntsc = nullptr;
     // GPU monochrome phosphor persistence; null when frame_ntsc is null.
     PhosphorPersist *persist = nullptr;
@@ -210,6 +211,7 @@ void display_update_video_scanner(display_state_t *ds);
 
 bool update_display_apple2(display_state_t *ds);
 bool update_display_apple2_cycle(display_state_t *ds);
+void display_set_rgb_pll_hold(display_state_t *ds, bool hold);
 
 void update_vgc_interrupt(display_state_t *ds, bool assert_now);
 void update_megaii_interrupt(display_state_t *ds, bool assert_now);

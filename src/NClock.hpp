@@ -64,8 +64,8 @@ protected:
         uint64_t extra_per_scanline;        // this is the "stretched" cycle to keep video scanner in sync with CRT horizontal scan freq.
         uint64_t cycles_per_scanline;       // number CPU cycles per scanline.
         uint64_t c14M_per_frame;            // either 238944 (US) or 284544 (PAL)
-        uint64_t us_per_frame_even;         // microseconds per frame for even frames
-        uint64_t us_per_frame_odd;          // microseconds per frame for odd frames
+        uint64_t us_per_frame_even;         // nanoseconds per frame (historical name)
+        uint64_t us_per_frame_odd;          // nanoseconds per frame (historical name)
         uint64_t vid_cycles_per_frame;      // number of video cycles per frame.
         uint64_t vid_cycles_per_second;     // number of video cycles per second.
 
@@ -250,7 +250,7 @@ public:
     inline void adjust_c14m(uint64_t amount) { c14m.add(amount); }
     inline uint64_t get_frame_start_c14M() { return frame_start_c14M; }
     inline uint64_t get_frame_end_c14M() { return frame_end_c14M; }
-    inline void next_frame() {
+    virtual void next_frame() {
         frame_start_c14M = frame_end_c14M;
         frame_end_c14M += current.c14M_per_frame;
         frame_count++;
@@ -435,9 +435,11 @@ public:
 
 class NClockIIgs : public NClockII {
 protected:
+    static constexpr uint64_t RAM_REFRESH_PERIOD_14M = 50;
     uint64_t ram_refresh_cycles = 0;
     uint64_t vidlinecycles = 0;
     uint64_t video_c14m = 0;
+    clock_mode_info_t iigs_pal[NUM_CLOCK_MODES];
 
     void reload_fast_cycles() override {
         fast_cycles_rem = (slow_mode || current.hz_rate == 1020484 || cycle_type == CYCLE_TYPE_SYNC) ? 1 : cpu_per_14m;
@@ -445,10 +447,38 @@ protected:
 
     public:
     NClockIIgs(clock_set_t clock_set = CLOCK_SET_US, clock_mode_t clock_mode = CLOCK_2_8MHZ) : NClockII(clock_set, clock_mode) {
-        clock_mode = CLOCK_2_8MHZ;
         gs_cycle_type = &cycle_type;
         ludicrous_cached_read_type = (get_clock_mode() == CLOCK_FREE_RUN) ? &cycle_type : nullptr;
         NClockIIgs::reload_fast_cycles();
+
+        // LANGSEL changes only the vertical preset, not the crystal, CPU,
+        // refresh or audio rates. The IIe PAL clock set is different.
+        for (int i = 0; i < NUM_CLOCK_MODES; ++i) {
+            auto &line = iigs_pal[i];
+            line = us_clock_mode_info[i];
+            line.cycles_per_frame = line.cycles_per_frame * PAL_FRAME_CYCLES / line.vid_cycles_per_frame;
+            line.vid_cycles_per_frame = PAL_FRAME_CYCLES;
+            line.c14M_per_frame = (PAL_FRAME_CYCLES / 65) * get_c14m_per_scanline();
+            line.us_per_frame_even = line.c14M_per_frame * 1'000'000'000 / line.c14M_per_second;
+            line.us_per_frame_odd = line.us_per_frame_even + 1;
+        }
+    }
+
+    void sync_video_timing() {
+        // A CPU instruction can straddle the deadline. Never extend a frame
+        // already completed; next_frame() will pick up the new setting.
+        if (!video_scanner || get_c14m() >= frame_end_c14M) return;
+        const auto cycles = video_scanner->get_frame_cycles();
+        if (current.vid_cycles_per_frame == cycles) return;
+        system_clock_mode_info = cycles == PAL_FRAME_CYCLES ? iigs_pal : us_clock_mode_info;
+        current = system_clock_mode_info[clock_mode == CLOCK_FREE_RUN ? CLOCK_14_3MHZ : clock_mode];
+        frame_end_c14M = frame_start_c14M + current.c14M_per_frame;
+    }
+
+    void next_frame() override {
+        NClock::next_frame();
+        // A LANGSEL write after the preset takes effect only in the next frame.
+        sync_video_timing();
     }
 
     cycle_type_t cycle_type = CYCLE_TYPE_FAST;
@@ -463,6 +493,9 @@ protected:
         }
     }
 
+    // A slow access starting partway through PH0 waits for the next slot.
+    bool needs_slow_sync() const { return video_cycle_14M_count != 0; }
+
     // IIgs
     // Fast path: N CPU cycles per 14M when ludicrous. SYNC / slow / 1 MHz ignore N.
     inline void slow_incr_cycles() override {
@@ -471,33 +504,20 @@ protected:
 
         const bool sync_cycle = (cycle_type == CYCLE_TYPE_SYNC);
         
-        uint64_t c14m_this_cycle;
+        // Sample refresh at PH2 start. A request arriving during this cycle
+        // stays pending for the next one, even if this is a long SYNC.
+        const bool refresh_pending = ram_refresh_cycles >= RAM_REFRESH_PERIOD_14M;
+        if (refresh_pending) ram_refresh_cycles -= RAM_REFRESH_PERIOD_14M;
+
+        uint64_t c14m_this_cycle = current.c_14M_per_cpu_cycle;
         if (sync_cycle) {
-    
-            c14m_this_cycle = 14;                                   // if PH2 start lines up with PH0 start.. 
-            if (video_cycle_14M_count) c14m_this_cycle += (14 - video_cycle_14M_count); // otherwise wait until end of next PH0, then 14 more C14s.
-            //ram_refresh_cycles = 0;                                 // our refresh needs are satisfied for a bit.
-            ram_refresh_cycles += c14m_this_cycle;
-            if (ram_refresh_cycles >= 50) {
-                ram_refresh_cycles -= 50;
-            }
-        } else if (cycle_type == CYCLE_TYPE_FAST_ROM) {
-    
-            c14m_this_cycle = current.c_14M_per_cpu_cycle;
-            //ram_refresh_cycles = 0;
-            ram_refresh_cycles += c14m_this_cycle;
-            if (ram_refresh_cycles >= 50) {
-                ram_refresh_cycles -= 50;
-            }
-        } else {  // regular "fast" cycle
-            
-            c14m_this_cycle = current.c_14M_per_cpu_cycle;
-            ram_refresh_cycles += c14m_this_cycle;
-            if (ram_refresh_cycles >= 50) {
-                ram_refresh_cycles -= 50;
-                c14m_this_cycle += 5; // a refresh cycle is 10 14M's long total.
-            } 
-        } 
+            // Wait for PH0 alignment, then occupy one full PH0 cycle.
+            c14m_this_cycle = 14;
+            if (needs_slow_sync()) c14m_this_cycle += 14 - video_cycle_14M_count;
+        } else if (refresh_pending && cycle_type != CYCLE_TYPE_FAST_ROM) {
+            c14m_this_cycle += 5; // Only fast RAM stalls; ROM and SYNC hide refresh.
+        }
+        ram_refresh_cycles += c14m_this_cycle;
         c14m.add(c14m_this_cycle);
     
         // if a slow cycle we can use 14-video_accum (or, 16-video_accum for h=64) to get the number of 14Ms to add to
@@ -531,6 +551,7 @@ protected:
                 vidlinecycles -= 65;
                 c14m.add(current.extra_per_scanline);
                 video_c14m += current.extra_per_scanline;
+                ram_refresh_cycles += current.extra_per_scanline;
             }
         }
         cycle_type = CYCLE_TYPE_FAST; // reset here so MMU doesn't have to set for all possible addresses

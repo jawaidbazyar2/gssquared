@@ -428,18 +428,13 @@ bool run_one_frame(computer_t *computer) {
         MEASURE(computer->device_times, computer->device_frame_dispatcher->dispatch());
 
         /* Emit Video Frame */
-        // NOTE: Scanner catch-up here is undesirable as currently implemented —
-        // pumping a full frame of video_cycle() during step-into repeatedly
-        // triggers Mega II IRQs (VBL / QTR / scanline) on IIgs as if real time
-        // had passed. Kept unchanged for the video-loop move; follow-up to fix.
         if (ds && ds->video_scanner) {
-            const int n = (int)clock->get_vid_cycles_per_frame();
-            for (int i = 0; i < n; i++) {
-                ds->video_scanner->video_cycle();
-            }
+            display_set_rgb_pll_hold(ds, true);
+            ds->video_scanner->scan_debug_frame();
         }
         // set flag to force full frame draw instead of cycle based draw.
         MEASURE(computer->display_times, computer->video_system->frame(true));
+        display_set_rgb_pll_hold(ds, false);
         computer->debug_window->render();
 
         // if we're in stepwise mode, we should increment these only if we got to end of frame.
@@ -454,11 +449,12 @@ bool run_one_frame(computer_t *computer) {
             computer->set_frame_start_cycle();
         }
 
-        // sleep for 1/60th second ish, without updating frame counts etc.
+        // Pace debugger repaints without advancing the emulated clock.
         // On the web, RAF paces the loop; blocking here would hang the tab.
 #ifndef __EMSCRIPTEN__
-        uint64_t wakeup_time = computer->last_cycle_time + 16667000;
-        SDL_DelayPrecise(wakeup_time - SDL_GetTicksNS());
+        const uint64_t wakeup_time = computer->last_cycle_time + clock->get_us_per_frame_even();
+        const uint64_t now = SDL_GetTicksNS();
+        if (wakeup_time > now) SDL_DelayPrecise(wakeup_time - now);
 #endif
         
     } else if (computer->execution_mode == EXEC_NORMAL) {

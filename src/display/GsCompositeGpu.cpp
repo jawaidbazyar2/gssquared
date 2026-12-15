@@ -13,11 +13,12 @@ void GsCompositeGpu::shutdown(SDL_GPUDevice *device) {
 }
 
 void GsCompositeGpu::decode(SDL_Texture *src, const VideoScanGenerator_RGB::LineInfo *lines,
-                            SDL_Texture *target, bool force_mono) {
+                            SDL_Texture *target, bool force_mono, bool normalized) {
     build_gscomposite_uniforms(uniforms.b14, uniforms.b16, uniforms.f14, uniforms.f16,
                                uniforms.m, uniforms.enc);
     for (int y = 0; y < LINES; y++) {
-        uniforms.lines[y] = (lines[y].burst ? 1u : 0u) | (lines[y].clock16 ? 2u : 0u);
+        const bool clock16 = normalized || lines[y].clock16;
+        uniforms.lines[y] = (lines[y].burst ? 1u : 0u) | (clock16 ? 2u : 0u);
     }
     float sw = 0, sh = 0;
     SDL_GetTextureSize(src, &sw, &sh);
