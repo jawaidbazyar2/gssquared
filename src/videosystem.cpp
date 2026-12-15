@@ -59,8 +59,17 @@ bool video_system_t::init_output(video_output_t &out, const char *title, int nom
     // D3D12/DXIL; Linux uses Vulkan/SPIR-V. If none of those backends is
     // available, fall back to the classic renderer; gpu_device stays null
     // and CRT shader effects are disabled.
-    out.renderer = SDL_CreateGPURenderer(out.window,
-        SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_SPIRV, &out.gpu_device);
+    // SDL 3.4 dropped the format-flags argument. The shader booleans are what
+    // used to select a backend that can load our MSL / DXIL / SPIR-V blobs.
+    SDL_PropertiesID props = SDL_CreateProperties();
+    SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, out.window);
+    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_MSL_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_DXIL_BOOLEAN, true);
+    SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_SPIRV_BOOLEAN, true);
+    SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, SDL_GPU_RENDERER);
+    out.renderer = SDL_CreateRendererWithProperties(props);
+    SDL_DestroyProperties(props);
+    out.gpu_device = out.renderer ? SDL_GetGPURendererDevice(out.renderer) : nullptr;
     if (!out.renderer) {
         printf("GPU renderer unavailable (%s); falling back to classic renderer\n", SDL_GetError());
         out.gpu_device = nullptr;
@@ -727,9 +736,9 @@ bool video_system_t::overlay_chroma_blit(video_output_t &out, SDL_Texture *textu
 
     SDL_Texture *prev_target = SDL_GetRenderTarget(out.renderer);
     SDL_SetRenderTarget(out.renderer, out.chroma_keyed);
-    SDL_SetRenderGPUState(out.renderer, out.voc_pass.state);
+    SDL_SetGPURenderState(out.renderer, out.voc_pass.state);
     SDL_RenderTexture(out.renderer, texture, srcrect, nullptr);
-    SDL_SetRenderGPUState(out.renderer, nullptr);
+    SDL_SetGPURenderState(out.renderer, nullptr);
     SDL_SetRenderTarget(out.renderer, prev_target);
 
     SDL_SetTextureBlendMode(texture, saved_blend);
@@ -1539,9 +1548,9 @@ void video_system_t::present_output(video_output_t &out) {
     SDL_SetGPURenderStateFragmentUniforms(out.crt_pass.state, 0, &uniforms, sizeof(uniforms));
 
     // Blit the offscreen scene onto the swapchain 1:1 through the CRT shader.
-    SDL_SetRenderGPUState(out.renderer, out.crt_pass.state);
+    SDL_SetGPURenderState(out.renderer, out.crt_pass.state);
     SDL_RenderTexture(out.renderer, out.scene_target, nullptr, nullptr);
-    SDL_SetRenderGPUState(out.renderer, nullptr);
+    SDL_SetGPURenderState(out.renderer, nullptr);
 }
 
 // CRT present for output 0, before host overlays. Extra outputs call present_output themselves.

@@ -37,10 +37,10 @@ bool GsRgbGpu::draw(SDL_Texture *src, const Timing &timing, SDL_Texture *target)
 
     const SDL_FRect dst{0, 0, float(FrameVSG::max_width()), float(FrameVSG::max_height())};
     const bool drawn = SDL_SetRenderTarget(renderer, target) &&
-                       SDL_SetRenderGPUState(renderer, pass.state) &&
+                       SDL_SetGPURenderState(renderer, pass.state) &&
                        SDL_RenderTexture(renderer, src, nullptr, &dst);
     // Like the other full-frame passes, enter and leave with no custom GPU state.
-    const bool cleared = SDL_SetRenderGPUState(renderer, nullptr);
+    const bool cleared = SDL_SetGPURenderState(renderer, nullptr);
     const bool restored = SDL_SetRenderTarget(renderer, saved_target);
     return SDL_SetTextureScaleMode(src, saved_scale) && restored && cleared && drawn;
 }

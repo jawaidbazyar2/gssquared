@@ -143,8 +143,15 @@ struct Gpu {
             printf("gpu: window failed: %s\n", SDL_GetError());
             return false;
         }
-        renderer = SDL_CreateGPURenderer(window,
-            SDL_GPU_SHADERFORMAT_MSL | SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_SPIRV, &device);
+        SDL_PropertiesID props = SDL_CreateProperties();
+        SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, window);
+        SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_MSL_BOOLEAN, true);
+        SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_DXIL_BOOLEAN, true);
+        SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_SPIRV_BOOLEAN, true);
+        SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, SDL_GPU_RENDERER);
+        renderer = SDL_CreateRendererWithProperties(props);
+        SDL_DestroyProperties(props);
+        device = renderer ? SDL_GetGPURendererDevice(renderer) : nullptr;
         if (!renderer) {
             printf("gpu: GPU renderer unavailable: %s\n", SDL_GetError());
             return false;
