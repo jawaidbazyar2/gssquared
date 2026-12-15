@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -34,6 +35,7 @@
 #include "computer.hpp"
 #include "cpu.hpp"
 #include "Device_ID.hpp"
+#include "devices/adb/keygloo_mouse_sync.hpp"
 #include "devices/es5503/soundglu.hpp"
 #include "display/display.hpp"
 #include "display/text_page_layout.hpp"
@@ -78,6 +80,8 @@ constexpr uint32_t kTypeBpList    = 0x00000405;
 constexpr uint32_t kTypeKeyEvent  = 0x00000501;
 constexpr uint32_t kTypePasteText = 0x00000502;
 constexpr uint32_t kTypeMouseEvent = 0x00000503;
+constexpr uint32_t kMouseSpaceWindow = 0;
+constexpr uint32_t kMouseSpaceEm = 1;
 constexpr uint32_t kTypeVideoText = 0x00000701;
 constexpr uint32_t kTypeMount     = 0x00000801;
 constexpr uint32_t kTypeUnmount   = 0x00000802;
@@ -243,6 +247,27 @@ bool parse_bp_set_request(const std::vector<uint8_t> &payload, bp_entry_t &out) 
         out.addr_mask = 0xFFFFFFFFu;
     }
     return true;
+}
+
+bool push_injected_mouse(uint32_t kind, float x, float y, uint32_t button, float &last_x, float &last_y) {
+    SDL_Event ev{};
+    if (kind == 0) {
+        ev.type = SDL_EVENT_MOUSE_MOTION;
+        ev.motion.x = x;
+        ev.motion.y = y;
+        ev.motion.xrel = x - last_x;
+        ev.motion.yrel = y - last_y;
+    } else {
+        ev.type = kind == 1 ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        ev.button.button = static_cast<Uint8>(button);
+        ev.button.down = (kind == 1);
+        ev.button.clicks = 1;
+        ev.button.x = x;
+        ev.button.y = y;
+    }
+    last_x = x;
+    last_y = y;
+    return SDL_PushEvent(&ev);
 }
 
 uint32_t map_bp_add_error(const char *msg) {
@@ -1195,6 +1220,41 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
                        std::string(bridge_request_.begin(), bridge_request_.end()))) {
             bridge_error_ = kEInternal;
             bridge_error_text_ = "no keyboard";
+        }
+    } else if (bridge_type_ == kTypeMouseEvent) {
+        if (bridge_request_.size() != 20) {
+            bridge_error_ = kEInternal;
+        } else if (!computer || !computer->platform || !platform_is_iigs(computer->platform->id)) {
+            bridge_error_ = kEInternal;
+            bridge_error_text_ = "MOUSEEVENT EM space requires Apple IIgs";
+        } else {
+            uint32_t kind = 0, button = 0;
+            float gx = 0.0f, gy = 0.0f;
+            std::memcpy(&kind, bridge_request_.data() + 0, 4);
+            std::memcpy(&gx, bridge_request_.data() + 4, 4);
+            std::memcpy(&gy, bridge_request_.data() + 8, 4);
+            std::memcpy(&button, bridge_request_.data() + 12, 4);
+            if (!std::isfinite(gx) || !std::isfinite(gy)) {
+                bridge_error_ = kEBadLength;
+                bridge_error_text_ = "MOUSEEVENT EM x/y not finite";
+            } else {
+                const int ax = static_cast<int>(std::lround(gx));
+                const int ay = static_cast<int>(std::lround(gy));
+                const int xmax = keygloo_mouse_sync::shr_320_mode(computer) ? 319 : 639;
+                if (ax < 0 || ax > xmax || ay < 0 || ay > 199) {
+                    bridge_error_ = kEBadLength;
+                    bridge_error_text_ = "MOUSEEVENT EM x/y out of range";
+                } else {
+                    float wx = 0.0f, wy = 0.0f;
+                    if (!keygloo_mouse_sync::a2_to_window(computer, ax, ay, wx, wy)) {
+                        bridge_error_ = kEInternal;
+                        bridge_error_text_ = "MOUSEEVENT EM map failed";
+                    } else if (!push_injected_mouse(kind, wx, wy, button, mouse_x_, mouse_y_)) {
+                        bridge_error_ = kEInternal;
+                        bridge_error_text_ = "SDL_PushEvent failed";
+                    }
+                }
+            }
         }
     } else {
         bridge_error_ = kEInternal;
@@ -2463,44 +2523,49 @@ next_request:
             break;
         }
         case kTypeMouseEvent: {
-            if (hdr.length != 16) {
-                REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT requires 16-byte payload");
+            if (hdr.length != 16 && hdr.length != 20) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT requires 16- or 20-byte payload");
             }
-            uint32_t kind = 0, button = 0;
+            uint32_t kind = 0, button = 0, space = kMouseSpaceWindow;
             float x = 0.0f, y = 0.0f;
             std::memcpy(&kind, payload.data() + 0, 4);
             std::memcpy(&x, payload.data() + 4, 4);
             std::memcpy(&y, payload.data() + 8, 4);
             std::memcpy(&button, payload.data() + 12, 4);
+            if (hdr.length == 20) {
+                std::memcpy(&space, payload.data() + 16, 4);
+            }
             if (kind > 2) {
                 REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT kind must be 0, 1 or 2");
             }
             if (kind != 0 && (button < 1 || button > 5)) {
                 REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT button must be 1..5");
             }
+            if (space > kMouseSpaceEm) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT space must be 0 or 1");
+            }
+
+            if (space == kMouseSpaceEm) {
+                std::vector<uint8_t> reply;
+                uint32_t err = 0;
+                if (!submit_and_wait(kTypeMouseEvent, hdr.seq, 0, 0, 0, payload, reply, err,
+                                     kMainThreadTimeoutMs)) {
+                    return;
+                }
+                if (err != 0) {
+                    REJECT(client_fd, hdr.seq, err, bridge_error_message(err));
+                }
+                if (!reply.empty()) {
+                    REJECT(client_fd, hdr.seq, kEInternal, "bad mouseevent reply");
+                }
+                REPLY_OK(kTypeMouseEvent, hdr.seq, nullptr, 0);
+                break;
+            }
 
             // Window coordinates, as a real mouse reports them.  Relative
             // motion is taken from the last injected position, so paths that
             // read xrel/yrel (mouse cards, captured ADB) see the same move.
-            SDL_Event ev{};
-            if (kind == 0) {
-                ev.type = SDL_EVENT_MOUSE_MOTION;
-                ev.motion.x = x;
-                ev.motion.y = y;
-                ev.motion.xrel = x - mouse_x_;
-                ev.motion.yrel = y - mouse_y_;
-            } else {
-                ev.type = kind == 1 ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-                ev.button.button = static_cast<Uint8>(button);
-                ev.button.down = (kind == 1);
-                ev.button.clicks = 1;
-                ev.button.x = x;
-                ev.button.y = y;
-            }
-            mouse_x_ = x;
-            mouse_y_ = y;
-
-            if (!SDL_PushEvent(&ev)) {
+            if (!push_injected_mouse(kind, x, y, button, mouse_x_, mouse_y_)) {
                 REJECT(client_fd, hdr.seq, kEInternal, "SDL_PushEvent failed");
             }
             REPLY_OK(kTypeMouseEvent, hdr.seq, nullptr, 0);

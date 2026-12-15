@@ -193,7 +193,7 @@ Rules:
 | `BP_LIST` | 4 | 5 | `0x00000405` | main | `count` + records |
 | `KEYEVENT` | 5 | 1 | `0x00000501` | protocol (`SDL_PushEvent`) | empty |
 | `PASTE_TEXT` | 5 | 2 | `0x00000502` | main | empty |
-| `MOUSEEVENT` | 5 | 3 | `0x00000503` | protocol (`SDL_PushEvent`) | empty |
+| `MOUSEEVENT` | 5 | 3 | `0x00000503` | protocol (`SDL_PushEvent`); Event Manager space maps on main | empty |
 | `STATE_GET` | 6 | 1 | `0x00000601` | main | device-specific blob |
 | `STATE_SET` | 6 | 2 | `0x00000602` | main | empty (or device ack) |
 | `VIDEO_TEXT` | 7 | 1 | `0x00000701` | main | 20-byte header + linearized chars |
@@ -618,20 +618,26 @@ UTF-8 multibyte is out of scope (same as UI paste). Typically ASCII.
 
 #### `MOUSEEVENT` — main 5, sub 3 (`0x00000503`)
 
-Inject one SDL mouse event (`SDL_PushEvent`, protocol thread), as `KEYEVENT` does for keys. Coordinates are **window** coordinates, as a real mouse reports them; the emulator maps them exactly as it maps the host mouse. On the IIgs under the Event Manager (GS/OS desktop), KeyGloo's mouse sync then walks the guest cursor to the matching screen point over the next frames, so clients should wait for the guest's cursor position before pressing a button.
+Inject one SDL mouse event (`SDL_PushEvent`), as `KEYEVENT` does for keys. `space` selects the coordinate system.
 
-**Request payload** (16 bytes):
+- `space = 0` (**window**, default): `(x, y)` are SDL **window** coordinates, as a real mouse reports them. Handled on the protocol thread.
+- `space = 1` (**Event Manager**): `(x, y)` are IIgs Event Manager / SHR pixels — `0..639` × `0..199` in 640-column mode, `0..319` × `0..199` in 320-column mode (line-0 SCB bit 7, same as KeyGloo). The main thread inverts `host_to_a2` through the guest content rect and `SDL_RenderCoordinatesToWindow`, then injects the resulting window event. IIgs only.
+
+On a IIgs with the Event Manager running (GS/OS desktop), KeyGloo's mouse sync then walks the guest cursor to that screen point over the next frames, so clients should wait for the guest's cursor position before pressing a button.
+
+**Request payload** (16 or 20 bytes):
 
 | Offset | Size | Field | Description |
 |--------|------|-------|-------------|
 | 0 | 4 | `kind` | `0` = motion, `1` = button down, `2` = button up. |
-| 4 | 4 | `x` | `float32` window x. |
-| 8 | 4 | `y` | `float32` window y. |
+| 4 | 4 | `x` | `float32` — window x, or Event Manager x when `space = 1`. |
+| 8 | 4 | `y` | `float32` — window y, or Event Manager y when `space = 1`. |
 | 12 | 4 | `button` | SDL button number (`1` = left) for kinds 1 and 2; ignored for motion. |
+| 16 | 4 | `space` | Optional. Omitted (16-byte payload) or `0` = window; `1` = Event Manager. |
 
-**Success reply:** empty. Motion also carries `xrel`/`yrel` relative to the previous injected position.
+**Success reply:** empty. Motion also carries `xrel`/`yrel` relative to the previous injected **window** position.
 
-**Bounds:** handshake required; payload exactly 16 bytes; `kind` > 2 or a button outside 1..5 → `E_BAD_LENGTH`; `SDL_PushEvent` failure → `E_INTERNAL`.
+**Bounds:** handshake required; payload 16 or 20 bytes; `kind` > 2, a button outside 1..5, `space` > 1, or Event Manager `(x, y)` outside the live 320/640 × 200 range → `E_BAD_LENGTH`; Event Manager space on a non-IIgs machine, a failed map, or `SDL_PushEvent` failure → `E_INTERNAL`.
 
 ### Devices (`main == 6`)
 

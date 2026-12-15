@@ -173,6 +173,34 @@ inline void host_to_a2(computer_t *computer, float render_x, float render_y, int
     }
 }
 
+// Inverse of host_to_a2: Event Manager / SHR pixel → window coordinates.
+// Lands on the center of the rounding bin so a following host_to_a2 round-trips.
+inline bool a2_to_window(computer_t *computer, int ax, int ay, float &wx, float &wy) {
+    if (!computer || !computer->video_system) {
+        return false;
+    }
+    video_system_t *vs = computer->video_system;
+    const SDL_FRect &content = guest_content_rect(vs);
+    if (content.w <= 0.0f || content.h <= 0.0f) {
+        return false;
+    }
+
+    const float px = shr_320_mode(computer)
+        ? static_cast<float>(ax) * 2.0f + 0.5f
+        : static_cast<float>(ax);
+    const float py = static_cast<float>(ay) * 2.0f + 0.5f;
+    const float norm_x = std::clamp(px / 639.0f, 0.0f, 1.0f);
+    const float norm_y = std::clamp(py / 399.0f, 0.0f, 1.0f);
+    const float rx = content.x + norm_x * content.w;
+    const float ry = content.y + norm_y * content.h;
+    wx = rx;
+    wy = ry;
+    if (vs->renderer) {
+        SDL_RenderCoordinatesToWindow(vs->renderer, rx, ry, &wx, &wy);
+    }
+    return true;
+}
+
 inline void window_to_render_coords(video_system_t *vs, float wx, float wy, float &rx, float &ry) {
     rx = wx;
     ry = wy;

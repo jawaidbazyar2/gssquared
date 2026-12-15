@@ -70,8 +70,8 @@ Import path: `clients/python/src` on `PYTHONPATH`, or `pip install -e clients/py
 | `key_event(down, scancode, mod=0)` | One SDL key down/up |
 | `key_down` / `key_up` | Same, for modifiers |
 | `tap_key(scancode, mod=0, hold_s=0.02)` | Down, optional hold, then up |
-| `mouse_event(kind, x, y, button=1)` | One SDL mouse event in window coordinates (`0` move, `1` down, `2` up) |
-| `mouse_move` / `mouse_down` / `mouse_up` | Same, by kind |
+| `mouse_event(kind, x, y, button=1, *, space=MOUSE_SPACE_WINDOW)` | One SDL mouse event (`0` move, `1` down, `2` up). `space=MOUSE_SPACE_EM`: IIgs Event Manager pixels |
+| `mouse_move` / `mouse_down` / `mouse_up` | Same, by kind; pass `space=` |
 | `type_text(text, delay_s=0.05, hold_s=0.02)` | ASCII US layout KEYEVENT taps; `\n` → Return; `hold_s` between down/up; `delay_s` after each char (**3×** after Return) |
 | `paste_text(text)` | Fill IIe/IIgs paste buffer (`PASTE_TEXT`); one round-trip; guest paces drain. Prefer for long strings |
 | `request(type, payload)` | Raw framed call; raises `ProtocolError` on ERROR |
@@ -95,6 +95,7 @@ From `gs2debug` / `gs2debug.keys` / `gs2debug.types`:
 | `MEM_MAIN_RAW` | `4` — physical `cpu->mmu->get_memory_base()[addr]` (no MMU/bus) |
 | `MEM_MEGAII_RAW` | `5` — physical Mega II buffer; **IIgs only** |
 | `PLATFORM_APPLE_II` … `PLATFORM_APPLE_IIGS` | `0`…`5` — same as `-p` / `StatusInfo.platform_id` |
+| `MOUSE_SPACE_WINDOW` / `MOUSE_SPACE_EM` | `0` / `1` — `mouse_event(..., space=)` |
 | `SCANCODE_LCTRL`, `SCANCODE_F12`, `SCANCODE_RETURN`, … | SDL3 scancodes (see `keys.py`) |
 | `KMOD_LCTRL`, `KMOD_CTRL`, `KMOD_LSHIFT`, … | SDL keymod bits for the **event’s** `mod` field |
 | `ProtocolError.code` / `.message` | `E_*` from protocol (`E_BAD_LENGTH=2`, `E_INTERNAL=6`, …) |
@@ -248,7 +249,7 @@ IIe-only soft-switch **status** reads (`$C01A` TEXT, `$C01D` HIRES, …) are inv
 | `examples/test_load_mem.py` | `LOADMEM` binary file load (whole file, slice, raw domain, error paths) |
 | `examples/test_video_text.py` | `VIDEO_TEXT` CURRENT + TEXT40/TEXT80 (IIe Enhanced `-p 3`) |
 | `examples/test_media_mount.py` | `MOUNT` / `UNMOUNT` Disk II slot 6 unit 0 (IIe Enhanced `-p 3`) |
-| `examples/test_mouse_event.py` | `MOUSEEVENT` bounds; with `--desktop`, IIgs pointer follows it (GS/OS desktop up) |
+| `examples/test_mouse_event.py` | `MOUSEEVENT` bounds (window + Event Manager space); with `--desktop`, IIgs pointer follows both |
 
 All under `clients/python/`. Each file’s header has concrete Usage lines.
 
