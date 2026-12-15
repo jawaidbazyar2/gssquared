@@ -27,6 +27,7 @@
 #define IDM_HELP_OPEN_DOCS        900
 #define IDM_HELP_DONATE           901
 #define IDM_HELP_CHECK_UPDATES    902
+#define IDM_HELP_FIND_SOFTWARE    903
 
 // DEPRECATED: see commented-out WM_ENTERMENULOOP/WM_EXITMENULOOP/WM_TIMER block below.
 // #define MENU_TIMER_ID   1
@@ -510,6 +511,9 @@ static void dispatchCommand(UINT id)
     case IDM_HELP_OPEN_DOCS:
         SDL_OpenURL("https://jawaidbazyar2.github.io/gssquared/");
         return;
+    case IDM_HELP_FIND_SOFTWARE:
+        SDL_OpenURL("https://arqyv.net");
+        return;
     case IDM_HELP_DONATE:
         SDL_OpenURL("https://gssquared.net/support");
         return;
@@ -759,6 +763,7 @@ static void setupMenus()
     g_helpPopup = CreatePopupMenu();
     AppendMenuW(g_helpPopup, MF_STRING, IDM_HELP_CHECK_UPDATES, L"Check For Updates");
     AppendMenuW(g_helpPopup, MF_STRING, IDM_HELP_OPEN_DOCS, L"Online Documentation");
+    AppendMenuW(g_helpPopup, MF_STRING, IDM_HELP_FIND_SOFTWARE, L"Find Apple II Software");
     AppendMenuW(g_helpPopup, MF_STRING, IDM_HELP_DONATE, L"Donate");
     AppendMenuW(g_menuBar, MF_STRING | MF_POPUP,
                 reinterpret_cast<UINT_PTR>(g_helpPopup), L"Docs");

@@ -455,6 +455,8 @@ static void build_menu_bar()
             openCheckForUpdates();
         if (ImGui::MenuItem("Online Documentation"))
             SDL_OpenURL("https://jawaidbazyar2.github.io/gssquared/");
+        if (ImGui::MenuItem("Find Apple II Software"))
+            SDL_OpenURL("https://arqyv.net");
         if (ImGui::MenuItem("Donate"))
             SDL_OpenURL("https://gssquared.net/support");
         end_menu();

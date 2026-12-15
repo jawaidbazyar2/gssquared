@@ -148,6 +148,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)editPasteText:(id)sender;
 - (void)diskToggleDrive:(id)sender;
 - (void)helpOpenDocs:(id)sender;
+- (void)helpFindSoftware:(id)sender;
 - (void)helpDonate:(id)sender;
 - (void)helpCheckForUpdates:(id)sender;
 @end
@@ -279,6 +280,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 	}
 	// Help items are always available regardless of emulation state
 	if (menuItem.action == @selector(helpOpenDocs:) ||
+	    menuItem.action == @selector(helpFindSoftware:) ||
 	    menuItem.action == @selector(helpDonate:) ||
 	    menuItem.action == @selector(helpCheckForUpdates:)) {
 		return YES;
@@ -369,6 +371,11 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 
 - (void)helpOpenDocs:(id)sender {
 	SDL_OpenURL("https://jawaidbazyar2.github.io/gssquared/");
+	(void)sender;
+}
+
+- (void)helpFindSoftware:(id)sender {
+	SDL_OpenURL("https://arqyv.net");
 	(void)sender;
 }
 
@@ -1075,6 +1082,13 @@ static void setupMenus(void) {
 		keyEquivalent:@""] autorelease];
 	[onlineDocsItem setTarget:sMenuHandler];
 	[helpMenu addItem:onlineDocsItem];
+
+	NSMenuItem *findSoftwareItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Find Apple II Software", nil)
+		       action:@selector(helpFindSoftware:)
+		keyEquivalent:@""] autorelease];
+	[findSoftwareItem setTarget:sMenuHandler];
+	[helpMenu addItem:findSoftwareItem];
 
 	NSMenuItem *donateItem = [[[NSMenuItem alloc]
 		initWithTitle:NSLocalizedString(@"Donate", nil)
