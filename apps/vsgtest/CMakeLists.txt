@@ -1,4 +1,5 @@
 add_executable(vsgtest main.cpp)
+add_dependencies(vsgtest assemble_resources)
 
 target_link_libraries(vsgtest PRIVATE
     gs2_displaypp

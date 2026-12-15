@@ -17,6 +17,7 @@
 
 class NtscGpu;
 class GsCompositeGpu;
+class GsRgbGpu;
 
 // somewhere calculate the window size properly (42+49, and 19+21)
 #define BORDER_WIDTH 42
@@ -142,6 +143,8 @@ struct video_system_t {
     // (classic renderer, no shader for this backend, or --ntsc-cpu).
     NtscGpu *ntsc_gpu = nullptr;
     GsCompositeGpu *gscomposite_gpu = nullptr;
+    // RGB normalization is independent of the composite decoder selection.
+    GsRgbGpu *gsrgb_gpu = nullptr;
     // Offscreen render target the emulator frame is drawn into when the CRT
     // shader is active; it is then blitted to the swapchain through the shader.
     // Sized to the renderer's pixel output and recreated on resize.
@@ -210,6 +213,7 @@ protected:
     // Create the GPU NTSC decoder when the backend has an ntsc shader and --ntsc-cpu is not set.
     bool init_ntsc_gpu();
     bool init_gscomposite_gpu();
+    bool init_gsrgb_gpu();
     // Create/recreate an output's offscreen scene_target to match (w x h) pixels.
     // No-op when GPU CRT is unavailable for that output. Called at init and on resize.
     void ensure_scene_target(video_output_t &out, int w, int h);
@@ -287,6 +291,7 @@ public:
     bool crt_shader_available() const { return crt_pass.ok(); }
     NtscGpu *get_ntsc_gpu() const { return ntsc_gpu; }
     GsCompositeGpu *get_gscomposite_gpu() const { return gscomposite_gpu; }
+    GsRgbGpu *get_gsrgb_gpu() const { return gsrgb_gpu; }
     bool get_crt_shader_enabled() const { return crt_shader_enabled; }
     void set_crt_shader_enabled(bool enabled, bool show_message = false);
     void toggle_crt_shader();

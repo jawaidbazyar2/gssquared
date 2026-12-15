@@ -35,6 +35,7 @@
 #include "videosystem.hpp"
 #include "display/NtscGpu.hpp"
 #include "display/GsCompositeGpu.hpp"
+#include "display/GsRgbGpu.hpp"
 #include "display/PhosphorPersist.hpp"
 #include "devices/displaypp/CharRom.hpp"
 #include "devices/displaypp/VideoScanGenerator.hpp"
@@ -95,7 +96,8 @@ bool update_display_apple2_cycle(display_state_t *ds) {
     if (engine == DM_ENGINE_GSCOMPOSITE && !gs_gpu) engine = DM_ENGINE_NTSC;
     // VOC chroma-key is RGB444 vs the VGC DAC, not the NTSC/GS-composite decode.
     // Finder 640 / VideoMix white is palette $FFF; composite readback is not.
-    if (vs->base_overlay_active()) {
+    const bool voc_overlay = vs->base_overlay_active();
+    if (voc_overlay) {
         engine = DM_ENGINE_RGB;
     }
     switch (engine) {
@@ -127,16 +129,16 @@ bool update_display_apple2_cycle(display_state_t *ds) {
     }
 
     ds->vsgr->set_composite_encode(gs_decode);
+    // The IIgs RGB generator feeds RGB, GS Composite and GS monochrome.
+    const bool iigs_rgb = ds->is_iigs && ds->vsg == ds->vsgr && !voc_overlay;
+    GsRgbGpu *rgb_gpu = iigs_rgb && ds->frame_rgb ? vs->get_gsrgb_gpu() : nullptr;
+    ds->vsgr->set_pll_enabled(iigs_rgb, rgb_gpu != nullptr);
+    ds->vsgr->set_pll_pal((ds->f_langsel & 0x10) != 0);
 
+    const bool native_shr = (ds->new_video & 0x80) != 0;
+    bool normalized = false;
     SDL_Texture *frame_tex;
-    if (gs_decode) {
-        ds->frame_vsg->open();
-        ds->vsg->generate_frame(scanbuf);
-        ds->frame_vsg->close();
-        gs_gpu->decode(ds->frame_vsg->get_texture(), ds->vsgr->get_line_info(), ds->frame_ntsc,
-                       engine == DM_ENGINE_MONO);
-        frame_tex = ds->frame_ntsc;
-    } else if (gpu_decode) {
+    if (gpu_decode) {
         ds->vsg->generate_frame(scanbuf);
         uint32_t shift = ds->mon_ntsc.get_shift_enabled() ? 7 : 0;
         ntsc_gpu->decode(*ds->vsgc->get_frame_bits(), ds->frame_ntsc, shift,
@@ -147,18 +149,32 @@ bool update_display_apple2_cycle(display_state_t *ds) {
         ds->vsg->generate_frame(scanbuf);
         ds->frame_vsg->close();
         frame_tex = ds->frame_vsg->get_texture();
+        if (rgb_gpu) {
+            const auto &timing = ds->vsgr->get_rgb_timing();
+            if (timing.needs_pass(native_shr) && rgb_gpu->draw(frame_tex, timing, ds->frame_rgb)) {
+                frame_tex = ds->frame_rgb;
+                normalized = true;
+            }
+        }
+        if (gs_decode) {
+            gs_gpu->decode(frame_tex, ds->vsgr->get_line_info(), ds->frame_ntsc,
+                           engine == DM_ENGINE_MONO, normalized);
+            frame_tex = ds->frame_ntsc;
+        }
     }
 
     if (ds->persist) {
         if (engine == DM_ENGINE_MONO && (gs_decode || gpu_decode) && vs->mono_persistence_enabled) {
-            frame_tex = ds->persist->apply(ds->frame_ntsc, vs->get_mono_persistence());
+            frame_tex = ds->persist->apply(frame_tex, vs->get_mono_persistence());
         } else {
             ds->persist->invalidate();
         }
     }
 
-    SDL_FRect ii_frame_src;
-    ii_frame_src = content_rec_vsg2[ds->video_scanner_type][(ds->new_video & 0x80) ? 1 : 0];
+    // Only horizontal geometry changes. Keep the native 192/200-line mouse
+    // mapping; monitor phase is a display effect, not guest input motion.
+    const bool wide = native_shr || normalized;
+    SDL_FRect ii_frame_src = content_rec_vsg2[ds->video_scanner_type][wide];
     ii_frame_src.x += (float)ds->hpos-ds->hsize;
     ii_frame_src.y += (float)ds->vpos-ds->vsize;
     ii_frame_src.w += (float)ds->hsize*2;
@@ -166,8 +182,8 @@ bool update_display_apple2_cycle(display_state_t *ds) {
 
     static constexpr SDL_FRect ii_content_inset = { 42.0f, 19.0f, 560.0f, 192.0f };
     static constexpr SDL_FRect shr_content_inset = { 48.0f, 19.0f, 640.0f, 200.0f };
-    SDL_FRect content_inset =
-        (ds->new_video & 0x80) ? shr_content_inset : ii_content_inset;
+    SDL_FRect content_inset = wide ? shr_content_inset : ii_content_inset;
+    if (!native_shr) content_inset.h = ii_content_inset.h;
     content_inset.x += (float)(ds->hsize - ds->hpos);
     content_inset.y += (float)(ds->vsize - ds->vpos);
 
@@ -187,6 +203,10 @@ bool update_display_apple2_cycle(display_state_t *ds) {
 bool update_display_apple2(display_state_t *ds) {
     update_display_apple2_cycle(ds);
     return true;
+}
+
+void display_set_rgb_pll_hold(display_state_t *ds, bool hold) {
+    if (ds && ds->vsgr) ds->vsgr->set_pll_hold(hold);
 }
 
 void set_display_mode(display_state_t *ds, display_mode_t mode) {
@@ -359,6 +379,7 @@ display_state_t::~display_state_t() {
         persist->shutdown();
         delete persist;
     }
+    if (frame_rgb) SDL_DestroyTexture(frame_rgb);
     if (frame_ntsc) SDL_DestroyTexture(frame_ntsc);
     delete vsg;
     delete video_scanner;
@@ -664,6 +685,7 @@ void set_langsel(display_state_t *ds, uint8_t value) {
         scanner->set_pal(ds->f_langsel & 0x10, clock->needs_slow_sync());
         clock->sync_video_timing();
     }
+    if (ds->vsgr) ds->vsgr->set_pll_pal((ds->f_langsel & 0x10) != 0);
     // TODO: implement LANGUAGE switch (if 0, use lang 0. Otherwise use whatever lang selected.)
 }
 
@@ -948,20 +970,29 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
     ds->is_iigs = platform_is_iigs(computer->platform->id);
     vs->gscomposite_allowed = ds->is_iigs;
 
-    // Apple II composite decodes FrameBits (IIgs borders draw black); IIgs GS Composite
-    // and Monochrome encode and decode the RGB frame.
+    // Separate targets so GS Composite can sample the PLL result. The CRT
+    // pass runs on the composed scene in video_system_t::present_output().
+    auto make_target = [vs]() {
+        auto *tex = SDL_CreateTexture(vs->renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET,
+                                      FrameVSG::max_width(), FrameVSG::max_height());
+        if (tex) SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_NONE);
+        return tex;
+    };
+    if (ds->is_iigs && vs->get_gsrgb_gpu()) {
+        ds->frame_rgb = make_target();
+        if (!ds->frame_rgb)
+            printf("IIgs RGB target creation failed (%s); using CPU PLL\n", SDL_GetError());
+    }
     if (vs->get_ntsc_gpu() || (ds->is_iigs && vs->get_gscomposite_gpu())) {
-        ds->frame_ntsc = SDL_CreateTexture(vs->renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET,
-                                           FrameVSG::max_width(), FrameVSG::max_height());
-        if (ds->frame_ntsc) {
-            SDL_SetTextureBlendMode(ds->frame_ntsc, SDL_BLENDMODE_NONE);
+        ds->frame_ntsc = make_target();
+        if (!ds->frame_ntsc) {
+            printf("Video decode target creation failed (%s); using CPU renderer\n", SDL_GetError());
+        } else if (vs->mono_persistence_available()) {
             ds->persist = new PhosphorPersist();
             if (!ds->persist->init(vs->renderer)) {
                 delete ds->persist;
                 ds->persist = nullptr;
             }
-        } else {
-            printf("NTSC shader: frame texture creation failed (%s); using CPU decoder\n", SDL_GetError());
         }
     }
 
@@ -1017,6 +1048,7 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
             display_write_c023(ds, 0xC023, 0x00);
             // C021 MONOCOLOR
             display_write_C021(ds, 0xC021, 0x00);
+            if (ds->vsgr) ds->vsgr->reset_pll();
         }
         if (ds->computer->platform->id >= PLATFORM_APPLE_IIE) { // iie and GS share these..
             // TEXT/GRAPHICS: no change.

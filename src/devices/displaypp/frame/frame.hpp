@@ -144,6 +144,8 @@ public:
         //return stream[scanline][hloc];
         return row[hloc];
     }
+
+    uint32_t horizontal_position() const noexcept { return hloc; }
     
     inline void set_line(int line) noexcept { 
         scanline = line;

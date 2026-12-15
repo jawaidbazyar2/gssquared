@@ -429,10 +429,12 @@ bool run_one_frame(computer_t *computer) {
 
         /* Emit Video Frame */
         if (ds && ds->video_scanner) {
+            display_set_rgb_pll_hold(ds, true);
             ds->video_scanner->scan_debug_frame();
         }
         // set flag to force full frame draw instead of cycle based draw.
         MEASURE(computer->display_times, computer->video_system->frame(true));
+        display_set_rgb_pll_hold(ds, false);
         computer->debug_window->render();
 
         // if we're in stepwise mode, we should increment these only if we got to end of frame.

@@ -32,9 +32,10 @@ public:
     bool ok() const { return pass.ok(); }
 
     // src and target match FrameVSG; lines has LINES entries. force_mono decodes
-    // every line as luma. Restores the previous render target.
+    // every line as luma. A normalized PLL output has 16 samples per cycle
+    // even on legacy lines. Restores the previous render target.
     void decode(SDL_Texture *src, const VideoScanGenerator_RGB::LineInfo *lines,
-                SDL_Texture *target, bool force_mono);
+                SDL_Texture *target, bool force_mono, bool normalized = false);
 
 private:
     SDL_Renderer *renderer = nullptr;

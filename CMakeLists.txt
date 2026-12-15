@@ -567,6 +567,7 @@ add_library(gs2_ntsc
     src/display/shaders/GpuFragmentPass.cpp
     src/display/NtscGpu.cpp
     src/display/GsCompositeGpu.cpp
+    src/display/GsRgbGpu.cpp
     src/display/PhosphorPersist.cpp
 )
 
@@ -659,6 +660,8 @@ add_library(gs2_video_scanner
     src/devices/displaypp/VideoScannerIIe.cpp 
     src/devices/displaypp/VideoScannerIIePAL.cpp 
     src/devices/displaypp/VideoScannerIIgs.cpp
+    src/devices/displaypp/GsPll.cpp
+    src/devices/displaypp/GsRasterTiming.cpp
     src/devices/displaypp/VideoScanGenerator.cpp 
     src/devices/displaypp/VideoScanGenerator_Comp.cpp
     src/devices/displaypp/VideoScanGenerator_RGB.cpp

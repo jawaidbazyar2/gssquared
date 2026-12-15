@@ -15,6 +15,7 @@
 #include "util/SystemSettings.hpp"
 #include "display/NtscGpu.hpp"
 #include "display/GsCompositeGpu.hpp"
+#include "display/GsRgbGpu.hpp"
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
 #endif
@@ -295,6 +296,7 @@ video_system_t::video_system_t(computer_t *computer) {
 
     init_ntsc_gpu();
     init_gscomposite_gpu();
+    init_gsrgb_gpu();
 
     SDL_RaiseWindow(window);
 
@@ -439,6 +441,11 @@ video_system_t::~video_system_t() {
         delete gscomposite_gpu;
         gscomposite_gpu = nullptr;
     }
+    if (gsrgb_gpu) {
+        gsrgb_gpu->shutdown(gpu_device);
+        delete gsrgb_gpu;
+        gsrgb_gpu = nullptr;
+    }
     if (!outputs.empty() && outputs[0]) {
         destroy_output(*outputs[0]);
     }
@@ -534,6 +541,19 @@ bool video_system_t::init_gscomposite_gpu() {
     }
     gscomposite_gpu = gpu;
     printf("GS Composite shader: initialized\n");
+    return true;
+}
+
+bool video_system_t::init_gsrgb_gpu() {
+    if (!gpu_device) return false;
+    auto gpu = std::make_unique<GsRgbGpu>();
+    if (!gpu->init(renderer, gpu_device)) {
+        printf("GS RGB shader: unavailable on this backend; using CPU PLL\n");
+        gpu->shutdown(gpu_device);
+        return false;
+    }
+    gsrgb_gpu = gpu.release();
+    printf("GS RGB shader: initialized\n");
     return true;
 }
 

@@ -25,6 +25,7 @@ public:
     VideoScannerIIgs(MMU_II *mmu);
 
     void set_pal(bool pal, bool next_slot = false);
+    void set_video_mode() override;
     void reset() override;
     void scan_debug_frame() override;
     virtual void video_cycle() override;
