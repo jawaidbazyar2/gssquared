@@ -71,6 +71,11 @@
 #if defined(__GNUC__) || defined(__clang__)
 #define GS2_FORCE_INLINE __attribute__((always_inline)) inline
 #define GS2_NOINLINE __attribute__((noinline))
+// preserve_most keeps the interpreter's registers live across these calls.
+// Do not return a value from one: x86-64 Clang before 16 (the Ubuntu 22
+// release compiler) treats RAX as callee-saved and restores it in the
+// epilogue, so the caller reads a stale RAX. That stale value was landing
+// in fast_cycles_rem and the 14 MHz clock stopped advancing.
 #define GS2_COLD __attribute__((noinline, cold)) GS2_PRESERVE_MOST
 #elif defined(_MSC_VER)
 #define GS2_FORCE_INLINE __forceinline
