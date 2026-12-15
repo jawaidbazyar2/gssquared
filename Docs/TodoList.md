@@ -117,6 +117,8 @@ From [DevelopLog.md](DevelopLog.md), [AppleIIgs.md](AppleIIgs.md), [Compatibilit
 - [ ] PAL //e broken (needs more scanlines; garbage/overrun)
 - [ ] Implement PAL timing on GS; re-run irqtest
 - [ ] Test RGB monitor colors
+- [ ] Profile IIgs RGB TEXT40 and TEXT80 against full-screen GR and HGR with mixed mode off. Measure `generate_frame()` separately from total frame time.
+- [ ] Benchmark a 128-entry glyph-row expansion table in `VideoScanGenerator_RGB` to avoid seven conditional foreground/background lookups per character. Verify identical pixels for both text widths, flash, inverse, and alternate characters.
 - [X] Lower Planes: right border offset by 1–2 scanlines ([CompatibilityGS.md](CompatibilityGS.md))
 - [ ] FTA XMAS: slight cycle timing defect on lower-right border
 - [X] Phosphor persistence effect (multi-texture fade)

@@ -13,6 +13,37 @@
 #include "util/printf_helper.hpp"
 #include "render/GSRGB_LUT.hpp"
 
+// All modes share the scanline's write position. Only the offset survives a
+// scan-buffer drain: the next SDL texture lock may return different memory.
+class VideoScanGenerator_RGB::PixelCursor {
+public:
+    PixelCursor(FrameVSG &frame, uint32_t y) noexcept : frame_(frame) { load(y); }
+
+    void load(uint32_t y) noexcept {
+        row_ = frame_.line(y);
+        seek(frame_.horizontal_position());
+    }
+    void save() const noexcept {
+        frame_.advance(static_cast<int>(position()) - static_cast<int>(frame_.horizontal_position()));
+    }
+    uint32_t position() const noexcept { return static_cast<uint32_t>(next_ - row_); }
+    void seek(uint32_t x) noexcept { next_ = row_ + x; }
+
+    void push(RGBA_t color) noexcept { *next_++ = color; }
+    void push_double(RGBA_t color) noexcept {
+        push(color);
+        push(color);
+    }
+    void push_n(RGBA_t color, int count) noexcept {
+        next_ = std::fill_n(next_, count, color);
+    }
+
+private:
+    FrameVSG &frame_;
+    RGBA_t *row_;
+    RGBA_t *next_;
+};
+
 VideoScanGenerator_RGB::VideoScanGenerator_RGB(CharRom *charrom, bool border_enabled, FrameVSG *frame_vsg)
 {
     build_hires40Font(true);
@@ -113,23 +144,15 @@ inline void VideoScanGenerator_RGB::hires_start() {
 // cycle 0: add 14 bits; have 17 bits.
 // execute pixel emission loop until we have less than 7 or fewer bits left in shift reg.
 
-inline void VideoScanGenerator_RGB::emit_hires_pixels(uint16_t shift) {
-    uint16_t pixels = lut[shiftreg];
-
-    RGBA_t c = hgr_lut[(pixels >> 12) & 0xF];
-    frame_vsg->push(c);
-    c = hgr_lut[(pixels >> 8) & 0xF];
-    frame_vsg->push(c);
-    c = hgr_lut[(pixels >> 4) & 0xF];
-    frame_vsg->push(c);
-    c = hgr_lut[pixels & 0xF];
-    frame_vsg->push(c);
-
+inline void VideoScanGenerator_RGB::emit_hires_pixels(PixelCursor &cursor) {
+    const uint16_t pixels = lut[shiftreg];
+    cursor.push(hgr_lut[(pixels >> 12) & 0xF]);
+    cursor.push(hgr_lut[(pixels >> 8) & 0xF]);
+    cursor.push(hgr_lut[(pixels >> 4) & 0xF]);
+    cursor.push(hgr_lut[pixels & 0xF]);
 }
 
-// instead of calculating and passing bools here, just pass hcount and compare hcount.
-//inline void VideoScanGenerator_RGB::render_hires(bool start_of_line, bool end_of_line) {
-inline void VideoScanGenerator_RGB::render_hires() {
+inline void VideoScanGenerator_RGB::render_hires(PixelCursor &cursor) {
     // rgb, we are always in color mode, and text is always rendered artifact-free.
 
     bool bit;
@@ -149,7 +172,7 @@ inline void VideoScanGenerator_RGB::render_hires() {
             shiftreg = ((shiftreg << 1) | bit);
         }
         shiftreg = shiftreg & 0x7FF; // 11 bits
-        emit_hires_pixels(shiftreg);
+        emit_hires_pixels(cursor);
     }
     // if we're at end of scanline and have less than 4 bits left do something about it..
     if (hcount == 39) {
@@ -164,20 +187,18 @@ inline void VideoScanGenerator_RGB::render_hires() {
             shiftreg = ((shiftreg << 1) | 0);
         }
         shiftreg = shiftreg & 0x7FF; // 11 bits
-        emit_hires_pixels(shiftreg);
+        emit_hires_pixels(cursor);
     }
 
 }
 
-inline void VideoScanGenerator_RGB::render_hires_mono() {
+inline void VideoScanGenerator_RGB::render_hires_mono(PixelCursor &cursor) {
     // rgb, we are always in color mode, and text is always rendered artifact-free.
     constexpr RGBA_t white = RGBA_t::make(0xFF, 0xFF, 0xFF, 0xFF);
     constexpr RGBA_t black = RGBA_t::make(0x00, 0x00, 0x00, 0xFF);
 
-    bool bit;
-
     while (bit_stream.size()) {
-        frame_vsg->push(bit_stream.front() ? white : black);
+        cursor.push(bit_stream.front() ? white : black);
         bit_stream.pop();
     }
 }
@@ -196,38 +217,37 @@ void VideoScanGenerator_RGB::clear_vsync_tail()
         std::fill_n(frame_vsg->line(y), FrameVSG::max_width(), black);
 }
 
-void VideoScanGenerator_RGB::pll_rebase(int slot, int dots_per_cycle)
+void VideoScanGenerator_RGB::pll_rebase(PixelCursor &cursor, int slot, int dots_per_cycle)
 {
     // The slot-12 clock sample can replace the shift used for the left
     // border at slot 6, but must never add it a second time.
     const int shift = (int)std::lround(raster_.phase() * (40 * dots_per_cycle));
     const int target = std::clamp(slot * dots_per_cycle + shift,
                                   0, (int)FrameVSG::max_width());
-    const int correction = target - (int)frame_vsg->horizontal_position();
+    const int correction = target - (int)cursor.position();
     if (correction > 0) {
         const RGBA_t color = cpu_line_.have_border ? cpu_line_.last_border : RGBA_t::make(0, 0, 0, 0xFF);
-        frame_vsg->push_n(color, correction);
+        cursor.push_n(color, correction);
     } else if (correction < 0) {
-        frame_vsg->set_line((int)beam_v);
-        frame_vsg->advance(target);
+        cursor.seek(target);
     }
     cpu_line_.blank_adjust = -shift;
 }
 
-int VideoScanGenerator_RGB::raster_dots(const Scan_t &scan)
+int VideoScanGenerator_RGB::raster_dots(PixelCursor &cursor, const Scan_t &scan)
 {
     const bool clock16 = (scan.flags & VS_FL_CLOCK16) != 0;
     const bool active = scan.mode <= VM_SHR;
     if (active) sawdata = true;
-    auto [slot, dots] = raster_.advance(clock16, active, beam_v, frame_vsg->horizontal_position());
+    auto [slot, dots] = raster_.advance(clock16, active, beam_v, cursor.position());
     if (!raster_.cpu_displacement()) return dots;
 
     if (slot < GsRasterTiming::kFirstPicture && scan.mode == VM_BORDER_COLOR) {
-        if (slot == GsRasterTiming::kFirstBorder && !cpu_line_.have_border) pll_rebase(slot, dots);
+        if (slot == GsRasterTiming::kFirstBorder && !cpu_line_.have_border) pll_rebase(cursor, slot, dots);
         cpu_line_.last_border = txt_lut[scan.mainbyte & 0x0F];
         cpu_line_.have_border = true;
     } else if (slot == GsRasterTiming::kFirstPicture && cpu_line_.have_border && scan.mode != VM_BLANK) {
-        pll_rebase(slot, dots);
+        pll_rebase(cursor, slot, dots);
     }
     if (slot >= GsRasterTiming::kTrailingBlank && scan.mode == VM_BLANK && cpu_line_.blank_adjust != 0) {
         const int adjusted = dots + cpu_line_.blank_adjust;
@@ -240,7 +260,7 @@ int VideoScanGenerator_RGB::raster_dots(const Scan_t &scan)
         }
     }
 
-    const int room = (int)FrameVSG::max_width() - (int)frame_vsg->horizontal_position();
+    const int room = (int)FrameVSG::max_width() - (int)cursor.position();
     if (dots > room) dots = room > 0 ? room : 0;
     return dots;
 }
@@ -272,6 +292,7 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
         flash_counter = 0;
     }
 
+    PixelCursor cursor(*frame_vsg, beam_v);
     while (fcnt--) {
         Scan_t scan = frame_scan->pull();
         if (modeChecks && scan.mode <= VM_SHR) {
@@ -290,15 +311,16 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
 
         // SCB, palette and sync commands do not consume raster time.
         const bool raster = eff_mode <= VM_SHR || eff_mode == VM_BLANK || eff_mode == VM_BORDER_COLOR;
-        const int dots = raster ? raster_dots(scan) : 0;
+        const int dots = raster ? raster_dots(cursor, scan) : 0;
 
         switch (eff_mode) {
             case VM_BLANK: {
                 const RGBA_t black = RGBA_t::make(0x00, 0x00, 0x00, 0xFF);
-                frame_vsg->push_n(black, dots);
+                cursor.push_n(black, dots);
                 break;
             }
             case VM_VSYNC:
+                cursor.save();
                 raster_.on_vsync(beam_v, frame_vsg->horizontal_position());
                 if (raster_.packed()) clear_vsync_tail();
                 record_line();
@@ -311,6 +333,7 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 //break;
 
             case VM_HSYNC: {
+                    cursor.save();
                     raster_.on_hsync(beam_v, frame_vsg->horizontal_position());
                     cpu_line_ = {};
                     record_line();
@@ -318,6 +341,7 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                     hcount = 0; if (sawdata) vcount++;
                     beam_h = 0; beam_v++;
                     frame_vsg->set_line(beam_v); // and set H to 0
+                    cursor.load(beam_v);
                     
                     modeChecks = true;
 
@@ -335,36 +359,43 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 break;
             case VM_BORDER_COLOR: {
                 const RGBA_t color = txt_lut[scan.mainbyte & 0x0F];
-                frame_vsg->push_n(color, dots);
+                cursor.push_n(color, dots);
                 break;
             }
             case VM_SHR: {
-                    uint32_t shr_bytes = scan.shr_bytes; // 4 video bytes in 32 bits.
-                    for (int x = 0; x < 4; x++) {
-                        uint8_t pval = shr_bytes & 0xFF;
+                uint32_t shr_bytes = scan.shr_bytes;
+                if (mode.mode640) {
+                    for (int byte = 0; byte < 4; ++byte) {
+                        const uint8_t pval = shr_bytes & 0xFF;
                         shr_bytes >>= 8;
 
-                        if (mode.mode640) { // each byte is 4 pixels
-                            frame_vsg->push(palette.active[pixel640<3>(pval) + 0x8]);                            
-                            frame_vsg->push(palette.active[pixel640<2>(pval) + 0x0C]);            
-                            frame_vsg->push(palette.active[pixel640<1>(pval) + 0x00]);            
-                            frame_vsg->push(palette.active[pixel640<0>(pval) + 0x04]);
-                        } else {
-                            uint16_t pixel = pixel320<1>(pval);
-                            if (!mode.fill || (pixel != 0)) {
-                                lastpixel = palette.active[pixel];
-                            }
-                            frame_vsg->push_n(lastpixel, 2);
-
-                            pixel = pixel320<0>(pval);
-                            if (!mode.fill || (pixel != 0)) {
-                                lastpixel = palette.active[pixel];
-                            }
-                            frame_vsg->push_n(lastpixel, 2);
-                        }
+                        // Each pixel position selects a different four-color palette bank.
+                        cursor.push(palette.active[0x08 + pixel640<3>(pval)]);
+                        cursor.push(palette.active[0x0C + pixel640<2>(pval)]);
+                        cursor.push(palette.active[0x00 + pixel640<1>(pval)]);
+                        cursor.push(palette.active[0x04 + pixel640<0>(pval)]);
                     }
+                } else {
+                    // 320 mode doubles each pixel. In fill mode, zero repeats
+                    // the previous color, including across video cycles.
+                    RGBA_t color = lastpixel;
+                    const bool fill = mode.fill;
+                    for (int byte = 0; byte < 4; ++byte) {
+                        const uint8_t pval = shr_bytes & 0xFF;
+                        shr_bytes >>= 8;
+
+                        const uint8_t left = pixel320<1>(pval);
+                        if (!fill || left != 0) color = palette.active[left];
+                        cursor.push_double(color);
+
+                        const uint8_t right = pixel320<0>(pval);
+                        if (!fill || right != 0) color = palette.active[right];
+                        cursor.push_double(color);
+                    }
+                    lastpixel = color;
                 }
                 break;
+            }
             case VM_SHR_MODE: {
                     mode.v = scan.mainbyte;
                     palette_index = 0;
@@ -393,16 +424,9 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                     uint8_t cdata = char_rom->get_char_scanline(tchar, vcount & 0b111);
                     cdata ^= invert;
 
-                    for (int n = 0; n < 7; n++) { // it's ok compiler will unroll this
-                        /* const RGBA_t px = txt_lut[(cdata & 1) ? tc : td];
-                        
-                        frame_vsg->push(px);
-                        frame_vsg->push(px); */
-                        frame_vsg->push_n(txt_lut[(cdata & 1) ? tc : td], 2);
-                        /* frame_vsg->push(txt_lut[(cdata & 1) ? tc : td]); 
-                        frame_vsg->push(txt_lut[(cdata & 1) ? tc : td]);  */
-                        cdata>>=1;
-                        
+                    for (int n = 0; n < 7; n++) {
+                        cursor.push_double(txt_lut[(cdata & 1) ? tc : td]);
+                        cdata >>= 1;
                     }
                 }
                 hcount++;
@@ -425,7 +449,8 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                     uint8_t td = (scan.shr_bytes & 0x0F);
 
                     for (int n = 0; n < 7; n++) {
-                        frame_vsg->push(txt_lut[(cdata & 1) ? tc : td]); cdata>>=1;
+                        cursor.push(txt_lut[(cdata & 1) ? tc : td]);
+                        cdata >>= 1;
                     }
 
                     tchar = scan.mainbyte;
@@ -439,7 +464,8 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                     tc = (scan.shr_bytes & 0xF0) >> 4;
                     td = (scan.shr_bytes & 0x0F);
                     for (int n = 0; n < 7; n++) {
-                        frame_vsg->push(txt_lut[(cdata & 1) ? tc : td]); cdata>>=1;
+                        cursor.push(txt_lut[(cdata & 1) ? tc : td]);
+                        cdata >>= 1;
                     }
                 }
                 hcount++;
@@ -461,10 +487,7 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                     
                     RGBA_t color = txt_lut[tchar];
     
-                    frame_vsg->push_n(color, CELL_WIDTH);
-                    /* for (size_t bits = 0; bits < CELL_WIDTH; bits++) {
-                        frame_vsg->push(color);
-                    } */
+                    cursor.push_n(color, CELL_WIDTH);
                 }
                 hcount++;
                 break;
@@ -478,10 +501,7 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                     
                     const RGBA_t color = txt_lut[tchar & 0x0F];
     
-                    frame_vsg->push_n(color, CELL_WIDTH);
-                    /* for (uint32_t bits = 0; bits < CELL_WIDTH; bits++) {
-                        frame_vsg->push(color);
-                    } */
+                    cursor.push_n(color, CELL_WIDTH);
                 }
                 hcount++;
                 break;
@@ -496,10 +516,7 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                     tchar = (tchar << 1) | ((tchar & 0x08) >> 3);                    
 
                     RGBA_t color = txt_lut[tchar & 0x0F];
-                    frame_vsg->push_n(color, 7);
-                    /* for (size_t bits = 0; bits < 7; bits++) {
-                        frame_vsg->push(color);
-                    }*/
+                    cursor.push_n(color, 7);
 
                     tchar = scan.mainbyte;
                     
@@ -508,10 +525,7 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                     }
                     
                     color = txt_lut[tchar & 0x0F];
-                    frame_vsg->push_n(color, 7);
-                    /* for (size_t bits = 0; bits < 7; bits++) {
-                        frame_vsg->push(color);
-                    } */       
+                    cursor.push_n(color, 7);
                 }
                 hcount++;
                 break;
@@ -526,8 +540,7 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                     }
                     uint8_t byte = scan.mainbyte & color_delay_mask;
                     add_hires_bits(byte);
-                    //render_hires((hcount == 0), (hcount == 39));
-                    render_hires();
+                    render_hires(cursor);
                 }
                 color_delay_mask = 0xFF;
                 hcount++;
@@ -540,9 +553,8 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                     }
                         
                     add_dhires_bits(scan.mainbyte, scan.auxbyte);
-                    if (dhgr_mono_mode) render_hires_mono();
-                    else //render_hires((hcount == 0), (hcount == 39));
-                        render_hires();
+                    if (dhgr_mono_mode) render_hires_mono(cursor);
+                    else render_hires(cursor);
                 }
                 hcount++;
                 break;
@@ -553,5 +565,6 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
         }
         beam_h++;
     }
+    cursor.save(); // The buffer can run out in the middle of a scanline.
 }
 

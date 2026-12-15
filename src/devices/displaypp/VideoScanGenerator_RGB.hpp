@@ -30,6 +30,7 @@ public:
     using RgbTiming = GsRasterTiming::RgbTiming;
 
 private:
+    class PixelCursor;
 
     CharRom *char_rom = nullptr;
     uint16_t char_set = 0;
@@ -98,11 +99,10 @@ private:
     void build_hires40Font(bool delayEnabled);
     void add_hires_bits(uint8_t hires_byte);
     void add_dhires_bits(uint8_t main_byte, uint8_t aux_byte);
-    //void render_hires(bool start_of_line, bool end_of_line);
-    void render_hires();
+    void render_hires(PixelCursor &cursor);
     void hires_start();
-    void emit_hires_pixels(uint16_t shift);
-    void render_hires_mono();
+    void emit_hires_pixels(PixelCursor &cursor);
+    void render_hires_mono(PixelCursor &cursor);
     void clear_first_vsync();
     void clear_recent_vsync();
     void build_mono_lut(RGBA_t *ct, RGBA_t *mt);
@@ -116,8 +116,8 @@ private:
         }
     }
     void clear_vsync_tail();
-    void pll_rebase(int slot, int dots_per_cycle);
-    int raster_dots(const Scan_t &scan);
+    void pll_rebase(PixelCursor &cursor, int slot, int dots_per_cycle);
+    int raster_dots(PixelCursor &cursor, const Scan_t &scan);
     inline void update_mono_lut() { 
         for (int i = 0; i < 16; i++) palette.active[i] = palette_rgb(palette.colors[i]);
         if (pregray()) {
