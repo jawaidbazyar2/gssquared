@@ -24,6 +24,11 @@ testdev/hosttext/*
 testdev/adbtest/*
 !testdev/adbtest/*.s
 !testdev/adbtest/Makefile
+!testdev/masks/
+testdev/masks/*
+!testdev/masks/*.s
+!testdev/masks/Makefile
+!testdev/masks/README.md
 CMakeCache.txt
 **/cmake_install.cmake
 cmake_install.cmake
