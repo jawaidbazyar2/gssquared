@@ -79,6 +79,7 @@ public:
 	void setControllerMode(int mode);
 	void setJoyportSelect(int select);
 	void setAppleKeyLayout(int layout);
+	void toggleDeleteAsBackspace();
 
 	int  getCurrentSpeed();
 	int  getCurrentMonitor();
@@ -109,6 +110,8 @@ public:
 	int  getCurrentControllerMode();
 	int  getJoyportSelect();
 	int  getAppleKeyLayout();
+	bool canToggleDeleteAsBackspace() const;
+	bool getDeleteAsBackspace();
 	std::vector<MenuDriveInfo> getDriveList();
 };
 

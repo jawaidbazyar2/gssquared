@@ -135,6 +135,7 @@ bool SystemSettings::load() {
     last_disk_path_.clear();
     host_fst_dir_.clear();
     apple_keys_ = apple_key_layout_id(default_apple_key_layout());
+    delete_as_backspace_ = false;
     monitor_ = MonitorControls{};
 
     const std::string path = settings_path();
@@ -216,6 +217,7 @@ bool SystemSettings::load() {
             save_trace_on_exit_ = (*debug)["save_trace_on_exit"].value_or(false);
         }
         if (const auto* kb = table["keyboard"].as_table()) {
+            delete_as_backspace_ = (*kb)["delete_as_backspace"].value_or(false);
             if (const auto id = (*kb)["apple_keys"].value<std::string>()) {
                 apple_keys_ = apple_key_layout_id(apple_key_layout_from_id(*id));
             }
@@ -306,6 +308,7 @@ bool SystemSettings::save() const {
     keyboard.insert("apple_keys", apple_keys_.empty()
                                       ? apple_key_layout_id(default_apple_key_layout())
                                       : apple_keys_);
+    keyboard.insert("delete_as_backspace", delete_as_backspace_);
     table.insert("keyboard", std::move(keyboard));
 
     const std::string path = settings_path();
@@ -466,6 +469,11 @@ void SystemSettings::set_last_disk_path(const std::string& path) {
         return;
     }
     last_disk_path_ = normalized;
+    save();
+}
+
+void SystemSettings::toggle_delete_as_backspace() {
+    delete_as_backspace_ = !delete_as_backspace_;
     save();
 }
 

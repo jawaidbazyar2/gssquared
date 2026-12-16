@@ -30,7 +30,7 @@ F5 is a **scaling** preference (Smooth vs Sharp), not a switch between “accura
 
 # Apple Keys - Modifier Keys
 
-**Settings → Apple Keys** chooses which host keys are Open Apple and Closed Apple. The choice is stored in `system_settings.toml` as `keyboard.apple_keys` and is remembered across sessions. The default depends on the platform: Command = Open Apple on macOS, Alt = Open Apple on Windows and Linux, and Left Option = Open Apple in the browser.
+**Settings → Keyboard** chooses which host keys are Open Apple and Closed Apple. The choice is stored in `system_settings.toml` as `keyboard.apple_keys` and is remembered across sessions. The default depends on the platform: Command = Open Apple on macOS, Alt = Open Apple on Windows and Linux, and Left Option = Open Apple in the browser.
 
 | Menu | Settings file | Open Apple | Closed Apple |
 | --- | --- | --- | --- |
@@ -61,7 +61,9 @@ On a real II+ keyboard, **@** is printed on the **P** key and **^** is printed o
 
 ## Apple IIe
 
-Control, Shift, Escape, Reset, all four arrows, Open-Apple, and Closed-Apple work. Backspace is mapped to **0x7F Delete** on the IIe keyboard. No REPT key; host autorepeat is used instead.
+Control, Shift, Escape, Reset, all four arrows, Open-Apple, and Closed-Apple work. The host keyboard handles autorepeat.
+
+Backspace sends Delete (`0x7F`) by default. Enable **Settings → Keyboard → Delete as Backspace** to send `0x08`, the same code as Left Arrow. GSSquared saves this choice in `system_settings.toml` as `keyboard.delete_as_backspace`.
 
 ## Apple IIgs (ADB)
 

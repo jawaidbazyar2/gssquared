@@ -41,7 +41,7 @@ static HMENU g_settingsPopup  = NULL;
 static HMENU g_speedMenu      = NULL;
 static HMENU g_controllerMenu = NULL;
 static HMENU g_joyportSelectMenu = NULL;
-static HMENU g_appleKeysMenu = NULL;
+static HMENU g_keyboardMenu = NULL;
 static HMENU g_debugMenu     = NULL;
 static HMENU g_mockingboardMenu = NULL;
 static HMENU g_ayWaveformMenu = NULL;
@@ -223,14 +223,20 @@ static void updatePopupState(HMENU popup)
         return;
     }
 
-    if (popup == g_appleKeysMenu) {
+    if (popup == g_keyboardMenu) {
         int current = mi->getAppleKeyLayout();
-        int n = GetMenuItemCount(g_appleKeysMenu);
+        int n = GetMenuItemCount(g_keyboardMenu);
         for (int i = 0; i < n; ++i) {
-            int id = static_cast<int>(getItemId(g_appleKeysMenu, i));
+            int id = static_cast<int>(getItemId(g_keyboardMenu, i));
+            if (id == MENU_DELETE_AS_BACKSPACE) {
+                setItemCheck(g_keyboardMenu, i, mi->getDeleteAsBackspace());
+                setItemEnable(g_keyboardMenu, i, mi->canToggleDeleteAsBackspace());
+                continue;
+            }
+            if (id < MENU_APPLE_KEYS_COMMAND || id > MENU_APPLE_KEYS_LEFT_OPTION) continue;
             int layout = id - static_cast<int>(MENU_APPLE_KEYS_COMMAND);
-            setItemCheck(g_appleKeysMenu, i, layout == current);
-            setItemEnable(g_appleKeysMenu, i, true);
+            setItemCheck(g_keyboardMenu, i, layout == current);
+            setItemEnable(g_keyboardMenu, i, true);
         }
         return;
     }
@@ -359,8 +365,8 @@ static void updatePopupState(HMENU popup)
                 mii.cbSize = sizeof(mii);
                 mii.fMask  = MIIM_SUBMENU;
                 GetMenuItemInfoW(g_settingsPopup, static_cast<UINT>(i), TRUE, &mii);
-                // Apple Keys and Debug are host preferences; Speed, Game Controller, and Mockingboard need a machine.
-                bool enable = running || (mii.hSubMenu == g_appleKeysMenu) || (mii.hSubMenu == g_debugMenu);
+                // Keyboard and Debug are host preferences; Speed, Game Controller, and Mockingboard need a machine.
+                bool enable = running || (mii.hSubMenu == g_keyboardMenu) || (mii.hSubMenu == g_debugMenu);
                 setItemEnable(g_settingsPopup, i, enable);
             }
         }
@@ -528,6 +534,7 @@ static void dispatchCommand(UINT id)
     case MENU_CONTROLLER_JOYPORT_CENTER: mi->setJoyportSelect(1); return;
     case MENU_CONTROLLER_JOYPORT_RIGHT:  mi->setJoyportSelect(2); return;
 
+    case MENU_DELETE_AS_BACKSPACE:    mi->toggleDeleteAsBackspace(); return;
     case MENU_APPLE_KEYS_COMMAND:     mi->setAppleKeyLayout(0); return;
     case MENU_APPLE_KEYS_ALT:         mi->setAppleKeyLayout(1); return;
     case MENU_APPLE_KEYS_LEFT_OPTION: mi->setAppleKeyLayout(2); return;
@@ -703,12 +710,14 @@ static void setupMenus()
     AppendMenuW(g_settingsPopup, MF_STRING | MF_POPUP,
                 reinterpret_cast<UINT_PTR>(g_mockingboardMenu), L"Mockingboard");
 
-    g_appleKeysMenu = CreatePopupMenu();
-    AppendMenuW(g_appleKeysMenu, MF_STRING, MENU_APPLE_KEYS_COMMAND,     L"Command = Open Apple");
-    AppendMenuW(g_appleKeysMenu, MF_STRING, MENU_APPLE_KEYS_ALT,         L"Alt = Open Apple");
-    AppendMenuW(g_appleKeysMenu, MF_STRING, MENU_APPLE_KEYS_LEFT_OPTION, L"Left Option = Open Apple");
+    g_keyboardMenu = CreatePopupMenu();
+    AppendMenuW(g_keyboardMenu, MF_STRING, MENU_APPLE_KEYS_COMMAND,     L"Command = Open Apple");
+    AppendMenuW(g_keyboardMenu, MF_STRING, MENU_APPLE_KEYS_ALT,         L"Alt = Open Apple");
+    AppendMenuW(g_keyboardMenu, MF_STRING, MENU_APPLE_KEYS_LEFT_OPTION, L"Left Option = Open Apple");
+    AppendMenuW(g_keyboardMenu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(g_keyboardMenu, MF_STRING, MENU_DELETE_AS_BACKSPACE, L"Delete as Backspace");
     AppendMenuW(g_settingsPopup, MF_STRING | MF_POPUP,
-                reinterpret_cast<UINT_PTR>(g_appleKeysMenu), L"Apple Keys");
+                reinterpret_cast<UINT_PTR>(g_keyboardMenu), L"Keyboard");
 
     g_debugMenu = CreatePopupMenu();
     AppendMenuW(g_debugMenu, MF_STRING, IDM_SETTINGS_CPU_TRACE,       L"CPU Trace");
@@ -798,7 +807,7 @@ void initMenu(SDL_Window *window)
     g_settingsPopup  = NULL;
     g_speedMenu      = NULL;
     g_controllerMenu = NULL;
-    g_appleKeysMenu  = NULL;
+    g_keyboardMenu  = NULL;
     g_debugMenu      = NULL;
     g_monitorMenu    = NULL;
     g_helpPopup      = NULL;

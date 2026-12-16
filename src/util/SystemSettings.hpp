@@ -74,6 +74,7 @@ class SystemSettings {
      * command_open_apple, alt_open_apple, left_option_open_apple.
      */
     std::string apple_keys_;
+    bool delete_as_backspace_ = false;
 
     MonitorControls monitor_;
 
@@ -163,6 +164,8 @@ public:
     void set_last_config_path(const std::string& path);
     void set_last_disk_path(const std::string& path);
     void set_host_fst_dir(const std::string& path);
+    bool delete_as_backspace() const { return delete_as_backspace_; }
+    void toggle_delete_as_backspace();
     void set_apple_keys(const std::string& id);
 
     /**

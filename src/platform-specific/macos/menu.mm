@@ -127,6 +127,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)controllerMode:(id)sender;
 - (void)joyportSelect:(id)sender;
 - (void)appleKeyLayout:(id)sender;
+- (void)toggleDeleteAsBackspace:(id)sender;
 - (void)toggleDisconnectedWhenNoGamepad:(id)sender;
 - (void)monitorComposite:(id)sender;
 - (void)monitorGSRGB:(id)sender;
@@ -214,6 +215,10 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 		return getMenuInterface()->isEmulationRunning()
 			&& getMenuInterface()->getCurrentControllerMode() == 2;
 	}
+	if (menuItem.action == @selector(toggleDeleteAsBackspace:)) {
+		[menuItem setState:getMenuInterface()->getDeleteAsBackspace() ? NSControlStateValueOn : NSControlStateValueOff];
+		return getMenuInterface()->canToggleDeleteAsBackspace();
+	}
 	if (menuItem.action == @selector(appleKeyLayout:)) {
 		int current = getMenuInterface()->getAppleKeyLayout();
 		[menuItem setState:([menuItem tag] == current) ? NSControlStateValueOn : NSControlStateValueOff];
@@ -228,7 +233,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 		[menuItem setState:([menuItem tag] == current) ? NSControlStateValueOn : NSControlStateValueOff];
 		return getMenuInterface()->isEmulationRunning();
 	}
-	if ([[menuItem title] isEqualToString:NSLocalizedString(@"Apple Keys", nil)]) {
+	if ([[menuItem title] isEqualToString:NSLocalizedString(@"Keyboard", nil)]) {
 		return YES;
 	}
 	if ([[menuItem title] isEqualToString:NSLocalizedString(@"Debug", nil)]) {
@@ -336,6 +341,8 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 	NSMenuItem *item = (NSMenuItem *)sender;
 	getMenuInterface()->setJoyportSelect((int)[item tag]);
 }
+
+- (void)toggleDeleteAsBackspace:(id)sender { getMenuInterface()->toggleDeleteAsBackspace(); (void)sender; }
 
 - (void)appleKeyLayout:(id)sender {
 	NSMenuItem *item = (NSMenuItem *)sender;
@@ -868,8 +875,8 @@ static void setupMenus(void) {
 	[mockingboardMenuItem setSubmenu:mockingboardMenu];
 	[settingsMenu addItem:mockingboardMenuItem];
 
-	NSMenu *appleKeysMenu = [[[NSMenu alloc]
-		initWithTitle:NSLocalizedString(@"Apple Keys", nil)] autorelease];
+	NSMenu *keyboardMenu = [[[NSMenu alloc]
+		initWithTitle:NSLocalizedString(@"Keyboard", nil)] autorelease];
 	struct { NSString *title; NSInteger tag; } appleKeyItems[] = {
 		{ @"Command = Open Apple",     0 },
 		{ @"Alt = Open Apple",         1 },
@@ -882,14 +889,22 @@ static void setupMenus(void) {
 			keyEquivalent:@""] autorelease];
 		[item setTarget:sMenuHandler];
 		[item setTag:ak.tag];
-		[appleKeysMenu addItem:item];
+		[keyboardMenu addItem:item];
 	}
-	NSMenuItem *appleKeysMenuItem = [[[NSMenuItem alloc]
-		initWithTitle:NSLocalizedString(@"Apple Keys", nil)
+	[keyboardMenu addItem:[NSMenuItem separatorItem]];
+	NSMenuItem *deleteAsBackspaceItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Delete as Backspace", nil)
+		       action:@selector(toggleDeleteAsBackspace:)
+		keyEquivalent:@""] autorelease];
+	[deleteAsBackspaceItem setTarget:sMenuHandler];
+	[keyboardMenu addItem:deleteAsBackspaceItem];
+
+	NSMenuItem *keyboardMenuItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Keyboard", nil)
 		       action:nil
 		keyEquivalent:@""] autorelease];
-	[appleKeysMenuItem setSubmenu:appleKeysMenu];
-	[settingsMenu addItem:appleKeysMenuItem];
+	[keyboardMenuItem setSubmenu:keyboardMenu];
+	[settingsMenu addItem:keyboardMenuItem];
 
 	NSMenu *debugMenu = [[[NSMenu alloc]
 		initWithTitle:NSLocalizedString(@"Debug", nil)] autorelease];

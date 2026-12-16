@@ -12,6 +12,7 @@
 #include "util/applekeys.hpp"
 #include "devices/game/gamecontroller.hpp"
 #include "Module_ID.hpp"
+#include "PlatformIDs.hpp"
 #include "display/display.hpp"
 
 static void pushMenuEvent(Sint32 code) {
@@ -310,6 +311,19 @@ void MenuInterface::setJoyportSelect(int select) {
 
 int MenuInterface::getJoyportSelect() {
 	return (int)get_joyport_select();
+}
+
+bool MenuInterface::canToggleDeleteAsBackspace() const {
+	return computer_ && computer_->platform && platform_is_iie(computer_->platform->id);
+}
+
+void MenuInterface::toggleDeleteAsBackspace() {
+	if (!canToggleDeleteAsBackspace()) return;
+	SystemSettings::instance().toggle_delete_as_backspace();
+}
+
+bool MenuInterface::getDeleteAsBackspace() {
+	return SystemSettings::instance().delete_as_backspace();
 }
 
 void MenuInterface::setAppleKeyLayout(int layout) {

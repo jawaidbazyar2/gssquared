@@ -84,10 +84,11 @@ Capture Mouse - see [Using a Mouse](Mouse.md)
       * Warm Sine
       * Organ
       * Sawtooth
-  * Apple Keys
+  * Keyboard
     * Command = Open Apple
     * Alt = Open Apple
     * Left Option = Open Apple
+    * Delete as Backspace
   * Debug
     * CPU Trace
     * Write Trace File on Exit
@@ -103,7 +104,7 @@ Capture Mouse - see [Using a Mouse](Mouse.md)
 
 **Mockingboard** is available while a machine is running. **Mono Helper** decorrelates the right channel so certain Mockingboard sounds don't interfere with each other. **Timbre** chooses the "voice": **Square** is the default; the others (Soft Square, Warm Sine, Organ, Sawtooth) are "reimaginings" of Mockingboard sound. See [Mockingboard](Cards_Mockingboard.md).
 
-**Apple Keys** chooses the host keys for Open Apple and Closed Apple. Available whether or not a machine is running. See [Using a Keyboard](KeyboardShortcuts.md).
+**Keyboard** lets you choose the host keys for Open Apple and Closed Apple. These layouts are available even when no machine is running. **Delete as Backspace** is available only while emulating an Apple IIe model. It makes Backspace act like Left Arrow. See [Using a Keyboard](KeyboardShortcuts.md).
 
 **Debug → CPU Trace** enables or disables CPU instruction trace recording into the ring buffer (on by default). Toggling it here updates the live machine (if running) and saves the default in `system_settings.toml` (`debug.cpu_trace`). You can still toggle tracing temporarily inside the debugger window with **T**.
 
