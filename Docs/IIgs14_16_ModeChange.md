@@ -174,20 +174,16 @@ clock boundary the packed start of the next run must equal the sum of
 the nominal widths of all preceding slots. Check this at run boundaries
 and at line end, not after every invocation of the HGR color lookup.
 
-`render_hires()` consumes a bit stream and emits groups of four dots with
-lookahead. Its current startup and flush logic uses `hcount == 0` and
-`hcount == 39`; `VM_SHR` does not advance `hcount`. A mid-line HGR/SHR
-switch therefore needs explicit testing in both directions. Matching the
-total row length alone would not catch a misplaced join.
+`render_hires()` emits four dots per lookup with three dots of lookahead
+for HGR or two for color DHGR. When a run ends, `hires_flush()` zero-pads
+the lookup window and writes only the pending dots before the next raster
+sample. The first lookup on re-entry skips two output dots if the run
+starts on an odd 14-dot cycle. Each 16-dot SHR cycle preserves that phase.
 
-Do not "fix" this by stretching a short run or resetting the shift register
-every cycle. If a run ends with pending output, establish which dots the
-hardware emits in the remaining time and how it primes the next run.
-Repeated, stale, clipped or blank dots belong in those time slots, not in
-an extra gap or a second PLL displacement. Changes to that behavior are a
-separate generator accuracy task. Until a run meets the contract, flag it
-in diagnostics and use the existing RGB path for that frame rather than
-sampling invalid offsets. No CPU-side repacking is required for valid runs.
+Zero padding approximates the boundary colors. The exact IIgs artifacts
+remain unverified. Keep checking the packed position at each clock change
+in both directions, since a correct row length can hide a misplaced join.
+If a run fails validation, use the existing RGB fallback for that frame.
 
 ## Horizontal phase model
 

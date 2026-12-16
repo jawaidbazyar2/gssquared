@@ -670,6 +670,47 @@ void check_rgb_mapping(Gpu &gpu) {
     if (gpu.gs_ok && failures == before) check_rgb_composite_chain(gpu, timing, src, got);
 }
 
+// Issue #218: a text or lores cell must occupy exactly its own 14 dots.
+// Compare both graphics runs with a continuous decode through a black cell.
+void check_rgb_mode_switches(Context &ctx, FrameVSG &frame) {
+    const int before = failures;
+    auto buf = std::make_unique<ScanBuffer>();
+    for (uint8_t graphics : {VM_HIRES, VM_DHIRES}) {
+        for (uint8_t gap : {VM_TEXT40, VM_LORES}) {
+            VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+            for (int col = 1; col < 39; ++col) {
+                StreamBuilder sb;
+                for (bool mixed : {false, true}) {
+                    sb.hsync();
+                    for (int c = 0; c < 40; ++c) {
+                        if (c != col) sb.data(graphics, 0x35, 0xD3);
+                        else if (!mixed) sb.data(graphics, 0, 0);
+                        else {
+                            sb.data(gap, 0, 0xFF);
+                            sb.s.back().shr_bytes = 0xFF; // white text foreground and background
+                        }
+                    }
+                }
+                // Drain immediately before the switch with graphics still queued.
+                load_span(sb.s, buf.get(), 0, 42 + col);
+                rgb.generate_frame(buf.get());
+                load_span(sb.s, buf.get(), 42 + col, sb.s.size());
+                rgb.generate_frame(buf.get());
+                const auto *reference = frame.line(2 * col - 1);
+                const auto *actual = frame.line(2 * col);
+                bool ok = frame.horizontal_position() == 560;
+                for (int x = 0; x < 560; ++x)
+                    ok &= actual[x] == (x / 14 == col ? PLL_WHITE : reference[x]);
+                if (!ok) {
+                    printf("FAIL RGB mode %d through %d at column %d\n", graphics, gap, col);
+                    ++failures;
+                }
+            }
+        }
+    }
+    printf("%-44s %s\n", "RGB: mid-line HGR/DHGR switches", failures == before ? "ok" : "FAIL");
+}
+
 void check_packed_rgb(Context &ctx, FrameVSG &frame) {
     const int before = failures;
     auto check = [](bool ok, const char *name) {
@@ -691,8 +732,7 @@ void check_packed_rgb(Context &ctx, FrameVSG &frame) {
     uniform.valid = false;
     check(!uniform.needs_pass(true), "invalid timing fallback");
 
-    // Check actual packed writes at each run boundary. Full HGR runs flush
-    // correctly; interrupted runs with lookahead still pending must fall back.
+    // Interrupted HGR runs must flush before the packed clock changes.
     for (uint8_t legacy : {VM_LORES, VM_TEXT40, VM_TEXT80, VM_HIRES, VM_DHIRES}) {
         for (bool split : {false, true}) {
             VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
@@ -708,8 +748,7 @@ void check_packed_rgb(Context &ctx, FrameVSG &frame) {
                 rgb.generate_frame(buf.get());
             }
             const auto &t = rgb.get_rgb_timing();
-            const bool interrupted = split && (legacy == VM_HIRES || legacy == VM_DHIRES);
-            check(t.valid == !interrupted && !t.complete, "run validation or incomplete frame");
+            check(t.valid && !t.complete, "run validation or incomplete frame");
             if (split) {
                 check(t.clock_mask[1] == 0xFFFFFFFF00000000ULL &&
                       t.clock_mask[2] == 0x00000000FFFFFFFFULL, "midpoint mask or clock prefix");
@@ -1171,6 +1210,7 @@ void check_iigs_rgb_pll(Context &ctx) {
     }
 
     printf("%s\n", failures == before ? "ok" : "");
+    check_rgb_mode_switches(ctx, frame);
     check_packed_rgb(ctx, frame);
     frame.close();
     SDL_DestroyRenderer(renderer);

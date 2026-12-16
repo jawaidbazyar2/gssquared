@@ -52,7 +52,7 @@ private:
     RGBA_t lastpixel = {0};
     uint64_t shiftreg = 0;
     RingBuffer<uint8_t, 32> bit_stream;
-    int phase_offset = 0;
+    int hires_lookahead = 0; // Zero when the color decoder is inactive.
 
     uint32_t hcount = 0; // count of pixel data cycles processed on this scanline (excludes border). Counts from 0 to 39.
     uint32_t vcount = 0; // where we're at in content area of frame. Counts from 0 to 199.
@@ -99,9 +99,10 @@ private:
     void build_hires40Font(bool delayEnabled);
     void add_hires_bits(uint8_t hires_byte);
     void add_dhires_bits(uint8_t main_byte, uint8_t aux_byte);
-    void render_hires(PixelCursor &cursor);
-    void hires_start();
-    void emit_hires_pixels(PixelCursor &cursor);
+    void render_hires(PixelCursor &cursor, bool double_hires);
+    void shift_hires_bits(int count);
+    void hires_flush(PixelCursor &cursor);
+    void emit_hires_pixels(PixelCursor &cursor, int first = 0, int end = 4);
     void render_hires_mono(PixelCursor &cursor);
     void clear_first_vsync();
     void clear_recent_vsync();

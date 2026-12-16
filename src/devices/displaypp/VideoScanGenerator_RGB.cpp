@@ -132,64 +132,49 @@ inline void VideoScanGenerator_RGB::add_dhires_bits(uint8_t main_byte, uint8_t a
     }
 }
 
-inline void VideoScanGenerator_RGB::hires_start() {
-    bit_stream.clear();
+inline void VideoScanGenerator_RGB::shift_hires_bits(int count) {
+    for (int i = 0; i < count; ++i) {
+        shiftreg = (shiftreg << 1) | bit_stream.front();
+        bit_stream.pop();
+    }
+    shiftreg &= 0x7FF;
 }
 
-// on new scanline, shiftreg is initialized to 0.
-// in one cycle, we're going to emit 14 pixels.
-// Perform hgr lookup. This gets us next 14 dots of info.
-// Each 11-bit lookup gets us 4 pixels.
-// cycle -1: preload 3.
-// cycle 0: add 14 bits; have 17 bits.
-// execute pixel emission loop until we have less than 7 or fewer bits left in shift reg.
-
-inline void VideoScanGenerator_RGB::emit_hires_pixels(PixelCursor &cursor) {
+inline void VideoScanGenerator_RGB::emit_hires_pixels(PixelCursor &cursor, int first, int end) {
     const uint16_t pixels = lut[shiftreg];
-    cursor.push(hgr_lut[(pixels >> 12) & 0xF]);
-    cursor.push(hgr_lut[(pixels >> 8) & 0xF]);
-    cursor.push(hgr_lut[(pixels >> 4) & 0xF]);
-    cursor.push(hgr_lut[pixels & 0xF]);
+    for (int i = first; i < end; ++i)
+        cursor.push(hgr_lut[(pixels >> (12 - 4 * i)) & 0xF]);
 }
 
-inline void VideoScanGenerator_RGB::render_hires(PixelCursor &cursor) {
-    // rgb, we are always in color mode, and text is always rendered artifact-free.
-
-    bool bit;
-
-    if (hcount == 0) { // preload shift reg
-        for (int i = 0; i < 3-phase_offset; i++) {
-            bit = bit_stream.front(); bit_stream.pop();
-            shiftreg = ((shiftreg << 1) | bit);
-        }
+inline void VideoScanGenerator_RGB::render_hires(PixelCursor &cursor, bool double_hires) {
+    if (!hires_lookahead) {
+        hires_lookahead = double_hires ? 2 : 3;
+        // Keep lookup groups aligned to the scanline. On odd cycles the
+        // first two pixels of the group were written by the previous mode.
+        const int skip = (hcount * CELL_WIDTH) % 4;
+        shift_hires_bits(hires_lookahead - skip + 4);
+        emit_hires_pixels(cursor, skip);
     }
-    phase_offset = 0;
-
     while (bit_stream.size() >= 4) {
-        // fetch 4 bits at a time
-        for (int i = 0; i < 4; i++) {
-            bit = bit_stream.front(); bit_stream.pop();
-            shiftreg = ((shiftreg << 1) | bit);
-        }
-        shiftreg = shiftreg & 0x7FF; // 11 bits
+        shift_hires_bits(4);
         emit_hires_pixels(cursor);
     }
-    // if we're at end of scanline and have less than 4 bits left do something about it..
-    if (hcount == 39) {
-        int cnt = bit_stream.size();
-        assert(true);
-        // we need to add extra bits to make the remainder four bits.
-        for (int i = 0; i < cnt; i++) {
-            bit = bit_stream.front(); bit_stream.pop();
-            shiftreg = ((shiftreg << 1) | bit);
-        }
-        for (int i = 0; i < 4-cnt; i++) {
-            shiftreg = ((shiftreg << 1) | 0);
-        }
-        shiftreg = shiftreg & 0x7FF; // 11 bits
-        emit_hires_pixels(cursor);
-    }
+    if (hcount == 39) hires_flush(cursor);
+}
 
+inline void VideoScanGenerator_RGB::hires_flush(PixelCursor &cursor) {
+    // Every input dot is accounted for except the lookahead and queued
+    // bits. Pad with black and write only those outstanding pixels.
+    int pending = hires_lookahead + bit_stream.size();
+    while (pending > 0) {
+        while (bit_stream.size() < 4) bit_stream.push(0);
+        shift_hires_bits(4);
+        emit_hires_pixels(cursor, 0, std::min(pending, 4));
+        pending -= 4;
+    }
+    hires_lookahead = 0;
+    shiftreg = 0;
+    lastByte = 0;
 }
 
 inline void VideoScanGenerator_RGB::render_hires_mono(PixelCursor &cursor) {
@@ -311,6 +296,12 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
 
         // SCB, palette and sync commands do not consume raster time.
         const bool raster = eff_mode <= VM_SHR || eff_mode == VM_BLANK || eff_mode == VM_BORDER_COLOR;
+        // Finish the previous run before raster timing samples the cursor.
+        // Palette and SCB commands do not interrupt the pixel stream.
+        const bool buffered = eff_mode == VM_HIRES || eff_mode == VM_HIRES_NOSHIFT ||
+                              (eff_mode == VM_DHIRES && !dhgr_mono_mode);
+        if (hires_lookahead && !buffered && (raster || eff_mode == VM_HSYNC || eff_mode == VM_VSYNC))
+            hires_flush(cursor);
         const int dots = raster ? raster_dots(cursor, scan) : 0;
 
         switch (eff_mode) {
@@ -534,27 +525,19 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 color_delay_mask = 0x7F;
 
             case VM_HIRES: {
-                    if (hcount == 0) {
-                        phase_offset = 0; // 0 or 1
-                        hires_start();
-                    }
                     uint8_t byte = scan.mainbyte & color_delay_mask;
                     add_hires_bits(byte);
-                    render_hires(cursor);
+                    render_hires(cursor, false);
                 }
                 color_delay_mask = 0xFF;
                 hcount++;
                 break;
 
             case VM_DHIRES: {
-                    if (hcount == 0) {
-                        phase_offset = 1; // 0 or 1
-                        hires_start();
-                    }
                         
                     add_dhires_bits(scan.mainbyte, scan.auxbyte);
                     if (dhgr_mono_mode) render_hires_mono(cursor);
-                    else render_hires(cursor);
+                    else render_hires(cursor, true);
                 }
                 hcount++;
                 break;
