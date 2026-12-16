@@ -183,6 +183,9 @@ computer_t::computer_t(NClockII *clock) {
             case MENU_MACHINE_PAUSE_RESUME:
                 execution_mode = (execution_mode == EXEC_PAUSED) ? EXEC_NORMAL : EXEC_PAUSED;
                 return true;
+            case MENU_MACHINE_CONTROL_PANEL:
+                keygloo_send_control_panel(static_cast<keygloo_state_t *>(module_store[MODULE_KEYGLOO]));
+                return true;
             case MENU_MACHINE_CAPTURE_MOUSE:
                 video_system->display_capture_mouse_message(true);
                 return true;

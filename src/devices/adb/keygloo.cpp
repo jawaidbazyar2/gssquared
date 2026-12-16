@@ -5,6 +5,7 @@
 #include "devices/adb/keygloo.hpp"
 #include "devices/adb/ADB_Micro.hpp"
 #include "util/DebugHandlerIDs.hpp"
+#include "util/applekeys.hpp"
 
 void keygloo_update_interrupt_status(keygloo_state_t *kb_state, KeyGloo *kg ) {
     // TODO: check if mouse interrupt is enabled, and if so, assert it.
@@ -87,6 +88,27 @@ bool keygloo_process_event(keygloo_state_t *kb_state, const SDL_Event &event) {
     kg->process_event(event_copy);
     keygloo_update_interrupt_status(kb_state, kg); // could have IRQ after event..
     return true;
+}
+
+void keygloo_send_control_panel(keygloo_state_t *kb_state) {
+    if (!kb_state || !kb_state->kg) return;
+
+    const auto held = kb_state->kg->live_modifiers();
+    const auto open_apple = (open_apple_mod() & SDL_KMOD_LGUI) ? SDL_SCANCODE_LGUI : SDL_SCANCODE_LALT;
+    auto send = [kb_state](SDL_Scancode scancode, bool down) {
+        SDL_Event event = {};
+        event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        event.key.scancode = scancode;
+        event.key.down = down;
+        keygloo_process_event(kb_state, event);
+    };
+
+    if (!held.ctrl) send(SDL_SCANCODE_LCTRL, true);
+    if (!held.open) send(open_apple, true);
+    send(SDL_SCANCODE_ESCAPE, true);
+    send(SDL_SCANCODE_ESCAPE, false);
+    if (!held.open) send(open_apple, false);
+    if (!held.ctrl) send(SDL_SCANCODE_LCTRL, false);
 }
 
 void keygloo_start_paste(keygloo_state_t *kb_state, const std::string &text) {

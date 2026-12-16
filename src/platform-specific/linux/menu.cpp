@@ -217,6 +217,8 @@ static void build_menu_bar()
         if (ImGui::MenuItem("Reset"))         mi->machineReset();
         if (ImGui::MenuItem("Restart"))       mi->machineRestart();
         if (ImGui::MenuItem("Pause / Resume")) mi->machinePauseResume();
+        if (ImGui::MenuItem("Control Panel (Ctrl-Open Apple-Esc)", nullptr, false, mi->canOpenControlPanel()))
+            mi->machineControlPanel();
         ImGui::Separator();
         if (ImGui::MenuItem("Capture Mouse")) mi->machineCaptureMouse();
         if (!running) ImGui::EndDisabled();

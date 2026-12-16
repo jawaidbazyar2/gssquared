@@ -742,6 +742,8 @@ class KeyGloo
             return key_latch.keycode;
         }
 
+        adb_mod_key_t live_modifiers() const { return vars.currmod; }
+
         uint8_t read_mod_latch() {  // c025
             if (!(key_latch.keycode & 0x80)) return vars.currmod.value; // if no key in latch, return current "live" modifiers.
             return key_latch.keymods.value;
@@ -1024,7 +1026,7 @@ class KeyGloo
 
                     if ((keycode == ADB_DELETE) && vars.currmod.ctrl && vars.currmod.open) flush_buffer();
                     else if ((keycode == ADB_ESCAPE) && vars.currmod.ctrl && vars.currmod.open) {
-                        if (!keyupdown) { // only assert on key down.
+                        if (!keyupdown) { // Trigger on Escape release while both modifiers are held.
                             desktop_manager_key_sequence = 1;
                             send_data_register = true;
                             data_register_full = 1;

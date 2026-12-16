@@ -109,6 +109,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)toggleMountDrivers:(id)sender;
 - (void)appQuit:(id)sender;
 - (void)machineReset:(id)sender;
+- (void)machineControlPanel:(id)sender;
 - (void)machineRestart:(id)sender;
 - (void)machinePauseResume:(id)sender;
 - (void)machineCaptureMouse:(id)sender;
@@ -196,6 +197,9 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (BOOL)validateMenuItem:(NSMenuItem *)menuItem {
 	if (menuItem.action == @selector(appQuit:)) {
 		return !getMenuInterface()->isEmulationRunning();
+	}
+	if (menuItem.action == @selector(machineControlPanel:)) {
+		return getMenuInterface()->canOpenControlPanel();
 	}
 	if (menuItem.action == @selector(machinePauseResume:)) {
 		[menuItem setState:getMenuInterface()->isPaused() ? NSControlStateValueOn : NSControlStateValueOff];
@@ -302,6 +306,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 }
 
 - (void)machineReset:(id)sender       { getMenuInterface()->machineReset(); (void)sender; }
+- (void)machineControlPanel:(id)sender { getMenuInterface()->machineControlPanel(); (void)sender; }
 - (void)machineRestart:(id)sender     { getMenuInterface()->machineRestart(); (void)sender; }
 - (void)machinePauseResume:(id)sender { getMenuInterface()->machinePauseResume(); (void)sender; }
 - (void)machineCaptureMouse:(id)sender{ getMenuInterface()->machineCaptureMouse(); (void)sender; }
@@ -711,6 +716,13 @@ static void setupMenus(void) {
 		keyEquivalent:@""] autorelease];
 	[pauseItem setTarget:sMenuHandler];
 	[machineMenu addItem:pauseItem];
+
+	NSMenuItem *controlPanelItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Control Panel (Ctrl-Open Apple-Esc)", nil)
+		       action:@selector(machineControlPanel:)
+		keyEquivalent:@""] autorelease];
+	[controlPanelItem setTarget:sMenuHandler];
+	[machineMenu addItem:controlPanelItem];
 
 	[machineMenu addItem:[NSMenuItem separatorItem]];
 

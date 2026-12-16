@@ -25,6 +25,11 @@ void MenuInterface::machineReset()       { pushMenuEvent(MENU_MACHINE_RESET); }
 void MenuInterface::machineRestart()     { pushMenuEvent(MENU_MACHINE_RESTART); }
 void MenuInterface::machinePauseResume() { pushMenuEvent(MENU_MACHINE_PAUSE_RESUME); }
 void MenuInterface::machineCaptureMouse(){ pushMenuEvent(MENU_MACHINE_CAPTURE_MOUSE); }
+void MenuInterface::machineControlPanel(){ pushMenuEvent(MENU_MACHINE_CONTROL_PANEL); }
+
+bool MenuInterface::canOpenControlPanel() const {
+	return computer_ && computer_->module_store[MODULE_KEYGLOO];
+}
 
 void MenuInterface::setSpeed(int speed_id) {
 	switch (speed_id) {

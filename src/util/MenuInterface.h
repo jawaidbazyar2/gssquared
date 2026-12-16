@@ -40,6 +40,8 @@ public:
 	void machineReset();
 	void machineRestart();
 	void machinePauseResume();
+	void machineControlPanel();
+	bool canOpenControlPanel() const;
 	void machineCaptureMouse();
 	void setSpeed(int speed_id);
 	void setMonitor(int monitor_id);

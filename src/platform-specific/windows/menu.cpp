@@ -414,10 +414,10 @@ static void updatePopupState(HMENU popup)
     for (int i = 0; i < n; ++i) {
         MENUITEMINFOW mii = {};
         mii.cbSize = sizeof(mii);
-        mii.fMask  = MIIM_FTYPE;
+        mii.fMask  = MIIM_FTYPE | MIIM_ID;
         GetMenuItemInfoW(popup, static_cast<UINT>(i), TRUE, &mii);
         if (mii.fType & MFT_SEPARATOR) continue;
-        setItemEnable(popup, i, running);
+        setItemEnable(popup, i, mii.wID == MENU_MACHINE_CONTROL_PANEL ? mi->canOpenControlPanel() : running);
     }
 }
 
@@ -450,6 +450,7 @@ static void dispatchCommand(UINT id)
 
     // Machine
     case MENU_MACHINE_RESET:         mi->machineReset();        return;
+    case MENU_MACHINE_CONTROL_PANEL: mi->machineControlPanel(); return;
     case MENU_MACHINE_RESTART:       mi->machineRestart();      return;
     case MENU_MACHINE_PAUSE_RESUME:  mi->machinePauseResume();  return;
     case MENU_MACHINE_CAPTURE_MOUSE: mi->machineCaptureMouse(); return;
@@ -653,6 +654,7 @@ static void setupMenus()
     AppendMenuW(machinePopup, MF_STRING, MENU_MACHINE_RESET,         L"Reset");
     AppendMenuW(machinePopup, MF_STRING, MENU_MACHINE_RESTART,       L"Restart");
     AppendMenuW(machinePopup, MF_STRING, MENU_MACHINE_PAUSE_RESUME,  L"Pause / Resume");
+    AppendMenuW(machinePopup, MF_STRING, MENU_MACHINE_CONTROL_PANEL, L"Control Panel (Ctrl-Open Apple-Esc)");
     AppendMenuW(machinePopup, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(machinePopup, MF_STRING, MENU_MACHINE_CAPTURE_MOUSE, L"Capture Mouse");
     AppendMenuW(g_menuBar, MF_STRING | MF_POPUP,
