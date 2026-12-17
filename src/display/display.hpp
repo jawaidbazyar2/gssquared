@@ -137,10 +137,13 @@ public:
 
     CharRom *char_rom = nullptr;
 
+    bool step_scanner = false;
+    bool scanner_texture_current = false;
+    bool scanner_partial = false; // Finish a stepped raster before changing generators.
     // Lazily allocated for debugger repaints, independent of the live raster.
     std::unique_ptr<AppleII_View> step_view;
     std::unique_ptr<FrameVSG> step_frame;
-    FrameVSG     *frame_vsg = nullptr;
+    std::unique_ptr<FrameVSG> frame_vsg;
     // IIgs PLL output can be the input to the composite/mono decoder.
     SDL_Texture  *frame_rgb = nullptr;
     SDL_Texture  *frame_ntsc = nullptr;
@@ -174,7 +177,8 @@ void display_dump_text_page(MMU_II *mmu, int page);
 
 void display_update_video_scanner(display_state_t *ds);
 
-bool render_apple_video(display_state_t *ds, bool static_frame);
+bool apple_scanner_available(const display_state_t *ds);
+bool render_apple_video(display_state_t *ds, bool stepping);
 void drain_apple_video(display_state_t *ds);
 
 void update_vgc_interrupt(display_state_t *ds, bool assert_now);

@@ -48,20 +48,19 @@ These appear in the upper-right when the Trace pane is open:
 | **^** | Step over — if the current instruction is `JSR` / `JSL` / `JML`, run until control returns; otherwise same as step into |
 | **>\|** | Step out — run until the next `RTS` / `RTL` |
 | **>>** | Continue — resume full-speed execution |
-| **Beam / Static** | Toggle main-window display while stepping (see below) |
+| **Scanner** | Toggle the main window between a static snapshot and the partially scanned frame |
 
-### Main-window display while stepping (Beam vs Static)
+### Main-window display while stepping
 
-When the CPU is in single-step mode, the **main emulator window** (not the debugger Video pane) has two display modes, selected with the **Beam** / **Static** button in the Trace toolbar:
+With **Scanner** off (the default), the main window shows a snapshot of video memory using the current display soft switches. Use this view to see a screen write immediately. Flashing text continues to blink while the CPU is stopped.
 
-| Mode | Button label | Main window behavior |
-| --- | --- | --- |
-| **Static** (default) | `Static` | After each step, advance the video scanner through a full frame and redraw — best for everyday program debugging |
-| **Beam** | `Beam` | Show the **partial** cycle-accurate frame built up so far; draw a red **crosshair** at the emulated beam position (H/V) |
+Click **Scanner** in the Trace toolbar to see what the video hardware has read so far. The button lights up when selected. At vertical sync, the completed frame dims to half brightness. Each new scan replaces dim pixels with fresh ones. A write behind the scanner becomes visible on its next pass. Flashing text follows emulated frames in this view.
 
-Use **Beam** when debugging cycle-timed graphics: demos that flip soft switches mid-scanline, floating-bus reads, or other code where you need to see *where* the emulated electron beam is relative to the picture. Use **Static** when you just want to see the current screen contents after each instruction.
+White markers with black outlines show the next scanner position. The top and bottom markers span one video cycle. The left and right markers identify the scanline. During offscreen blanking, each marker stays at the nearest visible edge. The markers follow scanner timing, so monitor phase shifts can displace the displayed pixels relative to them.
 
-The active mode also appears in the Trace status line (`Display: Beam` or `Display: Static`).
+Switching views or repainting a stopped machine leaves guest timing and interrupt flags unchanged. If you switch between RGB and composite partway through a scan, the current decoder finishes the frame. The new decoder takes over at the next emulated vertical sync.
+
+For IIgs Super Hi-Res, choose RGB or an RGB-backed IIgs monitor mode. The legacy composite decoder cannot display SHR and the Scanner button is dimmed in that combination.
 
 ### Keyboard shortcuts (debugger window focused)
 
@@ -232,10 +231,10 @@ While you debug, keep in mind that GSSquared gives you **two different ways to s
 
 | View | Where | How it works |
 | --- | --- | --- |
-| **Main emulator window** | Behind the debugger | Cycle-accurate **VideoScanner** — use **Beam / Static** (Trace toolbar) while stepping |
+| **Main emulator window** | Behind the debugger | Use **Scanner** in the Trace toolbar to inspect the partially scanned frame |
 | **Debugger Video pane** | Thumbnails in the debugger | **Memory snapshot** — decodes guest RAM now, ignoring beam timing |
 
-For everyday software debugging, use the **Video pane** or **Static** main-window mode. For cycle-timed graphics, switch the main window to **Beam** and step at **1 MHz** — a red crosshair marks the scanner position on the guest picture.
+Use the **Video pane** to compare memory pages. Enable **Scanner** to see when a mid-scanline soft switch takes effect.
 
 **Speed setting matters.** Use fixed clock rates (especially 1 MHz), not Ludicrous Speed, when debugging raster effects.
 
@@ -302,5 +301,5 @@ See [gs2debug.md](gs2debug.md) for the Python client and examples. The UI debugg
 - **Performance** — Opening the debugger window or enabling breakpoints adds per-instruction checking during full-speed run. Tracing every instruction also has a cost; turn tracing off (**T**) if you only need breakpoints.
 - **Step over / step out** — Only work while already in single-step mode (after **Space** or a breakpoint stop).
 - **Forward disassembly** — Shown only in single-step mode; does not follow branches.
-- **Video pane** — Thumbnails decode guest RAM in place (instant memory snapshot). For cycle-timed effects, use **Beam** mode on the main window; see [Beam vs Static](#main-window-display-while-stepping-beam-vs-static).
+- **Video pane** — Thumbnails decode guest RAM in place (instant memory snapshot). For cycle-timed effects, see [Main-window display while stepping](#main-window-display-while-stepping).
 - **Audio** — Stepping mutes audio output for that frame; Mockingboard-heavy titles may behave differently with the debugger open.

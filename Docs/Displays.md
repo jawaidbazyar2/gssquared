@@ -95,7 +95,7 @@ On the **IIgs**, software selects 50 Hz by setting bit 4 of `$C02B` (LANGSEL), a
 
 ## Video fidelity notes
 
-GSSquared runs the CPU in frame-sized chunks, then draws video. Titles that depend on **cycle-accurate mode switches** still work for the usual cases; the [debugger](UsingTheDebugger.md) Video pane can show a cycle-accurate beam view if you need to inspect timing.
+The video scanner records display changes during CPU execution. To inspect mid-scanline mode switches while stepping, enable [Scanner in the debugger’s Trace toolbar](UsingTheDebugger.md#main-window-display-while-stepping).
 
 **Floating-bus** reads (video data appearing on unmapped reads) are implemented so demoscene titles that sample the bus can run. That is an emulator fidelity choice, not a Display menu item.
 

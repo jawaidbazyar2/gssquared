@@ -48,7 +48,7 @@ public:
     void set_text_bg(uint8_t bg);
 
     /**
-     * Render a snapshot into an open FrameVSG, including borders. Uses the live
+     * Render a snapshot into a FrameVSG, including borders. Uses the live
      * display coordinates (168,35 legacy, 192,35 SHR). IIe double modes start
      * seven dots earlier. Mono emits white for monitor tinting.
      * Pass bank bases at $0000 in scanner order (physical Mega II E0/E1 on IIgs).

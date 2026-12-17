@@ -15,12 +15,14 @@
  *   along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include "display/display.hpp"
 #include "computer.hpp"
 #include "display/NtscGpu.hpp"
 #include "display/GsCompositeGpu.hpp"
 #include "display/GsRgbGpu.hpp"
 #include "display/PhosphorPersist.hpp"
+#include "display/ScannerIndicator.hpp"
 #include "devices/displaypp/generate/AppleII.hpp"
 #include "devices/displaypp/VideoScanGenerator_Comp.hpp"
 #include "devices/displaypp/VideoScannerII.hpp"
@@ -52,54 +54,86 @@ static bool present_apple_frame(display_state_t *ds, SDL_Texture *frame_tex, RGB
     return true;
 }
 
-static bool render_live(display_state_t *ds) {
-    video_system_t *vs = ds->video_system;
+// GS composite and tinted GS mono use the RGB raster when the encoder is available.
+static bool uses_rgb_generator(const display_state_t *ds) {
+    const auto *vs = ds->video_system;
+    const auto engine = vs->display_color_engine;
+    if (vs->base_overlay_active() || engine == DM_ENGINE_RGB) return true;
+    return (engine == DM_ENGINE_GSCOMPOSITE || engine == DM_ENGINE_MONO) &&
+           ds->is_iigs && ds->frame_ntsc && vs->get_gscomposite_gpu();
+}
 
-    ScanBuffer *scanbuf = ds->video_scanner->get_frame_scan();
+bool apple_scanner_available(const display_state_t *ds) {
+    // The legacy one-bit composite stream has no SHR decoder.
+    return !(ds->ss.new_video & 0x80) || uses_rgb_generator(ds);
+}
 
-    // Mono renderers write white; the monitor tint is a color multiply on the texture.
-    RGBA_t tint = RGBA_t::make(0xFF, 0xFF, 0xFF, 0xFF);
-    NtscGpu *ntsc_gpu = ds->frame_ntsc ? vs->get_ntsc_gpu() : nullptr;
-    GsCompositeGpu *gs_gpu = (ds->frame_ntsc && ds->is_iigs) ? vs->get_gscomposite_gpu() : nullptr;
-    bool gpu_decode = false;
-    bool gs_decode = false;
-    display_color_engine_t engine = vs->display_color_engine;
-    // Without the IIgs encoder pass, GS Composite is plain Composite.
-    if (engine == DM_ENGINE_GSCOMPOSITE && !gs_gpu) engine = DM_ENGINE_NTSC;
-    // VOC chroma-key is RGB444 vs the VGC DAC, not the NTSC/GS-composite decode.
-    // Finder 640 / VideoMix white is palette $FFF; composite readback is not.
-    const bool voc_overlay = vs->base_overlay_active();
-    if (voc_overlay) {
-        engine = DM_ENGINE_RGB;
+static void select_generator(display_state_t *ds, ScanBuffer *samples, bool stepping, bool rgb) {
+    auto *previous = ds->vsg;
+    if (rgb == (previous == ds->vsgr)) return;
+
+    // While stepping, finish only through the first real VSYNC. A single
+    // request can include samples for both the old and new generators.
+    if (ds->scanner_partial) {
+        if (!stepping) return; // RUN will present the completed frame first.
+        unsigned i = 0;
+        while (i < samples->get_count() && samples->get(i).mode != VM_VSYNC) ++i;
+        if (i == samples->get_count()) return;
+        previous->generate_frame(samples);
+        ds->scanner_partial = false;
     }
-    switch (engine) {
-        case DM_ENGINE_MONO:
-            tint = vs->get_mono_color();
-            if (gs_gpu) {
-                ds->vsg = ds->vsgr;
-                gs_decode = true;
-                break;
+
+    auto &frame = *ds->frame_vsg;
+    if (stepping && previous->has_completed_frame()) {
+        // The last RUN frame can still be in packed GPU input format.
+        if (previous == ds->vsgc)
+            ds->mon_ntsc.render(*ds->vsgc->get_frame_bits(), &frame);
+        frame.darken();
+    }
+    ds->scanner_texture_current = false;
+    if (rgb) {
+        ds->vsg = ds->vsgr;
+    } else {
+        ds->vsg = ds->vsgc;
+        // Composite never writes the GS borders. Preserve the last picture
+        // for stepping, but clear the pixels around it.
+        const auto black = RGBA_t::make(0, 0, 0);
+        for (unsigned y = 0; y < FrameVSG::max_height(); ++y) {
+            auto *row = frame.line(y);
+            if (y < 35 || y >= 227) {
+                std::fill_n(row, FrameVSG::max_width(), black);
+            } else {
+                std::fill_n(row, 168, black);
+                std::fill(row + 728, row + FrameVSG::max_width(), black);
             }
-            ds->vsg = ds->vsgc;
-            gpu_decode = ntsc_gpu != nullptr;
-            ds->vsg->set_render(gpu_decode ? (Render *)&ds->mon_packed : &ds->mon_mono);
-            break;
-        case DM_ENGINE_GSCOMPOSITE:
-            ds->vsg = ds->vsgr;
-            gs_decode = true;
-            break;
-        case DM_ENGINE_NTSC:
-            ds->vsg = ds->vsgc;
-            gpu_decode = ntsc_gpu != nullptr;
-            ds->vsg->set_render(gpu_decode ? (Render *)&ds->mon_packed : &ds->mon_ntsc);
-            break;
-        case DM_ENGINE_RGB:
-            ds->vsg = ds->vsgr;
-            break;
-        default:
-            assert(false && "Invalid display color engine");
+        }
     }
+    ds->vsg->continue_after_vsync(*previous);
+    ds->vsg->set_char_set((ds->ss.langsel >> 5) & 7);
+    ds->vsg->set_dhgr_mono_mode(ds->ss.new_video & 0x20);
+    ds->vsg->set_mono_mode(ds->ss.monochrome);
+}
 
+static bool render_live(display_state_t *ds, bool stepping, bool present = true) {
+    video_system_t *vs = ds->video_system;
+    ScanBuffer *scanbuf = ds->video_scanner->get_frame_scan();
+    // VOC chroma-key compares RGB444 against the VGC DAC.
+    const bool voc_overlay = vs->base_overlay_active();
+    const bool requested_rgb = uses_rgb_generator(ds);
+    select_generator(ds, scanbuf, stepping, requested_rgb);
+    const bool rgb = ds->vsg == ds->vsgr;
+    const auto engine = rgb != requested_rgb ? (rgb ? DM_ENGINE_RGB : DM_ENGINE_NTSC)
+                      : voc_overlay ? DM_ENGINE_RGB : vs->display_color_engine;
+    const bool mono = engine == DM_ENGINE_MONO;
+    const auto tint = mono ? vs->get_mono_color() : RGBA_t::make(255, 255, 255);
+    NtscGpu *ntsc_gpu = ds->frame_ntsc ? vs->get_ntsc_gpu() : nullptr;
+    // RUN can decode a complete packed frame on the GPU. A step updates
+    // just the scanned prefix of the persistent CPU raster.
+    const bool gpu_decode = !stepping && !rgb && ntsc_gpu;
+    const bool gs_decode = rgb && engine != DM_ENGINE_RGB;
+    ScanlineRenderer *decoder = &ds->mon_ntsc;
+    if (mono) decoder = &ds->mon_mono;
+    if (!rgb) ds->vsg->set_render(gpu_decode ? static_cast<Render *>(&ds->mon_packed) : decoder);
     ds->vsgr->set_composite_encode(gs_decode);
     // The IIgs RGB generator feeds RGB, GS Composite and GS monochrome.
     const bool iigs_rgb = ds->is_iigs && ds->vsg == ds->vsgr && !voc_overlay;
@@ -107,21 +141,32 @@ static bool render_live(display_state_t *ds) {
     ds->vsgr->set_pll_enabled(iigs_rgb, rgb_gpu != nullptr);
     ds->vsgr->set_pll_pal((ds->ss.langsel & 0x10) != 0);
 
+    if (stepping) {
+        const bool changed = rgb ? ds->vsgr->generate_step(scanbuf)
+                                 : ds->vsgc->generate_step(scanbuf, *decoder);
+        if (changed) {
+            ds->scanner_texture_current = false;
+            ds->scanner_partial = true;
+        }
+    } else {
+        ds->scanner_texture_current = false;
+        if (ds->vsg->generate_frame(scanbuf) == ScanResult::VSYNC_REACHED)
+            ds->scanner_partial = false;
+    }
+    if (!present) return true;
+
     const bool native_shr = (ds->ss.new_video & 0x80) != 0;
     bool normalized = false;
     SDL_Texture *frame_tex;
     if (gpu_decode) {
-        ds->vsg->generate_frame(scanbuf);
         uint32_t shift = ds->mon_ntsc.get_shift_enabled() ? 7 : 0;
-        ntsc_gpu->decode(*ds->vsgc->get_frame_bits(), ds->frame_ntsc, shift,
-                         vs->display_color_engine == DM_ENGINE_MONO);
+        ntsc_gpu->decode(*ds->vsgc->get_frame_bits(), ds->frame_ntsc, shift, mono);
         frame_tex = ds->frame_ntsc;
     } else {
-        ds->frame_vsg->open();
-        ds->vsg->generate_frame(scanbuf);
-        ds->frame_vsg->close();
+        if (!ds->scanner_texture_current && !ds->frame_vsg->upload()) return false;
+        ds->scanner_texture_current = stepping;
         frame_tex = ds->frame_vsg->get_texture();
-        if (rgb_gpu) {
+        if (rgb_gpu && !stepping) {
             const auto &timing = ds->vsgr->get_rgb_timing();
             if (timing.needs_pass(native_shr) && rgb_gpu->draw(frame_tex, timing, ds->frame_rgb)) {
                 frame_tex = ds->frame_rgb;
@@ -129,31 +174,36 @@ static bool render_live(display_state_t *ds) {
             }
         }
         if (gs_decode) {
-            gs_gpu->decode(frame_tex, ds->vsgr->get_line_info(), ds->frame_ntsc,
-                           engine == DM_ENGINE_MONO, normalized);
+            vs->get_gscomposite_gpu()->decode(frame_tex, ds->vsgr->get_line_info(), ds->frame_ntsc,
+                                              mono, normalized);
             frame_tex = ds->frame_ntsc;
         }
     }
 
     if (ds->persist) {
-        if (engine == DM_ENGINE_MONO && (gs_decode || gpu_decode) && vs->mono_persistence_enabled) {
+        if (!stepping && mono && (gs_decode || gpu_decode) && vs->mono_persistence_enabled) {
             frame_tex = ds->persist->apply(frame_tex, vs->get_mono_persistence());
         } else {
             ds->persist->invalidate();
         }
     }
 
-    return present_apple_frame(ds, frame_tex, tint, native_shr, normalized);
+    if (!present_apple_frame(ds, frame_tex, tint, native_shr, normalized)) return false;
+    if (stepping) {
+        if (auto *out = vs->active_compose_output()) {
+            draw_scanner_indicators(out->renderer, out->last_dstrect, out->content,
+                                    ds->vsg->get_h(), ds->vsg->get_v(), native_shr);
+        }
+    }
+    return true;
 }
 
 // Only called at a real emulated frame boundary during a STEP batch. Let the
 // active generator consume the stream and retain its sync, flash and PLL state.
 void drain_apple_video(display_state_t *ds) {
-    auto *samples = ds->video_scanner->get_frame_scan();
-    if (!samples->get_count()) return;
-    ds->frame_vsg->open();
-    ds->vsg->generate_frame(samples);
-    ds->frame_vsg->close();
+    if (!ds->video_scanner->get_frame_scan()->get_count()) return;
+    const bool scanner = ds->step_scanner && apple_scanner_available(ds);
+    render_live(ds, scanner, false);
 }
 
 static bool render_snapshot(display_state_t *ds) {
@@ -161,9 +211,7 @@ static bool render_snapshot(display_state_t *ds) {
     auto *vs = ds->video_system;
     if (!ds->step_frame) {
         ds->step_view = std::make_unique<AppleII_View>(ds->char_rom, ds->computer->platform->id);
-        ds->step_frame = std::make_unique<FrameVSG>(FrameVSG::max_width(), FrameVSG::max_height(),
-                                                    vs->renderer, PIXEL_FORMAT);
-        SDL_SetTextureBlendMode(ds->step_frame->get_texture(), SDL_BLENDMODE_NONE);
+        ds->step_frame = std::make_unique<FrameVSG>(vs->renderer);
     }
 
     // Match the live VOC key and IIgs composite/mono paths without borrowing
@@ -178,11 +226,9 @@ static bool render_snapshot(display_state_t *ds) {
     const auto *aux = main && ds->mmu->get_memory_size() >= 0x20000 ? main + 0x10000 : nullptr;
     auto ss = ds->ss;
     if (encoder) ss.monochrome = false; // The encoder suppresses burst for MONOCOLOR.
-    ds->step_frame->open();
     const bool ok = ds->step_view->generate_frame(ss, ds->video_scanner_type, mode,
                                                   main, aux, *ds->step_frame);
-    ds->step_frame->close();
-    if (!ok) return false;
+    if (!ok || !ds->step_frame->upload()) return false;
 
     const bool shr = ds->is_iigs && (ss.new_video & 0x80);
     SDL_Texture *texture = ds->step_frame->get_texture();
@@ -201,6 +247,8 @@ static bool render_snapshot(display_state_t *ds) {
     return present_apple_frame(ds, texture, tint, shr);
 }
 
-bool render_apple_video(display_state_t *ds, bool static_frame) {
-    return static_frame ? render_snapshot(ds) : render_live(ds);
+bool render_apple_video(display_state_t *ds, bool stepping) {
+    if (stepping && !(ds->step_scanner && apple_scanner_available(ds)))
+        return render_snapshot(ds);
+    return render_live(ds, stepping);
 }

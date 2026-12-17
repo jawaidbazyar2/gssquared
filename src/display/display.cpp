@@ -216,7 +216,8 @@ display_state_t::~display_state_t() {
     }
     if (frame_rgb) SDL_DestroyTexture(frame_rgb);
     if (frame_ntsc) SDL_DestroyTexture(frame_ntsc);
-    delete vsg;
+    delete vsgr;
+    delete vsgc;
     delete video_scanner;
     delete char_rom;
 }
@@ -766,10 +767,9 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
     }
 
     // Initialize the VideoScanGenerators with the CharRom, and frame.
-    ds->frame_vsg = new(std::align_val_t(64)) FrameVSG(
-        FrameVSG::max_width(), FrameVSG::max_height(), vs->renderer, PIXEL_FORMAT);
-    ds->vsgr = new VideoScanGenerator_RGB(charrom, true, ds->frame_vsg);
-    ds->vsgc = new VideoScanGenerator_Comp(charrom, false, ds->frame_vsg);
+    ds->frame_vsg = std::make_unique<FrameVSG>(vs->renderer);
+    ds->vsgr = new VideoScanGenerator_RGB(charrom, true, ds->frame_vsg.get());
+    ds->vsgc = new VideoScanGenerator_Comp(charrom, false, ds->frame_vsg.get());
     ds->vsgc->set_render(&ds->mon_ntsc);
 
     if (computer->platform->id == PLATFORM_APPLE_IIE_65816
@@ -790,10 +790,6 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
 
     ds->char_rom = charrom;
  
-    // LINEAR gets us appropriately blurred pixels, NEAREST gets us sharp pixels, PIXELART is sharper pixels that are more accurate
-    // linear/pixelart are set in vs->render_frame.
-    SDL_SetTextureBlendMode(ds->frame_vsg->get_texture(), SDL_BLENDMODE_NONE);
-
     ds->is_iigs = platform_is_iigs(computer->platform->id);
     vs->gscomposite_allowed = ds->is_iigs;
 

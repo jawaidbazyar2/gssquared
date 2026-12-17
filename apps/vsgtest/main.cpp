@@ -6,6 +6,7 @@
  * requires bit-identical full-frame output from both NTSC560 and Monochrome560.
  *
  *   vsgtest          run all checks (exit 1 on any failure)
+ *   vsgtest --bench-frame DRIVER   time CPU raster and upload with an SDL renderer (gpu, metal, ...)
  *   vsgtest --bench  also time generate+render and render alone, old vs new
  *   vsgtest --gpu    also decode every frame with the GPU shader (NtscGpu) and
  *                    compare to the CPU decoders: mono exact, NTSC within 1 per
@@ -35,15 +36,18 @@
 #include "devices/displaypp/ScanBuffer.hpp"
 #include "devices/displaypp/VideoScannerII.hpp"
 #include "devices/displaypp/VideoScannerIIe.hpp"
+#include "devices/displaypp/VideoScannerIIePAL.hpp"
 #include "devices/displaypp/VideoScannerIIgs.hpp"
 #include "devices/displaypp/VideoScanGenerator_Comp.hpp"
 #include "devices/displaypp/render/Monochrome560.hpp"
 #include "devices/displaypp/render/NTSC560.hpp"
+#include "devices/displaypp/render/PackedOnly.hpp"
 #include "mmus/iigs_aux_linear.hpp"
 #include "mmus/mmu_iie.hpp"
 #include "display/NtscGpu.hpp"
 #include "display/GsCompositeGpu.hpp"
 #include "display/GsRgbGpu.hpp"
+#include "display/ScannerIndicator.hpp"
 #include "devices/displaypp/VideoScanGenerator_RGB.hpp"
 #include "NClock.hpp"
 #include "gs2.hpp"
@@ -313,13 +317,17 @@ void run_scenario(Context &ctx, const Scenario &sc, uint32_t seed,
     std::vector<RGBA_t> refN(W * H), refM(W * H), newN(W * H), newM(W * H);
     std::vector<RGBA_t> gpuN(W * H), gpuM(W * H);
 
-    // generate_frame hands its bits to Render::render, which needs an open FrameVSG.
     // Capture the bits instead and decode them into plain buffers.
     struct Capture : Render {
         const FrameBits *bits = nullptr;
         void render_lines(const FrameBits &b, RGBA_t *, uint32_t) override { bits = &b; }
     } capture;
     vsgc.set_render(&capture);
+
+    // The frozen reference ticks before drawing each frame. Prime only this
+    // comparison by one VSYNC so it sees the same phase as the live decoder.
+    bufNew->push({VM_VSYNC, 0, 0, 0, 0});
+    vsgc.generate_frame(bufNew.get());
 
     for (int f = 0; f < sc.frames; f++) {
         for (uint32_t c = 0; c < CYCLES_PER_FRAME; c++) {
@@ -379,9 +387,8 @@ void check_static_view(Context &ctx) {
     if (!renderer) {
         check(false, SDL_GetError());
     } else {
-        FrameVSG frame(W, H, renderer, PIXEL_FORMAT);
+        FrameVSG frame;
         Frame560RGBA page(567, 192, renderer, PIXEL_FORMAT);
-        frame.open();
         page.open();
         std::vector<uint8_t> main(65536), aux(65536);
         std::mt19937 rng(42);
@@ -496,7 +503,6 @@ void check_static_view(Context &ctx) {
               frame.line(35)[191] == colors[3] && frame.line(35)[832] == colors[3] &&
               frame.line(234)[192] == colors[0] && frame.line(235)[192] == colors[3], "SHR palette and border");
         page.close();
-        frame.close();
     }
     SDL_DestroyRenderer(renderer);
     SDL_DestroySurface(surface);
@@ -619,22 +625,12 @@ void check_iigs_timing(Context &ctx) {
     const auto queued = buffer->get_count();
     const auto bus = ctx.mmu->floating_bus_read();
     events = {};
-    SDL_Surface *surface = SDL_CreateSurface(1, 1, PIXEL_FORMAT);
-    SDL_Renderer *renderer = SDL_CreateSoftwareRenderer(surface);
-    check(renderer != nullptr, "snapshot renderer");
-    if (renderer) {
-        FrameVSG frame(W, H, renderer, PIXEL_FORMAT);
-        AppleII_View view(ctx.rom_iie);
-        VideoSoftSwitches ss;
-        ss.new_video = 0x81;
-        const auto *ram = ctx.mmu->get_memory_base();
-        frame.open();
-        check(view.generate_frame(ss, Scanner_AppleIIgs, video_render_mode_t::RGB,
-                                  ram, ram + 0x10000, frame), "snapshot during deferred switch");
-        frame.close();
-    }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
+    FrameVSG snapshot;
+    AppleII_View view(ctx.rom_iie);
+    VideoSoftSwitches ss;
+    ss.new_video = 0x81;
+    check(view.generate_frame(ss, Scanner_AppleIIgs, video_render_mode_t::RGB,
+                              ram, ram + 0x10000, snapshot), "snapshot during deferred switch");
     check(scanner.get_scan_cycle() == 256 * 65 && !events.vbl && !events.qtr && !events.scb &&
           queued && buffer->get_count() == queued && bus == ctx.mmu->floating_bus_read(),
           "debug repaint during deferred switch");
@@ -658,39 +654,293 @@ struct StreamBuilder {
     void load(ScanBuffer *b) const { for (const Scan_t &x : s) b->push(x); }
 };
 
-void check_shr_scanline(Context &ctx) {
-    printf("%-44s ", "RGB: SHR scanline including blanking");
-    static_assert(W >= 65 * 16);
-    SDL_Surface *surface = SDL_CreateSurface(1, 1, PIXEL_FORMAT);
-    SDL_Renderer *renderer = SDL_CreateSoftwareRenderer(surface);
-    if (!renderer) {
-        printf("FAIL software renderer: %s\n", SDL_GetError());
-        failures++;
-    } else {
-        FrameVSG frame(W, H, renderer, PIXEL_FORMAT);
-        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
-        StreamBuilder sb;
-        sb.clock = VS_FL_CLOCK16; // No prior picture byte to establish the clock.
-        sb.hsync();
-        for (int c = 0; c < 65; ++c) {
-            sb.data(c < 59 ? VM_BORDER_COLOR : VM_BLANK, 0, 0x0F);
-        }
-        sb.hsync();
+// Split every text line across calls. Only VSYNC may change the phase,
+// even if a drain is empty or the next frame is already in the FIFO.
+void check_live_flash(Context &ctx, FrameVSG &frame) {
+    Monochrome560 mono(false);
+    VideoScanGenerator_Comp comp(ctx.rom_iie, false, &frame);
+    comp.set_display_shift(false);
+    comp.set_render(&mono);
+    VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+
+    auto check = [&](VideoScanGeneratorIntf &generator, const char *name, int x, int y) {
         auto buf = std::make_unique<ScanBuffer>();
-        sb.load(buf.get());
-        frame.open();
-        std::fill_n(frame.line(1), W, SENTINEL);
-        std::fill_n(frame.line(2), W, SENTINEL);
-        rgb.generate_frame(buf.get());
-        const bool ok = frame.line(1)[59 * 16 - 1] == RGBA_t::make(255, 255, 255, 255)
-                     && frame.line(1)[65 * 16 - 1] == RGBA_t::make(0, 0, 0, 255)
-                     && frame.line(2)[0] == SENTINEL && rgb.get_line_info()[1].clock16;
-        frame.close();
-        if (!ok) failures++;
-        printf("%s\n", ok ? "ok" : "FAIL right border, blanking, or next row");
+        RGBA_t initial{}, steady{};
+        for (int f = 0; f < 31; ++f) {
+            bool ok = generator.generate_frame(buf.get()) == ScanResult::BUFFER_EMPTY;
+            buf->push({VM_HSYNC, 0, 0, 0, 0});
+            buf->push({VM_TEXT40, 0, 0x41, 0, 0xf0});
+            ok &= generator.generate_frame(buf.get()) == ScanResult::BUFFER_EMPTY;
+            buf->push({VM_TEXT40, 0, 0xc1, 0, 0xf0});
+            buf->push({VM_HSYNC, 0, 0, 0, 0});
+            buf->push({VM_VSYNC, 0, 0, 0, 0});
+            if (f % 2) buf->push({VM_BLANK, 0, 0, 0, 0});
+            ok &= generator.generate_frame(buf.get()) == ScanResult::VSYNC_REACHED;
+            ok &= buf->get_count() == unsigned(f % 2);
+            const auto *row = frame.line(y) + x;
+            if (f == 0) {
+                initial = row[0];
+                steady = row[14];
+            }
+            ok &= (row[0] != initial) == (f >= 15 && f < 30);
+            ok &= row[14] == steady;
+            if (!ok) {
+                printf("FAIL %s live flash or drain result at frame %d\n", name, f);
+                ++failures;
+                return;
+            }
+        }
+        printf("%-44s ok\n", name);
+    };
+    check(comp, "Composite: flash on VSYNC", 168, 35);
+    check(rgb, "RGB: flash on VSYNC", 0, 1);
+}
+
+// Alternate decoders at real IIgs VSYNCs. Stop on the first picture byte
+// each time, with the CPU clock, bus and interrupt source held still.
+void check_scanner_handoff(Context &ctx) {
+    VideoScannerIIgs scanner(ctx.mmu);
+    scanner.initialize();
+    scanner.set_text();
+    scanner.set_text_fg(15);
+    scanner.set_text_bg(0);
+    std::fill_n(ctx.mmu->get_memory_base() + 0x400, 1024, 0x41); // flashing A
+    unsigned vbl = 0;
+    scanner.set_irq_handler({[](void *p, VideoScannerEvent event) {
+        if (event == VS_EVENT_VBL) ++*static_cast<unsigned *>(p);
+    }, &vbl});
+    FrameVSG frame;
+    Monochrome560 mono(false);
+    VideoScanGenerator_Comp comp(ctx.rom_iie, false, &frame);
+    comp.set_display_shift(false);
+    comp.set_render(&mono);
+    VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+    VideoScanGeneratorIntf *active = &comp;
+    auto *buf = scanner.get_frame_scan();
+    RGBA_t initial{};
+    bool ok = true;
+    for (unsigned f = 1; f <= 31 && ok; ++f) {
+        // Queue two cycles past VSYNC, as can happen within an instruction.
+        while (scanner.get_scan_cycle() != 228 * 65 + 2) scanner.video_cycle();
+        ok &= active->generate_frame(buf) == ScanResult::VSYNC_REACHED;
+        ok &= active->has_completed_frame() && buf->get_count() == 2;
+        frame.darken();
+        auto *previous = active;
+        if (active == &comp) active = &rgb;
+        else active = &comp;
+        active->continue_after_vsync(*previous);
+        ok &= !active->has_completed_frame() && active->get_h() == 52 && active->get_v() == 0;
+        while (scanner.get_scan_cycle() != 26) scanner.video_cycle();
+        const auto bus = ctx.mmu->floating_bus_read();
+        auto step = [&] { return active == &rgb ? rgb.generate_step(buf) : comp.generate_step(buf, mono); };
+        ok &= step() && !buf->get_count();
+        for (int i = 0; i < 60; ++i) ok &= !step();
+        ok &= scanner.get_scan_cycle() == 26 && bus == ctx.mmu->floating_bus_read() && vbl == f;
+        ok &= active->get_h() == 13 && active->get_v() == 35;
+        const auto pixel = frame.line(35)[168];
+        if (f == 1) initial = pixel;
+        ok &= (pixel != initial) == (f >= 15 && f < 30);
+        if (!ok) printf("FAIL scanner handoff at VSYNC %u\n", f);
     }
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
+    if (!ok) ++failures;
+    printf("%-44s %s\n", "IIgs: scanner handoff, flash, bus and VBL", ok ? "ok" : "FAIL");
+}
+
+// Feed the same real scanner output to a frame-at-a-time decoder and a
+// debugger stopping after every command, even within a single SHR cycle.
+void check_incremental_rgb(Context &ctx) {
+    fill_ram(ctx.mmu, 7);
+    auto run = [&](const char *name, VideoScannerII &scanner, bool gs = false) {
+        FrameVSG whole, stepped;
+        VideoScanGenerator_RGB ref(ctx.rom_iie, true, &whole), rgb(ctx.rom_iie, true, &stepped);
+        ref.set_pll_enabled(gs, gs);
+        rgb.set_pll_enabled(gs, gs);
+        auto batch = std::make_unique<ScanBuffer>();
+        auto single = std::make_unique<ScanBuffer>();
+        auto *stream = scanner.get_frame_scan();
+        unsigned frames = 0;
+        bool ok = true;
+        for (unsigned i = 0; i < scanner.get_frame_cycles() * 3 && ok; ++i) {
+            const unsigned h = scanner.get_hcount(), v = scanner.get_vcount();
+            scanner.video_cycle();
+            while (stream->get_count()) {
+                const auto sample = stream->pull();
+                batch->push(sample);
+                single->push(sample);
+                const bool sync = sample.mode == VM_VSYNC;
+                const auto slot = rgb.get_h();
+                ok &= rgb.generate_frame(single.get()) ==
+                      (sync ? ScanResult::VSYNC_REACHED : ScanResult::BUFFER_EMPTY);
+                if (sample.mode == VM_SHR_MODE || sample.mode == VM_SHR_PALETTE)
+                    ok &= rgb.get_h() == slot;
+                if (!sync) continue;
+
+                ok &= ref.generate_frame(batch.get()) == ScanResult::VSYNC_REACHED;
+                ok &= rgb.get_h() == 52 && rgb.get_v() == 0;
+                ok &= !std::memcmp(whole.data(), stepped.data(), W * H * sizeof(RGBA_t));
+                ok &= !std::memcmp(ref.get_line_info(), rgb.get_line_info(),
+                                   H * sizeof(VideoScanGenerator_RGB::LineInfo));
+                const auto &a = ref.get_rgb_timing(), &b = rgb.get_rgb_timing();
+                ok &= a.valid == b.valid && a.complete == b.complete && ref.pll_phase() == rgb.pll_phase();
+                ok &= !std::memcmp(a.clock_mask, b.clock_mask, sizeof(a.clock_mask));
+                ok &= !std::memcmp(a.shift, b.shift, sizeof(a.shift));
+                ++frames;
+            }
+            // After the first HSYNC, the next slot tracks the physical cycle.
+            // PAL omits 50 extra blank lines from the display stream.
+            if (i >= 12 && !(v >= 256 && v < 306 && scanner.get_frame_cycles() == 312 * 65))
+                ok &= rgb.get_h() == (h + 53) % 65;
+            if (frames && v == 0 && h == 25) ok &= rgb.get_v() == 35 && rgb.get_h() == 13;
+            if (!ok) printf("FAIL %s at cycle %u (row %u slot %u)\n", name, i, rgb.get_v(), rgb.get_h());
+        }
+        ok &= frames == 3;
+        if (!ok) ++failures;
+        printf("%-44s %s\n", name, ok ? "ok" : "FAIL");
+    };
+
+    VideoScannerII ii(ctx.mmu);
+    ii.initialize();
+    ii.set_graf(); ii.set_hires();
+    run("RGB: II HGR single-command drains", ii);
+    VideoScannerIIe iie(ctx.mmu);
+    iie.initialize();
+    iie.set_graf(); iie.set_hires(); iie.set_80col(); iie.set_dblres();
+    run("RGB: IIe DHGR single-command drains", iie);
+    VideoScannerIIePAL pal(ctx.mmu);
+    pal.initialize();
+    pal.set_text(); pal.set_80col();
+    run("RGB: PAL IIe TEXT80 single-command drains", pal);
+    VideoScannerIIgs gs(ctx.mmu);
+    gs.initialize();
+    gs.set_shr();
+    run("RGB: IIgs SHR single-command drains", gs, true);
+
+    // A preview covers the full cell, leaves the next one untouched, and
+    // preserves the pending decoder bits until a real neighbor arrives.
+    for (auto mode : {VM_HIRES, VM_DHIRES}) {
+        FrameVSG frame;
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        auto buf = std::make_unique<ScanBuffer>();
+        std::fill_n(frame.line(0), W, SENTINEL);
+        buf->push({uint8_t(mode), 0x55, 0xAA, 0, 0});
+        rgb.generate_frame(buf.get());
+        const auto *row = frame.line(0);
+        if (std::find(row, row + 14, SENTINEL) != row + 14 || row[14] != SENTINEL ||
+            !rgb.get_line_info()[0].burst || rgb.get_h() != 1 || frame.horizontal_position() >= 14) {
+            printf("FAIL partial RGB preview for mode %d\n", mode);
+            ++failures;
+        }
+    }
+}
+
+void check_scanner_indicators() {
+    SDL_Surface *surface = SDL_CreateSurface(768, 512, PIXEL_FORMAT);
+    SDL_Renderer *renderer = surface ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+    bool ok = renderer != nullptr;
+    const auto black = RGBA_t::make(0, 0, 0);
+    const auto white = RGBA_t::make(255, 255, 255);
+    auto pixel = [&](int x, int y) {
+        auto *row = static_cast<uint8_t *>(surface->pixels) + y * surface->pitch;
+        return reinterpret_cast<RGBA_t *>(row)[x];
+    };
+    for (bool shr : {false, true}) {
+        for (int scale : {1, 2}) {
+            const int cycle = (shr ? 8 : 7) * scale;
+            const int lines = shr ? 200 : 192;
+            const SDL_FRect frame{8, 10, 46.f * cycle, (lines + 40.f) * scale};
+            const SDL_FRect picture{8 + 3.f * cycle, 10 + 19.f * scale, 40.f * cycle, float(lines * scale)};
+            const int x = 8 + 23 * cycle, y = 10 + 119 * scale;
+            for (auto border : AppleIIgs::TEXT_COLORS) {
+                if (!ok) break;
+                SDL_SetRenderDrawColor(renderer, border.r, border.g, border.b, 255);
+                SDL_RenderClear(renderer);
+                draw_scanner_indicators(renderer, frame, picture, 32, 135, shr);
+                SDL_RenderPresent(renderer);
+                for (int py : {16, int(frame.y + frame.h) - 6}) {
+                    ok &= pixel(x - 1, py) == border && pixel(x + cycle, py) == border;
+                    ok &= pixel(x, py) == black && pixel(x + cycle - 1, py) == black;
+                    ok &= pixel(x + cycle / 2, py) == white;
+                }
+                for (int px : {14, int(frame.x + frame.w) - 6}) {
+                    ok &= pixel(px, y - 1) == black && pixel(px, y + scale) == black;
+                    ok &= pixel(px, y) == white && pixel(px, y + scale - 1) == white;
+                }
+                // Even at the corners during blanking, leave the picture intact.
+                draw_scanner_indicators(renderer, frame, picture, 0, 0, shr);
+                draw_scanner_indicators(renderer, frame, picture, 64, 262, shr);
+                SDL_RenderPresent(renderer);
+                ok &= pixel(10, 16) == white && pixel(int(frame.x + frame.w) - 3,
+                                                       int(frame.y + frame.h) - 6) == white;
+                for (int py = picture.y; py < picture.y + picture.h; ++py)
+                    for (int px = picture.x; px < picture.x + picture.w; ++px)
+                        ok &= pixel(px, py) == border;
+            }
+        }
+    }
+    if (renderer) SDL_DestroyRenderer(renderer);
+    if (surface) SDL_DestroySurface(surface);
+    if (!ok) ++failures;
+    printf("%-44s %s\n", "Scanner: all border colors, legacy and SHR", ok ? "ok" : "FAIL");
+}
+
+void check_scanner_step(Context &ctx) {
+    FrameVSG frame;
+    VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+    auto buf = std::make_unique<ScanBuffer>();
+    auto sync = [&] { buf->push({VM_VSYNC, 0, 0, 0, 0}); };
+    auto line = [&] { buf->push({VM_HSYNC, 0, 0, 0, 0}); };
+    auto white = [&] { buf->push({VM_LORES, 0, 0xff, 0, 0}); };
+    const auto full = RGBA_t::make(255, 255, 255);
+    const auto dim = RGBA_t::make(127, 127, 127);
+    const auto *row = frame.line(1);
+
+    // RUN leaves a complete bright frame and part of the next frame queued.
+    line(); white(); white(); sync(); line(); white();
+    bool ok = rgb.generate_frame(buf.get()) == ScanResult::VSYNC_REACHED;
+    ok &= row[0] == full && row[27] == full && buf->get_count() == 2;
+    ok &= rgb.generate_step(buf.get()) && !buf->get_count();
+    ok &= row[0] == full && row[13] == full && row[14] == dim && row[27] == dim;
+    // Idle repaints and switching back from a static snapshot leave it alone.
+    for (int i = 0; i < 60; ++i) ok &= !rgb.generate_step(buf.get());
+    ok &= row[0] == full && row[14] == dim && rgb.get_h() == 1 && rgb.get_v() == 1;
+    white();
+    ok &= rgb.generate_step(buf.get()) && row[27] == full;
+    // A large step crosses multiple syncs, including an exact stop at VSYNC.
+    sync(); line(); white(); white(); sync();
+    ok &= rgb.generate_step(buf.get()) && !buf->get_count() && row[27] == dim;
+    ok &= !rgb.generate_step(buf.get()) && row[0] == dim;
+    // Resume normal presentation and re-enter at a sync with no samples queued.
+    line(); white(); white(); sync();
+    ok &= rgb.generate_frame(buf.get()) == ScanResult::VSYNC_REACHED && row[27] == full;
+    ok &= rgb.generate_step(buf.get()) && row[27] == dim;
+    ok &= !rgb.generate_step(buf.get()) && row[27] == dim;
+    if (!ok) ++failures;
+    printf("%-44s %s\n", "RGB: scanner entry, idle, VSYNC and resume", ok ? "ok" : "FAIL");
+}
+
+void check_shr_scanline(Context &ctx) {
+    static_assert(W >= 65 * 16);
+    FrameVSG frame;
+    check_live_flash(ctx, frame);
+    printf("%-44s ", "RGB: SHR scanline including blanking");
+    VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+    StreamBuilder sb;
+    sb.clock = VS_FL_CLOCK16; // No prior picture byte to establish the clock.
+    sb.hsync();
+    for (int c = 0; c < 65; ++c) {
+        sb.data(c < 59 ? VM_BORDER_COLOR : VM_BLANK, 0, 0x0F);
+    }
+    sb.hsync();
+    auto buf = std::make_unique<ScanBuffer>();
+    sb.load(buf.get());
+    std::fill_n(frame.line(1), W, SENTINEL);
+    std::fill_n(frame.line(2), W, SENTINEL);
+    rgb.generate_frame(buf.get());
+    const bool ok = frame.line(1)[59 * 16 - 1] == RGBA_t::make(255, 255, 255, 255)
+                 && frame.line(1)[65 * 16 - 1] == RGBA_t::make(0, 0, 0, 255)
+                 && frame.line(2)[0] == SENTINEL && rgb.get_line_info()[1].clock16;
+    if (!ok) failures++;
+    printf("%s\n", ok ? "ok" : "FAIL right border, blanking, or next row");
 }
 
 static const RGBA_t PLL_WHITE = RGBA_t::make(0xFF, 0xFF, 0xFF, 0xFF);
@@ -1086,15 +1336,7 @@ void check_iigs_rgb_pll(Context &ctx) {
         return std::fabs(a - b) <= 1e-9 * std::max(1.0, std::fabs(b));
     };
 
-    SDL_Surface *surface = SDL_CreateSurface(1, 1, PIXEL_FORMAT);
-    SDL_Renderer *renderer = SDL_CreateSoftwareRenderer(surface);
-    if (!renderer) {
-        fail(SDL_GetError());
-        printf("\n");
-        return;
-    }
-    FrameVSG frame(W, H, renderer, PIXEL_FORMAT);
-    frame.open();
+    FrameVSG frame;
 
     auto render = [&](VideoScanGenerator_RGB &rgb, const StreamBuilder &sb, int y0, int y1) {
         for (int y = y0; y <= y1; ++y) std::fill_n(frame.line(y), W, SENTINEL);
@@ -1389,9 +1631,6 @@ void check_iigs_rgb_pll(Context &ctx) {
     printf("%s\n", failures == before ? "ok" : "");
     check_rgb_mode_switches(ctx, frame);
     check_packed_rgb(ctx, frame);
-    frame.close();
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroySurface(surface);
 }
 
 void check_bounds(Context &ctx) {
@@ -1653,11 +1892,33 @@ std::vector<Scan_t> gs_border_frame(uint32_t k, uint8_t border) {
     return sb.s;
 }
 
+void check_partial_upload(Context &ctx) {
+    Gpu &gpu = *ctx.gpu;
+    FrameVSG frame(gpu.renderer);
+    VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+    auto buf = std::make_unique<ScanBuffer>();
+    std::vector<RGBA_t> pixels(W * H);
+    auto drain = [&](uint8_t color) {
+        buf->push({VM_LORES, 0, color, 0, 0});
+        return rgb.generate_frame(buf.get()) == ScanResult::BUFFER_EMPTY &&
+               frame.upload() && gpu.copy_readback(frame.get_texture(), pixels);
+    };
+    buf->push({VM_HSYNC, 0, 0, 0, 0});
+    const auto black = RGBA_t::make(0, 0, 0);
+    bool ok = drain(0x11) && pixels[W] != black && pixels[W + 14] == black;
+    const auto first = pixels[W];
+    ok = ok && drain(0x22) && pixels[W] == first && pixels[W + 13] == first &&
+         pixels[W + 14] != first && pixels[W + 14] != black &&
+         pixels[W + 27] == pixels[W + 14] && pixels[W + 28] == black;
+    printf("%-44s %s\n", "RGB: partial scan across two uploads", ok ? "ok" : "FAIL");
+    if (!ok) ++failures;
+}
+
 void check_gscomposite_rgb(Context &ctx) {
     printf("%-44s ", "gscomposite: RGB line info, border, MONOCOLOR");
     int before = failures;
     Gpu &gpu = *ctx.gpu;
-    FrameVSG frame(W, H, gpu.renderer, PIXEL_FORMAT);
+    FrameVSG frame(gpu.renderer);
     VideoScanGenerator_RGB vsgr(ctx.rom_iie, true, &frame);
     vsgr.set_composite_encode(true);
     auto buf = std::make_unique<ScanBuffer>();
@@ -1666,9 +1927,8 @@ void check_gscomposite_rgb(Context &ctx) {
     auto run = [&](uint32_t k, uint8_t border) {
         buf->clear();
         for (const Scan_t &s : gs_border_frame(k, border)) buf->push(s);
-        frame.open();
         vsgr.generate_frame(buf.get());
-        frame.close();
+        if (!frame.upload()) gs_fail(SDL_GetError());
     };
 
     // Colorburst follows the line's mode; border-only lines keep the last value.
@@ -1844,9 +2104,160 @@ std::vector<Scan_t> capture_frame(Context &ctx, ScannerKind k, const std::functi
     return std::vector<Scan_t>(all.begin() + vs[0] + 1, all.begin() + vs[1] + 1);
 }
 
+void check_incremental_composite(Context &ctx) {
+    using S = VideoScannerII;
+    const int before = failures;
+    auto buf = std::make_unique<ScanBuffer>();
+    PackedOnly packed;
+
+    // A GPU-rendered frame has no CPU pixels. Reconstruct it on entry,
+    // then reveal successive 14-dot cells across packed word boundaries.
+    {
+        FrameVSG frame;
+        Monochrome560 mono;
+        VideoScanGenerator_Comp gen(ctx.rom_iie, false, &frame);
+        gen.set_render(&packed);
+        for (int i = 0; i < 40; ++i) buf->push({VM_LORES, 0, 0xff, 0, 0});
+        buf->push({VM_HSYNC, 0, 0, 0, 0});
+        buf->push({VM_VSYNC, 0, 0, 0, 0});
+        buf->push({VM_HSYNC, 0, 0, 0, 0});
+        gen.generate_frame(buf.get());
+        const auto *row = frame.line(35) + 168;
+        bool ok = row[0] == PLL_BLACK && buf->get_count() == 1;
+        ok &= gen.generate_step(buf.get(), mono);
+        const auto dim = RGBA_t::make(127, 127, 127);
+        for (int n = 1; n <= 40; ++n) {
+            buf->push({VM_LORES, 0, 0xff, 0, 0});
+            ok &= gen.generate_step(buf.get(), mono);
+            ok &= !gen.generate_step(buf.get(), mono);
+            for (int x = 0; x < 560; ++x)
+                ok &= row[x] == (x < 14 * n ? PLL_WHITE : dim);
+        }
+        if (!ok) { ++failures; printf("FAIL composite packed entry or partial word\n"); }
+    }
+
+    const bool old_shift = ctx.ntsc->get_shift_enabled();
+    auto check = [&](const char *name, ScannerKind kind, const std::function<void(S *)> &setup) {
+        const auto scans = capture_frame(ctx, kind, setup);
+        const bool shift = kind == SC_IIE;
+        Monochrome560 mono(shift);
+        ctx.ntsc->set_shift_enabled(shift);
+        for (ScanlineRenderer *decoder : {static_cast<ScanlineRenderer *>(ctx.ntsc),
+                                          static_cast<ScanlineRenderer *>(&mono)}) {
+            FrameVSG full, stepped;
+            auto *rom = kind == SC_II ? ctx.rom_ii : ctx.rom_iie;
+            VideoScanGenerator_Comp ref(rom, false, &full), gen(rom, false, &stepped);
+            ref.set_display_shift(shift);
+            gen.set_display_shift(shift);
+            ref.set_render(decoder);
+            gen.set_render(&packed);
+            load_span(scans, buf.get(), 0, scans.size());
+            bool ok = ref.generate_frame(buf.get()) == ScanResult::VSYNC_REACHED;
+            for (size_t i = 0; i + 1 < scans.size(); ++i) {
+                buf->push(scans[i]);
+                ok &= gen.generate_step(buf.get(), *decoder);
+            }
+            ok &= gen.get_h() == 52 && gen.get_v() == 262;
+            ok &= !std::memcmp(full.data(), stepped.data(), W * H * sizeof(RGBA_t));
+            ok &= !std::memcmp(ref.get_frame_bits()->words, gen.get_frame_bits()->words,
+                               sizeof(FrameBits::words));
+            buf->push(scans.back());
+            ok &= gen.generate_step(buf.get(), *decoder);
+            full.darken();
+            ok &= gen.get_h() == 52 && gen.get_v() == 0;
+            ok &= !std::memcmp(full.data(), stepped.data(), W * H * sizeof(RGBA_t));
+
+            // Resume in the middle of a packed word. The GPU must receive
+            // precisely the same bits as it would have in an uninterrupted run.
+            const size_t cut = scans.size() / 2 + 3;
+            load_span(scans, buf.get(), 0, cut);
+            gen.generate_step(buf.get(), *decoder);
+            load_span(scans, buf.get(), cut, scans.size());
+            gen.generate_frame(buf.get());
+            load_span(scans, buf.get(), 0, scans.size());
+            ref.generate_frame(buf.get());
+            ok &= !std::memcmp(ref.get_frame_bits()->words, gen.get_frame_bits()->words,
+                               sizeof(FrameBits::words));
+            if (!ok) {
+                ++failures;
+                printf("FAIL composite %s %s\n", name, decoder == &mono ? "mono" : "NTSC");
+            }
+        }
+    };
+    check("II LORES", SC_II, [](S *s) { s->set_graf(); s->set_lores(); });
+    check("IIe TEXT80", SC_IIE, [](S *s) { s->set_text(); s->set_80col(); });
+    check("IIe mixed HGR", SC_IIE, [](S *s) { s->set_graf(); s->set_hires(); s->set_mixed(); });
+    check("IIe DHGR", SC_IIE, [](S *s) { s->set_graf(); s->set_hires(); s->set_80col(); s->set_dblres(); });
+    check("IIgs HGR", SC_IIGS, [](S *s) { s->set_graf(); s->set_hires(); });
+    ctx.ntsc->set_shift_enabled(old_shift);
+    printf("%-44s %s\n", "Composite: NTSC and mono single-command drains", failures == before ? "ok" : "FAIL");
+}
+
 double ns_now() {
     return (double)std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Measure generation through upload submission, plus completed offscreen draws
+// in batches. A one-pixel readback fences each batch without window vsync.
+bool bench_frame(Context &ctx, SDL_Renderer *renderer) {
+    constexpr int batches = 31, frames = 24;
+    FrameVSG frame(renderer);
+    SDL_Texture *target = SDL_CreateTexture(renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, W, H);
+    if (!target || !SDL_SetRenderTarget(renderer, target) ||
+        !SDL_SetTextureBlendMode(frame.get_texture(), SDL_BLENDMODE_NONE)) return false;
+    auto buf = std::make_unique<ScanBuffer>();
+    for (bool shr : {false, true}) {
+        const auto scans = capture_frame(ctx, shr ? SC_IIGS : SC_IIE, [shr](VideoScannerII *s) {
+            if (shr) s->set_shr();
+            else { s->set_graf(); s->set_hires(); }
+        });
+        VideoScanGenerator_RGB rgb(ctx.rom_iie, true, &frame);
+        VideoScanGenerator_Comp comp(ctx.rom_iie, false, &frame);
+        comp.set_render(ctx.ntsc);
+        VideoScanGeneratorIntf *generator = shr ? static_cast<VideoScanGeneratorIntf *>(&rgb) : &comp;
+        std::vector<double> submit, completed;
+        for (int batch = -3; batch < batches; ++batch) {
+            const double start = ns_now();
+            double cpu = 0;
+            for (int i = 0; i < frames; ++i) {
+                for (const auto &sample : scans) buf->push(sample);
+                const double t = ns_now();
+                generator->generate_frame(buf.get());
+                if (!frame.upload()) return false;
+                cpu += ns_now() - t;
+                if (!SDL_RenderTexture(renderer, frame.get_texture(), nullptr, nullptr)) return false;
+            }
+            SDL_Rect pixel{320, 120, 1, 1};
+            SDL_Surface *readback = SDL_RenderReadPixels(renderer, &pixel);
+            if (!readback) return false;
+            SDL_DestroySurface(readback);
+            if (batch >= 0) {
+                submit.push_back(cpu / frames / 1000);
+                completed.push_back((ns_now() - start) / frames / 1000);
+            }
+        }
+        std::sort(submit.begin(), submit.end());
+        std::sort(completed.begin(), completed.end());
+        printf("FrameVSG %s %s (%dx%d frames): median us/frame gen+upload %.2f, full batch %.2f\n",
+               SDL_GetRendererName(renderer), shr ? "IIgs SHR" : "IIe CPU NTSC", batches, frames,
+               submit[batches/2], completed[batches/2]);
+    }
+    SDL_SetRenderTarget(renderer, nullptr);
+    SDL_DestroyTexture(target);
+    return true;
+}
+
+int run_frame_bench(Context &ctx, const char *driver) {
+    if (!SDL_Init(SDL_INIT_VIDEO)) return 2;
+    SDL_Window *window = SDL_CreateWindow("FrameVSG benchmark", W, H, SDL_WINDOW_HIDDEN);
+    SDL_Renderer *renderer = window ? SDL_CreateRenderer(window, driver) : nullptr;
+    bool ok = renderer && bench_frame(ctx, renderer);
+    if (!ok) fprintf(stderr, "FrameVSG benchmark failed: %s\n", SDL_GetError());
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return ok ? 0 : 1;
 }
 
 void bench(Context &ctx) {
@@ -1952,13 +2363,15 @@ void bench_gpu(Context &ctx) {
 } // namespace
 
 int main(int argc, char **argv) {
+    const char *frame_driver = nullptr;
     bool do_bench = false;
     bool do_gpu = false;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--bench") == 0) do_bench = true;
+        else if (strcmp(argv[i], "--bench-frame") == 0 && i + 1 < argc) frame_driver = argv[++i];
         else if (strcmp(argv[i], "--gpu") == 0) do_gpu = true;
         else {
-            printf("usage: %s [--bench] [--gpu]\n", argv[0]);
+            printf("usage: %s [--bench] [--gpu] [--bench-frame DRIVER]\n", argv[0]);
             return 2;
         }
     }
@@ -1986,6 +2399,7 @@ int main(int argc, char **argv) {
     Monochrome560 mono;
     Context ctx{ mmu, &rom_ii, &rom_iie, &ntsc, &mono };
 
+    if (frame_driver) return run_frame_bench(ctx, frame_driver);
     Gpu gpu;
     if (do_gpu) {
         if (gpu.init()) {
@@ -2001,15 +2415,21 @@ int main(int argc, char **argv) {
     check_geometry(ctx);
     check_bounds(ctx);
     check_shr_scanline(ctx);
+    check_incremental_rgb(ctx);
+    check_scanner_step(ctx);
+    check_incremental_composite(ctx);
+    check_scanner_indicators();
     check_iigs_rgb_pll(ctx);
     check_static_view(ctx);
     check_an3(ctx);
     check_iigs_timing(ctx);
+    check_scanner_handoff(ctx);
     check_colorburst_latency(ctx);
     check_colorburst_partial(ctx);
     if (ctx.gpu && ctx.gpu->rgb_ok && ctx.gpu->src) check_rgb_mapping(*ctx.gpu);
     if (ctx.gpu && ctx.gpu->gs_ok && ctx.gpu->src) {
         check_gscomposite_image(ctx);
+        check_partial_upload(ctx);
         check_gscomposite_rgb(ctx);
     } else if (ctx.gpu) {
         printf("gscomposite: SKIPPED (GS Composite shader unavailable)\n");

@@ -435,7 +435,7 @@ bool run_one_frame(computer_t *computer) {
         /* Execute Device Frames - 60 fps */
         MEASURE(computer->device_times, computer->device_frame_dispatcher->dispatch());
 
-        // Static repaint reads current RAM and switches, leaving partial scans queued.
+        // The Apple layer chooses a RAM snapshot or drains real scans up to this stop.
         MEASURE(computer->display_times, computer->video_system->frame(true));
         computer->debug_window->render();
 

@@ -91,40 +91,35 @@ void VideoScanGenerator_Comp::build_patterns(bool delayEnabled)
 
 
 
-void VideoScanGenerator_Comp::generate_frame(ScanBuffer *frame_scan)
+ScanResult VideoScanGenerator_Comp::generate_frame(ScanBuffer *frame_scan)
 {
-    /* mode = { .p = 0 }; 
-    palette = { .colors = {0} };
-    lastpixel = {0};
+    const auto result = consume(frame_scan, nullptr);
+    render->render(*frame_bits, frame_vsg);
+    return result;
+}
 
-    hcount = 0;
-    vcount = 0;
-    
-    lastByte = 0x00; // for hires
-    
-    color_delay_mask = 0xFF;
-
-    palette_index = 0; // reset to 0 each scanline.
-    modeChecks = true; */
-
-    uint64_t fcnt = frame_scan->get_count();
-/*     if (fcnt == 0) {
-        printf("Warning: no data in ScanBuffer\n");
-        return;
-    } */
-    
-    /* if (dump_next_frame) {
-        saveScanBufferToFile(frame_scan, "scan_buffer.txt");
-        dump_next_frame = false;
-    } */
-
-    flash_counter++;
-    if (flash_counter > 14) {
-        flash_state = !flash_state;
-        flash_counter = 0;
+bool VideoScanGenerator_Comp::generate_step(ScanBuffer *samples, ScanlineRenderer &decoder)
+{
+    const bool changed = at_vsync || samples->get_count();
+    if (at_vsync) {
+        // GPU playback retains the complete packed frame. Decode it once
+        // before the next HSYNC starts clearing its rows for reuse.
+        decoder.render(*frame_bits, frame_vsg);
+        frame_vsg->darken();
+        at_vsync = false;
     }
+    while (samples->get_count()) {
+        if (consume(samples, &decoder) == ScanResult::VSYNC_REACHED)
+            frame_vsg->darken();
+    }
+    return changed;
+}
 
-
+ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRenderer *preview)
+{
+    uint64_t fcnt = frame_scan->get_count();
+    if (!fcnt) return ScanResult::BUFFER_EMPTY;
+    at_vsync = false;
     while (fcnt--) {
         Scan_t scan = frame_scan->pull();
         const bool mode_fallback = modeChecks && scan.mode <= VM_DHIRES;
@@ -140,22 +135,29 @@ void VideoScanGenerator_Comp::generate_frame(ScanBuffer *frame_scan)
             eff_mode = (scan.flags & VS_FL_80COL) ? VM_TEXT80 : VM_TEXT40; // or TEXT80 depending on mode..
         }
 
+        // Sync and IIgs palette commands take no additional raster cycles.
+        if (eff_mode <= VM_SHR || eff_mode == VM_BLANK || eff_mode == VM_BORDER_COLOR)
+            ++beam_h;
+        if (eff_mode == VM_HSYNC || eff_mode == VM_VSYNC) {
+            flush_line();
+            if (preview && cur && hcount)
+                preview->render_prefix(*frame_bits, *frame_vsg, vcount, hcount);
+        }
+
         switch (eff_mode) {
             case VM_BLANK:
                 //frame_vsg->advance(scanner_freq); // advance by scanner_freq pixels
                 break;
             case VM_VSYNC:  // end of frame
-                    flush_line();
                     vcount = 0;
                     beam_v = 0;
-                    beam_h = 0;
                     select_line(vcount);
                     sawdata = false;
-                    fcnt=0;
-                    break;
+                    advance_flash_on_vsync();
+                    at_vsync = !preview;
+                    return ScanResult::VSYNC_REACHED;
 
             case VM_HSYNC: {
-                    flush_line();
                     lastByte = 0x00; // for hires
                     hcount = 0; if (sawdata) vcount++;
                     beam_h = 0; beam_v++;
@@ -399,10 +401,11 @@ void VideoScanGenerator_Comp::generate_frame(ScanBuffer *frame_scan)
         }
     }
 
-    // TODO: insert here call to the selected renderer.
-    // save our hloc/scanline.
-    // call renderer
-    render->render(*frame_bits, frame_vsg);
-    // restore hloc/scanline.
+    if (preview && cur && hcount) {
+        // Expose the unfinished 32-bit word without consuming it. The next
+        // drain continues at the same bit offset, even after a one-cell step.
+        publish_word();
+        preview->render_prefix(*frame_bits, *frame_vsg, vcount, hcount);
+    }
+    return ScanResult::BUFFER_EMPTY;
 }
-

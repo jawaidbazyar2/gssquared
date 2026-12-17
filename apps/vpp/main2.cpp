@@ -290,16 +290,6 @@ int main(int argc, char **argv) {
         return 1;
     } */
 
-    // used for partial updates, screen capture.
-    constexpr auto frame_width = FrameVSG::max_width();
-    constexpr auto frame_height = FrameVSG::max_height();
-    SDL_Texture *stage2 = SDL_CreateTexture(renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, frame_width, frame_height);
-    if (!stage2) {
-        printf("Failed to create txt_shr\n");
-        printf("SDL Error: %s\n", SDL_GetError());
-        return 1;
-    }
-
     if (!SDL_SetRenderVSync(renderer, SDL_RENDERER_VSYNC_DISABLED)) {
         printf("Failed to set render vsync\n");
         printf("SDL Error: %s\n", SDL_GetError());
@@ -381,10 +371,10 @@ int main(int argc, char **argv) {
     video_scanner_iigs->initialize();
     video_scanner_iigs->set_border_color(0x0F);
 
-    FrameVSG *fr_vsg = new(std::align_val_t(64)) FrameVSG(frame_width, frame_height, renderer, PIXEL_FORMAT);
-    fr_vsg->clear(RGBA_t::make(0xE0, 0x00, 0x00, 0xFF));
-    VideoScanGenerator_RGB *vsgr = new VideoScanGenerator_RGB(&iie_rom, false, fr_vsg);
-    VideoScanGenerator_Comp *vsgc = new VideoScanGenerator_Comp(&iie_rom, false, fr_vsg);
+    FrameVSG fr_vsg(renderer);
+    fr_vsg.clear(RGBA_t::make(0xE0, 0x00, 0x00, 0xFF));
+    VideoScanGenerator_RGB *vsgr = new VideoScanGenerator_RGB(&iie_rom, false, &fr_vsg);
+    VideoScanGenerator_Comp *vsgc = new VideoScanGenerator_Comp(&iie_rom, false, &fr_vsg);
     VideoScanGeneratorIntf *vsg = vsgr;
 
     vsgc->set_render(&ntsc_render);
@@ -550,7 +540,7 @@ int main(int argc, char **argv) {
                     case SDLK_N:
                         render_mode = 2;
                         vsgc->set_render(&ntsc_render);
-                        SDL_SetTextureColorMod(fr_vsg->get_texture(), 0xFF, 0xFF, 0xFF);
+                        SDL_SetTextureColorMod(fr_vsg.get_texture(), 0xFF, 0xFF, 0xFF);
                         break;
                     
                     case SDLK_M:
@@ -560,13 +550,13 @@ int main(int argc, char **argv) {
                         } else {
                             render_mode = 1;
                             vsgc->set_render(&monochrome);
-                            SDL_SetTextureColorMod(fr_vsg->get_texture(), 0x00, 0xFF, 0x00);
+                            SDL_SetTextureColorMod(fr_vsg.get_texture(), 0x00, 0xFF, 0x00);
                         }
                         break;
                     
                     case SDLK_R:
                         render_mode = 3;
-                        SDL_SetTextureColorMod(fr_vsg->get_texture(), 0xFF, 0xFF, 0xFF);
+                        SDL_SetTextureColorMod(fr_vsg.get_texture(), 0xFF, 0xFF, 0xFF);
                         break;
 
                     case SDLK_A:
@@ -587,7 +577,7 @@ int main(int argc, char **argv) {
                     
                     case SDLK_P:
                         sharpness = (sharpness + 1) % 3;
-                        SDL_SetTextureScaleMode(fr_vsg->get_texture(), scales[sharpness]);
+                        SDL_SetTextureScaleMode(fr_vsg.get_texture(), scales[sharpness]);
                         
                         //SDL_SetTextureScaleMode(txt_shr, scales[sharpness]);
                         printf("Sharpness: %d\n", sharpness);
@@ -756,30 +746,11 @@ int main(int argc, char **argv) {
 
         start = SDL_GetTicksNS();
 
-        // if we are doing partial frame update (e.g., one cycle, or one scanline) we need to read the texture data back into frame.
-        if (cycle_mode != 3 && cycle_mode != 4) {
-            SDL_SetRenderTarget(renderer, stage2);
-            if (!SDL_RenderTexture(renderer, fr_vsg->get_texture(), nullptr, nullptr)) assert(false);
-
-            SDL_Surface *surface = SDL_RenderReadPixels(renderer, nullptr);
-            SDL_SetRenderTarget(renderer, nullptr);
-            fr_vsg->open();
-            for (uint32_t y = 0; y < frame_height; ++y) {
-                memcpy(fr_vsg->line(y), static_cast<const uint8_t *>(surface->pixels) + y * surface->pitch,
-                       frame_width * sizeof(RGBA_t));
-            }
-            
-            if (render_mode == 3) vsg->generate_frame(scanbuf);
-            else vsgc->generate_frame(scanbuf);
-            
-            fr_vsg->close();
-            SDL_DestroySurface(surface);
-        } else {
-            // generate new pixmap and update texture all in one.. or just do a partial update, and, copy updated data back into texture.
-            fr_vsg->open();
-            if (render_mode == 3) vsg->generate_frame(scanbuf);
-            else vsgc->generate_frame(scanbuf);
-            fr_vsg->close();
+        if (render_mode == 3) vsg->generate_frame(scanbuf);
+        else vsgc->generate_frame(scanbuf);
+        if (!fr_vsg.upload()) {
+            printf("Failed to upload frame: %s\n", SDL_GetError());
+            return 1;
         }
 
         // Content rectangles for use with VSG2
@@ -822,9 +793,8 @@ int main(int argc, char **argv) {
         SDL_SetRenderDrawColor(renderer, 0x00, 0x00, 0x00, 0xFF);
         SDL_RenderClear(renderer);
 
-        //if (!SDL_RenderTexture(renderer, stage2, &ii_frame_src, &ii_frame_dst)) {
-        if (!SDL_RenderTexture(renderer, fr_vsg->get_texture(), &ii_frame_src, nullptr)) {
-            printf("Failed to render stage2 texture: %s\n", SDL_GetError());
+        if (!SDL_RenderTexture(renderer, fr_vsg.get_texture(), &ii_frame_src, nullptr)) {
+            printf("Failed to render frame texture: %s\n", SDL_GetError());
         }
         static char txt[100];
         snprintf(txt, 100, "%02dV %02dH", vsg->get_v(), vsg->get_h());

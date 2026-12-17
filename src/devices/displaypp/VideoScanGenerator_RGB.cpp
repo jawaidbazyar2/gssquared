@@ -13,8 +13,7 @@
 #include "util/printf_helper.hpp"
 #include "render/GSRGB_LUT.hpp"
 
-// All modes share the scanline's write position. Only the offset survives a
-// scan-buffer drain: the next SDL texture lock may return different memory.
+// All modes share the scanline's write position across scan-buffer drains.
 class VideoScanGenerator_RGB::PixelCursor {
 public:
     PixelCursor(FrameVSG &frame, uint32_t y) noexcept : frame_(frame) { load(y); }
@@ -177,6 +176,21 @@ inline void VideoScanGenerator_RGB::hires_flush(PixelCursor &cursor) {
     lastByte = 0;
 }
 
+// Show the last few dots of a partial HGR/DHGR run against black. The
+// next sample must replace these provisional colors with real lookahead.
+// The cursor is a copy, so the committed write position stays put.
+void VideoScanGenerator_RGB::preview_hires(PixelCursor cursor) {
+    const auto bits = bit_stream;
+    const auto shift = shiftreg;
+    const auto lookahead = hires_lookahead;
+    const auto byte = lastByte;
+    hires_flush(cursor);
+    bit_stream = bits;
+    shiftreg = shift;
+    hires_lookahead = lookahead;
+    lastByte = byte;
+}
+
 inline void VideoScanGenerator_RGB::render_hires_mono(PixelCursor &cursor) {
     // rgb, we are always in color mode, and text is always rendered artifact-free.
     constexpr RGBA_t white = RGBA_t::make(0xFF, 0xFF, 0xFF, 0xFF);
@@ -190,8 +204,7 @@ inline void VideoScanGenerator_RGB::render_hires_mono(PixelCursor &cursor) {
 
 void VideoScanGenerator_RGB::clear_vsync_tail()
 {
-    // VSYNC splits a blank line. The next lock may return different streaming
-    // memory, so clear the unwritten portion on each side of the split.
+    // VSYNC splits a blank line. Clear the unwritten portion on each side.
     if (beam_v >= FrameVSG::max_height()) return;
     const auto black = RGBA_t::make(0, 0, 0, 0xFF);
     const unsigned written = frame_vsg->horizontal_position();
@@ -250,16 +263,26 @@ int VideoScanGenerator_RGB::raster_dots(PixelCursor &cursor, const Scan_t &scan)
     return dots;
 }
 
-/**
- * Processes ScanBuffer (which is all the )
- */
-void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
+bool VideoScanGenerator_RGB::generate_step(ScanBuffer *samples)
+{
+    // RUN stops at VSYNC, leaving the start of the next frame queued.
+    // Dim that last full raster once, even when we stopped exactly at sync.
+    bool changed = at_vsync || samples->get_count();
+    if (at_vsync) frame_vsg->darken();
+    while (samples->get_count()) {
+        if (generate_frame(samples) == ScanResult::VSYNC_REACHED) frame_vsg->darken();
+    }
+    at_vsync = false;
+    return changed;
+}
+
+// Drain through the first VSYNC or the last available command. A debugger
+// step can end anywhere, including between an SCB and its palette reads.
+ScanResult VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
 {
     uint64_t fcnt = frame_scan->get_count();
-    if (fcnt == 0) {
-        //printf("Warning: no data in ScanBuffer\n");
-        return;
-    }
+    if (fcnt == 0) return ScanResult::BUFFER_EMPTY;
+    at_vsync = false;
 
     if (raster_.begin_drain()) {
         std::fill_n(frame_vsg->line(0), frame_vsg->horizontal_position(),
@@ -269,12 +292,6 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
     if (dump_next_frame) {
         //frame_scan->saveToFile("scan_buffer.txt");
         dump_next_frame = false;
-    }
-
-    flash_counter++;
-    if (flash_counter > 14) {
-        flash_state = !flash_state;
-        flash_counter = 0;
     }
 
     PixelCursor cursor(*frame_vsg, beam_v);
@@ -317,11 +334,12 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 record_line();
                 vcount = 0;
                 beam_v = 0;
-                beam_h = 0;
-                frame_vsg->set_line_v(beam_v); // move V but not H
+                // VSYNC occurs mid-line. Only HSYNC resets the horizontal slot.
+                frame_vsg->set_line_v(beam_v);
                 sawdata = false;
-                return;
-                //break;
+                advance_flash_on_vsync();
+                at_vsync = true;
+                return ScanResult::VSYNC_REACHED;
 
             case VM_HSYNC: {
                     cursor.save();
@@ -546,8 +564,11 @@ void VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                 assert(false); // should not get here.
                 break;
         }
-        beam_h++;
+        if (raster) ++beam_h;
     }
-    cursor.save(); // The buffer can run out in the middle of a scanline.
+    cursor.save();
+    if (hires_lookahead) preview_hires(cursor);
+    if (beam_h) record_line();
+    return ScanResult::BUFFER_EMPTY;
 }
 

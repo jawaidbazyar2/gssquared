@@ -34,8 +34,6 @@ private:
 
     CharRom *char_rom = nullptr;
     uint16_t char_set = 0;
-    bool flash_state = false;
-    uint32_t flash_counter = 0;
 
     bool display_shift_enabled = true;
 
@@ -56,11 +54,7 @@ private:
 
     uint32_t hcount = 0; // count of pixel data cycles processed on this scanline (excludes border). Counts from 0 to 39.
     uint32_t vcount = 0; // where we're at in content area of frame. Counts from 0 to 199.
-    uint32_t beam_h = 0;
-    uint32_t beam_v = 0;
     bool sawdata = false;
-    /** First VSYNC wipes the unsynced boot paint that VM_BLANK never overwrites. */
-    bool vsync_clear_pending_ = true;
     GsRasterTiming raster_;
     // Only the CPU fallback moves the write cursor and fills exposed pixels.
     struct CpuLine {
@@ -104,8 +98,7 @@ private:
     void hires_flush(PixelCursor &cursor);
     void emit_hires_pixels(PixelCursor &cursor, int first = 0, int end = 4);
     void render_hires_mono(PixelCursor &cursor);
-    void clear_first_vsync();
-    void clear_recent_vsync();
+    void preview_hires(PixelCursor cursor);
     void build_mono_lut(RGBA_t *ct, RGBA_t *mt);
     inline bool pregray() const { return mono_mode && !composite_encode; }
     inline RGBA_t palette_rgb(SHRColor c) const {
@@ -137,7 +130,9 @@ private:
 public:
     VideoScanGenerator_RGB(CharRom *charrom, bool border_enabled = false, FrameVSG *frame_vsg = nullptr);
 
-    virtual void generate_frame(ScanBuffer *frame_scan);
+    virtual ScanResult generate_frame(ScanBuffer *frame_scan);
+    // Consume all queued scans for a debugger repaint. Returns true if pixels changed.
+    bool generate_step(ScanBuffer *frame_scan);
     virtual void set_display_shift(bool enable) { display_shift_enabled = enable; }
     virtual void set_dhgr_mono_mode(bool mono) { dhgr_mono_mode = mono; }
     virtual bool get_dhgr_mono_mode() const { return dhgr_mono_mode; }
@@ -161,6 +156,4 @@ public:
     double pll_phase() const { return raster_.phase(); }
     bool pll_initialized() const { return raster_.initialized(); }
 
-    virtual uint32_t get_h() const { return beam_h; }
-    virtual uint32_t get_v() const { return beam_v; }
 };

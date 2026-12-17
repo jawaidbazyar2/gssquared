@@ -15,7 +15,6 @@ class Render {
         void set_shift_enabled(bool shift_enabled) { this->shift_enabled = shift_enabled; }
         bool get_shift_enabled() const { return shift_enabled; }
 
-        // frame_vsg must be open (locked).
         void render(const FrameBits &bits, FrameVSG *frame_vsg) {
             render_lines(bits, frame_vsg ? frame_vsg->data() : nullptr, FrameVSG::max_width());
         }
@@ -64,4 +63,32 @@ class Render {
                 out[c] = ((bytes[c >> 3] >> (c & 7)) & 1) ? white : black;
             }
         }
+};
+
+// The same per-line decoder serves whole-frame playback and debugger steps.
+class ScanlineRenderer : public Render {
+public:
+    using Render::Render;
+
+    void render_lines(const FrameBits &bits, RGBA_t *base, uint32_t pitch) override {
+        for (uint32_t y = 0; y < FrameBits::LINES; ++y)
+            decode_line(bits, y, base + (y + 35) * pitch + region_x());
+    }
+
+    void render_prefix(const FrameBits &bits, FrameVSG &frame, uint32_t y, uint32_t cells) {
+        auto *dst = frame.line(y + 35) + region_x();
+        if (cells >= 40) {
+            decode_line(bits, y, dst);
+            return;
+        }
+        // The NTSC filter looks ahead. Re-decode the current line against
+        // zero padding, replacing provisional edge colors as more bits arrive.
+        RGBA_t row[567];
+        decode_line(bits, y, row);
+        const uint32_t dots = bits.line_start(y) + cells * 14;
+        std::memcpy(dst, row, dots * sizeof(RGBA_t));
+    }
+
+protected:
+    virtual void decode_line(const FrameBits &bits, uint32_t y, RGBA_t *out) = 0;
 };
