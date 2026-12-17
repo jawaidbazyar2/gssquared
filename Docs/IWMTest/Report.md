@@ -25,26 +25,16 @@ All three write checks failed. Each of the four Command 08 mismatches differs by
 |---|---:|---:|---|
 | 20261217-01 | 33 | 34 | [Screen](history/20261217-01/complete.txt) · [Array](history/20261217-01/results.bin) · [Build](history/20261217-01/build.txt) |
 | 20261217-02 | 42 | 25 | [Screen](history/20261217-02/complete.txt) · [Array](history/20261217-02/results.bin) · [Build](history/20261217-02/build.txt) |
+| 20261217-03 | 53 | 14 | [Screen](history/20261217-03/complete.txt) · [Array](history/20261217-03/results.bin) · [Build](history/20261217-03/build.txt) |
 
 ## Latest failures
 
-- [Status 04 · 1](#check-36) — Time to seek from track 3 to 4
-- [Status 04 · 2](#check-37) — Time to seek from track 11 to 12
-- [Status 04 · 3](#check-38) — Time to seek from track 19 to 20
-- [Status 04 · 4](#check-39) — Time to seek from track 27 to 28
-- [Status 04 · 5](#check-40) — Time to seek from track 35 to 36
-- [Status 04 · 6](#check-41) — Time to seek from track 43 to 44
-- [Status 04 · 7](#check-42) — Time to seek from track 51 to 52
-- [Status 04 · 8](#check-43) — Time to seek from track 63 to 64
-- [Status 04 · 9](#check-44) — Time to seek from track 75 to 76
 - [Status 08 · 3](#check-74) — One second motor off timer measurement
 - [Status 08 · 4](#check-75) — One second timer + latch
 - [Status 08 · 5](#check-76) — One second timer + async handshake
 - [Status 08 · 6](#check-77) — One second timer + 2us bit cell
-- [Status 0A · 7](#check-96) — Time to report Track 0 after seek
 - [Status 0B · 1](#check-99) — Time from cold motor on to ready
 - [Status 0B · 2](#check-100) — Time from hot motor on to ready
-- [Status 0C · 3](#check-110) — Ejection status changes after reset
 - [Status 0D · 1](#check-117) — Check /DRVIN
 - [Status 0F · 1](#check-135) — Check if a drive is installed (SWIM only)
 - [Write · 2](#check-145) — No under-run after writing byte
@@ -64,6 +54,7 @@ Expected $00 at $337B.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-1"></a>
 
@@ -75,6 +66,7 @@ Expected $00 at $337C.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-2"></a>
 
@@ -86,6 +78,7 @@ Expected $00 at $337D.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-3"></a>
 
@@ -97,6 +90,7 @@ Expected $80 at $337E.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-4"></a>
 
@@ -108,6 +102,7 @@ Expected $80 at $337F.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-5"></a>
 
@@ -119,6 +114,7 @@ Expected $80 at $3380.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-6"></a>
 
@@ -130,6 +126,7 @@ Expected $A0 at $3381.
 |---|---:|---|
 | 20261217-01 | $A0 | Pass |
 | 20261217-02 | $A0 | Pass |
+| 20261217-03 | $A0 | Pass |
 
 <a id="check-7"></a>
 
@@ -141,6 +138,7 @@ Expected $80 at $3382.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-18"></a>
 
@@ -152,6 +150,7 @@ Expected $00 at $338D.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-19"></a>
 
@@ -163,6 +162,7 @@ Expected $00 at $338E.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-20"></a>
 
@@ -174,6 +174,7 @@ Expected $80 at $338F.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-36"></a>
 
@@ -185,6 +186,7 @@ Expected $01–$04 at $339F.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $02 | Pass |
 
 <a id="check-37"></a>
 
@@ -196,6 +198,7 @@ Expected $01–$04 at $33A0.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $02 | Pass |
 
 <a id="check-38"></a>
 
@@ -207,6 +210,7 @@ Expected $01–$04 at $33A1.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $02 | Pass |
 
 <a id="check-39"></a>
 
@@ -218,6 +222,7 @@ Expected $01–$04 at $33A2.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $02 | Pass |
 
 <a id="check-40"></a>
 
@@ -229,6 +234,7 @@ Expected $01–$04 at $33A3.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $02 | Pass |
 
 <a id="check-41"></a>
 
@@ -240,6 +246,7 @@ Expected $01–$04 at $33A4.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $02 | Pass |
 
 <a id="check-42"></a>
 
@@ -251,6 +258,7 @@ Expected $01–$04 at $33A5.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $02 | Pass |
 
 <a id="check-43"></a>
 
@@ -262,6 +270,7 @@ Expected $01–$04 at $33A6.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $02 | Pass |
 
 <a id="check-44"></a>
 
@@ -273,6 +282,7 @@ Expected $01–$04 at $33A7.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $02 | Pass |
 
 <a id="check-45"></a>
 
@@ -284,6 +294,7 @@ Expected $00 at $33A8.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-54"></a>
 
@@ -295,6 +306,7 @@ Expected $00 at $33B1.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-55"></a>
 
@@ -306,6 +318,7 @@ Expected $00 at $33B2.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-56"></a>
 
@@ -317,6 +330,7 @@ Expected $80 at $33B3.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-63"></a>
 
@@ -328,6 +342,7 @@ Expected $00 at $33BA.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-72"></a>
 
@@ -339,6 +354,7 @@ Expected $00 at $33C3.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-73"></a>
 
@@ -350,6 +366,7 @@ Expected $00 at $33C4.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-74"></a>
 
@@ -361,6 +378,7 @@ Expected $66 at $33C5.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $FF | FAIL |
 
 <a id="check-75"></a>
 
@@ -372,6 +390,7 @@ Expected $1D at $33C6.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $FF | FAIL |
 
 <a id="check-76"></a>
 
@@ -383,6 +402,7 @@ Expected $66 at $33C7.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $FF | FAIL |
 
 <a id="check-77"></a>
 
@@ -394,6 +414,7 @@ Expected $66 at $33C8.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $FF | FAIL |
+| 20261217-03 | $FF | FAIL |
 
 <a id="check-81"></a>
 
@@ -405,6 +426,7 @@ Expected $80 at $33CC.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-90"></a>
 
@@ -416,6 +438,7 @@ Expected $00–$50 at $33D5.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-91"></a>
 
@@ -427,6 +450,7 @@ Expected $00 at $33D6.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-92"></a>
 
@@ -438,6 +462,7 @@ Expected $80 at $33D7.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-93"></a>
 
@@ -449,6 +474,7 @@ Expected $80 at $33D8.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-94"></a>
 
@@ -460,6 +486,7 @@ Expected $4F at $33D9.
 |---|---:|---|
 | 20261217-01 | $4F | Pass |
 | 20261217-02 | $4F | Pass |
+| 20261217-03 | $4F | Pass |
 
 <a id="check-95"></a>
 
@@ -471,6 +498,7 @@ Expected $00 at $33DA.
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
 | 20261217-02 | $00 | Pass |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-96"></a>
 
@@ -482,6 +510,7 @@ Expected $01 at $33DB.
 |---|---:|---|
 | 20261217-01 | $00 | FAIL |
 | 20261217-02 | $00 | FAIL |
+| 20261217-03 | $01 | Pass |
 
 <a id="check-99"></a>
 
@@ -493,6 +522,7 @@ Expected $32–$38 at $33DE.
 |---|---:|---|
 | 20261217-01 | $02 | FAIL |
 | 20261217-02 | $01 | FAIL |
+| 20261217-03 | $01 | FAIL |
 
 <a id="check-100"></a>
 
@@ -504,6 +534,7 @@ Expected $13–$19 at $33DF.
 |---|---:|---|
 | 20261217-01 | $02 | FAIL |
 | 20261217-02 | $01 | FAIL |
+| 20261217-03 | $01 | FAIL |
 
 <a id="check-108"></a>
 
@@ -515,6 +546,7 @@ Expected $80 at $33E7.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-109"></a>
 
@@ -526,6 +558,7 @@ Expected $80 at $33E8.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-110"></a>
 
@@ -537,6 +570,7 @@ Expected $00 at $33E9.
 |---|---:|---|
 | 20261217-01 | $80 | FAIL |
 | 20261217-02 | $80 | FAIL |
+| 20261217-03 | $00 | Pass |
 
 <a id="check-117"></a>
 
@@ -548,6 +582,7 @@ Expected $00 at $33F0.
 |---|---:|---|
 | 20261217-01 | $80 | FAIL |
 | 20261217-02 | $80 | FAIL |
+| 20261217-03 | $80 | FAIL |
 
 <a id="check-126"></a>
 
@@ -559,6 +594,7 @@ Expected $FF at $33F9.
 |---|---:|---|
 | 20261217-01 | $FF | Pass |
 | 20261217-02 | $FF | Pass |
+| 20261217-03 | $FF | Pass |
 
 <a id="check-127"></a>
 
@@ -570,6 +606,7 @@ Expected $3E–$44 at $33FA.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $40 | Pass |
+| 20261217-03 | $41 | Pass |
 
 <a id="check-128"></a>
 
@@ -581,6 +618,7 @@ Expected $38–$3E at $33FB.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $3B | Pass |
+| 20261217-03 | $3C | Pass |
 
 <a id="check-129"></a>
 
@@ -592,6 +630,7 @@ Expected $38–$3E at $33FC.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $3B | Pass |
+| 20261217-03 | $3B | Pass |
 
 <a id="check-130"></a>
 
@@ -603,6 +642,7 @@ Expected $33–$38 at $33FD.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $36 | Pass |
+| 20261217-03 | $36 | Pass |
 
 <a id="check-131"></a>
 
@@ -614,6 +654,7 @@ Expected $33–$38 at $33FE.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $36 | Pass |
+| 20261217-03 | $36 | Pass |
 
 <a id="check-132"></a>
 
@@ -625,6 +666,7 @@ Expected $2E–$33 at $33FF.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $30 | Pass |
+| 20261217-03 | $30 | Pass |
 
 <a id="check-133"></a>
 
@@ -636,6 +678,7 @@ Expected $28–$2E at $3400.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $2B | Pass |
+| 20261217-03 | $2B | Pass |
 
 <a id="check-134"></a>
 
@@ -647,6 +690,7 @@ Expected $28–$2E at $3401.
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
 | 20261217-02 | $2B | Pass |
+| 20261217-03 | $2B | Pass |
 
 <a id="check-135"></a>
 
@@ -658,6 +702,7 @@ Expected $00 at $3402.
 |---|---:|---|
 | 20261217-01 | $80 | FAIL |
 | 20261217-02 | $80 | FAIL |
+| 20261217-03 | $80 | FAIL |
 
 <a id="check-144"></a>
 
@@ -669,6 +714,7 @@ Expected $01–$02 at $340B.
 |---|---:|---|
 | 20261217-01 | $03 | FAIL |
 | 20261217-02 | $01 | Pass |
+| 20261217-03 | $01 | Pass |
 
 <a id="check-145"></a>
 
@@ -680,6 +726,7 @@ Expected $FF at $340C.
 |---|---:|---|
 | 20261217-01 | $C0 | FAIL |
 | 20261217-02 | $C0 | FAIL |
+| 20261217-03 | $C0 | FAIL |
 
 <a id="check-146"></a>
 
@@ -691,6 +738,7 @@ Expected $3F at $340D.
 |---|---:|---|
 | 20261217-01 | $C0 | FAIL |
 | 20261217-02 | $C0 | FAIL |
+| 20261217-03 | $C0 | FAIL |
 
 <a id="check-162"></a>
 
@@ -702,6 +750,7 @@ Expected $20 at $341D.
 |---|---:|---|
 | 20261217-01 | $20 | Pass |
 | 20261217-02 | $20 | Pass |
+| 20261217-03 | $20 | Pass |
 
 <a id="check-163"></a>
 
@@ -713,6 +762,7 @@ Expected $80 at $341E.
 |---|---:|---|
 | 20261217-01 | $00 | FAIL |
 | 20261217-02 | $00 | FAIL |
+| 20261217-03 | $00 | FAIL |
 
 <a id="check-164"></a>
 
@@ -724,6 +774,7 @@ Expected $20 at $341F.
 |---|---:|---|
 | 20261217-01 | $20 | Pass |
 | 20261217-02 | $20 | Pass |
+| 20261217-03 | $20 | Pass |
 
 <a id="check-165"></a>
 
@@ -735,6 +786,7 @@ Expected $A0 at $3420.
 |---|---:|---|
 | 20261217-01 | $A0 | Pass |
 | 20261217-02 | $A0 | Pass |
+| 20261217-03 | $A0 | Pass |
 
 <a id="check-166"></a>
 
@@ -746,6 +798,7 @@ Expected $A0 at $3421.
 |---|---:|---|
 | 20261217-01 | $20 | FAIL |
 | 20261217-02 | $20 | FAIL |
+| 20261217-03 | $20 | FAIL |
 
 <a id="check-167"></a>
 
@@ -757,6 +810,7 @@ Expected $80 at $3422.
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
 | 20261217-02 | $80 | Pass |
+| 20261217-03 | $80 | Pass |
 
 <a id="check-168"></a>
 
@@ -768,6 +822,7 @@ Expected $80 at $3423.
 |---|---:|---|
 | 20261217-01 | $00 | FAIL |
 | 20261217-02 | $00 | FAIL |
+| 20261217-03 | $00 | FAIL |
 
 <a id="check-169"></a>
 
@@ -779,6 +834,7 @@ Expected $B0 at $3424.
 |---|---:|---|
 | 20261217-01 | $B0 | Pass |
 | 20261217-02 | $B0 | Pass |
+| 20261217-03 | $B0 | Pass |
 
 <a id="check-170"></a>
 
@@ -790,3 +846,4 @@ Expected $A0 at $3425.
 |---|---:|---|
 | 20261217-01 | $20 | FAIL |
 | 20261217-02 | $20 | FAIL |
+| 20261217-03 | $20 | FAIL |

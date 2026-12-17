@@ -2,6 +2,8 @@
 
 [ROM 01 baseline, 2026-12-17](Report.md) · [Measured bytes](results.csv) · [Reproduction](README.md)
 
+**[20261217-03](Report.md) · 53 passes, 14 failures.** The nine STEP measurements, track-zero timing and disk-switched reset now pass. All 42 previous passes held. The remaining failures cover spindle readiness, drive routing, motor selection, controller holdover and the write handshake.
+
 **[20261217-02](Report.md) · 25 failures in 67 checks.** The tachometer and FPI motor detector together cleared all eight running tachometer checks and Write 1. All 33 baseline passes held.
 
 **Baseline · 34 failures in 67 checks.** The table groups the original failures from checkout `ede3f1ab`. The capture records final bytes only. The experiments below use those results to distinguish possible causes.
@@ -29,11 +31,7 @@ ASM line numbers below refer to IWMTEST.ASM extracted from the baseline ProDOS d
 
 ## 1. Reset the eject latch
 
-- [ ] **Direct code defect.** Status 0C.3 expects $00 and reads $80. ASM 375–393 sees the eject flag twice, strobes command $03 and expects it to clear. Both pre-reset checks and the empty-drive check pass.
-
-The SEL_03 macro drives CA2, CA1, CA0, SEL as 1001. [select_index](../../src/devices/floppy/Floppy35_woz.hpp#L80) packs those four bits into 9. [trigger_control](../../src/devices/floppy/Floppy35_woz.cpp#L221) compares against hexadecimal `0x1001` (4097). That branch is unreachable.
-
-Use `0b1001` or a named physical selector. Verify both reset strobes, including the one before the user ejects. Expect $80, $80, $00 without reinsertion. Retain the existing sense polarity and verify the disk still reports empty.
+- [x] [Command $03](../../src/devices/floppy/Floppy35_woz.cpp#L233) now compares its four-bit selector against `0b1001`. The former `0x1001` could never match. Status 0C returned $80, $80, $00 across the reset strobe (ASM 375–393). The empty-drive check still passes.
 
 ## 2. Generate tachometer edges
 
@@ -58,13 +56,10 @@ At default speed only the eight running tachometer bytes changed from baseline (
 
 ## 3. Separate step indication from arrival
 
-- [ ] **Strong common cause.** Status 04.1–9 return $FF instead of $01–$04. Status 0A.7 returns $00 instead of $01. The stepping signal lasts too long while the track-zero sensor responds too early.
+- [x] [STEP](../../src/devices/floppy/Floppy35_woz.cpp#L237) changes the logical track immediately and holds the stepping indication active for 32 video ticks. All nine Status 04 samples returned $02, within $01–$04. The loop at $252E takes 15 slow cycles per ordinary failed poll and saturates its X result at $FF.
+- [x] [Track-zero sense](../../src/devices/floppy/Floppy35_woz.cpp#L172) asserts 6,000 video ticks after moving from track 1 to 0. Outward commands at the stop leave that deadline alone. Status 0A.7 returned $01. The loop at $24F8 crosses a page on the backward branch and records only Y, so $01 represents 256–511 failed polls. The return seek still measured $4F steps.
 
-[STEP](../../src/devices/floppy/Floppy35_woz.cpp#L225) sets a 5,000-video-tick stepping deadline and immediately commits track_num. [Sense decoding](../../src/devices/floppy/Floppy35_woz.cpp#L149) exposes the flag and the new track independently. [update_timers](../../src/devices/floppy/Floppy35_woz.hpp#L141) clears the flag on a later refresh. The comment about always returning done is stale.
-
-ASM 742–790 records **X** and clamps to $FF if **Y** advanced at all. ASM 720–735 records **Y** alone for track zero, so $01 means 256–511 failed polls. A single shared delay cannot satisfy both observations. Measure the interval to the first done indication and the interval to valid track zero separately. Verify the loop actually exits before assuming it hangs.
-
-Model the short step response separately from sensor validity and data readiness. Keep a pending target or sensor deadline if needed. Check the actual strobe count and physical track at each sample since ASM 795–801 issues another step between timed samples. Preserve the track 79 limit, the passing return seek of $4F, direction persistence, and the unbounded step polls before writing (ASM 1100–1115). Compare with the [drive notes](../NeilA235Floppy.md#L405) before interpreting the test as a mechanical travel time.
+Both delays are estimates within IWMTest's timing windows. The [drive notes](../NeilA235Floppy.md#L405) specify 12 ms for track-zero validity. The test observes an earlier transition. READY timing remains independent and unchanged.
 
 ## 4. Model spindle readiness
 

@@ -54,6 +54,7 @@ bool Floppy35_woz::mount(uint64_t key, media_descriptor *media_in) {
     // Start at track 0 side 0; angular position irrelevant at mount time.
     // TODO: should not reset track or side here.
     track_num = 0;
+    stepping_cycles_end = track0_cycles_end = 0;
     side      = 0;
     track_side_changed();
 
@@ -119,7 +120,6 @@ void Floppy35_woz::motor_off_callback(uint64_t cycles, void *userData) {
     floppy->ready_cycles_end = 0;
     floppy->disk_ready = false;
     floppy->stepping_cycles_end = 0;
-    floppy->disk_stepping = false;
     floppy->update_spinning();
     floppy->refresh_sense();
 }
@@ -151,7 +151,8 @@ void Floppy35_woz::refresh_sense() {
     // condition (drive empty / motor off / not at track 0 / ...), as
     // documented at the foot of the status table.
     uint8_t out = 0;
-    update_timers(clock->get_vid_cycles());
+    const uint64_t now = clock->get_vid_cycles();
+    update_timers(now);
     switch (select_index()) {
         case 0b0000:  // step direction: 0 = inward, 1 = outward
             out = step_dir ? 1 : 0;
@@ -159,10 +160,8 @@ void Floppy35_woz::refresh_sense() {
         case 0b0001:  // disk-in-place: 0 = present, 1 = empty
             out = disk_in_place ? 0 : 1;
             break;
-        case 0b0010:  // disk-is-stepping: 0 = stepping, 1 = done. We
-            // emulate head motion synchronously so we are never
-            // "stepping": always return 1 (done).
-            out = disk_stepping ? 0 : 1;
+        case 0b0010:  // STEP pulse: 0 = active, 1 = done
+            out = now >= stepping_cycles_end;
             break;
         case 0b0011:  // write-protect: 0 = WP, 1 = writable
             out = write_protect ? 0 : 1;
@@ -171,7 +170,7 @@ void Floppy35_woz::refresh_sense() {
             out = motor_on ? 0 : 1;
             break;
         case 0b0101:  // at track 0: 0 = at T0, 1 = elsewhere
-            out = (track_num == 0) ? 0 : 1;
+            out = track_num != 0 || now < track0_cycles_end;
             break;
         case 0b0110:  // disk-switched: 0 = user ejected, 1 = not ejected
         // TODO: the documentation may be wrong here. This is "normal sense" and it seems to be working..
@@ -231,7 +230,7 @@ void Floppy35_woz::trigger_control() {
         case 0b1000:  // set step direction outward (toward lower tracks)
             step_dir = 1;
             break;
-        case 0x1001:  // reset disk-switched flag (firmware clears the
+        case 0b1001:  // reset disk-switched flag (firmware clears the
                       // "user ejected while mounted" latch here)
             disk_switched = false;
             break;
@@ -240,18 +239,20 @@ void Floppy35_woz::trigger_control() {
             if (new_track < 0)  new_track = 0;
             if (new_track > 79) new_track = 79;
             if (new_track != track_num) {
-                if (new_track/0x10 != track_num/0x10) {
-                    sample_tachometer(); // account for elapsed time at the old speed
-                    ready_cycles_end = clock->get_vid_cycles() + 5000; disk_ready = false;
-                } else {
-                    ready_cycles_end = clock->get_vid_cycles() + 1000; disk_ready = false;
-                }
-                stepping_cycles_end = clock->get_vid_cycles() + 5000; disk_stepping = true;
+                const uint64_t now = clock->get_vid_cycles();
+                const bool zone_change = new_track / 16 != track_num / 16;
+                if (zone_change) sample_tachometer(); // finish the old speed interval
+                ready_cycles_end = now + (zone_change ? 5000 : 1000);
+                disk_ready = false;
+
+                // Approximate video ticks from IWMTest 04 and 0A. The STEP
+                // pulse ends well before the track-zero sensor asserts.
+                // Repeated outward strobes at zero must not restart the delay.
+                stepping_cycles_end = now + 32;
+                if (new_track == 0) track0_cycles_end = now + 6000;
                 track_num = new_track;
                 track_side_changed();
             }
-            /* ready_counter = 3; disk_ready = false; */
-            
             break;
         }
         case 0b0100: { // spindle motor on

@@ -72,7 +72,7 @@ class Floppy35_woz : public Floppy_woz {
     bool     disk_ready = false;
 
     uint64_t stepping_cycles_end = 0;
-    bool     disk_stepping = false;
+    uint64_t track0_cycles_end = 0;
 
     uint64_t instanceID = 0;
 
@@ -142,15 +142,10 @@ public:
     }
 
     void update_timers(uint64_t now) {
-        if (stepping_cycles_end && (now > stepping_cycles_end)) {
-            stepping_cycles_end = 0;
-            disk_stepping = false;
-        }
         if (ready_cycles_end && (now > ready_cycles_end)) {
             ready_cycles_end = 0;
             disk_ready = true;
         }
-        //fprintf(dbglog, "[%llu] 3.5 timers: (%d,%d) stepping_cycles_end: %llu, ready_cycles_end: %llu\n", now, disk_stepping, disk_ready, stepping_cycles_end, ready_cycles_end);
     }
 
     uint64_t fast_forward(bool sync_write = false) override {
