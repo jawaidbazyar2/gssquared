@@ -327,7 +327,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
     [X] Switch monochrome render to shader and handle phosphor persistence on green/amber/white displays. Implemented as a single GPU history texture: each frame it is faded by a per-color factor (mono_persistence_table) and the new mono frame is max-blended in (PhosphorPersist).
 
-    [ ] SHR Shader to correctly render 14/16mhz pixel dot rate speed shifts
+    [X] SHR Shader to correctly render 14/16mhz pixel dot rate speed shifts
 
     [X] IIgs PAL timing mode (50Hz/60Hz switching)
 
