@@ -410,6 +410,15 @@ bool run_one_frame(computer_t *computer) {
             clock->process_due();
             (cpu->cpun->execute_next)(cpu);
             computer->instructions_left--;
+
+            // A single STEP request may span many frames. Consume each real
+            // frame before the scanner's ring buffer wraps, even with a card
+            // claiming the window. Never present these intermediate frames.
+            if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
+                if (ds && clock->get_video_scanner()) drain_apple_video(ds);
+                clock->next_frame();
+                computer->set_frame_start_cycle();
+            }
         }
         if (had_work && computer->debug_protocol) {
             computer->debug_protocol->emit_stopped_step(computer);
@@ -426,27 +435,9 @@ bool run_one_frame(computer_t *computer) {
         /* Execute Device Frames - 60 fps */
         MEASURE(computer->device_times, computer->device_frame_dispatcher->dispatch());
 
-        /* Emit Video Frame */
-        if (ds && ds->video_scanner) {
-            display_set_rgb_pll_hold(ds, true);
-            ds->video_scanner->scan_debug_frame();
-        }
-        // set flag to force full frame draw instead of cycle based draw.
+        // Static repaint reads current RAM and switches, leaving partial scans queued.
         MEASURE(computer->display_times, computer->video_system->frame(true));
-        display_set_rgb_pll_hold(ds, false);
         computer->debug_window->render();
-
-        // if we're in stepwise mode, we should increment these only if we got to end of frame.
-        if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
-            if (clock->get_video_scanner() != nullptr) {
-                computer->video_system->update_display(false); // compose-only drain (no OSD/present) to gobble up frame data.
-            }
-
-            // update frame counters.
-            clock->next_frame();
-            // set next frame cycle time (used for mouse) is at top of frame.
-            computer->set_frame_start_cycle();
-        }
 
         // Pace debugger repaints without advancing the emulated clock.
         // On the web, RAF paces the loop; blocking here would hang the tab.
@@ -454,6 +445,7 @@ bool run_one_frame(computer_t *computer) {
         const uint64_t wakeup_time = computer->last_cycle_time + clock->get_us_per_frame_even();
         const uint64_t now = SDL_GetTicksNS();
         if (wakeup_time > now) SDL_DelayPrecise(wakeup_time - now);
+        computer->last_cycle_time = SDL_GetTicksNS();
 #endif
         
     } else if (computer->execution_mode == EXEC_NORMAL) {

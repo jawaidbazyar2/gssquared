@@ -103,7 +103,7 @@ struct voc_data : public SlotData {
 
 bool host_shr_enabled(computer_t *computer) {
     auto *ds = static_cast<display_state_t *>(computer->get_module_state(MODULE_DISPLAY));
-    return ds && (ds->new_video & 0x80) != 0;
+    return ds && (ds->ss.new_video & 0x80) != 0;
 }
 
 bool voc_in_vbl(computer_t *computer) {
@@ -415,7 +415,7 @@ void init_voc(computer_t *computer, SlotType_t slot) {
     vs->register_card_picture(1, "GSSquared - Video Overlay Card",
         [d, computer](bool force_full_frame) -> bool {
             bool ret = voc_frame(d, force_full_frame);
-            if (ret && computer->clock && computer->clock->get_video_scanner()) {
+            if (ret && !force_full_frame && computer->clock && computer->clock->get_video_scanner()) {
                 computer->clock->get_video_scanner()->get_frame_scan()->clear();
             }
             return ret;
@@ -428,10 +428,7 @@ void init_voc(computer_t *computer, SlotType_t slot) {
             if (!ds) {
                 return false;
             }
-            if (ds->framebased || force_full_frame) {
-                return update_display_apple2(ds);
-            }
-            return update_display_apple2_cycle(ds);
+            return render_apple_video(ds, force_full_frame);
         });
 
 #if !defined(__EMSCRIPTEN__)

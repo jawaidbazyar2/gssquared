@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <memory>
+
 #include "gs2.hpp"
 #include "videosystem.hpp"
 #include "util/MonitorControls.hpp"
@@ -32,31 +34,15 @@
 //#include "devices/displaypp/render/GSRGB560.hpp"
 //#include "devices/displaypp/generate/AppleII.cpp"
 #include "devices/displaypp/VideoScanner.hpp"
+#include "devices/displaypp/VideoSoftSwitches.hpp"
 
 class VideoScanGenerator ;
 class VideoScanGeneratorIntf;
 class VideoScanGenerator_Comp;
 class VideoScanGenerator_RGB;
 class CharRom;
+class AppleII_View;
 class PhosphorPersist;
-
-// Graphics vs Text, C050 / C051
-typedef enum {
-    TEXT_MODE = 0,
-    GRAPHICS_MODE = 1,
-} display_mode_t;
-
-// Full screen vs split screen, C052 / C053
-typedef enum {
-    FULL_SCREEN = 0,
-    SPLIT_SCREEN = 1,
-} display_split_mode_t;
-
-// Lo-res vs Hi-res, C056 / C057
-typedef enum {
-    LORES_MODE = 0,
-    HIRES_MODE = 1,
-} display_graphics_mode_t;
 
 typedef enum {
     LM_TEXT_MODE    = 0,
@@ -67,12 +53,6 @@ typedef enum {
     LM_HIRES80_MODE = 5,
     LM_HIRES_MODE_NOSHIFT = 6,
 } line_mode_t;
-
-typedef enum {
-    DISPLAY_PAGE_1 = 0,
-    DISPLAY_PAGE_2,
-    NUM_DISPLAY_PAGES
-} display_page_number_t;
 
 /* #define B_TOP 0
 #define B_CEN 1
@@ -92,19 +72,10 @@ public:
     display_state_t();
     ~display_state_t();
 
-    //SDL_Texture* screenTexture;
+    VideoSoftSwitches ss;
 
-    display_mode_t display_mode;
-    display_split_mode_t display_split_mode;
-    display_graphics_mode_t display_graphics_mode;
-    display_page_number_t display_page_num;
-    //display_page_t *display_page_table;
-    bool f_altcharset = false;
-    bool f_80col = false;
-
-    bool flash_state;
-    int flash_counter;
-    bool f_double_graphics = true;
+    bool flash_state = false;
+    int flash_counter = 0;
 
     union {
         struct {
@@ -150,8 +121,6 @@ public:
     uint16_t onesec_counter = 0;
     uint16_t quartersec_counter = 0;
     
-    uint8_t f_langsel = 0x00;
-
     /* uint32_t dirty_line[24];
     line_mode_t line_mode[24] = {LM_TEXT_MODE}; */ // 0 = TEXT, 1 = LO RES GRAPHICS, 2 = HI RES GRAPHICS
 
@@ -166,9 +135,11 @@ public:
     video_scanner_t video_scanner_type = Scanner_AppleII;
     VideoScannerII *video_scanner = nullptr; // if set, use this instead of default video generation.
 
-    bool framebased = true;
     CharRom *char_rom = nullptr;
 
+    // Lazily allocated for debugger repaints, independent of the live raster.
+    std::unique_ptr<AppleII_View> step_view;
+    std::unique_ptr<FrameVSG> step_frame;
     FrameVSG     *frame_vsg = nullptr;
     // IIgs PLL output can be the input to the composite/mono decoder.
     SDL_Texture  *frame_rgb = nullptr;
@@ -192,12 +163,6 @@ public:
     PackedOnly mon_packed;
     //GSRGB560 mon_rgb;
     MessageBus *mbus;
-
-    // IIGS specific
-    uint8_t new_video = 0x01;
-    uint8_t text_color = 0x0F0;
-    uint8_t border_color = 0x00;
-
 } display_state_t;
 
 void display_apply_monitor_controls(display_state_t *ds, const MonitorControls &c);
@@ -209,9 +174,8 @@ void display_dump_text_page(MMU_II *mmu, int page);
 
 void display_update_video_scanner(display_state_t *ds);
 
-bool update_display_apple2(display_state_t *ds);
-bool update_display_apple2_cycle(display_state_t *ds);
-void display_set_rgb_pll_hold(display_state_t *ds, bool hold);
+bool render_apple_video(display_state_t *ds, bool static_frame);
+void drain_apple_video(display_state_t *ds);
 
 void update_vgc_interrupt(display_state_t *ds, bool assert_now);
 void update_megaii_interrupt(display_state_t *ds, bool assert_now);

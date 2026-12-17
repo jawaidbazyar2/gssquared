@@ -308,7 +308,6 @@ public:
     // draw registered host overlays, and present.
     void frame(bool force_full_frame = false);
     // Compose guest layers only (no Shadow Mask blit, host overlays, or present).
-    // Used internally by frame() and by step-into's end-of-frame scan drain.
     void update_display(bool force_full_frame = false);
     void push_mouse_capture(bool capture);
     void pop_mouse_capture();

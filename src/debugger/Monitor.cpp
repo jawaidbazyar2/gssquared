@@ -729,7 +729,7 @@ void Monitor::cmd_help() {
     addOutput("nodebug \"displayname\"      - remove debug display");
     addOutput("video preset|mode [addr] [render] - add Video pane thumbnail");
     addOutput("  presets: text1 text2 80text1 80text2 gr1 gr2 hgr1 hgr2 dhgr1 dhgr2 shr");
-    addOutput("  modes: text40 text80 lores40 lores80 hires hires_ns dhgr shr");
+    addOutput("  modes: text40 text80 lores40 lores80 lores_7m hires hires_ns dhgr shr");
     addOutput("  render: mono ntsc rgb");
     addOutput("video                        - list video views");
     addOutput("novideo id                   - remove video view");
@@ -955,6 +955,7 @@ static video_decode_mode_t parse_decode_mode(const std::string &s) {
     if (n == "text40") return video_decode_mode_t::TEXT40;
     if (n == "text80") return video_decode_mode_t::TEXT80;
     if (n == "lores40") return video_decode_mode_t::LORES40;
+    if (n == "lores_7m") return video_decode_mode_t::LORES_7M;
     if (n == "lores80") return video_decode_mode_t::LORES80;
     if (n == "hires") return video_decode_mode_t::HIRES;
     if (n == "hires_ns" || n == "hires_noshift") return video_decode_mode_t::HIRES_NOSHIFT;
@@ -967,7 +968,8 @@ static bool is_decode_mode_token(const std::string &s) {
     std::string n = s;
     std::transform(n.begin(), n.end(), n.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return n == "text40" || n == "text80" || n == "lores40" || n == "lores80" || n == "hires" ||
+    return n == "text40" || n == "text80" || n == "lores40" || n == "lores80" ||
+           n == "lores_7m" || n == "hires" ||
            n == "hires_ns" || n == "hires_noshift" || n == "dhgr" || n == "shr";
 }
 

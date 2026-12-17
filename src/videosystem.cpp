@@ -1519,7 +1519,7 @@ void video_system_t::frame(bool force_full_frame) {
     }
 }
 
-// Compose output 0 only (no present). Step-into scanner drain in gs2.cpp.
+// Compose output 0 only (no present).
 void video_system_t::update_display(bool force_full_frame) {
     if (!outputs.empty() && outputs[0]) {
         compose_output(*outputs[0], force_full_frame);

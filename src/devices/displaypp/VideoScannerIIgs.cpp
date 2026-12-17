@@ -27,19 +27,6 @@ void VideoScannerIIgs::reset()
     lut_offset = 0;
 }
 
-void VideoScannerIIgs::scan_debug_frame()
-{
-    // The debugger repaints without clocking the machine. Return to the
-    // same slot even when a late LANGSEL write is waiting for the next frame.
-    const auto pending = requested_cycles;
-    const auto handler = irq_handler;
-    requested_cycles = cycles_per_frame;
-    irq_handler = {};
-    VideoScannerII::scan_debug_frame();
-    irq_handler = handler;
-    requested_cycles = pending;
-}
-
 void VideoScannerIIgs::init_video_addresses()
 {
     allocate(PAL_FRAME_CYCLES);

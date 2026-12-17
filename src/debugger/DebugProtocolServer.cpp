@@ -1077,28 +1077,28 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
             bridge_error_ = kEInternal;
         } else {
             uint32_t flags = 0;
-            if (ds->display_mode == TEXT_MODE) {
+            if (ds->ss.mode == TEXT_MODE) {
                 flags |= kVfText;
             }
-            if (ds->display_split_mode == SPLIT_SCREEN) {
+            if (ds->ss.split == SPLIT_SCREEN) {
                 flags |= kVfMix;
             }
-            if (ds->display_page_num == DISPLAY_PAGE_2) {
+            if (ds->ss.page == DISPLAY_PAGE_2) {
                 flags |= kVfPage2;
             }
-            if (ds->display_graphics_mode == HIRES_MODE) {
+            if (ds->ss.graphics == HIRES_MODE) {
                 flags |= kVfHires;
             }
-            if (ds->f_80col) {
+            if (ds->ss.col80) {
                 flags |= kVf80Col;
             }
-            if (ds->f_altcharset) {
+            if (ds->ss.altcharset) {
                 flags |= kVfAltChar;
             }
 
             uint32_t page = req_page;
             if (page == kVideoPageCurrent) {
-                page = (ds->display_page_num == DISPLAY_PAGE_2) ? 2u : 1u;
+                page = (ds->ss.page == DISPLAY_PAGE_2) ? 2u : 1u;
             } else if (page != 1 && page != 2) {
                 bridge_error_ = kEBadLength;
                 bridge_error_text_ = "VIDEO_TEXT invalid page";
@@ -1107,11 +1107,11 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
             uint32_t mode = req_mode;
             if (bridge_error_ == 0) {
                 if (mode == kVideoModeCurrent) {
-                    if (ds->display_mode != TEXT_MODE) {
+                    if (ds->ss.mode != TEXT_MODE) {
                         bridge_error_ = kEInternal;
                         bridge_error_text_ = "current mode is not text";
                     } else {
-                        mode = ds->f_80col ? kVideoModeText80 : kVideoModeText40;
+                        mode = ds->ss.col80 ? kVideoModeText80 : kVideoModeText40;
                     }
                 } else if (mode != kVideoModeText40 && mode != kVideoModeText80) {
                     bridge_error_ = kEBadLength;

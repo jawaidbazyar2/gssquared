@@ -155,7 +155,7 @@ bool videx_frame(videx_data *videx_d, bool force_full_frame) {
     // AN0+TEXT only claims the Apple window. A dedicated extra output always
     // shows the Videx picture.
     if (!videx_d->video_system->composing_extra_output()
-        && (ds->display_mode != TEXT_MODE || !videx_d->annunciator_0)) {
+        && (ds->ss.mode != TEXT_MODE || !videx_d->annunciator_0)) {
         return false;
     }
     if (force_full_frame) {

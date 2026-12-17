@@ -1022,10 +1022,10 @@ void debug_window_t::render_pane_video() {
         if (ds) {
             opts.char_rom = ds->char_rom;
             opts.flash_state = ds->flash_state;
-            opts.altcharset = ds->f_altcharset;
-            opts.char_set = (ds->f_langsel & 0xE0) >> 5;
-            opts.text_fg = ds->text_color >> 4;
-            opts.text_bg = ds->text_color & 0x0F;
+            opts.altcharset = ds->ss.altcharset;
+            opts.char_set = (ds->ss.langsel & 0xE0) >> 5;
+            opts.text_fg = ds->ss.text_color >> 4;
+            opts.text_bg = ds->ss.text_color & 0x0F;
         }
     }
 

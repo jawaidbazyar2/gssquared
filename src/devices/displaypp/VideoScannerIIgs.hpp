@@ -27,7 +27,6 @@ public:
     void set_pal(bool pal, bool next_slot = false);
     void set_video_mode() override;
     void reset() override;
-    void scan_debug_frame() override;
     virtual void video_cycle() override;
     virtual void init_video_addresses() override;
     virtual void dump_cycles() ;

@@ -674,6 +674,7 @@ add_library(gs2_device_info src/device_info.cpp)
 add_library(gs2_device_registry
     src/devices.cpp
     src/display/display.cpp
+    src/display/AppleVideo.cpp
 )
 target_link_libraries(gs2_device_registry PUBLIC ${GS2_DEVICE_REGISTRY_LIBS} gs2_ntsc gs2_device_info)
 

@@ -30,6 +30,8 @@
 #include <SDL3/SDL.h>
 
 #include "devices/displaypp/CharRom.hpp"
+#include "devices/displaypp/AppleIIgsColors.hpp"
+#include "devices/displaypp/generate/AppleII.hpp"
 #include "devices/displaypp/ScanBuffer.hpp"
 #include "devices/displaypp/VideoScannerII.hpp"
 #include "devices/displaypp/VideoScannerIIe.hpp"
@@ -362,6 +364,162 @@ void run_scenario(Context &ctx, const Scenario &sc, uint32_t seed,
     printf("%s\n", failures == before ? "ok" : "");
 }
 
+void check_static_view(Context &ctx) {
+    using Mode = video_decode_mode_t;
+    using Render = video_render_mode_t;
+    const int before = failures;
+    auto check = [](bool ok, const char *what) {
+        if (!ok) {
+            printf("FAIL static view: %s\n", what);
+            ++failures;
+        }
+    };
+    SDL_Surface *surface = SDL_CreateSurface(1, 1, PIXEL_FORMAT);
+    SDL_Renderer *renderer = SDL_CreateSoftwareRenderer(surface);
+    if (!renderer) {
+        check(false, SDL_GetError());
+    } else {
+        FrameVSG frame(W, H, renderer, PIXEL_FORMAT);
+        Frame560RGBA page(567, 192, renderer, PIXEL_FORMAT);
+        frame.open();
+        page.open();
+        std::vector<uint8_t> main(65536), aux(65536);
+        std::mt19937 rng(42);
+        for (auto &b : main) b = rng();
+        for (auto &b : aux) b = rng();
+        AppleII_View view(ctx.rom_iie), reference(ctx.rom_iie);
+        AppleII_View enhanced816(ctx.rom_iie, PLATFORM_APPLE_IIE_65816);
+        VideoSoftSwitches ss;
+        ss.mode = GRAPHICS_MODE;
+        ss.page = DISPLAY_PAGE_2;
+        ss.split = SPLIT_SCREEN;
+        ss.border_color = 3;
+        ss.text_color = 0x92;
+        ss.altcharset = true;
+        reference.set_normal_alt(true);
+        reference.set_text_fg(9);
+        reference.set_text_bg(2);
+        ctx.rom_iie->set_char_set(0, 0);
+        const auto *colors = AppleIIgs::TEXT_COLORS;
+        for (Render render : {Render::RGB, Render::MONO, Render::NTSC}) {
+            for (auto graphics : {LORES_MODE, HIRES_MODE}) {
+                ss.graphics = graphics;
+                for (bool col80 : {false, true}) {
+                    ss.col80 = col80;
+                    for (bool an3 : {false, true}) {
+                        ss.an3 = an3;
+                        const bool hires = graphics == HIRES_MODE;
+                        const Mode graphics_mode = hires
+                            ? (an3 ? Mode::HIRES : col80 ? Mode::DHGR : Mode::HIRES_NOSHIFT)
+                            : (an3 ? Mode::LORES40 : col80 ? Mode::LORES80 : Mode::LORES_7M);
+                        auto matches = [&](Mode mode, int base, int first, int end, bool early, bool shift) {
+                            reference.generate(mode, render, main.data()+base, aux.data()+base, &page, nullptr);
+                            for (int y = first; y < end; ++y) {
+                                const auto *expected = page.line(y) + (early ? 0 : 7);
+                                const auto *actual = frame.line(35 + y) + (early && shift ? 161 : 168);
+                                for (int x = 0; x < 560; ++x) {
+                                    RGBA_t pixel = expected[x];
+                                    // Snapshot dots are white for the monitor tint, page views use green.
+                                    if (render == Render::MONO) pixel.r = pixel.b = pixel.g;
+                                    if (actual[x] != pixel) return false;
+                                }
+                            }
+                            return true;
+                        };
+                        auto check_layout = [&](AppleII_View &snapshot, video_scanner_t scanner, bool shift) {
+                            check(snapshot.generate_frame(ss, scanner, render, main.data(), aux.data(), frame),
+                                  "mixed frame");
+                            check(matches(graphics_mode, hires ? 0x4000 : 0x800, 0, 160, col80 && !an3, shift),
+                                  "page 2 graphics through line 159");
+                            check(matches(col80 ? Mode::TEXT80 : Mode::TEXT40, 0x800, 160, 192, col80, shift),
+                                  "mixed footer rows 20-23");
+                        };
+                        check_layout(view, Scanner_AppleIIgs, false);
+                        check_layout(view, Scanner_AppleIIe, true);
+                        check_layout(view, Scanner_AppleIIePAL, true);
+                        check_layout(enhanced816, Scanner_AppleIIe, false);
+                    }
+                }
+            }
+        }
+        check(ctx.rom_iie->is_flash(0x40), "shared ROM selection changed");
+        ss.store80 = true;
+        ss.mode = TEXT_MODE;
+        ss.altcharset = false;
+        ss.col80 = true;
+        ss.text_color = 0xf0;
+        aux[0x400] = 0x40;
+        view.set_flash_state(false);
+        check(!view.generate_frame(ss, Scanner_AppleIIe, Render::RGB, main.data(), nullptr, frame),
+              "missing text auxiliary bank");
+        view.generate_frame(ss, Scanner_AppleIIe, Render::RGB, main.data(), aux.data(), frame);
+        const RGBA_t before_flash = frame.line(35)[161];
+        for (int repaint = 2; repaint <= 31; ++repaint) {
+            view.generate_frame(ss, Scanner_AppleIIe, Render::RGB, main.data(), aux.data(), frame);
+            const bool inverted = repaint > 15 && repaint <= 30;
+            check((frame.line(35)[161] != before_flash) == inverted, "idle snapshot flash cadence");
+        }
+        view.set_flash_state(true);
+        view.generate_frame(ss, Scanner_AppleIIe, Render::RGB, main.data(), aux.data(), frame);
+        check(frame.line(35)[161] != before_flash, "80-column page 1 flash phase");
+        view.generate_frame(ss, Scanner_AppleIIe, Render::MONO, main.data(), aux.data(), frame);
+        check(frame.line(35)[161] != before_flash && frame.line(35)[721] == colors[0],
+              "IIe composite 80-column offset");
+        ss.mode = GRAPHICS_MODE;
+        ss.split = FULL_SCREEN;
+        ss.an3 = false;
+        ss.new_video = 0x21;
+        aux[0x2000] = 1;
+        view.generate_frame(ss, Scanner_AppleIIgs, Render::RGB, main.data(), aux.data(), frame);
+        check(frame.line(35)[168] == colors[15] && frame.line(35)[169] == colors[0], "DHGR mono");
+        ss.new_video = 1;
+        ss.graphics = LORES_MODE;
+        ss.col80 = false;
+        main[0x400] = 0x21;
+        main[0x401] = 0x04;
+        view.generate_frame(ss, Scanner_AppleIIgs, Render::RGB, main.data(), nullptr, frame);
+        check(frame.line(35)[168] == colors[3] && frame.line(35)[182] == colors[12] &&
+              frame.line(39)[168] == colors[12], "80STORE and 7 MHz nibble/phase");
+        view.generate_frame(ss, Scanner_AppleII, Render::RGB, main.data(), nullptr, frame);
+        check(frame.line(35)[168] == colors[1], "II ignores AN3");
+        ss.an3 = true;
+        view.generate_frame(ss, Scanner_AppleIIgs, Render::RGB, main.data(), nullptr, frame);
+        check(frame.line(34)[168] == colors[3] && frame.line(35)[167] == colors[3] &&
+              frame.line(35)[728] == colors[3] && frame.line(227)[168] == colors[3], "legacy border");
+        ss.new_video = 0x81;
+        std::fill(aux.begin(), aux.end(), 0);
+        aux[iigs_aux_linear_to_phys(0x2001)] = 0x10;
+        aux[iigs_aux_linear_to_phys(0x9e03)] = 0x0f;
+        check(view.generate_frame(ss, Scanner_AppleIIgs, Render::RGB, nullptr, aux.data(), frame),
+              "physical SHR");
+        check(frame.line(35)[196] == RGBA_t::make(255, 0, 0) &&
+              frame.line(35)[191] == colors[3] && frame.line(35)[832] == colors[3] &&
+              frame.line(234)[192] == colors[0] && frame.line(235)[192] == colors[3], "SHR palette and border");
+        page.close();
+        frame.close();
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+    printf("%-44s %s\n", "static view: softswitches, mixed, borders", failures == before ? "ok" : "FAIL");
+}
+
+void check_an3(Context &ctx) {
+    for (ScannerKind kind : { SC_IIE, SC_IIGS }) {
+        std::unique_ptr<VideoScannerII> scanner(make_scanner(kind, ctx.mmu));
+        for (bool on : { false, true }) {
+            const bool previous = scanner->is_dblres();
+            scanner->set_an3(on);
+            scanner->video_cycle();
+            const bool delayed = scanner->is_dblres() == previous;
+            scanner->video_cycle();
+            if (!delayed || scanner->is_dblres() != !on) {
+                printf("FAIL %s AN3=%d polarity or delay\n", kind == SC_IIE ? "IIe" : "IIgs", on);
+                ++failures;
+            }
+        }
+    }
+}
+
 void check_iigs_timing(Context &ctx) {
     const int before = failures;
     VideoScannerIIgs scanner(ctx.mmu);
@@ -456,10 +614,29 @@ void check_iigs_timing(Context &ctx) {
     clock.sync_video_timing();
     clock.incr_cycles();
     check(scanner.get_vcounter() == 0xC8, "alignment at preset");
-    buffer->clear();
+    // A static debugger repaint during a deferred LANGSEL change must leave
+    // the queued partial frame, floating bus and IRQ latches untouched.
+    const auto queued = buffer->get_count();
+    const auto bus = ctx.mmu->floating_bus_read();
     events = {};
-    scanner.scan_debug_frame();
-    check(scanner.get_scan_cycle() == 256 * 65 && !events.vbl && !events.qtr && !events.scb,
+    SDL_Surface *surface = SDL_CreateSurface(1, 1, PIXEL_FORMAT);
+    SDL_Renderer *renderer = SDL_CreateSoftwareRenderer(surface);
+    check(renderer != nullptr, "snapshot renderer");
+    if (renderer) {
+        FrameVSG frame(W, H, renderer, PIXEL_FORMAT);
+        AppleII_View view(ctx.rom_iie);
+        VideoSoftSwitches ss;
+        ss.new_video = 0x81;
+        const auto *ram = ctx.mmu->get_memory_base();
+        frame.open();
+        check(view.generate_frame(ss, Scanner_AppleIIgs, video_render_mode_t::RGB,
+                                  ram, ram + 0x10000, frame), "snapshot during deferred switch");
+        frame.close();
+    }
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroySurface(surface);
+    check(scanner.get_scan_cycle() == 256 * 65 && !events.vbl && !events.qtr && !events.scb &&
+          queued && buffer->get_count() == queued && bus == ctx.mmu->floating_bus_read(),
           "debug repaint during deferred switch");
     while (clock.get_c14m() < clock.get_frame_end_c14M()) clock.incr_cycles();
     clock.next_frame();
@@ -1825,6 +2002,8 @@ int main(int argc, char **argv) {
     check_bounds(ctx);
     check_shr_scanline(ctx);
     check_iigs_rgb_pll(ctx);
+    check_static_view(ctx);
+    check_an3(ctx);
     check_iigs_timing(ctx);
     check_colorburst_latency(ctx);
     check_colorburst_partial(ctx);

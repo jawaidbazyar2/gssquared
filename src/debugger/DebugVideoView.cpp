@@ -11,6 +11,7 @@ const char *DebugVideoView::decode_name(video_decode_mode_t m) {
     switch (m) {
         case video_decode_mode_t::TEXT40: return "TEXT40";
         case video_decode_mode_t::TEXT80: return "TEXT80";
+        case video_decode_mode_t::LORES_7M: return "LORES_7M";
         case video_decode_mode_t::LORES40: return "LORES40";
         case video_decode_mode_t::LORES80: return "LORES80";
         case video_decode_mode_t::HIRES: return "HIRES";
@@ -32,7 +33,7 @@ const char *DebugVideoView::render_name(video_render_mode_t m) {
 
 video_decode_mode_t DebugVideoView::next_decode(video_decode_mode_t m) {
     int v = static_cast<int>(m) + 1;
-    if (v > static_cast<int>(video_decode_mode_t::SHR)) {
+    if (v > static_cast<int>(video_decode_mode_t::LORES_7M)) {
         v = 0;
     }
     return static_cast<video_decode_mode_t>(v);
@@ -55,6 +56,7 @@ size_t DebugVideoView::mode_main_size(video_decode_mode_t m) {
     switch (m) {
         case video_decode_mode_t::TEXT40:
         case video_decode_mode_t::TEXT80:
+        case video_decode_mode_t::LORES_7M:
         case video_decode_mode_t::LORES40:
         case video_decode_mode_t::LORES80:
             return 0x400;

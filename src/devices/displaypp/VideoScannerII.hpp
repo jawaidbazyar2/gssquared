@@ -251,9 +251,6 @@ public:
     };
 
     virtual void video_cycle();
-    virtual void scan_debug_frame() {
-        for (uint32_t i = 0; i < cycles_per_frame; ++i) video_cycle();
-    }
     uint32_t get_scan_cycle() { return scan_index; }
     uint32_t get_frame_cycles() const { return cycles_per_frame; }
     virtual void init_video_addresses();
@@ -306,6 +303,8 @@ public:
     inline void set_altchrset()   { queue_mode_change(vs_mode_switch_t::ALTCHAR, 1); }
     inline void set_dblres()      { queue_mode_change(vs_mode_switch_t::DBLRES, 1); }
     inline void set_dblres_f(bool fl) { queue_mode_change(vs_mode_switch_t::DBLRES, fl ? 1 : 0); }
+    // AN3 is active low for double resolution. Keep the usual DBLRES delay.
+    inline void set_an3(bool on) { set_dblres_f(!on); }
     inline void set_80col_f(bool fl) { queue_mode_change(vs_mode_switch_t::COL80, fl ? 1 : 0); }
     inline void set_altchrset_f(bool fl) { queue_mode_change(vs_mode_switch_t::ALTCHAR, fl ? 1 : 0); }
 

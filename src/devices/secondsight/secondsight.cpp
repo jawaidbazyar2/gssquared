@@ -64,10 +64,8 @@ void init_secondsight(computer_t *computer, SlotType_t slot) {
     if (!vs->outputs.empty() && vs->outputs[0]) {
         vs->add_layer(*vs->outputs[0], video_layer_mode::exclusive, 1,
             [st, computer](bool force_full_frame) -> bool {
-                (void)force_full_frame;
                 bool ret = st->secondsight->frame();
-                if (ret) {
-                    // TODO: clear the main video scan buffer. this is sort of ugly to have here.. big dependency.
+                if (ret && !force_full_frame) {
                     computer->clock->get_video_scanner()->get_frame_scan()->clear();
                 }
                 return ret;
