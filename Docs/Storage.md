@@ -85,6 +85,20 @@ You can mount any exactly 140K disk image to a 5.25" drive. Changes written to t
 
 Because .nib format loses information about which FF nybbles are 10-bit sync bytes and which are regular data bytes, it is not possible to safely/accurately convert .nib to .woz. We can load them, however, we cannot write them. So they are mounted readonly (write protected).
 
+Bare read-only NIB images also lack a physical track map. For compatibility
+with AppleWin, GSSquared reads the nearest whole track, choosing the lower
+track on an exact half-track tie. Quarter-track index `q` maps to
+`(q + 1) / 4` using integer division while the result is in 0–34.
+This convention applies only to bare NIB imports. Native WOZ maps, including
+empty positions, remain authoritative.
+
+In [#268](https://github.com/jawaidbazyar2/gssquared/issues/268), the F-15
+Strike Eagle NIB loader read the latch 2,636 times at 33.5 before failing
+on an empty position. Mapping 33.5 to track 33 let it continue to 34.
+The [Arqyv rev. 1 WOZ](https://arqyv.net/titles/f-15-strike-eagle) leaves
+33.5 empty and its loader crosses that position without polling the latch.
+The two images exercise different boot sequences.
+
 * 3.5" Drives
 
 You can mount any 800K image onto a 3.5 drive. As with a 5.25 floppy, changes are held in memory until you unmount, and you'll be asked then if you want to save changes back to the original disk image file.

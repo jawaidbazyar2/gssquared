@@ -1,6 +1,8 @@
 # Floppy regression tests
 
-Run `cmake --build build --parallel` and `ctest --test-dir build -R wozflux --output-on-failure` first.
+Run `cmake --build build --parallel` and `ctest --test-dir build -R 'wozflux|woznib' --output-on-failure` first.
+[The NIB test](../apps/wozutil/nib_test.cpp) checks all quarter-track positions
+and verifies that writable and embedded nibble images keep their original maps.
 [The synthetic test](../apps/wozutil/flux_test.cpp) exercises WOZ 1, 2 and 2.1 loading,
 flux decoding, mixed-track seeks, write protection and writeback. It checks 16, 28
 and 32 ticks on both NTSC and PAL, comparing one second of individual polls with
@@ -43,6 +45,7 @@ cd "$suite"
 python3 check.py
 python3 boots.py $(seq -w 01 45)
 python3 boots.py alienmind tomahawk
+python3 boots.py f15 f15woz galactic rescue
 python3 follow.py
 python3 protection.py
 python3 iwm.py
@@ -67,6 +70,7 @@ outputs before verification. The client uses zero-based drive units.
 | --- | --- |
 | Cold boots | Run the 45 WOZ images on an unenhanced IIe. Capture at 8 and 24 seconds, extending to 48 seconds for active drives or delayed demos. Compare the actual screen to the manifest. |
 | IIgs 3.5-inch boots | Boot Alien Mind IIgs Disk 1 and Tomahawk IIgs separately from S5D1. Allow 90 seconds each. Capture at 8, 24, 48, 65, 78 and 90 seconds and check for a title or start screen. |
+| NIB compatibility | On an enhanced IIe, allow 48 seconds for both F-15 Strike Eagle images to reach mission selection. Check Galactic Wars and Rescue Raiders for their title screens. See [NIB mapping](Storage.md) for the half-track convention. |
 | Secondary disks | Boot 05 and 28 with BRUN BOOT13 from 06 and 29. Expect the DOS 3.2 prompt. Swap 20→21 and 43→44 for Wings of Fury's Select Rank. Swap 23→24 for Border Zone, choose chapter 1 and expect Your Compartment. |
 | Protection | [Beach-Head II](Iss225_BeachHeadII.md) reaches $4635 and the title. The flux ProDOS User’s Disk reaches $08FC, matches all 15,360 extracted PRODOS bytes at $2000 and displays the menu. |
 | Locksmith 6.0 Rev A | On an enhanced IIe select B, input 1, output 2, tracks $00–$22 step 1. Answer N to sync and length preservation. At the insert prompt replace Locksmith with the DOS 3.3 System Master WOZ (29) and mount a new blank WOZ in drive 2. Require all 35 tracks and 280 decoded blocks identical. Track gaps and container bytes can differ. |
