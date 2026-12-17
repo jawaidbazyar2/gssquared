@@ -46,9 +46,8 @@ bool Floppy525_woz::mount(uint64_t key, media_descriptor *media) {
     }
 
     int hi_quarter = -1;
-    const uint8_t *tmap = woz.image().tmap;
     for (int q = 0; q < 160; ++q) {
-        if (tmap[q] != 0xFF) {
+        if (woz.image().track_index(q) != 0xFF) {
             hi_quarter = q;
         }
     }
@@ -144,7 +143,7 @@ constexpr int8_t kDetentFromPhases[16] = {
 } // namespace
 
 void Floppy525_woz::update_track() {
-    int8_t cur_track = track;
+    int16_t cur_track = track;
     int8_t cur_phase = (cur_track % 8);
 
     const unsigned phase_bits =

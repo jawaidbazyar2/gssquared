@@ -230,13 +230,7 @@ public:
                    ca2, ca1, ca0, hdsel, lstrb, select_index(), 
                    lstrb ? controlNames[select_index()] : statusNames[select_index()], sense_out);
         f->addLine("Optimal Bit Timing: %d (advance_per_cycle: %llu)", woz.image().info.optimal_bit_timing, advance_per_cycle);
-        f->addLine("Track: %d side %d  Track Bits: %llu",
-                   track_num, side, (unsigned long long)(cur_track_ptr ? cur_track_ptr->bit_count : 0));
-        Position pos_head = get_pos_head();
-        Position pos_read = get_pos_read();
-        f->addLine("Head Position: %llu.%llu", pos_head.pos, pos_head.fract);
-        f->addLine("Read Position: %llu.%llu", pos_read.pos, pos_read.fract);
-/*         f->addLine("Position: Head: %llu  Read: %llu", head_position >> 3, read_position >> 3);
-        f->addLine("inPlace: %d  switched: %d step_dir: %s", disk_in_place, disk_switched, step_dir ? "out" : "in");
- */    }
+        f->addLine("Track: %d side %d", track_num, side);
+        debug_position(f);
+    }
 };

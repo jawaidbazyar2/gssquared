@@ -10,7 +10,7 @@ GS2 supports the following virtual disk media formats:
 | .2mg | 140K, 800K | 5.25 and 3.5 |
 | .woz 1.0 | 140K, 800K | 5.25 and 3.5 |
 | .woz 2.0 | 140K, 800K | 5.25 and 3.5 |
-| .woz 2.1 | — | Not supported yet |
+| .woz 2.1 | 140K, 800K | Images containing flux tracks mount read-only, including their bitstream tracks. Bitstream-only images retain normal write support. |
 | .hdv, .img, .hda | any | Can be any size, raw block device. * |
 | .iso | any | CD-ROM dump: raw 512-byte blocks, always write-protected * |
 | .pmap | any .2mg, .hdv, .img, .hda, .po, .iso | "Partition Map" to mount multiple hard drive images at once |

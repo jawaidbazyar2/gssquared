@@ -330,8 +330,7 @@ int Woz_Nibblizer_35::import_block_image(Woz& woz, const media_descriptor* media
     woz_image_t &m_image = woz.image();
 
     // Reset the in-memory image.
-    std::fill(std::begin(m_image.tmap), std::end(m_image.tmap), 0xFF);
-    m_image.tracks.clear();
+    m_image = woz_image_t{};
     m_image.tracks.reserve(TRACKS_PER_DISK);
 
     // Populate INFO fields appropriate for an imported disk.

@@ -64,13 +64,20 @@ protected:
     // Non-const because write_pulse() mutates bits in place.
     woz_track_t *cur_track_ptr = nullptr;
 
-    // Physical disk position in 1/8-bit-cell units.
-    //   bit index into track = position >> 3  (mod track_bits)
-    //   advance per CPU cycle = head_advance_per_cycle()
+    // Positions use 1/128 cells for bitstreams and 125 ns ticks for flux.
     uint64_t last_cycle = 0;
     uint64_t read_position = 0;  // where the LSS has consumed bits to
     uint64_t head_position = 0;  // true simulated angular head position
     uint64_t advance_per_cycle = 0;
+
+    static constexpr unsigned MAX_BITS_TO_SIM = 32;
+    struct FluxSample { uint32_t tick; uint8_t bit; };
+    FluxSample flux_samples[MAX_BITS_TO_SIM];
+    unsigned pending_flux = 0;
+    uint64_t flux_remainder = 0; // fractional tick numerator, denominator is the base clock rate
+    bool on_flux() const { return cur_track_ptr && cur_track_ptr->is_flux(); }
+    unsigned advance_flux(uint64_t elapsed);
+    void debug_position(DebugFormatter *f);
 
     bool     enable        = false;  // IWM drive selected (ENABLE'). On 5.25 this
                                      // doubles as motor-on; on 3.5 the spindle is
@@ -184,6 +191,10 @@ public:
     virtual void debug(DebugFormatter *f) = 0;
 
     void tick_no_write() {
+        if (on_flux()) {
+            if (pending_flux) read_position = flux_samples[--pending_flux].tick;
+            return;
+        }
         read_position += POSITION_FP_MUL;
         if (cur_track_ptr && cur_track_ptr->bit_count > 0) {
             read_position %= cur_track_ptr->bit_count * POSITION_FP_MUL;

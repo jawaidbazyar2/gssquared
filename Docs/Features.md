@@ -236,7 +236,7 @@ Native menus: [Menus.md](Menus.md). Control Panel / hover strip / drives: [OSD.m
 | `storage.smartport-panel` | BazFast / SmartPort drive panel | Complete | all | bazfast3 card | Six drive icons | manual | “Hard drive” CP |
 | `storage.iso-apm` | ISO with APM → multiple units | Complete | all | ISO + APM | Partitions mount | manual | Read-only ISO |
 | `storage.pmap` | Partition map sidecar mount | Complete | all | `.pmap` | Multiple HD images | manual | [Storage.md](Storage.md) |
-| `storage.format.woz21` | WOZ 2.1 images | Planned | all | — | — | — | [Storage.md](Storage.md) |
+| `storage.format.woz21` | WOZ 2.1 flux playback | Complete | all | Mixed or all-flux WOZ | Read-only playback | both | [Storage.md](Storage.md) |
 
 ### Supported image formats (summary)
 
@@ -245,6 +245,7 @@ Native menus: [Menus.md](Menus.md). Control Panel / hover strip / drives: [OSD.m
 | `.do` / `.dsk` | RW | 140K | `storage.format.dsk` | |
 | `.po` | RW | 140K | `storage.format.po` | |
 | `.nib` | RO | 140K | `storage.format.nib` | No safe write path |
+| `.woz` 2.1 with flux | RO | 140K/800K | `storage.format.woz21` | Entire image write-protected |
 | `.woz` 1.0/2.0 | RW | 140K/800K | `storage.format.woz` | Copy protection, half/quarter tracks |
 | `.2mg` | RW | varies | `storage.format.2mg` | |
 | `.hdv` / `.img` / `.hda` | RW | any | `storage.format.block` | Block devices |
@@ -594,7 +595,6 @@ Rows flagged during catalog authoring — reconcile in [Documentation.md](Docume
 | Topic | Catalog says | Other doc / note |
 |-------|----------------|------------------|
 | IWM 3.5″ | Complete in catalog | Documentation.md still lists “3.5 Pending” — reconcile when convenient |
-| WOZ 2.1 | Planned | Documentation.md ❌ |
 | 5.25 half/quarter track | Partial limit | Documentation.md footnote |
 | SystemConfigTOML header | Implemented schema | Banner updated to match shipped `.gs2` / editor |
 | Save states | Planned | ControlOverlay.md mentions save state; no implementation in tree |

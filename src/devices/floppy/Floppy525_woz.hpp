@@ -105,12 +105,7 @@ public:
         f->addLine("Optimal Bit Timing: %d (advance_per_cycle: %llu)", woz.image().info.optimal_bit_timing, advance_per_cycle);
         f->addLine("enable: %d ph [%d,%d,%d,%d]", enable, phase0, phase1, phase2, phase3);
         f->addLine("Track: %d.%d [ max: %d.%d ]", track/4, track%4, max_tracks/4, max_tracks%4);
-        f->addLine("Track Bits: %llu", (unsigned long long)(cur_track_ptr ? cur_track_ptr->bit_count : 0));
-
-        Position pos_head = get_pos_head();
-        Position pos_read = get_pos_read();
-        f->addLine("Head Position: %llu.%llu", pos_head.pos, pos_head.fract);
-        f->addLine("Read Position: %llu.%llu", pos_read.pos, pos_read.fract);
+        debug_position(f);
         f->addLine("Last Cycle: %llu", (unsigned long long)last_cycle);
         f->addLine("Modified: %d", modified);
     }
