@@ -65,11 +65,11 @@ class Floppy35_woz : public Floppy_woz {
     // selected. Recomputed any time the CA*/SEL state changes.
     uint8_t sense_out = 0;
 
-    // On track change or motor_on, set this to a positive number.
-    // when it counts down to 0 (based on number of reads of this sense)
-    // then set disk
-    uint64_t ready_cycles_end = 0;
-    bool     disk_ready = false;
+    // Video-clock deadlines. Residual speed only affects the next READY delay.
+    uint64_t coast_end = 0;
+    uint64_t spindle_ready_at = 0;
+    uint64_t head_ready_at = 0;
+    void set_spindle_motor(bool on);
 
     uint64_t stepping_cycles_end = 0;
     uint64_t track0_cycles_end = 0;
@@ -141,15 +141,7 @@ public:
         //fprintf(dbglog, "[%llu] 3.5 set_enable: %d\n", clock->get_vid_cycles(), on);
     }
 
-    void update_timers(uint64_t now) {
-        if (ready_cycles_end && (now > ready_cycles_end)) {
-            ready_cycles_end = 0;
-            disk_ready = true;
-        }
-    }
-
     uint64_t fast_forward(bool sync_write = false) override {
-        //update_timers(now); // if they're just cruising the disk, update timers
         refresh_sense();
         return Floppy_woz::fast_forward(sync_write);
     }

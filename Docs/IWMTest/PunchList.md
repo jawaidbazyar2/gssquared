@@ -2,6 +2,8 @@
 
 [ROM 01 baseline, 2026-12-17](Report.md) · [Measured bytes](results.csv) · [Reproduction](README.md)
 
+**[20261217-04](Report.md) · 55 passes, 12 failures.** Cold and hot spindle readiness now pass. The remaining failures cover drive routing, motor selection, controller holdover and the write handshake.
+
 **[20261217-03](Report.md) · 53 passes, 14 failures.** The nine STEP measurements, track-zero timing and disk-switched reset now pass. All 42 previous passes held. The remaining failures cover spindle readiness, drive routing, motor selection, controller holdover and the write handshake.
 
 **[20261217-02](Report.md) · 25 failures in 67 checks.** The tachometer and FPI motor detector together cleared all eight running tachometer checks and Write 1. All 33 baseline passes held.
@@ -63,11 +65,11 @@ Both delays are estimates within IWMTest's timing windows. The [drive notes](../
 
 ## 4. Model spindle readiness
 
-- [ ] **Strong common cause.** Status 0B.1 cold expects $32–$38 and 0B.2 hot expects $13–$19. Both read $02.
+- [x] Status 0B.1 returned $35 cold (accepted $32–$38) and 0B.2 returned $16 hot (accepted $13–$19). Only these two bytes changed from the previous capture.
 
-ASM 886–940 waits before the first start, then immediately cycles the motor for the second. Both results are **Y** counts of 256 polls. [Motor control](../../src/devices/floppy/Floppy35_woz.cpp#L243) applies the same 5,000 ticks on every start. OFF discards ready state. STEP also overwrites ready_cycles_end with 1,000 or 5,000 ticks. A seek could therefore shorten a pending spin-up.
+[Motor control](../../src/devices/floppy/Floppy35_woz.cpp#L117) estimates READY at 200 ms from rest and 85 ms for an immediate restart. Residual speed decays linearly over 60 ms, giving 142.5 ms after 30 ms off. An interrupted spin-up starts coasting from partial speed. READY also waits for the head to settle. The motor status and tachometer still switch off immediately.
 
-Track elapsed time since shutoff or residual spindle speed. Combine spindle and head-settle deadlines so both must be satisfied. Verify an immediate restart, a delayed restart, and a seek during spin-up. Keep the passing immediate motor indication (08.1–2) independent of READY. Check for stale [scheduled motor-off events](../../src/devices/floppy/Floppy35_woz.cpp#L116) during rapid toggles.
+ASM 886–940 measures two endpoints in groups of 256 polls. The 60 ms coast is a modeling assumption based on the comment at line 887. The compiled Delay12ms routine uses 48 iterations of a 256-count loop at slow speed, about 60 ms per call. Five calls plus the stopped tachometer test leave the drive off for about 307 ms. The suite does not measure intermediate restarts.
 
 ## 5. Trace the selected sense line
 

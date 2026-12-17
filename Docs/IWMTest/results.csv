@@ -200,3 +200,70 @@ run,check,description,address,low,high,actual,result
 20261217-03,Command 08 · 7,DISKREG bit 6 on with ENABLE off,$3423,$80,$80,$00,FAIL
 20261217-03,Command 08 · 8,DISKREG bit 6 off with ENABLE on,$3424,$B0,$B0,$B0,Pass
 20261217-03,Command 08 · 9,DISKREG bit 6 on with ENABLE on,$3425,$A0,$A0,$20,FAIL
+20261217-04,Status 00 · 1,Direction inward after setting,$337B,$00,$00,$00,Pass
+20261217-04,Status 00 · 2,Direction inward after seek to Track 80,$337C,$00,$00,$00,Pass
+20261217-04,Status 00 · 3,Direction inward after seek past Track 80,$337D,$00,$00,$00,Pass
+20261217-04,Status 00 · 4,Direction outward after setting,$337E,$80,$80,$80,Pass
+20261217-04,Status 00 · 5,Direction outward after seek to Track 0,$337F,$80,$80,$80,Pass
+20261217-04,Status 00 · 6,Direction outward after seek past Track 0,$3380,$80,$80,$80,Pass
+20261217-04,Status 00 · 7,Direction persists after motor off/on,$3381,$A0,$A0,$A0,Pass
+20261217-04,Status 00 · 8,Direction persists after enable off/on,$3382,$80,$80,$80,Pass
+20261217-04,Status 02 · 1,Disk detected in drive before motor on,$338D,$00,$00,$00,Pass
+20261217-04,Status 02 · 2,Disk detected in drive after motor on,$338E,$00,$00,$00,Pass
+20261217-04,Status 02 · 3,Drive detects empty after disk ejected,$338F,$80,$80,$80,Pass
+20261217-04,Status 04 · 1,Time to seek from track 3 to 4,$339F,$01,$04,$02,Pass
+20261217-04,Status 04 · 2,Time to seek from track 11 to 12,$33A0,$01,$04,$02,Pass
+20261217-04,Status 04 · 3,Time to seek from track 19 to 20,$33A1,$01,$04,$02,Pass
+20261217-04,Status 04 · 4,Time to seek from track 27 to 28,$33A2,$01,$04,$02,Pass
+20261217-04,Status 04 · 5,Time to seek from track 35 to 36,$33A3,$01,$04,$02,Pass
+20261217-04,Status 04 · 6,Time to seek from track 43 to 44,$33A4,$01,$04,$02,Pass
+20261217-04,Status 04 · 7,Time to seek from track 51 to 52,$33A5,$01,$04,$02,Pass
+20261217-04,Status 04 · 8,Time to seek from track 63 to 64,$33A6,$01,$04,$02,Pass
+20261217-04,Status 04 · 9,Time to seek from track 75 to 76,$33A7,$01,$04,$02,Pass
+20261217-04,Status 05 · 1,Check for high density drive (SWIM only),$33A8,$00,$00,$00,Pass
+20261217-04,Status 06 · 1,Disk write protect detected before motor on,$33B1,$00,$00,$00,Pass
+20261217-04,Status 06 · 2,Disk write protect detected after motor on,$33B2,$00,$00,$00,Pass
+20261217-04,Status 06 · 3,Disk write enabled after insertion,$33B3,$80,$80,$80,Pass
+20261217-04,Status 07 · 1,Check if MFM mode enabled (SWIM only),$33BA,$00,$00,$00,Pass
+20261217-04,Status 08 · 1,Time from motor on to status reporting on,$33C3,$00,$00,$00,Pass
+20261217-04,Status 08 · 2,Time from motor off to status reporting off,$33C4,$00,$00,$00,Pass
+20261217-04,Status 08 · 3,One second motor off timer measurement,$33C5,$66,$66,$FF,FAIL
+20261217-04,Status 08 · 4,One second timer + latch,$33C6,$1D,$1D,$FF,FAIL
+20261217-04,Status 08 · 5,One second timer + async handshake,$33C7,$66,$66,$FF,FAIL
+20261217-04,Status 08 · 6,One second timer + 2us bit cell,$33C8,$66,$66,$FF,FAIL
+20261217-04,Status 09 · 1,Drive detected as double-sided,$33CC,$80,$80,$80,Pass
+20261217-04,Status 0A · 1,Number of tracks seeked initially,$33D5,$00,$50,$00,Pass
+20261217-04,Status 0A · 2,Sensing Track 0 initially,$33D6,$00,$00,$00,Pass
+20261217-04,Status 0A · 3,Not sensing Track 0 when on Track 80,$33D7,$80,$80,$80,Pass
+20261217-04,Status 0A · 4,Not sensing Track 0 after direction change,$33D8,$80,$80,$80,Pass
+20261217-04,Status 0A · 5,Number of tracks seeked from Track 80 to 0,$33D9,$4F,$4F,$4F,Pass
+20261217-04,Status 0A · 6,Sensing Track 0 when on Track 0,$33DA,$00,$00,$00,Pass
+20261217-04,Status 0A · 7,Time to report Track 0 after seek,$33DB,$01,$01,$01,Pass
+20261217-04,Status 0B · 1,Time from cold motor on to ready,$33DE,$32,$38,$35,Pass
+20261217-04,Status 0B · 2,Time from hot motor on to ready,$33DF,$13,$19,$16,Pass
+20261217-04,Status 0C · 1,Drive reports ejection after disk ejected,$33E7,$80,$80,$80,Pass
+20261217-04,Status 0C · 2,Ejection status remains latched until reset,$33E8,$80,$80,$80,Pass
+20261217-04,Status 0C · 3,Ejection status changes after reset,$33E9,$00,$00,$00,Pass
+20261217-04,Status 0D · 1,Check /DRVIN,$33F0,$00,$00,$80,FAIL
+20261217-04,Status 0E · 1,Tachometer period when motor off,$33F9,$FF,$FF,$FF,Pass
+20261217-04,Status 0E · 2,Tachometer period for track 4,$33FA,$3E,$44,$41,Pass
+20261217-04,Status 0E · 3,Tachometer period for track 20,$33FB,$38,$3E,$3C,Pass
+20261217-04,Status 0E · 4,Tachometer period for track 28,$33FC,$38,$3E,$3B,Pass
+20261217-04,Status 0E · 5,Tachometer period for track 36,$33FD,$33,$38,$36,Pass
+20261217-04,Status 0E · 6,Tachometer period for track 44,$33FE,$33,$38,$36,Pass
+20261217-04,Status 0E · 7,Tachometer period for track 52,$33FF,$2E,$33,$30,Pass
+20261217-04,Status 0E · 8,Tachometer period for track 64,$3400,$28,$2E,$2B,Pass
+20261217-04,Status 0E · 9,Tachometer period for track 76,$3401,$28,$2E,$2B,Pass
+20261217-04,Status 0F · 1,Check if a drive is installed (SWIM only),$3402,$00,$00,$80,FAIL
+20261217-04,Write · 1,Busy time after writing byte,$340B,$01,$02,$01,Pass
+20261217-04,Write · 2,No under-run after writing byte,$340C,$FF,$FF,$C0,FAIL
+20261217-04,Write · 3,Under-run after writing byte,$340D,$3F,$3F,$C0,FAIL
+20261217-04,Command 08 · 1,Turn motor on - motor should report on,$341D,$20,$20,$20,Pass
+20261217-04,Command 08 · 2,Turn ENABLE off - motor should report off,$341E,$80,$80,$00,FAIL
+20261217-04,Command 08 · 3,Turn ENABLE on - motor should report on,$341F,$20,$20,$20,Pass
+20261217-04,Command 08 · 4,Select drive 2 - motor should report off,$3420,$A0,$A0,$A0,Pass
+20261217-04,Command 08 · 5,Select drive 1 - motor should report off,$3421,$A0,$A0,$20,FAIL
+20261217-04,Command 08 · 6,DISKREG bit 6 off with ENABLE off,$3422,$80,$80,$80,Pass
+20261217-04,Command 08 · 7,DISKREG bit 6 on with ENABLE off,$3423,$80,$80,$00,FAIL
+20261217-04,Command 08 · 8,DISKREG bit 6 off with ENABLE on,$3424,$B0,$B0,$B0,Pass
+20261217-04,Command 08 · 9,DISKREG bit 6 on with ENABLE on,$3425,$A0,$A0,$20,FAIL
