@@ -24,6 +24,7 @@ All three write checks failed. Each of the four Command 08 mismatches differs by
 | Run | Passed | Failed | Evidence |
 |---|---:|---:|---|
 | 20261217-01 | 33 | 34 | [Screen](history/20261217-01/complete.txt) · [Array](history/20261217-01/results.bin) · [Build](history/20261217-01/build.txt) |
+| 20261217-02 | 42 | 25 | [Screen](history/20261217-02/complete.txt) · [Array](history/20261217-02/results.bin) · [Build](history/20261217-02/build.txt) |
 
 ## Latest failures
 
@@ -45,16 +46,7 @@ All three write checks failed. Each of the four Command 08 mismatches differs by
 - [Status 0B · 2](#check-100) — Time from hot motor on to ready
 - [Status 0C · 3](#check-110) — Ejection status changes after reset
 - [Status 0D · 1](#check-117) — Check /DRVIN
-- [Status 0E · 2](#check-127) — Tachometer period for track 4
-- [Status 0E · 3](#check-128) — Tachometer period for track 20
-- [Status 0E · 4](#check-129) — Tachometer period for track 28
-- [Status 0E · 5](#check-130) — Tachometer period for track 36
-- [Status 0E · 6](#check-131) — Tachometer period for track 44
-- [Status 0E · 7](#check-132) — Tachometer period for track 52
-- [Status 0E · 8](#check-133) — Tachometer period for track 64
-- [Status 0E · 9](#check-134) — Tachometer period for track 76
 - [Status 0F · 1](#check-135) — Check if a drive is installed (SWIM only)
-- [Write · 1](#check-144) — Busy time after writing byte
 - [Write · 2](#check-145) — No under-run after writing byte
 - [Write · 3](#check-146) — Under-run after writing byte
 - [Command 08 · 2](#check-163) — Turn ENABLE off - motor should report off
@@ -71,6 +63,7 @@ Expected $00 at $337B.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-1"></a>
 
@@ -81,6 +74,7 @@ Expected $00 at $337C.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-2"></a>
 
@@ -91,6 +85,7 @@ Expected $00 at $337D.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-3"></a>
 
@@ -101,6 +96,7 @@ Expected $80 at $337E.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-4"></a>
 
@@ -111,6 +107,7 @@ Expected $80 at $337F.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-5"></a>
 
@@ -121,6 +118,7 @@ Expected $80 at $3380.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-6"></a>
 
@@ -131,6 +129,7 @@ Expected $A0 at $3381.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $A0 | Pass |
+| 20261217-02 | $A0 | Pass |
 
 <a id="check-7"></a>
 
@@ -141,6 +140,7 @@ Expected $80 at $3382.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-18"></a>
 
@@ -151,6 +151,7 @@ Expected $00 at $338D.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-19"></a>
 
@@ -161,6 +162,7 @@ Expected $00 at $338E.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-20"></a>
 
@@ -171,6 +173,7 @@ Expected $80 at $338F.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-36"></a>
 
@@ -181,6 +184,7 @@ Expected $01–$04 at $339F.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-37"></a>
 
@@ -191,6 +195,7 @@ Expected $01–$04 at $33A0.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-38"></a>
 
@@ -201,6 +206,7 @@ Expected $01–$04 at $33A1.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-39"></a>
 
@@ -211,6 +217,7 @@ Expected $01–$04 at $33A2.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-40"></a>
 
@@ -221,6 +228,7 @@ Expected $01–$04 at $33A3.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-41"></a>
 
@@ -231,6 +239,7 @@ Expected $01–$04 at $33A4.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-42"></a>
 
@@ -241,6 +250,7 @@ Expected $01–$04 at $33A5.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-43"></a>
 
@@ -251,6 +261,7 @@ Expected $01–$04 at $33A6.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-44"></a>
 
@@ -261,6 +272,7 @@ Expected $01–$04 at $33A7.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-45"></a>
 
@@ -271,6 +283,7 @@ Expected $00 at $33A8.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-54"></a>
 
@@ -281,6 +294,7 @@ Expected $00 at $33B1.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-55"></a>
 
@@ -291,6 +305,7 @@ Expected $00 at $33B2.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-56"></a>
 
@@ -301,6 +316,7 @@ Expected $80 at $33B3.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-63"></a>
 
@@ -311,6 +327,7 @@ Expected $00 at $33BA.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-72"></a>
 
@@ -321,6 +338,7 @@ Expected $00 at $33C3.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-73"></a>
 
@@ -331,6 +349,7 @@ Expected $00 at $33C4.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-74"></a>
 
@@ -341,6 +360,7 @@ Expected $66 at $33C5.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-75"></a>
 
@@ -351,6 +371,7 @@ Expected $1D at $33C6.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-76"></a>
 
@@ -361,6 +382,7 @@ Expected $66 at $33C7.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-77"></a>
 
@@ -371,6 +393,7 @@ Expected $66 at $33C8.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $FF | FAIL |
 
 <a id="check-81"></a>
 
@@ -381,6 +404,7 @@ Expected $80 at $33CC.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-90"></a>
 
@@ -391,6 +415,7 @@ Expected $00–$50 at $33D5.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-91"></a>
 
@@ -401,6 +426,7 @@ Expected $00 at $33D6.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-92"></a>
 
@@ -411,6 +437,7 @@ Expected $80 at $33D7.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-93"></a>
 
@@ -421,6 +448,7 @@ Expected $80 at $33D8.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-94"></a>
 
@@ -431,6 +459,7 @@ Expected $4F at $33D9.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $4F | Pass |
+| 20261217-02 | $4F | Pass |
 
 <a id="check-95"></a>
 
@@ -441,6 +470,7 @@ Expected $00 at $33DA.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | Pass |
+| 20261217-02 | $00 | Pass |
 
 <a id="check-96"></a>
 
@@ -451,6 +481,7 @@ Expected $01 at $33DB.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | FAIL |
+| 20261217-02 | $00 | FAIL |
 
 <a id="check-99"></a>
 
@@ -461,6 +492,7 @@ Expected $32–$38 at $33DE.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $02 | FAIL |
+| 20261217-02 | $01 | FAIL |
 
 <a id="check-100"></a>
 
@@ -471,6 +503,7 @@ Expected $13–$19 at $33DF.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $02 | FAIL |
+| 20261217-02 | $01 | FAIL |
 
 <a id="check-108"></a>
 
@@ -481,6 +514,7 @@ Expected $80 at $33E7.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-109"></a>
 
@@ -491,6 +525,7 @@ Expected $80 at $33E8.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-110"></a>
 
@@ -501,6 +536,7 @@ Expected $00 at $33E9.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | FAIL |
+| 20261217-02 | $80 | FAIL |
 
 <a id="check-117"></a>
 
@@ -511,6 +547,7 @@ Expected $00 at $33F0.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | FAIL |
+| 20261217-02 | $80 | FAIL |
 
 <a id="check-126"></a>
 
@@ -521,6 +558,7 @@ Expected $FF at $33F9.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | Pass |
+| 20261217-02 | $FF | Pass |
 
 <a id="check-127"></a>
 
@@ -531,6 +569,7 @@ Expected $3E–$44 at $33FA.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $40 | Pass |
 
 <a id="check-128"></a>
 
@@ -541,6 +580,7 @@ Expected $38–$3E at $33FB.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $3B | Pass |
 
 <a id="check-129"></a>
 
@@ -551,6 +591,7 @@ Expected $38–$3E at $33FC.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $3B | Pass |
 
 <a id="check-130"></a>
 
@@ -561,6 +602,7 @@ Expected $33–$38 at $33FD.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $36 | Pass |
 
 <a id="check-131"></a>
 
@@ -571,6 +613,7 @@ Expected $33–$38 at $33FE.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $36 | Pass |
 
 <a id="check-132"></a>
 
@@ -581,6 +624,7 @@ Expected $2E–$33 at $33FF.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $30 | Pass |
 
 <a id="check-133"></a>
 
@@ -591,6 +635,7 @@ Expected $28–$2E at $3400.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $2B | Pass |
 
 <a id="check-134"></a>
 
@@ -601,6 +646,7 @@ Expected $28–$2E at $3401.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $FF | FAIL |
+| 20261217-02 | $2B | Pass |
 
 <a id="check-135"></a>
 
@@ -611,6 +657,7 @@ Expected $00 at $3402.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | FAIL |
+| 20261217-02 | $80 | FAIL |
 
 <a id="check-144"></a>
 
@@ -621,6 +668,7 @@ Expected $01–$02 at $340B.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $03 | FAIL |
+| 20261217-02 | $01 | Pass |
 
 <a id="check-145"></a>
 
@@ -631,6 +679,7 @@ Expected $FF at $340C.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $C0 | FAIL |
+| 20261217-02 | $C0 | FAIL |
 
 <a id="check-146"></a>
 
@@ -641,6 +690,7 @@ Expected $3F at $340D.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $C0 | FAIL |
+| 20261217-02 | $C0 | FAIL |
 
 <a id="check-162"></a>
 
@@ -651,6 +701,7 @@ Expected $20 at $341D.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $20 | Pass |
+| 20261217-02 | $20 | Pass |
 
 <a id="check-163"></a>
 
@@ -661,6 +712,7 @@ Expected $80 at $341E.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | FAIL |
+| 20261217-02 | $00 | FAIL |
 
 <a id="check-164"></a>
 
@@ -671,6 +723,7 @@ Expected $20 at $341F.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $20 | Pass |
+| 20261217-02 | $20 | Pass |
 
 <a id="check-165"></a>
 
@@ -681,6 +734,7 @@ Expected $A0 at $3420.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $A0 | Pass |
+| 20261217-02 | $A0 | Pass |
 
 <a id="check-166"></a>
 
@@ -691,6 +745,7 @@ Expected $A0 at $3421.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $20 | FAIL |
+| 20261217-02 | $20 | FAIL |
 
 <a id="check-167"></a>
 
@@ -701,6 +756,7 @@ Expected $80 at $3422.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $80 | Pass |
+| 20261217-02 | $80 | Pass |
 
 <a id="check-168"></a>
 
@@ -711,6 +767,7 @@ Expected $80 at $3423.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $00 | FAIL |
+| 20261217-02 | $00 | FAIL |
 
 <a id="check-169"></a>
 
@@ -721,6 +778,7 @@ Expected $B0 at $3424.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $B0 | Pass |
+| 20261217-02 | $B0 | Pass |
 
 <a id="check-170"></a>
 
@@ -731,3 +789,4 @@ Expected $A0 at $3425.
 | Run | GSSquared | Result |
 |---|---:|---|
 | 20261217-01 | $20 | FAIL |
+| 20261217-02 | $20 | FAIL |

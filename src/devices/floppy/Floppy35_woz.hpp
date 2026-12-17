@@ -54,6 +54,9 @@ class Floppy35_woz : public Floppy_woz {
     int     side           = 0;     // 0 = lower, 1 = upper
     uint8_t step_dir       = 0;     // 0 = inward (toward higher tracks), 1 = outward
     bool    motor_on       = false; // spindle motor (CONT35 $4/$C)
+    uint64_t tach_last_cycle = 0;
+    uint64_t tach_phase = 0; // one pulse spans get_vid_cycles_per_second() units
+    uint8_t sample_tachometer();
     bool    disk_in_place  = false; // true after a successful mount()
     bool    disk_switched  = false; // set by eject control, cleared by reset-flag control
     bool    double_sided   = true;  // 3.5 WOZs in this emu are all 2-sided

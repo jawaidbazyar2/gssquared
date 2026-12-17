@@ -2,9 +2,9 @@
 
 [ROM 01 baseline, 2026-12-17](Report.md) · [Measured bytes](results.csv) · [Reproduction](README.md)
 
-**34 failures in 67 checks.** The best first targets are the unreachable disk-switch reset and the missing tachometer. Together they explain nine failures directly. The largest design issue is that several signals have different observable times even though they describe the same mechanical operation.
+**[20261217-02](Report.md) · 25 failures in 67 checks.** The tachometer and FPI motor detector together cleared all eight running tachometer checks and Write 1. All 33 baseline passes held.
 
-This is a source review of checkout `ede3f1ab` against the captured run. The baseline records final bytes. It does not record intermediate pin states, CPU speed or elapsed ticks. The proposed experiments below distinguish likely causes before changing behavior.
+**Baseline · 34 failures in 67 checks.** The table groups the original failures from checkout `ede3f1ab`. The capture records final bytes only. The experiments below use those results to distinguish possible causes.
 
 | Work item | Failing checks | Count |
 |---|---|---:|
@@ -20,7 +20,7 @@ This is a source review of checkout `ede3f1ab` against the captured run. The bas
 ## Before tuning any timer
 
 - [ ] Trace the first and last poll of each loop, the number of polls, CPU cycles, video ticks, C14M ticks, $C036, effective CPU speed, IWM mode and $C031. Buffer observations at existing accesses. Extra I/O reads can change the test. Use the same ROM, disk swap and build record as the baseline.
-- [ ] Check the IIgs slot-speed path. [MMU speed selection](../../src/mmus/mmu_iigs.hpp#L294) uses bit 7. The [slot masks](../../src/mmus/iigs_shadow_flags.hpp#L16) appear unused. [Project notes](../AppleIIgs-Memory.md#L105) describe $C0x9/$C0x8 motor detection. Check whether $C036 bit 2 is actually set for slot 6 during this run. If clear, this mechanism cannot explain those measurements. If set, compare the effective speed with the raw ENABLE switch and the delayed bit 5 separately. Brumby’s Delay12ms saves and forces slow speed, then restores it (ASM 1914–1932). The polling loops run outside that override.
+- [x] Implement [FPI motor address detection](../AppleIIgs-Memory.md#3-0-slot-7-4-disk-motor-on-detect). $C036 was $84 at the initial prompt. With the detector active, reads and writes to $C0E9 select slow execution and $C0E8 releases it. The timer loop starts after $C0E8, so revisit its polling rate independently.
 - [ ] Calibrate using the actual loop instructions. ReadIWMStatus in IWMTEST.MAC reads $C0ED then $C0EE. [NClockIIgs](../../src/NClock.hpp#L501) distinguishes synchronized accesses from fast cycles. The [3.5-inch drive](../../src/devices/floppy/Floppy35_woz.hpp#L76) uses video ticks, the controller delay uses C14M, and the suite counts loop iterations. A CPU speed error could bias several counts. It cannot produce a missing tachometer edge or repair an unreachable selector.
 
 **Why $FF is misleading.** The 21 identical failures encode three different conditions. Step timing saturates after 255 polls, tachometer timing needs two edges, and the controller timer rejects a high byte outside a narrow window. Log the full counters before treating any of them as a timeout.
@@ -37,11 +37,24 @@ Use `0b1001` or a named physical selector. Verify both reset strobes, including 
 
 ## 2. Generate tachometer edges
 
-- [ ] **Confirmed missing behavior.** Status 0E.2–9 all read $FF. Expected half-period counts are $3E–$44 at track 4, $38–$3E at 20/28, $33–$38 at 36/44, $2E–$33 at 52 and $28–$2E at 64/76.
+- [x] Generate 60 pulses per revolution. [sample_tachometer](../../src/devices/floppy/Floppy35_woz.cpp#L135) accumulates phase in video time at the current cylinder zone's nominal RPM. It accounts for elapsed time at the old speed before changing zones. Stopping the motor holds the line low.
+- [x] Resolve the CPU polling rate. With FPI detection and default settings, the [new run](history/20261217-02/complete.txt) reproduced the forced-slow tachometer counts below.
 
-[refresh_sense](../../src/devices/floppy/Floppy35_woz.cpp#L167) hardwires selector 0111 low. ReadTachometerPeriod (ASM 1677–1706) waits for one transition and counts to the next. Either loop wrapping returns $FF. The stopped-motor pass is therefore expected even with the stub. ASM 897–901 moves the track 4 sample over the track 12 sample to make room for the stopped test.
+ReadTachometerPeriod (ASM 1677–1706) waits for one transition and counts to the next. Either loop wrapping returns $FF. The baseline always read a low signal, so every sample returned $FF. ASM 897–901 copies the track 4 sample over track 12 to make room for the stopped test.
 
-Derive a square wave from accumulated spindle phase, using [60 pulses per revolution](../NeilA235Floppy.md#L415) and the current speed zone. A full revolution has 120 half-periods. Preserve fractional phase between polls and across head changes. Check [media advancement](../../src/devices/floppy/Floppy_woz.cpp#L235) before reusing head position, especially for blank tracks and disabled drives. Avoid advancing the disk twice. Verify the two edge timestamps, the decreasing periods by zone and a steady signal when stopped.
+### ROM 01 tachometer comparison, 2026-12-17
+
+Before adding FPI detection, two fresh boots used working copies of `assets/floppyimages/blank-35-prodos.woz` in place of `fixed1.woz`. The second run changed $C036 from $84 to $04 through the debugger at the initial protected-disk prompt. Counts below are decimal. The stopped check returned $FF and passed in both runs.
+
+| Test tracks | RPM | Expected polls | Default | Forced slow |
+|---|---:|---:|---:|---:|
+| 4 | 394 | 62–68 | 118 | 64 |
+| 20, 28 | 429 | 56–62 | 108, 109 | 59, 59 |
+| 36, 44 | 472 | 51–56 | 98, 98 | 54, 54 |
+| 52 | 525 | 46–51 | 88 | 48 |
+| 64, 76 | 590 | 40–46 | 79, 79 | 43, 43 |
+
+At default speed only the eight running tachometer bytes changed from baseline (33/67 passing). Forced slow passed all nine tachometer checks and Write 1 (42/67 passing). The FPI run matched those nine gains while preserving the baseline motor-off timer results. The timer loop follows $C0E8, which releases the slot 6 slowdown.
 
 ## 3. Separate step indication from arrival
 
@@ -96,7 +109,7 @@ Measure elapsed C14M ticks and the full counter at expiry or wrap. For the three
 
 - [ ] **Write 2, register layout.** First ready sample expects $FF and reads $C0 (ASM 1123–1129). The two meaningful high bits agree. [Handshake state](../../src/devices/iwm/IWM2.hpp#L140) reserves six low bits and [read](../../src/devices/iwm/IWM2.hpp#L580) returns the raw byte. Explicitly define low-bit readback and verify whether they are pulled high or bus-dependent. Initialize the entire register deterministically. Returning ones there would fix this sample alone.
 - [ ] **Write 3, underrun persistence.** After starving the writer, the test writes a third byte then immediately reads Q6 (ASM 1168–1174). It expects $3F and reads $C0. Both high bits disagree. [Queueing](../../src/devices/iwm/IWM2.hpp#L620) unconditionally restores no-underrun. [Serializer advancement](../../src/devices/iwm/IWM2.hpp#L448) can immediately consume the new byte and restore ready. Trace the first empty transfer, write-request state, third store and next read. Test a latched underrun and explicit write restart condition against the [device notes](../IWM.md#L207). A low-bit mask alone would produce $FF.
-- [ ] **Write 1, buffer timing.** Second-byte ready arrives on poll 3 instead of 1–2 (ASM 1130–1166). Trace each Q6 access, buffer transfer, remaining shift bits and fractional bit phase. Compare CPU timing with the 3.5-inch WOZ bit clock. IWM advances before decoding each access. Check the relative time of the first transfer and the next eight bit cells before adjusting scheduling. Preserve the one-byte queue and actual encoded data.
+- [x] **Write 1, buffer timing.** FPI detection brought this to poll 1. In the baseline, second-byte ready arrived on poll 3 instead of 1–2 (ASM 1130–1166). Trace each Q6 access, buffer transfer, remaining shift bits and fractional bit phase. Compare CPU timing with the 3.5-inch WOZ bit clock. IWM advances before decoding each access. Check the relative time of the first transfer and the next eight bit cells before adjusting scheduling. Preserve the one-byte queue and actual encoded data.
 
 ## Regression gate
 

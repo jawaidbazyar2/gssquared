@@ -129,6 +129,19 @@ void Floppy35_woz::schedule_motor_off() {
                                motor_off_callback, instanceID, this);
 }
 
+// 60 pulses per revolution makes the pulse frequency in Hz equal to RPM.
+// Use the spindle clock even on unformatted tracks. Accumulate fractional
+// pulses so neither polling frequency nor a zone change resets the phase.
+uint8_t Floppy35_woz::sample_tachometer() {
+    if (!motor_on) return 0;
+    static constexpr uint16_t rpm[] = {394, 429, 472, 525, 590};
+    const uint64_t now = clock->get_vid_cycles();
+    const uint64_t rate = clock->get_vid_cycles_per_second();
+    tach_phase = (tach_phase + (now - tach_last_cycle) * rpm[track_num / 16]) % rate;
+    tach_last_cycle = now;
+    return tach_phase * 2 >= rate;
+}
+
 // ─── 16-way status decode (CA2|CA1|CA0|SEL) ────────────────────────────────
 
 void Floppy35_woz::refresh_sense() {
@@ -164,8 +177,8 @@ void Floppy35_woz::refresh_sense() {
         // TODO: the documentation may be wrong here. This is "normal sense" and it seems to be working..
             out = disk_switched ? 1 : 0; // reversed sense.
             break;
-        case 0b0111:  // tachometer pulses (60/rev). Stubbed to 0 this phase.
-            out = 0;
+        case 0b0111:  // tachometer
+            out = sample_tachometer();
             break;
         case 0b1000:  // instantaneous lower-head data: reading also
                    // latches side = 0 per the Neil Parker note that
@@ -228,6 +241,7 @@ void Floppy35_woz::trigger_control() {
             if (new_track > 79) new_track = 79;
             if (new_track != track_num) {
                 if (new_track/0x10 != track_num/0x10) {
+                    sample_tachometer(); // account for elapsed time at the old speed
                     ready_cycles_end = clock->get_vid_cycles() + 5000; disk_ready = false;
                 } else {
                     ready_cycles_end = clock->get_vid_cycles() + 1000; disk_ready = false;
@@ -241,7 +255,11 @@ void Floppy35_woz::trigger_control() {
             break;
         }
         case 0b0100: { // spindle motor on
-            if (!motor_on) last_cycle = get_current_time();
+            if (!motor_on) {
+                last_cycle = get_current_time();
+                tach_last_cycle = last_cycle;
+                tach_phase = 0;
+            }
             motor_on = true;
             clock->c14m.cancel(instanceID); // cancel any pending motor off event
             update_spinning();

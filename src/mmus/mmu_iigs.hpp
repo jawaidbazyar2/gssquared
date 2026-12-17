@@ -42,6 +42,12 @@ class MMU_IIgs : public MMU {
         uint8_t aux_write_flags{};
         void fill_aux_region();
         uint8_t reg_speed = 0x08;
+        uint8_t motor_detect = 0; // bits 0..3 correspond to slots 4..7
+
+        void update_cpu_speed() {
+            if (clock) set_slow_mode(!(reg_speed & SPEED_CPU) || (reg_speed & motor_detect));
+        }
+
         union {
             uint8_t reg_state = 0;
             struct {
@@ -294,7 +300,17 @@ class MMU_IIgs : public MMU {
         inline void set_speed_register(uint8_t value) { 
             if (DEBUG(DEBUG_MMUGS)) printf("setting speed register: %02X\n", value); 
             reg_speed = value;
-            if (clock) ((NClockIIgs *)clock)->set_slow_mode(value & 0x80 ? false : true);
+            update_cpu_speed();
+        }
+
+        // The FPI observes slot addresses independently of the controller's
+        // delayed /ENBL output. Keep the latches even while masked by $C036.
+        inline void detect_slot_motor(uint16_t address) {
+            if ((address & 0xFFCE) != 0xC0C8) return; // $C0C8/9 through $C0F8/9
+            const uint8_t bit = 1u << ((address >> 4) & 3);
+            if (address & 1) motor_detect |= bit;
+            else motor_detect &= ~bit;
+            update_cpu_speed();
         }
         inline void set_state_register(uint8_t value) { 
             if (DEBUG(DEBUG_MMUGS)) printf("setting state register: %02X\n", value); 
@@ -399,6 +415,7 @@ class MMU_IIgs : public MMU {
 
         inline void set_clock(NClockII *clock) {
             this->clock = clock;
+            update_cpu_speed();
             if (clock) clock->set_ludicrous_notify(&MMU_IIgs::on_ludicrous, this);
         }
         inline void set_clock_mode(clock_mode_t mode) { clock->set_clock_mode(mode); }

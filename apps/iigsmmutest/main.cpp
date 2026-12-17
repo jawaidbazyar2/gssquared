@@ -339,6 +339,60 @@ static FILE *open_rom_file(const char *path) {
 int run_shadow_predicate();
 int run_aux_predicate();
 
+// Effective speed is internal to the FPI, so test it alongside the live MMU tests.
+static int testMotorDetect(MMU_IIgs &fpi) {
+    NClockIIgs clock;
+    fpi.set_clock(&clock);
+    fpi.reset();
+    int failures = 0;
+    auto check = [&](bool ok, const char *what) {
+        if (!ok) {
+            fprintf(stderr, "Motor detect failed: %s\n", what);
+            ++failures;
+        }
+    };
+
+    fpi.megaii->set_floating_bus(0x5A);
+    for (unsigned i = 0; i < 4; ++i) {
+        const unsigned on = 0xC0C9 + 16 * i;
+        const unsigned speed = SPEED_CPU | (1 << i);
+        fpi.write(0xC036, speed);
+        check(fpi.read(on) == 0x5A, "empty slot preserves floating bus");
+        check(clock.get_slow_mode(), "motor on read");
+        check(fpi.read(0xC036) == speed, "speed register readback");
+        fpi.write(0xE10000 + on - 1, 0);
+        check(!clock.get_slow_mode(), "motor off write via E1");
+        fpi.write(0x010000 + on, 0);
+        check(clock.get_slow_mode(), "motor on write via bank 01");
+        fpi.read(0xE00000 + on - 1);
+        check(!clock.get_slow_mode(), "motor off read via E0");
+    }
+
+    fpi.write(0xC036, 0x84);
+    fpi.read(0xC0D9);
+    check(!clock.get_slow_mode(), "masked slot 5");
+    fpi.read(0xC0E9);
+    fpi.write(0xC036, 0x86);
+    fpi.read(0xC0E8);
+    check(clock.get_slow_mode(), "slot 5 still active after slot 6 off");
+    fpi.write(0xC036, 0x84);
+    check(!clock.get_slow_mode(), "mask active slot");
+    fpi.write(0xC036, 0x04);
+    fpi.read(0xC0D8);
+    check(clock.get_slow_mode(), "manual slow speed");
+    fpi.write(0xC036, 0x84);
+    fpi.write(0xC035, SHADOW_INH_IOLC);
+    fpi.write(0xC0E9, 0);
+    check(!clock.get_slow_mode(), "RAM under I/O");
+    fpi.read(0xE0C0E9);
+    check(clock.get_slow_mode(), "E0 I/O remains enabled");
+    fpi.reset();
+    fpi.write(0xC036, 0x84);
+    check(!clock.get_slow_mode(), "reset clears motor state");
+    fpi.set_clock(nullptr);
+    return failures;
+}
+
 void printUsage(const char *progname) {
     printf("Usage: %s [-a] [-l] [-3] [-p] [testnum]\n", progname);
     printf("       %s --shadow\n", progname);
@@ -483,6 +537,14 @@ int main(int argc, char *argv[])
                 tests_failed++;
                 assertion_failures += failures;
                 failed_tests.push_back(test.number);
+            }
+        }
+        if (testNumber == -1) {
+            const int failures = testMotorDetect(*mmu_iigs);
+            ++tests_run;
+            if (failures) {
+                ++tests_failed;
+                assertion_failures += failures;
             }
         }
         delete mmu_iigs;
