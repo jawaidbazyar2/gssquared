@@ -102,11 +102,6 @@ class Floppy35_woz : public Floppy_woz {
     FILE *dbglog = nullptr;
 
 protected:
-    uint64_t head_advance_per_cycle() const override { 
-        //return 4; 
-        // 16 here is standard bit timing for 3.5" drives.
-        return (4 * POSITION_ADV_PER_CYCLE * 16) / woz.image().info.optimal_bit_timing;
-    }  // 2us bit cell
     int      current_tmap_index()     const override { return (track_num << 1) | side; }
 
 public:
@@ -155,10 +150,10 @@ public:
         //fprintf(dbglog, "[%llu] 3.5 timers: (%d,%d) stepping_cycles_end: %llu, ready_cycles_end: %llu\n", now, disk_stepping, disk_ready, stepping_cycles_end, ready_cycles_end);
     }
 
-    uint64_t fast_forward(/* uint64_t now */) override {
+    uint64_t fast_forward(bool sync_write = false) override {
         //update_timers(now); // if they're just cruising the disk, update timers
         refresh_sense();
-        return Floppy_woz::fast_forward(/* now */);
+        return Floppy_woz::fast_forward(sync_write);
     }
 
     // ── 3.5-specific API used by IWM ─────────────────────────────────────
@@ -229,7 +224,7 @@ public:
         f->addLine("CA[210]: %d%d%d SEL: %d LSTRB: %d  sel-idx: %X (%s) => %d",
                    ca2, ca1, ca0, hdsel, lstrb, select_index(), 
                    lstrb ? controlNames[select_index()] : statusNames[select_index()], sense_out);
-        f->addLine("Optimal Bit Timing: %d (advance_per_cycle: %llu)", woz.image().info.optimal_bit_timing, advance_per_cycle);
+        f->addLine("Optimal Bit Timing: %d ticks", woz.image().info.optimal_bit_timing);
         f->addLine("Track: %d side %d", track_num, side);
         debug_position(f);
     }

@@ -54,7 +54,7 @@ bool Floppy_woz::mount(uint64_t key, media_descriptor *media_in) {
     head_position = 0;
     last_cycle    = get_current_time();
     pending_flux = 0;
-    flux_remainder = 0;
+    flux_remainder = bitstream_remainder = 0;
     cur_track_ptr = nullptr;
 
     update_track_ptr();
@@ -66,8 +66,6 @@ bool Floppy_woz::mount(uint64_t key, media_descriptor *media_in) {
     modified      = false;
 
     play_sound(SE_SHUGART_CLOSE);
-
-    advance_per_cycle = head_advance_per_cycle();
 
     std::cout << "Floppy_woz: mounted " << media_in->filestub << std::endl;
     return true;
@@ -82,10 +80,7 @@ bool Floppy_woz::unmount(uint64_t key) {
     read_position = 0;
     head_position = 0;
     last_cycle    = 0;
-    // Recomputed lazily by fast_forward() against the now-blank Woz (whose
-    // optimal_bit_timing is the standard default), so an empty spinning
-    // drive keeps clocking noise bits at a sane rate.
-    advance_per_cycle = 0;
+    flux_remainder = bitstream_remainder = 0;
 
     is_mounted = false;
     media_d    = nullptr;
@@ -237,7 +232,7 @@ void Floppy_woz::debug_position(DebugFormatter *f) {
     f->addLine("Read Position: %llu.%llu", read.pos, read.fract);
 }
 
-uint64_t Floppy_woz::fast_forward(/* uint64_t now */) {
+uint64_t Floppy_woz::fast_forward(bool sync_write) {
     uint64_t now = get_current_time(); // use our own clock.
     uint64_t elapsed = now - last_cycle;
     last_cycle = now;
@@ -262,24 +257,22 @@ uint64_t Floppy_woz::fast_forward(/* uint64_t now */) {
     // drives one bit per iteration, so after MAX_BITS_TO_SIM iterations
     // read_position catches up to the current bit cell.
 
-    // advance_per_cycle is normally (re)computed at mount time, but a drive
-    // can spin with NO media mounted — a real spindle turns regardless, and
-    // the read chain sees noise (the no-track branch below synthesizes
-    // random bits). Left at its initial 0, an empty drive's head would never
-    // advance, the LSS would never clock, and firmware that runs the IWM
-    // write-handshake protocol against an empty drive (the IIgs ROM03 POST
-    // disk self-test does exactly this) polls a handshake bit that can never
-    // update. A fresh/blank Woz's optimal_bit_timing defaults to the
-    // standard 5.25 value (32), so the subclass hook is safe to call while
-    // unmounted.
-    if (advance_per_cycle == 0) {
-        advance_per_cycle = head_advance_per_cycle();
+    // Optimal Bit Timing counts 125 ns ticks. Both drive types use the
+    // base rate here. get_current_time() still supplies accelerated CPU
+    // cycles for 5.25" and video cycles for 3.5". Keep sub-position units
+    // across polls, including on empty tracks where the LSS clocks noise.
+    if (sync_write) {
+        // Disk II and synchronous IWM writes shift one bit per four
+        // CPU cycles. A slower playback clock would drop the last bit
+        // whenever a new byte arrives after exactly 32 cycles.
+        head_position += elapsed * (POSITION_FP_MUL / 4);
+    } else {
+        constexpr uint64_t units_per_second = 8'000'000 * POSITION_FP_MUL;
+        const uint64_t divisor = clock->get_vid_cycles_per_second() * woz.image().info.optimal_bit_timing;
+        const __uint128_t scaled = __uint128_t(elapsed) * units_per_second + bitstream_remainder;
+        head_position += scaled / divisor;
+        bitstream_remainder = scaled % divisor;
     }
-
-    // Always advance head_position so angular position stays consistent,
-    // including across no-track periods. update_track_ptr() rescales /
-    // modulos head_position when a track later becomes available.
-    head_position += (elapsed * advance_per_cycle);
 
     if (!cur_track_ptr || cur_track_ptr->bit_count == 0) {
         // No track under the head: read_pulse() will synthesize random

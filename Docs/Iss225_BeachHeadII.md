@@ -1,6 +1,36 @@
 # Issue 225 — Beach-Head II fails to boot on track 18
 
-## Where we left off
+## Timing experiment for [#267](https://github.com/jawaidbazyar2/gssquared/issues/267)
+
+Correcting ordinary WOZ bitstream timing alone passed the track 18 check
+on three consecutive launches of the enhanced IIe (NTSC). The stock build
+failed all five attempts in a single launch. Both used fresh copies of the
+image below. No CPU, latch, RAM or disk data changes were needed.
+
+| Build | Samples at $40E3 in address order | $4165 at $4621 | Outcome |
+| --- | --- | --- | --- |
+| Stock | 55 55 55 55 55 55 55 55 55 55 | 0A | $48A9 after five attempts |
+| Base clock with fractional carry | AA AA AA AA AA 2A 2A 55 55 55 | 08 | $4635 on first attempt, 3/3 runs |
+
+With HEAD at `a89a5194`, the experiment relinked the existing Release build
+with a temporary copy of `Floppy_woz.cpp`. In the bitstream path of
+`fast_forward()`, it multiplied `elapsed * advance_per_cycle` by 1,000,000,
+added the previous remainder, then divided by `clock->get_vid_cycles_per_second()`.
+The quotient advanced the head and the remainder carried into the next call.
+For this image's Optimal Bit Timing of 32, the original advance is exact
+at 1 MHz. At 1,020,484 Hz the corrected interval is 4.081936 cycles per
+cell. The 49,977-cell revolution therefore takes about 204,002.92 cycles
+instead of 199,908. The 33-cycle delay stays fixed while the polling phase
+relative to the cell boundaries changes.
+
+Use this image as a regression case for #267. Check for the success branch
+at `$4635` rather than requiring a particular sample sequence. Arm the
+breakpoints about three seconds after launch to avoid early debugger BRK
+stops. Full gameplay, other timings and mixed flux/bitstream media were
+outside this experiment. A general implementation should calculate the
+fraction before truncating the per-cycle advance for nonstandard timings.
+
+## Original investigation
 
 The seek to track 18.0 is intentional. GSSquared finds the signature and passes
 the checksum. The loader then samples the Disk II latch ten times, once per

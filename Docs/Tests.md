@@ -14,6 +14,8 @@ With the exception of the N6502 above, this is cosmetic and none causes software
 
 ## Tests
 
+See [Floppy regression tests](FloppyTests.md) for disk timing, write verification, boot benchmarks and the private image archive.
+
 | Test | Platforms | Pass/Fail | Notes |
 |-|-|-|-|
 | [6502IRQ](https://github.com/jawaidbazyar2/apple2validation/blob/main/Test_6502IRQ/Test_6502IRQ.md) | IIe | ✅ | Tests exact 6502 IRQ timing inside instruction execution |

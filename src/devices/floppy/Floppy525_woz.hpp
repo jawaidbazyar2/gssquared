@@ -50,12 +50,6 @@ class Floppy525_woz : public Floppy_woz {
     static void phase_change_callback(uint64_t instanceID, void *userData);
 
 protected:
-    uint64_t head_advance_per_cycle() const override { 
-        //return 2;
-        // 32 here is standard bit timing for 5.25" drives.
-        return (2 * POSITION_ADV_PER_CYCLE * 32) / woz.image().info.optimal_bit_timing;
-    }
-
     int      current_tmap_index()     const override { return track; }
 
 public:
@@ -102,7 +96,7 @@ public:
 
     void debug(DebugFormatter *f) override {
         f->addLine("Image: %s", woz.get_current_filename().c_str());
-        f->addLine("Optimal Bit Timing: %d (advance_per_cycle: %llu)", woz.image().info.optimal_bit_timing, advance_per_cycle);
+        f->addLine("Optimal Bit Timing: %d ticks", woz.image().info.optimal_bit_timing);
         f->addLine("enable: %d ph [%d,%d,%d,%d]", enable, phase0, phase1, phase2, phase3);
         f->addLine("Track: %d.%d [ max: %d.%d ]", track/4, track%4, max_tracks/4, max_tracks%4);
         debug_position(f);

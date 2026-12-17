@@ -387,7 +387,7 @@ class IWM : public StorageDevice {
         // fast_forward/get_write_protect) without an extra indirection.
         //template <typename Drive>
         void fast_forward_impl(/* uint64_t now, */ Floppy_woz *drive) {
-            uint64_t bits_to_sim = drive->fast_forward(/* now */);
+            uint64_t bits_to_sim = drive->fast_forward(iwm_q7 && !mr_hsprotocol && !dr_enable35);
 
             // L (latch) and H (handshake protocol) are independent,
             // firmware-settable bits of the IWM's MODE register ($C03F

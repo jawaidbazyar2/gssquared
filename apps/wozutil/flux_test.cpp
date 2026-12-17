@@ -21,7 +21,6 @@ public:
     uint64_t now = 0;
     int slot = 0;
     uint64_t get_current_time() override { return now; }
-    uint64_t head_advance_per_cycle() const override { return POSITION_FP_MUL / 4; }
     int current_tmap_index() const override { return slot; }
     int get_track() override { return slot; }
     int get_side() override { return 0; }
@@ -31,7 +30,10 @@ public:
     uint8_t read_sense() override { return write_protect; }
     void seek(int index) { slot = index; update_track_ptr(); }
     uint64_t position() const { return head_position; }
-    uint64_t advance(unsigned cycles) { now += cycles; return fast_forward(); }
+    uint64_t advance(unsigned cycles, bool sync_write = false) {
+        now += cycles;
+        return fast_forward(sync_write);
+    }
     const woz_track_t &track() const { return *cur_track_ptr; }
 };
 
@@ -178,6 +180,44 @@ int main() {
     drive.write_pulse(0);
     CHECK(drive.status().is_modified && drive.writeback());
     CHECK(image.load(path) == 0 && image.get_track_ptr(0)->bits[0] == 0x2a);
+
+    // Real base clocks, including Border Zone's 28-tick cells. Carry
+    // fractions across short polls and compare to a single long advance.
+    for (auto region : {CLOCK_SET_US, CLOCK_SET_PAL}) {
+        NClockII source(region);
+        const auto rate = source.get_vid_cycles_per_second();
+        for (unsigned timing : {16, 28, 32}) {
+            b[21] = timing == 16 ? 2 : 1;
+            b[59] = timing;
+            save();
+            TestDrive polled(source), bulk(source);
+            CHECK(polled.mount(0, &media) && bulk.mount(0, &media));
+            polled.set_enable(true);
+            bulk.set_enable(true);
+            for (unsigned cycle = 1; cycle <= rate; ++cycle) {
+                auto cells = polled.advance(1);
+                while (cells--) polled.tick_no_write();
+                CHECK(polled.position() == cycle * 8'000'000ULL * 128 / (rate * timing));
+            }
+            bulk.advance(rate);
+            CHECK(bulk.position() == polled.position());
+            if (timing == 32) {
+                // A Disk II byte must finish before the next CPU load,
+                // even at a fractional starting phase. This track is 8 bits.
+                CHECK(polled.mount(0, &media));
+                CHECK(polled.advance(1) == 0);
+                for (int i = 7; i >= 0; --i) {
+                    CHECK(polled.advance(4, true) == 1);
+                    polled.write_pulse((0xd5 >> i) & 1);
+                }
+                CHECK(polled.track().bits[0] == 0xd5);
+                CHECK(polled.advance(3) == 0);
+                CHECK(polled.advance(1) == 1 && polled.read_pulse() == 1);
+            }
+        }
+    }
+    b[21] = 1;
+    b[59] = 32;
 
     // Exercise WOZ1 loading and conversion to a WOZ2 bitstream.
     b.resize(256 + WOZ1_TRACK_RECORD_SIZE);
