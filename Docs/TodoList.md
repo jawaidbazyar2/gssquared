@@ -361,7 +361,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
 ## V1.x Bug Fixes
 
-[ ] debugger single-step video desynchronize
+[X] debugger single-step video desynchronize
 
 [ ] Eliminate some Code Smells (display could use some reorg)
 
