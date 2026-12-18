@@ -58,7 +58,7 @@ class IWM : public StorageDevice {
         //
         //   /ENBL is asserted  <=>  iwm_enable == 1
         //                           OR the MC14536 motor-off timer is still
-        //                           running (MODE.M == 0 arms a ~1 s holdover
+        //                           running (MODE.M == 0 arms a holdover
         //                           started when iwm_enable transitions 1->0;
         //                           MODE.M == 1 means no holdover)
         //
@@ -191,7 +191,7 @@ class IWM : public StorageDevice {
         bool enbl_asserted() {
             if (iwm_enable) return true;
             return mark_cycles_turnoff != 0 &&
-                   clock->get_c14m() <= mark_cycles_turnoff;
+                   clock->get_c14m() < mark_cycles_turnoff;
         }
 
         // Push the /ENBL routing + level into the four drives' enable
@@ -206,24 +206,27 @@ class IWM : public StorageDevice {
                 for (int unit = 0; unit < 2; unit++) {
                     const bool want =
                         (fam == dr_enable35 && unit == iwm_select) ? level : false;
-                    if (drives[fam][unit]->get_enable() != want) {
-                        drives[fam][unit]->set_enable(want);
-                    }
+                    auto *drive = drives[fam][unit];
+                    if (drive->get_enable() == want) continue;
+                    if (level && !want) drive->deselect_for_other_drive();
+                    else drive->set_enable(want);
                 }
             }
         }
 
         // ENABLE softswitch edge handling (decode() calls this after
         // updating switches[]): a 1->0 transition with MODE.M == 0 arms the
-        // MC14536 ~1 s /ENBL holdover; any assertion cancels it. Repeated
+        // mode-dependent /ENBL holdover; any assertion cancels it. Repeated
         // accesses at the same level are not transitions and leave a
         // running holdover untouched.
         void enable_switch_changed(uint8_t prev_enable) {
             if (iwm_enable) {
                 mark_cycles_turnoff = 0;  // asserted: cancel any holdover
             } else if (prev_enable && !mr_motorofftimer) {
-                mark_cycles_turnoff =
-                    clock->get_c14m() + clock->get_c14m_per_second();
+                // Rev B IWM measurements (Docs/IWM.md, Applefritter #74).
+                // LATCH shortens the divider. FCLK is half the IIgs master clock.
+                const uint64_t fclk_ticks = mr_latch ? 4'063 : 8'322'815;
+                mark_cycles_turnoff = clock->get_c14m() + 2 * fclk_ticks;
             } else if (prev_enable) {
                 mark_cycles_turnoff = 0;  // MODE.M=1: off immediately
             }
@@ -290,7 +293,7 @@ class IWM : public StorageDevice {
         // status register / LSS see the drop immediately; this just brings
         // the per-drive enable flags along at frame granularity.)
         void check_motor_off_timer() {
-            if (mark_cycles_turnoff != 0 && (clock->get_c14m() > mark_cycles_turnoff)) {
+            if (mark_cycles_turnoff != 0 && (clock->get_c14m() >= mark_cycles_turnoff)) {
                 mark_cycles_turnoff = 0;
                 sync_drive_enables();
             }
@@ -318,13 +321,8 @@ class IWM : public StorageDevice {
             disk_register = data;
 
             if (dr_enable35 != prev_en35) {
-                // EN35 is a routing input to the /ENBL model: re-syncing
-                // moves the asserted /ENBL (if any) from the old family's
-                // selected drive to the new family's. 3.5 spindle state is
-                // internally latched in the Sony mechanism (CONT35 $4/$C),
-                // so losing /ENBL doesn't hard-stop a spinning motor — the
-                // drive's own set_enable(false) schedules its ~0.5 s
-                // spin-down, same as an explicit SELECT change would.
+                // Transfer an asserted /ENBL to the new family. When idle,
+                // changing EN35 alone leaves the drive motor latches alone.
                 sync_drive_enables();
             }
 
@@ -354,9 +352,8 @@ class IWM : public StorageDevice {
             if (!lss_active()) {
                 // LSS state machine is stopped (5.25 ENABLE'-off / 3.5
                 // motor-off). The drive itself still needs to tick: 3.5
-                // status flags like disk_stepping / disk_ready are
-                // time-based and only get re-evaluated inside the drive's
-                // fast_forward() -> refresh_sense() -> update_timers()
+                // STEP and READY are time-based and get re-evaluated in
+                // the drive's fast_forward() -> refresh_sense()
                 // chain. If we early-return without giving the drive a
                 // chance to run that chain, firmware that strobes a
                 // CONT35 step and then polls disk-is-stepping with the

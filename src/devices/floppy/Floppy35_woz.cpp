@@ -189,7 +189,7 @@ void Floppy35_woz::refresh_sense() {
             out = write_protect ? 0 : 1;
             break;
         case 0b0100:  // motor on: 0 = spinning, 1 = off
-            out = motor_on ? 0 : 1;
+            out = !enable || !motor_on;
             break;
         case 0b0101:  // at track 0: 0 = at T0, 1 = elsewhere
             out = track_num != 0 || now < track0_cycles_end;

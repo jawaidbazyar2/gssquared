@@ -123,22 +123,21 @@ public:
 
     int get_track() override { return (track_num << 1) | side; }
 
-    // 3.5 ENABLE just locks the disk + lights the LED. It does NOT
-    // start the spindle — the motor is controlled by CONT35 $4/$C.
-    // The base-class `enable` latch (which gates LSS spinning) is
-    // computed from (drive_selected && motor_on) via update_spinning().
+    // A brief controller disable preserves the motor command. Re-enabling
+    // the drive before its delayed stop also preserves spindle readiness.
     void set_enable(bool on) override {
-        if (!on && enable) {
-            schedule_motor_off();
-            // TODO: if a head movement is in progress, the motor off must be delayed until after the movement is complete, so have a "pending motor off" flag.
-        }
-        if (on) {
-            clock->c14m.cancel(instanceID); // cancel any pending motor off event
-        }
+        if (!on && enable) schedule_motor_off();
+        if (on) clock->c14m.cancel(instanceID);
         enable = on;
-        update_spinning();
         refresh_sense();
-        //fprintf(dbglog, "[%llu] 3.5 set_enable: %d\n", clock->get_vid_cycles(), on);
+    }
+
+    // Active rerouting drops the motor command immediately (IWMTest 08.5/9).
+    void deselect_for_other_drive() override {
+        clock->c14m.cancel(instanceID);
+        enable = false;
+        set_spindle_motor(false);
+        refresh_sense();
     }
 
     uint64_t fast_forward(bool sync_write = false) override {

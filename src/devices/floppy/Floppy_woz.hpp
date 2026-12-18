@@ -151,6 +151,9 @@ public:
         note_spinning_inputs_changed(was_spinning);
     }
 
+    // Another drive takes over while the controller still asserts /ENBL.
+    virtual void deselect_for_other_drive() { set_enable(false); }
+
     virtual bool is_bitstream_spinning() const { return lss_disk_spinning(); }
 
     // Advance the head based on elapsed cycles since the previous call;

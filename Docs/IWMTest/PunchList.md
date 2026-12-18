@@ -2,6 +2,10 @@
 
 [ROM 01 baseline, 2026-12-17](Report.md) · [Measured bytes](results.csv) · [Reproduction](README.md)
 
+**[20261217-06](Report.md) · 59 passes, 8 failures.** The new IWM divider passes all four timer checks at forced slow speed (63/67). The standard capture retains the default speed and routing. See [the timer comparison](#7-measure-controller-holdover).
+
+**[20261217-05](Report.md) · 59 passes, 8 failures.** All nine Command 08 checks pass. Four controller timer checks, two write handshake checks and two setup-dependent drive sense checks remain.
+
 **[20261217-04](Report.md) · 55 passes, 12 failures.** Cold and hot spindle readiness now pass. The remaining failures cover drive routing, motor selection, controller holdover and the write handshake.
 
 **[20261217-03](Report.md) · 53 passes, 14 failures.** The nine STEP measurements, track-zero timing and disk-switched reset now pass. All 42 previous passes held. The remaining failures cover spindle readiness, drive routing, motor selection, controller holdover and the write handshake.
@@ -73,34 +77,57 @@ ASM 886–940 measures two endpoints in groups of 256 polls. The 60 ms coast is 
 
 ## 5. Trace the selected sense line
 
-- [ ] **Likely routing or boot-state dependency.** Status 0D.1 and 0F.1 expect $00 and read $80. Capture the active family before editing the Sony status table.
+- [x] **Confirmed setup dependency on ROM 01.** The default run reads the 5.25-inch write-protect line for all four SWIM checks. The two failures remain in the baseline.
 
-SWIMTest runs **before** Status00Test forces internal slot 6 and enables 3.5-inch routing (ASM 590–655). The [Sony decoder](../../src/devices/floppy/Floppy35_woz.cpp#L194) already returns zero for physical selectors 1110 and 1111. [IWM status](../../src/devices/iwm/IWM2.hpp#L339) samples the routed drive. If the 5.25-inch boot path is still selected, [its write-protect circuit](../../src/devices/floppy/Floppy525_woz.cpp#L87) forces high when phase 1 is high. SEL_0D and SEL_0F set CA1 high. Passing SEL_05 and SEL_07 set it low. That predicts the exact split on a writable boot disk.
+`SWIMTest` ($23E8–$2408) runs before `Status00Test` sets $C031 bit 6 (ASM 590–655). The four selector macros change only bit 7 of $C031. [Apple IIgs Hardware Reference, Table 7-2](https://downloads.reactivemicro.com/Apple%20II%20Items/Documentation/Manuals/IIgs/IIgs%20Hardware%20Reference.pdf#page=88) identifies bit 6 as the drive family selector.
 
-Record $C02D, $C031, unit, CA lines and which read_sense runs for all four checks. In a diagnostic repeat, explicitly select 3.5-inch routing before SWIMTest. If the failures disappear, compare boot state with a hardware run using the same media. Correct initialization or document a suite setup dependency as warranted. Preserve the ROM 03 phase-1 presence probe.
+I traced [the IWM status read](../../src/devices/iwm/IWM2.hpp#L339) on three fresh boots. All entered with $C02D = $80, $C031 = $00, unit 0 and the ENABLE switch off. The first two still had /ENBL asserted by the controller timer. The third booted a copy of PRODOS and IWMTEST.SYSTEM on an 800 KB WOZ, then swapped in the protected disk at the prompt. Its /ENBL was inactive and S6D1 was empty.
+
+| Setup during SWIMTest | Family | $05 | $07 | $0D | $0F |
+|---|---|---|---|---|---|
+| Writable S6D1 boot disk | 5.25 | $00 | $00 | $80 | $80 |
+| Same boot, set $C031 bit 6 | 3.5 | $00 | $00 | $00 | $00 |
+| S5D1 boot, empty S6D1 | 5.25 | $80 | $80 | $80 | $80 |
+
+CA2/CA1/CA0 was 101 for $05/$07 and 111 for $0D/$0F. [Floppy525_woz::read_sense](../../src/devices/floppy/Floppy525_woz.cpp#L87) returns high with CA1 high or an empty drive. That explains both patterns, including why the first two checks pass with writable media.
+
+To reproduce the diagnostic on the standard build, break at $23E8, save $C031 bit 6 and set it. Break at $2408 before RTS and restore only that bit. The full run passed 57/67. Compared with [20261217-04](history/20261217-04/complete.txt), only $33F0 and $3402 changed, both from $80 to $00. Keep this override out of the normal capture.
+
+- [ ] Compare the same boot media and switch states on a physical IIgs before changing drive behavior. Preserve the ROM 03 phase-1 presence probe.
 
 ## 6. Distinguish disable from rerouting
 
-- [ ] **Strong shared cause.** Command 08 masks $A0. Bit 5 agrees in every failure. Bit 7 alone is low.
+- [x] [Motor sense](../../src/devices/floppy/Floppy35_woz.cpp#L191) reports off while the drive is disabled. The motor command survives until the existing half-second stop expires. Re-enabling in that interval cancels the stop and preserves READY. This change alone fixed checks 2 and 7.
+- [x] When an asserted /ENBL moves to another unit or family, [the IWM](../../src/devices/iwm/IWM2.hpp#L203) tells the previously enabled drive it lost selection. The [3.5-inch drive](../../src/devices/floppy/Floppy35_woz.hpp#L135) drops the motor command and begins coasting. Changing routing with /ENBL inactive leaves the command alone. This fixed checks 5 and 9.
 
-| Check | Transition in ASM 1196–1285 | Expected | Read |
+| Command 08 transition (ASM 1196–1285) | Before | Disabled sense only | Both changes |
 |---|---|---|---|
-| 2 | ENABLE off | $80 | $00 |
-| 5 | Select drive 2 then return to drive 1 | $A0 | $20 |
-| 7 | Restore EN35 while disabled | $80 | $00 |
-| 9 | Restore EN35 after routing away while enabled | $A0 | $20 |
+| 2 · Disable | $00 | $80 | $80 |
+| 5 · Select drive 2 then return to drive 1 | $20 | $20 | $A0 |
+| 7 · Restore EN35 while disabled | $00 | $80 | $80 |
+| 9 · Restore EN35 after routing away while enabled | $20 | $20 | $A0 |
 
-[sync_drive_enables](../../src/devices/iwm/IWM2.hpp#L203) sends one boolean for all causes. [set_enable](../../src/devices/floppy/Floppy35_woz.hpp#L127) schedules a half-second stop on loss and cancels it on return. [Motor sense](../../src/devices/floppy/Floppy35_woz.cpp#L157) reports the retained motor_on latch alone. A quick round trip leaves it set.
-
-First test whether disabled motor sense should report off while preserving the command latch. That predicts fixes for 2 and 7. Passing 3 and the first half of 8 require re-enabling to recover the prior state. For 5 and 9 separately trace SELECT and EN35 changes while enabled. Test whether active rerouting should clear the prior drive’s motor command even while the rotor coasts. Preserve 4, 6 and both halves of 8. Avoid globally forcing all disabled status reads high.
+Only those four bytes changed from 20261217-04. Bit 5 stayed correct. Checks 3 and 8 verify recovery after a brief disable. The [daisy-chain circuit analysis](https://www.bigmessowires.com/2015/03/25/apple-ii-emulation-forever/) describes a delayed disable and separate inputs for drive 2 and 3.5-inch selection. The model follows IWMTest for the disabled EN35 round trip. These checks do not measure the duration of the delayed stop.
 
 ## 7. Measure controller holdover
 
-- [ ] **Two distinct timing questions.** Status 08.3, 5, 6 in modes $00, $02, $08 expect $66. Status 08.4 in mode $01 expects $1D. All read $FF.
+- [x] [IWM /ENBL holdover](../../src/devices/iwm/IWM2.hpp#L222) now uses the [Rev B divider measurements](https://www.applefritter.com/comment/111125). MODE.M bypasses the timer. Otherwise LATCH selects 4,063 FCLKs instead of 8,322,815. Each FCLK is two C14M ticks. Reasserting ENABLE cancels the deadline. This timer is independent of the Sony motor stop.
+- [ ] Verify the CPU speed after $C0E8 on a physical IIgs with $C036 = $84. The measurements establish which speed reproduces the test counts. They do not establish the original machine's speed setting or an FPI delay.
 
-ASM 1006–1072 pulses ENABLE and polls **bit 5**. The ordinary modes require a full count of $E766. A high byte above $E7 or counter overflow yields $FF. Latch mode requires $001D and rejects any nonzero high byte. [enable_switch_changed](../../src/devices/iwm/IWM2.hpp#L221) schedules one C14M second for all four modes because MODE.M is clear. [enbl_asserted](../../src/devices/iwm/IWM2.hpp#L192) checks the live deadline, so frame-level drive cleanup is unlikely to explain the result.
+### ROM 01 timer comparison
 
-Measure elapsed C14M ticks and the full counter at expiry or wrap. For the three long cases distinguish a fast polling loop from an incorrect divider period. For $01 verify mode readback, then investigate latch-dependent timer behavior against hardware. The current path has no such distinction. Keep this separate from the Sony half-second callback and verify mode writes still wait for holdover to end (ASM 1307–1319). Do not encode the suite’s loop counts as clock durations.
+The diagnostic build logged the C14M clock at the $C0E8 write and at existing $C0EE status reads, along with the 16-bit counter at $0D–$0E. Each interval below gives elapsed ticks at the last bit-5-high read and first bit-5-low read. Both speeds bracket the same deadlines. The default build reproduced the instrumented default results byte for byte.
+
+| Mode | Deadline | $84 interval | $84 counter | $04 interval | $04 counter |
+|---|---:|---:|---|---:|---|
+| $00 | 16,645,630 | 16,645,504–16,645,644 | wrap | 16,645,612–16,645,894 | $E766 |
+| $01 | 8,126 | 8,102–8,256 | $0035 | 7,970–8,250 | $001D |
+| $02 | 16,645,630 | 16,645,602–16,645,728 | wrap | 16,645,614–16,645,894 | $E766 |
+| $08 | 16,645,630 | 16,645,574–16,645,700 | wrap | 16,645,614–16,645,894 | $E766 |
+
+At default speed ($C036 = $84), $C0E8 releases the slot 6 slowdown. The three long loops still see bit 5 high at counter $FFFF around tick 10,121,804. They wrap to $0000 and return $FF. Subsequent reads come from the next mode-setting loop, which waits for /ENBL to drop. LATCH mode completes without wrapping.
+
+For the diagnostic repeat, clear bit 7 of $C036 at the protected-disk prompt. The slow loop at $27A4 uses 20 cycles per ordinary iteration plus seven on each low-byte wrap. All four counters match exactly. Write 1 changes from $01 to $02, both passing. The other 62 results stay unchanged.
 
 ## 8. Separate handshake bits from transfer timing
 
