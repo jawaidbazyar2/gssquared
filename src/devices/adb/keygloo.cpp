@@ -62,10 +62,27 @@ uint8_t keygloo_read_C026(void *context, uint32_t address) {
     return data;
 }
 
+// SendInfo returns before the microcontroller updates $C000/$C025.
+// Half a millisecond is an approximation between the immediate and
+// settled probe samples. Use the peripheral clock even at boosted speeds.
+static void schedule_keycode(keygloo_state_t *state) {
+    auto *clock = state->computer->clock;
+    constexpr uint64_t key_event = 0x41444211; // ADB $11
+    clock->c14m.schedule_after(C14mTicks{clock->get_c14m_per_second() / 2000},
+        [](uint64_t, void *context) {
+            auto *state = static_cast<keygloo_state_t *>(context);
+            state->kg->deliver_keycode();
+            keygloo_update_interrupt_status(state, state->kg);
+            if (state->kg->keycode_pending()) schedule_keycode(state);
+        }, key_event, state);
+}
+
 void keygloo_write_C026(void *context, uint32_t address, uint8_t value) {
     keygloo_state_t *kb_state = (keygloo_state_t *)context;
     KeyGloo *kg = kb_state->kg;
+    const bool pending = kg->keycode_pending();
     kg->write_cmd_register(value);
+    if (!pending && kg->keycode_pending()) schedule_keycode(kb_state);
     keygloo_update_interrupt_status(kb_state, kg); // could have IRQ after event..
 }
 

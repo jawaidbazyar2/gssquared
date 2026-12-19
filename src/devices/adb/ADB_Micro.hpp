@@ -1,7 +1,9 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include <bitset>
 #include <cstdio>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -236,7 +238,14 @@ class KeyGloo
             uint8_t datareg;
         };
 
-        int keysdown = 0;
+        std::bitset<128> keysdown;
+        std::deque<uint8_t> pending_keycodes;
+
+        void clear_keys() {
+            keysdown.reset();
+            pending_keycodes.clear();
+            stop_repeat();
+        }
 
     public:
         KeyGloo(ResetController *reset_control, bool is_rom03 = false) : reset_control(reset_control), uc_rom03(is_rom03) {
@@ -309,7 +318,7 @@ class KeyGloo
             //vars.currmod.value &= 0b0100; // clear everything except caps lock
             //vars.prevmod.value = 0;
             mouse_x_available = MOUSE_X;
-            keysdown = 0;
+            clear_keys();
             status = 0;
 
             datareg = 0;
@@ -339,7 +348,7 @@ class KeyGloo
             vars.outpt = 0;
             key_latch = {0,0};
 
-            keysdown = 0;
+            clear_keys();
             data_register_full = false;
             paste_buffer.clear();
 
@@ -349,7 +358,7 @@ class KeyGloo
             vars.inpt = 0;
             vars.outpt = 0;
             key_latch = {0,0};
-            keysdown = 0;
+            clear_keys();
             paste_buffer.clear();
         }
 
@@ -493,26 +502,63 @@ class KeyGloo
           There is a counter-factual to this theory: Wolf3D actively uses the routine that fakes keypresses to shove data
           into C000. So, it's probably just the modifiers?
         */
-        bool update_modifiers_from_reg(ADB_Register &reg) {
-            for (int i = 0; i < reg.size; i++) {
-                uint8_t keycode = reg.data[i] & 0x7F;
-                uint8_t keyupdown = reg.data[i] & 0x80 ? false : true; // true = key down, false = key up
-                switch (keycode) {
-                    case ADB_CONTROL: vars.prevmod = vars.currmod; vars.currmod.ctrl = keyupdown; return true;
-                    case ADB_LEFT_SHIFT: vars.prevmod = vars.currmod; vars.currmod.shift = keyupdown; return true;
-                    case ADB_COMMAND: vars.prevmod = vars.currmod; vars.currmod.open = keyupdown; return true;
-                    case ADB_OPTION: vars.prevmod = vars.currmod; vars.currmod.closed = keyupdown; return true;
-                    case ADB_CAPS_LOCK: 
-                        // caps lock is a special case, it toggles the caps lock state, but only on key up.
-                        // TODO: should I do it on the key down instead?
-                        if (!keyupdown) {
-                            vars.prevmod = vars.currmod; 
-                            vars.currmod.caps = ! vars.currmod.caps;
-                        }
-                        return true;
+        bool update_modifier(uint8_t raw) {
+            const bool down = !(raw & 0x80);
+            const uint8_t code = raw & 0x7f;
+            if (code < ADB_CONTROL || code > ADB_OPTION) return false;
+            vars.prevmod = vars.currmod;
+            switch (code) {
+                case ADB_CONTROL:    vars.currmod.ctrl = down; break;
+                case ADB_LEFT_SHIFT: vars.currmod.shift = down; break;
+                case ADB_COMMAND:    vars.currmod.open = down; break;
+                case ADB_OPTION:     vars.currmod.closed = down; break;
+                case ADB_CAPS_LOCK:
+                    if (!down) vars.currmod.caps = !vars.currmod.caps;
+                    break;
+            }
+            return true;
+        }
+
+        // Keyboard autopoll and SendInfo $11 both deliver raw ADB transitions.
+        // Only a character press can replace the latch and raise the strobe.
+        void receive_keycode(uint8_t raw) {
+            const uint8_t code = raw & 0x7f;
+            if (code == ADB_POWER || update_modifier(raw)) return;
+
+            const bool down = !(raw & 0x80);
+            keysdown.set(code, down);
+            if (vars.currmod.ctrl && vars.currmod.open) {
+                if (code == ADB_DELETE) {
+                    flush_buffer();
+                    return;
+                }
+                if (code == ADB_ESCAPE) {
+                    if (!down) {
+                        desktop_manager_key_sequence = 1;
+                        send_data_register = true;
+                        data_register_full = true;
+                        update_interrupt_status();
+                    }
+                    return;
                 }
             }
-            return false;
+            if (!down) {
+                stop_repeat();
+                return;
+            }
+            const uint8_t keypad = (code >= 0x43 && code <= 0x5c) ? 0x10 : 0;
+            last_key_down = map_key(vars.lang, code, vars.currmod);
+            store_key_to_buffer(last_key_down, vars.currmod.value | keypad);
+            start_repeat();
+        }
+
+        bool keycode_pending() const { return !pending_keycodes.empty(); }
+
+        void deliver_keycode() {
+            if (!keycode_pending()) return; // reset or flush before delivery
+            const uint8_t raw = pending_keycodes.front();
+            pending_keycodes.pop_front();
+            receive_keycode(raw);
         }
 
         void execute_command() {
@@ -601,11 +647,8 @@ class KeyGloo
                         reset_control->assert_reset(RST_ID_KEYMICRO, true);
                         //reset(); // host reset will come around and reset us too
                     } else if (value == 0x11) { // SEND FDB KEYCODE
-                        uint8_t keycode = cmd[1];
-                        uint8_t kpflag = 0;
-                        // TODO: this also needs to update currmod.keypad if a keypad key is being held down?
-                        if (keycode >= 0x43 && keycode <= 0x5C) kpflag = 0x10;
-                        store_key_to_buffer(map_key(vars.lang, keycode, (adb_mod_key_t){0}), kpflag); // TODO: update modifiers.
+                        if (host_ctx) pending_keycodes.push_back(cmd[1]);
+                        else receive_keycode(cmd[1]); // standalone ADB test without a clock
                     } 
 
                     break;
@@ -657,7 +700,9 @@ class KeyGloo
                         ADB_Register reg;
                         adb_host->talk(addr, 0b11, regnum, reg);
                         // if keyboard only.. 
-                        if (addr == (vars.fdbadr & 0x0F)) update_modifiers_from_reg(reg);
+                        if (addr == (vars.fdbadr & 0x0F) && regnum == 0) {
+                            for (int i = 0; i < reg.size; ++i) update_modifier(reg.data[i]);
+                        }
                         
                         response_bytes = 2;
                         response_byte = 1;
@@ -745,8 +790,12 @@ class KeyGloo
         adb_mod_key_t live_modifiers() const { return vars.currmod; }
 
         uint8_t read_mod_latch() {  // c025
-            if (!(key_latch.keycode & 0x80)) return vars.currmod.value; // if no key in latch, return current "live" modifiers.
-            return key_latch.keymods.value;
+            if (key_latch.keycode & 0x80) return key_latch.keymods.value;
+            // The IIgs probe sees bit 5 set with only modifiers held, clear
+            // after acknowledging a character until the character is released.
+            auto live = vars.currmod;
+            live.updated = keysdown.none();
+            return live.value;
         }
 
         uint8_t read_key_strobe() { // c010
@@ -761,7 +810,7 @@ class KeyGloo
             if (keyboard_buffer_enabled())
                 load_key_from_buffer();
             
-            return (keysdown > 0 ? 0x80 : 0x00) | retval; // TODO: detect AKD and set hi bit if needed.
+            return (keysdown.any() ? 0x80 : 0x00) | retval;
         }
 
         void write_key_strobe(uint8_t value) { // c010
@@ -1011,42 +1060,9 @@ class KeyGloo
                     return status;
                 }
                 
-                if (update_modifiers_from_reg(reg)) return status;
-
-                // TODO: we're losing track of modifier values on a reset? maybe none of the modifier flags should change on reset?
-
-                for (int i = 0; i < reg.size; i++) {
-                    if (reg.data[i] == 0xFF) break; // this means only one of the bytes was 0xFF, means empty
-                    uint8_t keycode = reg.data[i] & 0x7F;
-                    uint8_t keyupdown = reg.data[i] & 0x80 ? false : true; // true = key down, false = key up
-    
-                    // Send key to C000 on key up
-                    if (keyupdown) keysdown++;
-                    else keysdown--;
-
-                    if ((keycode == ADB_DELETE) && vars.currmod.ctrl && vars.currmod.open) flush_buffer();
-                    else if ((keycode == ADB_ESCAPE) && vars.currmod.ctrl && vars.currmod.open) {
-                        if (!keyupdown) { // Trigger on Escape release while both modifiers are held.
-                            desktop_manager_key_sequence = 1;
-                            send_data_register = true;
-                            data_register_full = 1;
-                            update_interrupt_status();
-                        }
-                    }
-                    else {
-                        uint8_t kpflag = 0;
-                        // TODO: this also needs to update currmod.keypad if a keypad key is being held down?
-                        if (keycode >= 0x43 && keycode <= 0x5C) kpflag = 0x10;
-                        last_key_down = map_key(vars.lang, keycode, vars.currmod);
-                        if (keyupdown) store_key_to_buffer(last_key_down, vars.currmod.value | kpflag); // TODO: update modifiers.
-                        if (!keyupdown) stop_repeat();
-                        else start_repeat(); // delay to repeat
-                    }
-                    break;
-
+                for (int i = 0; i < reg.size && reg.data[i] != 0xff; ++i) {
+                    receive_keycode(reg.data[i]);
                 }
-                //print_keyboard();
-
             } else if (status && (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)) {
                 deliver_mouse_reg0();
                 if (em_active) {
@@ -1115,7 +1131,7 @@ class KeyGloo
 
 
             df->addLine("Keyboard: currmod: %02X, prevmod: %02X", vars.currmod.value, vars.prevmod.value);
-            df->addLine("  keysdown: %d", keysdown);
+            df->addLine("  keysdown: %zu", keysdown.count());
 
             // show key codes and mods buffer
             char key_codes_str[64] = "";
