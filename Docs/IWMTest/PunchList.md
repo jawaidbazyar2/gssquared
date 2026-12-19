@@ -2,6 +2,8 @@
 
 [ROM 01 baseline, 2026-12-17](Report.md) · [Measured bytes](results.csv) · [Reproduction](README.md)
 
+**[20261218-01](Report.md) · 61 passes, 6 failures.** All three write checks pass. Only Write 2 and Write 3 changed. The four default-speed timer checks and two SWIM checks remain. [Both probes](SmartPort-ROM01.md#after-the-serializer-change) match the physical handshake samples.
+
 **[20261217-06](Report.md) · 59 passes, 8 failures.** The new IWM divider passes all four timer checks at forced slow speed (63/67). The standard capture retains the default speed and routing. See [the timer comparison](#7-measure-controller-holdover).
 
 **[20261217-05](Report.md) · 59 passes, 8 failures.** All nine Command 08 checks pass. Four controller timer checks, two write handshake checks and two setup-dependent drive sense checks remain.
@@ -77,6 +79,8 @@ ASM 886–940 measures two endpoints in groups of 256 polls. The 60 ms coast is 
 
 ## 5. Trace the selected sense line
 
+**[Physical SmartPort comparison](SmartPort-ROM01.md#physical-iigs-comparison).** The inherited readings agree. The physical IIgs also returns high SENSE for $0D and $0F. Forcing 3.5-inch routing while disabled still gives high SENSE on hardware. Revisit disabled SENSE gating before relying on the emulator-only routing override below. With enable asserted, $0F alone remains high on the physical 3.5-inch path. Ian reports a SWIM revision. Keep the original v1.0 baseline until the revised test can be compared.
+
 - [x] **Confirmed setup dependency on ROM 01.** The default run reads the 5.25-inch write-protect line for all four SWIM checks. The two failures remain in the baseline.
 
 `SWIMTest` ($23E8–$2408) runs before `Status00Test` sets $C031 bit 6 (ASM 590–655). The four selector macros change only bit 7 of $C031. [Apple IIgs Hardware Reference, Table 7-2](https://downloads.reactivemicro.com/Apple%20II%20Items/Documentation/Manuals/IIgs/IIgs%20Hardware%20Reference.pdf#page=88) identifies bit 6 as the drive family selector.
@@ -112,7 +116,8 @@ Only those four bytes changed from 20261217-04. Bit 5 stayed correct. Checks 3 a
 ## 7. Measure controller holdover
 
 - [x] [IWM /ENBL holdover](../../src/devices/iwm/IWM2.hpp#L222) now uses the [Rev B divider measurements](https://www.applefritter.com/comment/111125). MODE.M bypasses the timer. Otherwise LATCH selects 4,063 FCLKs instead of 8,322,815. Each FCLK is two C14M ticks. Reasserting ENABLE cancels the deadline. This timer is independent of the Sony motor stop.
-- [ ] Verify the CPU speed after $C0E8 on a physical IIgs with $C036 = $84. The measurements establish which speed reproduces the test counts. They do not establish the original machine's speed setting or an FPI delay.
+- [x] Compare fast and slow polling on a [physical IIgs](SmartPort-ROM01.md#physical-iigs-comparison). All four standard counters match at each speed. Keep the fast v1.0 failures in the historical score. They reproduce on hardware.
+- [ ] Investigate the roughly 0.9% fast extended-count discrepancy separately. The probe measures loop throughput and elapsed frames, not the precise speed transition at $C0E8.
 
 ### ROM 01 timer comparison
 
@@ -131,9 +136,13 @@ For the diagnostic repeat, clear bit 7 of $C036 at the protected-disk prompt. Th
 
 ## 8. Separate handshake bits from transfer timing
 
-- [ ] **Write 2, register layout.** First ready sample expects $FF and reads $C0 (ASM 1123–1129). The two meaningful high bits agree. [Handshake state](../../src/devices/iwm/IWM2.hpp#L140) reserves six low bits and [read](../../src/devices/iwm/IWM2.hpp#L580) returns the raw byte. Explicitly define low-bit readback and verify whether they are pulled high or bus-dependent. Initialize the entire register deterministically. Returning ones there would fix this sample alone.
-- [ ] **Write 3, underrun persistence.** After starving the writer, the test writes a third byte then immediately reads Q6 (ASM 1168–1174). It expects $3F and reads $C0. Both high bits disagree. [Queueing](../../src/devices/iwm/IWM2.hpp#L620) unconditionally restores no-underrun. [Serializer advancement](../../src/devices/iwm/IWM2.hpp#L448) can immediately consume the new byte and restore ready. Trace the first empty transfer, write-request state, third store and next read. Test a latched underrun and explicit write restart condition against the [device notes](../IWM.md#L207). A low-bit mask alone would produce $FF.
-- [x] **Write 1, buffer timing.** FPI detection brought this to poll 1. In the baseline, second-byte ready arrived on poll 3 instead of 1–2 (ASM 1130–1166). Trace each Q6 access, buffer transfer, remaining shift bits and fractional bit phase. Compare CPU timing with the 3.5-inch WOZ bit clock. IWM advances before decoding each access. Check the relative time of the first transfer and the next eight bit cells before adjusting scheduling. Preserve the one-byte queue and actual encoded data.
+**[Physical Probe 2](SmartPort-ROM01.md#probe-2--physical-iigs).** The delay-only control stayed at $3F. A VBL read in place of PRE3 reproduced $BF. The third-store timing relative to the serializer matters. A handshake read side effect is unnecessary to explain the result.
+
+- [x] Compare recovery sequences. Three additional stores and a short ENABLE pulse left underrun asserted. The Q7 restart sequence restored normal status.
+- [x] **Write 1, buffer timing.** FPI detection brought the second-byte ready sample from poll 3 to poll 1. The new serializer preserves this result.
+- [x] **Write 2, register layout.** [Handshake readback](../../src/devices/iwm/IWMWriteShift.hpp) now derives bit 7 from buffer availability, bit 6 from the underrun latch and returns ones for bits 0–5. READY changed from $C0 to $FF.
+- [x] **Write 3, underrun persistence.** POST3 changed from $C0 to $3F. Empty byte slots continue at the controller rate. No data is written during an empty slot. Q7 rising starts a fresh session. The exact clearing edge is a modeling choice since the probe observes the complete restart sequence.
+- [ ] Physical write gating remains unresolved. Neither control pattern increased in the hardware readback. Avoid inferring disk writes from ready or the number of stores alone.
 
 ## Regression gate
 

@@ -140,9 +140,9 @@ public:
         refresh_sense();
     }
 
-    uint64_t fast_forward(bool sync_write = false) override {
+    uint64_t fast_forward(bool sync_write = false, unsigned write_cell_ticks = 0) override {
         refresh_sense();
-        return Floppy_woz::fast_forward(sync_write);
+        return Floppy_woz::fast_forward(sync_write, write_cell_ticks);
     }
 
     // ── 3.5-specific API used by IWM ─────────────────────────────────────

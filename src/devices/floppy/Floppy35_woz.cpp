@@ -129,6 +129,7 @@ void Floppy35_woz::set_spindle_motor(bool on) {
         const uint64_t remaining = coast_end > now ? coast_end - now : 0;
         spindle_ready_at = now + cold - (cold - hot) * remaining / coast;
         last_cycle = tach_last_cycle = now;
+        last_c14m = clock->get_c14m();
         tach_phase = 0;
     } else {
         // A stop during spin-up starts coasting from partial speed.

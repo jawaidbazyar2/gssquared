@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 
@@ -64,6 +65,8 @@ protected:
 
     // Positions use 1/128 cells for bitstreams and 125 ns ticks for flux.
     uint64_t last_cycle = 0;
+    uint64_t last_c14m = 0;
+    unsigned write_remainder = 0;
     uint64_t read_position = 0;  // where the LSS has consumed bits to
     uint64_t head_position = 0;  // true simulated angular head position
     uint64_t bitstream_remainder = 0; // denominator: base rate × ticks per cell
@@ -118,6 +121,7 @@ protected:
     void note_spinning_inputs_changed(bool was_spinning) {
         if (!was_spinning && lss_disk_spinning()) {
             last_cycle = get_current_time();
+            last_c14m = clock->get_c14m();
         }
     }
 
@@ -158,7 +162,8 @@ public:
 
     // Advance the head based on elapsed cycles since the previous call;
     // returns how many whole bit cells the LSS should clock through.
-    virtual uint64_t fast_forward(bool sync_write = false);
+    // Nonzero write_cell_ticks selects asynchronous output in C14M ticks.
+    virtual uint64_t fast_forward(bool sync_write = false, unsigned write_cell_ticks = 0);
 
     inline uint8_t get_write_protect() { return write_protect; }
 
@@ -186,12 +191,15 @@ public:
 
     virtual void debug(DebugFormatter *f) = 0;
 
-    void tick_no_write() {
+    void tick_no_write(uint64_t cells = 1) {
         if (on_flux()) {
-            if (pending_flux) read_position = flux_samples[--pending_flux].tick;
+            if (pending_flux && cells) {
+                pending_flux -= std::min<uint64_t>(pending_flux, cells);
+                read_position = flux_samples[pending_flux].tick;
+            }
             return;
         }
-        read_position += POSITION_FP_MUL;
+        read_position += cells * POSITION_FP_MUL;
         if (cur_track_ptr && cur_track_ptr->bit_count > 0) {
             read_position %= cur_track_ptr->bit_count * POSITION_FP_MUL;
         }

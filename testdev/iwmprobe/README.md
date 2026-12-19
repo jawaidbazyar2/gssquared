@@ -1,8 +1,53 @@
-# IIgs IWM Probe 1
+# IIgs IWM probes
 
-This diagnostic targets IWMTest v1.0's two SENSE failures, four motor timer failures and two handshake failures. It boots directly from a 140 KB ProDOS-order image. The first screen still says IWMTest. The probe takes over when you press Space.
+## Probe 2 · One-boot write test
 
-## First run — read only
+**The test destroys data on the replacement disk. Use a fresh, disposable, writable 800K floppy.** Start with a different, write-protected 800K disk. Keep valuable disks out of the drives.
+
+1. Assign `iwmwrite800.hdv` to the CFFA3000 as a SmartPort hard disk. Use Fast speed, no accelerator, internal slot 6. Keep the SmartPort image mounted.
+2. Boot with the protected disk in the first 3.5-inch drive. Press Space at the original IWMTest prompt. Wait for the eject request.
+3. Eject the protected disk. Wait for the insertion prompt, insert the expendable blank in the same drive and press Space. Confirm with Y on the Probe 2 warning screen.
+4. Photograph the complete **IWM PROBE 2** report, including the three MEDIA rows. Reset to finish. W and P both run automatically.
+
+Build from this directory with `python3 build.py --write-probe`. This assembles [write.s](write.s) and [screen.s](screen.s) and also produces a 140 KB floppy variant, iwmwrite.po. The ordinary build still generates Probe 1. Both use the pinned original system file described below.
+
+### Reading Probe 2
+
+Results are hex except the delay labels, which give extra nominal CPU cycles in decimal. The first four columns are four repetitions. Each trial exits write mode, repeats the original two writes and starvation delay, then changes the sequence around the third write. A taken initial ready wait has a timeout guard, so its retry timing can differ from Probe 1.
+
+| Row | Measurement |
+|---|---|
+| POLL, READY | Second-byte poll number and first-byte ready value from W |
+| W DIRECT | Original immediate read after store 3 |
+| D JMP | W plus just a three-cycle JMP between store and read |
+| C VBL | P with a synchronized $C019 read in place of the PRE3 handshake read |
+| P PRE, P POST | Handshake before and after store 3, with the same extra instructions as Probe 1 P |
+| CYCLES / POST | Eight independent W trials with 1–16 NOPs between store and read |
+| STARVE | Three consecutive reads after starving a fresh two-byte trial |
+| WR 3/4/5 | Three more write/read pairs after STARVE and a later sample. |
+| Q7 RESET, EN PULSE | Starved value, then three consecutive reads following a new store. Q7 is lowered then raised by the store, or ENABLE is pulsed off/on while Q7 stays high. |
+
+Compare W with D for a delay-only effect, C with P for a possible handshake-read effect and D with C for pre-store timing. The extra accesses may affect clock alignment. Inspect bits 7 and 6 separately. A later fall in bit 6 can reflect a new underrun.
+
+### Raw media cross-check
+
+The probe scans the lower head before and after a sequence of three bursts. DE starts normally, EE follows a starvation gap without lowering Q7, and FA follows a second gap and a Q7 restart. Each burst starts with one store and attempts 96 additional stores paced by ready. UNSENT reports how many additional stores were skipped if the poll budget expired.
+
+BEFORE and AFTER show the longest observed run for each pattern, accepting circular bit rotations. These are sampled runs, not exact disk byte counts. Large increases for both DE and FA with no increase for EE and zero UNSENT would support a write gate that stays closed until restart. If the controls are missing, the baseline is already high, or stores were skipped, treat the readback as inconclusive. Repeated use of the same scratch disk can leave stale markers.
+
+## Probe 1 · Original timing and SENSE diagnostic
+
+This diagnostic targets IWMTest v1.0's two SENSE failures, four motor timer failures and two handshake failures. The first screen still says IWMTest. The probe takes over when you press Space.
+
+## SmartPort boot on a CFFA3000
+
+Build with `python3 build.py`. Assign **iwmprobe800.hdv** (800 KB, 1,600 ProDOS blocks) as a SmartPort hard disk and boot it. Keep slot 6 internal. Start with a write-protected 800K disk in the first 3.5-inch drive. Leave the SmartPort image mounted throughout. The optional write tests swap only the 3.5-inch disk in drive 1.
+
+Record the SmartPort slot and what is in each floppy drive. For comparison with GSSquared use slot 7, an empty 5.25-inch drive 1 and a blank 3.5-inch disk in drive 2. Press Space at the prompt and photograph the report. The first screen of measurements is read-only. For a PHASE1 comparison, repeat with a writable 5.25-inch disk in drive 1, still booting from SmartPort.
+
+The 140 KB image retains the original floppy boot path. Boot medium and floppy contents affect the inherited SENSE state, so label the two configurations separately.
+
+## First run from the 140 KB floppy — read only
 
 1. Use a stock IIgs at Fast speed with internal slot 6. Disable any accelerator. Record ROM version, 50/60 Hz, drive models and chain order, including any drive emulator. A real 5.25-inch drive is particularly useful for the PHASE1 measurement.
 2. Boot **iwmprobe.po** in slot 6 drive 1. Use a writable copy for the first run. Leave it inserted. Use a write-protected 800K disk in the first 3.5-inch drive. A second 3.5-inch drive is optional.
@@ -56,8 +101,10 @@ W executes Brumby's original handshake sequence at $27D6. P adds a $C0EC read af
 
 ## Build and validation
 
-Run `python3 build.py` here. Override `IWMTEST`, `MERLIN32`, `MACROS` and `CP2` as needed. Defaults use the laptop's ~/src tree. The builder requires the specific v1.0 executable verified by SHA-256. It works on a temporary copy using CiderPress2 and Merlin32. It emits iwmprobe.po and PROBE.SYSTEM locally and checks the executable by extracting it again.
+Run `python3 build.py` here. Override `IWMTEST`, `MERLIN32`, `MACROS` and `CP2` as needed. Defaults use the laptop's ~/src tree. The builder requires the specific v1.0 executable verified by SHA-256. It works on a temporary copy using CiderPress2 and Merlin32. It emits iwmprobe.po, iwmprobe800.hdv and PROBE.SYSTEM locally and checks the executable by extracting it from both images.
 
-The Merlin32 program is an overlay at $3960 in unused result descriptions. The builder replaces the call at $23D5 with a jump to the probe. It changes four AND #$80 masks to cycle-equivalent ORA #0 instructions to preserve raw status bytes. Original disk startup, selector instructions, polling loop and file length are retained. The disk's IWMTEST.ASM and IWMTEST.MAC are the original sources. The probe source and integration code are in probe.s and build.py. Use the supplied disk for boot comparisons, since launching the executable from another system can change the inherited state.
+The Merlin32 program is an overlay at $3960 in unused result descriptions. The builder replaces the call at $23D5 with a jump to the probe. It changes four AND #$80 masks to cycle-equivalent ORA #0 instructions to preserve raw status bytes. Original disk startup, selector instructions, polling loop and file length are retained. The 140 KB disk includes the original IWMTEST.ASM and IWMTEST.MAC sources. The SmartPort image contains only PRODOS and the patched IWMTEST.SYSTEM. The probe source and integration code are in probe.s and build.py.
 
-Tested on GS2 ROM 01 and ROM 03 with writable S6D1, protected S5D1 and a blank S5D2. Both produced $C031=00, $C02D=80, $C036=84, $C035=00. AS FOUND and FORCE 5.25 gave 20 20 A0 A0 and FORCE 3.5 gave 20 20 20 20. Extended counts were 01A4FE and 00E766. VBL was 45 or 46. W returned 01 C0 -- C0 on ROM 03. P returned 01 C0 80 C0 on ROM 01. These are emulator baselines. Physical IIgs results remain to be collected.
+Tested on GS2 ROM 01 and ROM 03 with writable S6D1, protected S5D1 and a blank S5D2. Both produced $C031=00, $C02D=80, $C036=84, $C035=00. AS FOUND and FORCE 5.25 gave 20 20 A0 A0 and FORCE 3.5 gave 20 20 20 20. Extended counts were 01A4FE and 00E766. VBL was 45 or 46. W returned 01 C0 -- C0 on ROM 03. P returned 01 C0 80 C0 on ROM 01. These are emulator baselines. The [physical IIgs comparison](../../Docs/IWMTest/SmartPort-ROM01.md#physical-iigs-comparison) used the SmartPort boot image.
+
+[800K SmartPort results on GSSquared ROM 01](../../Docs/IWMTest/SmartPort-ROM01.md) include both write variants and the read-only screen.
