@@ -454,7 +454,7 @@ static word16 map_attributes(DWORD dwFileAttributes) {
 
   word16 access = 0;
 
-  if (dwFileAttributes & FILE_ATTRIBUTE_READONLY)
+  if (g_cfg_host_read_only || (dwFileAttributes & FILE_ATTRIBUTE_READONLY))
     access = readEnable;
   else
     access = readEnable | writeEnable | renameEnable | destroyEnable;

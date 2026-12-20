@@ -165,45 +165,33 @@ void OSD::open_local_file_dialog(storage_key_t key) {
 namespace {
 
 struct host_fst_dialog_data_t {
-    OSD *osd = nullptr;
+    OSD *osd;
+    std::weak_ptr<int> lifetime;
+    std::string path;
 };
 
-void host_fst_folder_dialog_callback(void *userdata, const char *const *filelist, int /*filter*/) {
+void host_fst_folder_dialog_callback(void *userdata, const char *const *filelist, int) {
     auto *data = static_cast<host_fst_dialog_data_t *>(userdata);
-    OSD *osd = data ? data->osd : nullptr;
-    delete data;
-
-    if (osd == nullptr) {
-        return;
-    }
-    osd->set_raise_window();
-
-    if (filelist == nullptr || filelist[0] == nullptr) {
-        return;
-    }
-
-    hostfst_apply_dir(filelist[0]);
-    osd->refresh_host_fst_button();
-    osd->set_heads_up_message("Host FST folder updated", 120);
+    if (filelist && filelist[0]) data->path = filelist[0];
+    // SDL may deliver the picker result on another thread. Serialize the
+    // busy check and the change with the emulated CPU and its FST worker.
+    if (!SDL_RunOnMainThread([](void *arg) {
+        std::unique_ptr<host_fst_dialog_data_t> result(static_cast<host_fst_dialog_data_t *>(arg));
+        if (result->lifetime.expired()) return;
+        result->osd->set_raise_window();
+        if (result->path.empty()) return;
+        const auto error = hostfst_apply_dir(result->path);
+        result->osd->set_heads_up_message(error.empty() ? "Host Folder updated" : error, 180);
+    }, data, false)) delete data;
 }
 
 }  // namespace
-
-void OSD::refresh_host_fst_button() {
-    if (status_message == nullptr) {
-        return;
-    }
-    const std::string dir = hostfst_resolved_dir();
-    if (!dir.empty()) {
-        set_heads_up_message(std::string("Host: ") + dir, 180);
-    }
-}
 
 void OSD::open_host_fst_folder_dialog() {
 #if defined(__EMSCRIPTEN__)
     set_heads_up_message("Host FST folder picker unavailable", 120);
 #else
-    auto *data = new host_fst_dialog_data_t{this};
+    auto *data = new host_fst_dialog_data_t{this, host_dialog_lifetime_, {}};
     const std::string current = hostfst_resolved_dir();
     const std::string loc = Paths::adapt_open_dialog_location(current);
     SDL_ShowOpenFolderDialog(host_fst_folder_dialog_callback,
@@ -339,10 +327,13 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
         .border_width = 0,
     };
 
+    constexpr float panel_top = 140;
+    constexpr float panel_height = 575;
+
     // Create a container for our drive buttons
     drive_container = new DrivesOSD_t(&ui_ctx, DC);
-    drive_container->set_position(600, 140);
-    drive_container->size(400, 575);
+    drive_container->set_position(600, panel_top);
+    drive_container->size(400, panel_height);
     drive_container->set_button_style(DS);
     drive_container->set_click_handler([this](StorageButton *button, const SDL_Event&) {
         const storage_key_t key = button->get_key();
@@ -369,8 +360,8 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
         .corner_radius = 6.0f,
     };
     serial_ports_container = new SerialPortsOSD_t(&ui_ctx, SP);
-    serial_ports_container->set_position(330, 140);
-    serial_ports_container->size(260, 468);
+    serial_ports_container->set_position(330, panel_top);
+    serial_ports_container->size(260, panel_height);
     serial_ports_container->set_serial_port_manager(computer->serial_ports);
     serial_ports_container->set_apply_handler(
         [this](connection_key_t key, connection_device_type_t type,
@@ -402,10 +393,19 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
             }
             return {"", false};
         });
-    if (computer->platform && platform_is_iigs(computer->platform->id)) {
+#ifndef __EMSCRIPTEN__
+    if (computer->platform && (platform_is_iigs(computer->platform->id) ||
+                               computer->platform->id == PLATFORM_APPLE_IIE_ENHANCED)) {
         serial_ports_container->set_host_folder_callbacks(
             []() { return hostfst_resolved_dir(); },
-            [this]() { open_host_fst_folder_dialog(); });
+            [this]() { open_host_fst_folder_dialog(); },
+            [this](const std::string &text) { set_heads_up_message(text, 180); });
+    }
+#endif
+    if (computer->has_bazfast()) {
+        serial_ports_container->enable_bazfast_controls(platform_is_iigs(computer->platform->id), [this]() {
+            set_heads_up_message("Reboot the guest to rescan SmartPort devices.", 180);
+        });
     }
     refresh_serial_ports();
     containers.push_back(serial_ports_container);

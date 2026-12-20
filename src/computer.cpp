@@ -61,8 +61,8 @@ bool computer_t::end_temp_speed_boost() {
 }
 
 computer_t::computer_t(NClockII *clock) {
-    set_clock(clock);
     breakpoints = new BreakpointTable();
+    set_clock(clock);
 
     // initialize module store to nullptr.
     for (int i = 0; i < MODULE_NUM_MODULES; i++) {
@@ -441,6 +441,7 @@ void computer_t::reset(bool cold_start) {
 
 void computer_t::set_clock(NClockII *clock) {
     this->clock = clock;
+    breakpoints->set_clock(clock);
 }
 
 /** State storage for non-slot devices. */

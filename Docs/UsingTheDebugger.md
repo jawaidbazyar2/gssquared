@@ -137,8 +137,13 @@ Type **`help`** for a summary of commands. Addresses use **`BB/AAAA`** bank/offs
 | `bp` | `bp` | List all breakpoints |
 | `bpd` | `bpd C000 w` | Data breakpoint (read `r`, write `w`, or `rw`) |
 | `bpi` | `bpi C010 rw` | I/O breakpoint ($C0xx region) - Matches I/O from any bank |
+| `bpr V` | `bpr 100` | Start of scanline 100 |
+| `bpr V H` | `bpr 100 35` | Horizontal cycle 35 on scanline 100 |
+| `bpr * H` | `bpr * 35` | Horizontal cycle 35 on every scanline |
 | `nobp` | `nobp 3` | Remove breakpoint by id |
 | `nobp` | `nobp C000` | Remove execution breakpoint at address |
+
+Raster coordinates use **decimal** scanner positions including blanking. V ranges from 0 to 261 (NTSC) or 311 (PAL). H ranges from 0 to 64. The CPU finishes the instruction that crosses the target. The monitor shows both the trigger and stop positions, which can differ by several cycles. Continue waits for the next crossing.
 
 ### Disassembly
 

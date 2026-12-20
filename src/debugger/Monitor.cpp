@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -47,6 +48,7 @@ mon_cmd_type_t Monitor::lookup_cmd(const std::string &cmd) {
     if (cmd == "help") return MON_CMD_HELP;
     if (cmd == "bp") return MON_CMD_BP;
     if (cmd == "bpd") return MON_CMD_BPD;
+    if (cmd == "bpr") return MON_CMD_BPR;
     if (cmd == "bpi") return MON_CMD_BPI;
     if (cmd == "nobp") return MON_CMD_NOBP;
     if (cmd == "list") return MON_CMD_LIST;
@@ -234,7 +236,11 @@ void Monitor::parse(const std::string &line) {
             node.val_cmd = lookup_cmd(lower_t);
         };
 
-        if (t.length() >= 2 && t.front() == '"' && t.back() == '"') {
+        // Raster coordinates are decimal and never use the sticky address bank.
+        if (!nodes_.empty() && nodes_[0].type == MON_NODE_TYPE_COMMAND && nodes_[0].val_cmd == MON_CMD_BPR) {
+            node.type = MON_NODE_TYPE_STRING;
+            node.val_string = t;
+        } else if (t.length() >= 2 && t.front() == '"' && t.back() == '"') {
             node.type = MON_NODE_TYPE_STRING;
             node.val_string = t.substr(1, t.length() - 2);
         } else if (t.back() == ':') {
@@ -343,6 +349,9 @@ void Monitor::dispatch() {
             break;
         case MON_CMD_BPD:
             cmd_bpd_bpi(BP_KIND_DATA);
+            break;
+        case MON_CMD_BPR:
+            cmd_bpr();
             break;
         case MON_CMD_BPI:
             cmd_bpd_bpi(BP_KIND_IO);
@@ -522,6 +531,12 @@ void Monitor::cmd_bp() {
     if (nodes_.size() < 2) {
         addOutput("Current breakpoints:");
         for (const auto &e : breakpoints_->entries()) {
+            if (e.kind == BP_KIND_RASTER) {
+                const uint32_t v = e.address >> 16;
+                const std::string line = v == BP_ANY_LINE ? "*" : std::to_string(v);
+                addFormattedOutput("[%u] raster V=%s H=%u", e.id, line.c_str(), e.address & 0xFFFF);
+                continue;
+            }
             const char *kind_name = "?";
             if (e.kind == BP_KIND_EXEC) {
                 kind_name = "exec";
@@ -572,6 +587,31 @@ void Monitor::cmd_bp() {
     } else {
         addFormattedOutput("Breakpoint id=%u set", id);
     }
+}
+
+void Monitor::cmd_bpr() {
+    if (!breakpoints_) return;
+    auto decimal = [](const std::string &s, uint32_t &out) {
+        const char *end = s.data() + s.size();
+        const auto result = std::from_chars(s.data(), end, out);
+        return result.ec == std::errc{} && result.ptr == end && out < BP_ANY_LINE;
+    };
+    uint32_t v = BP_ANY_LINE, h = 0;
+    if (nodes_.size() < 2 || nodes_.size() > 3 ||
+        (nodes_[1].val_string == "*" ? nodes_.size() != 3 : !decimal(nodes_[1].val_string, v)) ||
+        (nodes_.size() == 3 && !decimal(nodes_[2].val_string, h))) {
+        addOutput("Usage: bpr V [H] or bpr * H (decimal)");
+        return;
+    }
+    bp_entry_t e{};
+    e.kind = BP_KIND_RASTER;
+    e.flags = BP_FLAG_ENABLED;
+    e.address = raster_position(v, h);
+    e.length = 1;
+    const char *err = nullptr;
+    uint32_t id = breakpoints_->add(e, &err);
+    if (id) addFormattedOutput("Breakpoint id=%u set", id);
+    else addFormattedOutput("Error: %s", err ? err : "failed to set breakpoint");
 }
 
 void Monitor::cmd_bpd_bpi(uint8_t kind) {
@@ -711,6 +751,7 @@ void Monitor::cmd_help() {
     addOutput("nowatch id                   - remove watch");
     addOutput("bp range_lo.range_hi         - set exec breakpoint");
     addOutput("bpd addr|lo.hi r|w|rw        - data breakpoint");
+    addOutput("bpr V [H] or bpr * H         - raster breakpoint (decimal)");
     addOutput("bpi addr|lo.hi r|w|rw        - I/O breakpoint ($C0xx)");
     addOutput("bp                           - list breakpoints");
     addOutput("nobp address                 - remove breakpoint");

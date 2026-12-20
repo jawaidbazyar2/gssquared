@@ -278,6 +278,15 @@ bool debug_window_t::check_post_breakpoint(cpu_state *cpu, system_trace_entry_t 
     if (computer && computer->breakpoints) {
         auto hit = computer->breakpoints->check_post(cpu, entry);
         if (hit) {
+            if (hit->reason == STOP_BP_RASTER && window_open) {
+                char line[128];
+                snprintf(line, sizeof(line), "[%u] raster V=%u H=%u, stopped V=%u H=%u",
+                         hit->bp_id, hit->eaddr >> 16, hit->eaddr & 0xFFFF,
+                         hit->value >> 16, hit->value & 0xFFFF);
+                mon_display_buffer.push_back(line);
+                mon_view_position = 0;
+                if (mon_scroll_) mon_scroll_->set_position(0);
+            }
             if (hit_out) {
                 *hit_out = *hit;
             }

@@ -23,6 +23,7 @@ from .types import (
     BP_KIND_DATA,
     BP_KIND_EXEC,
     BP_KIND_IO,
+    BP_KIND_RASTER,
     BP_LIST,
     BP_SET,
     CONTINUE,
@@ -57,6 +58,7 @@ from .types import (
     STOP_BP_DATA,
     STOP_BP_EXEC,
     STOP_BP_IO,
+    STOP_BP_RASTER,
     STOP_PAUSE,
     STOP_STEP,
     MOUNT,
@@ -108,6 +110,9 @@ class StoppedEvent:
     kind: int
     execution_mode: int
     trace: bytes
+    h: int | None = None
+    v: int | None = None
+    c14m: int | None = None
 
 
 @dataclass(frozen=True)
@@ -371,6 +376,15 @@ class Client:
         (bp_id,) = struct.unpack("<I", reply)
         return bp_id
 
+    def bp_raster(
+        self, v: int | None, h: int = 0, *, flags: int = BP_FLAG_ENABLED, ignore_count: int = 0
+    ) -> int:
+        """Break at scanner line v and slot h. Use v=None for every line."""
+        if not 0 <= h < 65 or (v is not None and not 0 <= v < 312):
+            raise ValueError("invalid raster position")
+        address = ((0xFFFF if v is None else v) << 16) | h
+        return self.bp_set(kind=BP_KIND_RASTER, address=address, flags=flags, ignore_count=ignore_count)
+
     def bp_clear(self, bp_id: int) -> None:
         if not self._handshaked:
             raise RuntimeError("hello() required before bp_clear()")
@@ -462,7 +476,15 @@ class Client:
             reason, bp_id, pc, eaddr, value = struct.unpack_from("<IIIII", data, 0)
             access, kind = data[20], data[21]
             execution_mode, trace_size = struct.unpack_from("<II", data, 24)
-            trace = data[32 : 32 + trace_size] if trace_size else b""
+            end = 32 + trace_size
+            if len(data) < end or end < len(data) < end + 12:
+                raise ProtocolError(0, "EVT_STOPPED truncated trace or timing")
+            trace = data[32:end]
+            h = v = c14m = None
+            if len(data) >= end + 12:
+                h, v, c14m = struct.unpack_from("<HHQ", data, end)
+                if h == v == 0xFFFF:
+                    h = v = None
             return StoppedEvent(
                 reason=reason,
                 bp_id=bp_id,
@@ -473,6 +495,7 @@ class Client:
                 kind=kind,
                 execution_mode=execution_mode,
                 trace=trace,
+                h=h, v=v, c14m=c14m,
             )
 
     def read_mem(self, domain: int, address: int, length: int) -> bytes:

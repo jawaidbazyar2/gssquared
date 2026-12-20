@@ -9,6 +9,7 @@
 #pragma once
 
 #include "gs2.hpp"
+#include "util/SystemSettings.hpp"
 
 #include <string>
 
@@ -16,8 +17,10 @@ class computer_t;
 
 void init_hostfst(computer_t *computer, SlotType_t slot);
 
-/** Resolved Host FST root (Documents if unset). */
+/** Resolved Host FST root (GS2HostFiles if unset). */
 std::string hostfst_resolved_dir();
 
-/** Apply a new host directory (updates settings path + host_root on next startup). */
-void hostfst_apply_dir(const std::string &path);
+// Call between guest operations. Empty means success, otherwise show the error.
+std::string hostfst_apply_dir(const std::string &path);
+std::string hostfst_apply_access(HostOS os, HostAccess access);
+bool hostfst_prepare_dir();

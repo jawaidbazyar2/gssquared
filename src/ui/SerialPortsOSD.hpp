@@ -5,6 +5,8 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
+#include "SelectButton.hpp"
 #include <functional>
 #include <string>
 #include <vector>
@@ -59,7 +61,12 @@ class SerialPortsOSD_t : public Container_t {
     float parallel_header_y_ = 0.0f;
     float host_folder_header_y_ = 0.0f;
     SDL_FRect host_folder_card_{0, 0, 0, 0};
-    bool hover_host_folder_pencil_ = false;
+    bool bazfast_iigs_ = false;
+    SDL_FRect bazfast_card_{};
+    std::unique_ptr<SelectButton_t> bazfast_buttons_[2];
+    bool hover_host_folder_ = false;
+    std::unique_ptr<SelectButton_t> access_buttons_[2][3];
+    std::function<void(const std::string &)> host_notice_;
     std::function<std::string()> host_folder_path_provider_;
     std::function<void()> host_folder_pick_cb_;
 
@@ -96,7 +103,7 @@ class SerialPortsOSD_t : public Container_t {
     SDL_FRect overlay_close_rect() const;
     SDL_FRect overlay_back_rect() const;
     SDL_FRect overlay_row_rect(int index) const;
-    SDL_FRect host_folder_pencil_rect() const;
+    SDL_FRect host_folder_path_rect() const;
 
     void render_host_folder_card();
     void render_overlay();
@@ -113,8 +120,10 @@ public:
     void set_status_provider(SerialPortButton::StatusProvider provider);
     void set_serial_port_manager(SerialPortManager *mgr) { serial_port_manager_ = mgr; }
     void set_overlay_open_handler(std::function<void()> cb) { overlay_open_handler_ = std::move(cb); }
+    void enable_bazfast_controls(bool iigs, std::function<void()> on_change);
     void set_host_folder_callbacks(std::function<std::string()> path_provider,
-                                   std::function<void()> on_pick);
+                                   std::function<void()> on_pick,
+                                   std::function<void(const std::string &)> notice);
 
     void rebuild(const std::vector<connection_port_spec_t> &ports);
     void layout() override;

@@ -335,7 +335,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
     [ ] Model unique shadow masks for Composite, RGB, and green screen
 
-[ ] ProDOS 8 host "FST".
+[X] Expose the shared host folder as an AppleShare-style `/HOST` volume in ProDOS 8 through [BazFast 3 MLI interception](ProdosHostFiles.md).
 
 [X] Implement the new fixed-point mockingboard AY synths
 
@@ -359,6 +359,8 @@ Shaders Galore to move a lot of rendering into GPU:
 
 [ ] Debug enhancements (see Debugger.md)
 
+[X] [Native GS/OS driver for BazFast](BazFastDriver.md)
+
 ## V1.x Bug Fixes
 
 [X] debugger single-step video desynchronize
@@ -369,7 +371,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
 [X] correctly model colorburst change latency
 
-[ ] pass IWM test suite
+[X] pass IWM test suite (minus a few test cases that are done wrong by iwmtest)
 
 [ ] pass Ensoniq test suite
 

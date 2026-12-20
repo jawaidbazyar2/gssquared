@@ -122,6 +122,8 @@ extern "C" {
 
 extern char *g_cfg_host_path;
 extern int g_cfg_host_read_only;
+extern int g_cfg_host_enabled;
+int host_fst_denied(word16 call);
 extern int g_cfg_host_crlf;
 extern int g_cfg_host_merlin;
 extern char *host_root;
@@ -175,6 +177,9 @@ void host_synthesize_file_xinfo(const char *path, struct file_info *fi);
 void host_set_date_time_rec(word32 ptr, host_time_t time);
 void host_set_date_time(word32 ptr, host_time_t time);
 
+#ifndef _WIN32
+host_time_t host_decode_date_time(word16 date, word16 time);
+#endif
 host_time_t host_get_date_time(word32 ptr);
 host_time_t host_get_date_time_rec(word32 ptr);
 

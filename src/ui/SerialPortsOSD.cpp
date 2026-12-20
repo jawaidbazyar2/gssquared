@@ -7,12 +7,17 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "ConfigSelectors.hpp"
+#include "FaceButton.hpp"
 #include "VectorIcons.hpp"
+#include "devices/hostfst/hostfst.hpp"
 #include "serial_devices/host/HostSerial.hpp"
 #include "util/TextRenderer.hpp"
+#include "util/SystemSettings.hpp"
 
 namespace {
 
+constexpr int kBazFastUnits[] = {8, 32};
 constexpr float kOuterPad = 6.0f;
 constexpr float kSectionHeaderH = 20.0f;
 constexpr float kSectionHeaderGap = 4.0f;
@@ -102,11 +107,46 @@ void SerialPortsOSD_t::set_status_provider(SerialPortButton::StatusProvider prov
     layout();
 }
 
+void SerialPortsOSD_t::enable_bazfast_controls(bool iigs, std::function<void()> on_change) {
+    bazfast_iigs_ = iigs;
+    const auto style = config_selector_button_style();
+    for (int i = 0; i < 2; ++i) {
+        const int units = kBazFastUnits[i];
+        auto &button = bazfast_buttons_[i];
+        button = std::make_unique<FaceButton>(ctx, std::to_string(units), style, i);
+        button->on_click([iigs, units, on_change](const SDL_Event &) {
+            auto &settings = SystemSettings::instance();
+            if (settings.bazfast_units(iigs) != units) {
+                settings.set_bazfast_units(units);
+                on_change();
+            }
+            return true;
+        });
+    }
+    layout();
+}
+
 void SerialPortsOSD_t::set_host_folder_callbacks(std::function<std::string()> path_provider,
-                                                 std::function<void()> on_pick) {
+                                                 std::function<void()> on_pick,
+                                                 std::function<void(const std::string &)> notice) {
+    host_notice_ = std::move(notice);
+    const auto style = config_selector_button_style();
+    constexpr const char *labels[] = {"Off", "Read Only", "Read/Write"};
+    for (int row = 0; row < 2; ++row) {
+        for (int i = 0; i < 3; ++i) {
+            auto &button = access_buttons_[row][i];
+            button = std::make_unique<FaceButton>(ctx, labels[i], style, i);
+            button->on_click([this,row,i](const SDL_Event &) {
+                auto error = hostfst_apply_access(row ? HostOS::ProDOS8 : HostOS::GSOS,
+                                                  static_cast<HostAccess>(i));
+                if (!error.empty()) host_notice_(error);
+                return true;
+            });
+        }
+    }
     host_folder_path_provider_ = std::move(path_provider);
     host_folder_pick_cb_ = std::move(on_pick);
-    hover_host_folder_pencil_ = false;
+    hover_host_folder_ = false;
     layout();
 }
 
@@ -249,7 +289,31 @@ void SerialPortsOSD_t::layout() {
         has_host_folder_section_ = true;
         host_folder_header_y_ = y;
         y += kSectionHeaderH + kSectionHeaderGap;
-        host_folder_card_ = SDL_FRect{card_x, y, card_w, 56.0f};
+        host_folder_card_ = SDL_FRect{card_x, y, card_w, 138.0f};
+        constexpr float inset = 6;
+        const float widths[] = {46, 90, card_w - 2*inset - 46 - 90};
+        for (int row = 0; row < 2; ++row) {
+            float x = card_x + inset;
+            for (int i = 0; i < 3; ++i) {
+                auto &button = access_buttons_[row][i];
+                button->set_position(x, y + 53 + row*52);
+                button->size(widths[i], 29);
+                x += widths[i];
+            }
+        }
+        y += host_folder_card_.h + kCardGap;
+    }
+
+    if (bazfast_buttons_[0]) {
+        if (placed_serial || placed_parallel || has_host_folder_section_)
+            y += kSectionBreakGap - kCardGap;
+        y += kSectionHeaderH + kSectionHeaderGap;
+        bazfast_card_ = {card_x, y, card_w, 41};
+        constexpr float width = 48;
+        for (int i = 0; i < 2; ++i) {
+            bazfast_buttons_[i]->set_position(card_x + card_w - 6 - (2-i)*width, y + 6);
+            bazfast_buttons_[i]->size(width, 29);
+        }
     }
 
     if (has_overlay()) {
@@ -465,13 +529,8 @@ SDL_FRect SerialPortsOSD_t::overlay_row_rect(int index) const {
     };
 }
 
-SDL_FRect SerialPortsOSD_t::host_folder_pencil_rect() const {
-    return SDL_FRect{
-        host_folder_card_.x + host_folder_card_.w - 8.0f - 20.0f + 2.0f,
-        host_folder_card_.y + (28.0f - 20.0f) * 0.5f,
-        20.0f,
-        20.0f,
-    };
+SDL_FRect SerialPortsOSD_t::host_folder_path_rect() const {
+    return {host_folder_card_.x+2, host_folder_card_.y+2, host_folder_card_.w-4, 28};
 }
 
 bool SerialPortsOSD_t::net_printer_valid() const {
@@ -682,19 +741,42 @@ bool SerialPortsOSD_t::handle_overlay_event(const SDL_Event &event) {
 bool SerialPortsOSD_t::handle_mouse_event(const SDL_Event &event) {
     if (!active || !visible) return false;
     if (has_overlay()) {
-        hover_host_folder_pencil_ = false;
+        hover_host_folder_ = false;
         return handle_overlay_event(event);
     }
 
+    if (event.type == SDL_EVENT_MOUSE_MOTION ||
+            event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE ||
+            (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT)) {
+        // Tile_t dispatches clicks using the last hover position. Refresh
+        // it for a click after the panel has moved or an overlay has closed.
+        auto dispatch = [&](auto &buttons) {
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                SDL_Event motion{};
+                motion.type = SDL_EVENT_MOUSE_MOTION;
+                motion.motion.x = event.button.x;
+                motion.motion.y = event.button.y;
+                for (auto &button : buttons) button->handle_mouse_event(motion);
+            }
+            for (auto &button : buttons)
+                if (button->handle_mouse_event(event)) return true;
+            return false;
+        };
+        if (has_host_folder_section_)
+            for (auto &row : access_buttons_)
+                if (dispatch(row)) return true;
+        if (bazfast_buttons_[0] && dispatch(bazfast_buttons_)) return true;
+    }
+
     if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) {
-        hover_host_folder_pencil_ = false;
+        hover_host_folder_ = false;
         return Container_t::handle_mouse_event(event);
     }
 
     if (event.type == SDL_EVENT_MOUSE_MOTION) {
         const bool inside = hit_rect(event.motion.x, event.motion.y, SDL_FRect{tp.x, tp.y, tp.w, tp.h});
         if (!inside) {
-            hover_host_folder_pencil_ = false;
+            hover_host_folder_ = false;
             SDL_Event leave{};
             leave.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
             for (SerialPortButton *card : cards_) {
@@ -702,9 +784,14 @@ bool SerialPortsOSD_t::handle_mouse_event(const SDL_Event &event) {
             }
             return false;
         }
-        hover_host_folder_pencil_ =
-            has_host_folder_section_ &&
-            hit_rect(event.motion.x, event.motion.y, host_folder_pencil_rect(), 2.0f);
+        const bool over_path = has_host_folder_section_ &&
+            hit_rect(event.motion.x, event.motion.y, host_folder_path_rect());
+        if (over_path && !hover_host_folder_ && ctx->text_render) {
+            const auto dir = host_folder_path_provider_();
+            if (ctx->text_render->string_width(dir) > host_folder_card_.w - 16)
+                host_notice_(dir);
+        }
+        hover_host_folder_ = over_path;
         for (SerialPortButton *card : cards_) {
             if (card && card->is_visible()) {
                 card->handle_mouse_event(event);
@@ -715,7 +802,7 @@ bool SerialPortsOSD_t::handle_mouse_event(const SDL_Event &event) {
 
     if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT) {
         if (has_host_folder_section_ &&
-            hit_rect(event.button.x, event.button.y, host_folder_pencil_rect(), 2.0f)) {
+            hit_rect(event.button.x, event.button.y, host_folder_path_rect(), 2.0f)) {
             if (host_folder_pick_cb_) {
                 host_folder_pick_cb_();
             }
@@ -730,45 +817,26 @@ void SerialPortsOSD_t::render_host_folder_card() {
     if (!has_host_folder_section_ || !ctx) return;
 
     TextRenderer *tr = ctx->text_render;
-    constexpr float kCardRadius = 6.0f;
-    constexpr float kHeaderH = 28.0f;
-    constexpr float kPadX = 8.0f;
-
-    // Match SerialPortButton's blue card palette
-    ctx->fill_rounded_rect(host_folder_card_, kCardRadius, 0x006399FF);
-    SDL_FRect header_rect{host_folder_card_.x, host_folder_card_.y, host_folder_card_.w, kHeaderH};
-    ctx->fill_rounded_rect(header_rect, kCardRadius, 0x0084C6FF, true, false);
-
-    const SDL_FRect pencil_r = host_folder_pencil_rect();
+    const auto &card = host_folder_card_;
+    ctx->fill_rounded_rect(card, 6, 0x006399FF);
+    const auto path = host_folder_path_rect();
+    ctx->fill_rounded_rect(path, 4, hover_host_folder_ ? kRowHoverBg : kRowSelectedBg);
     if (tr) {
-        const float lh = static_cast<float>(tr->get_font_line_height());
-        render_text(tr, "Host Folder", host_folder_card_.x + kPadX,
-                    host_folder_card_.y + (kHeaderH - lh) * 0.5f, 0xFFFFFFFF);
+        const auto dir = host_folder_path_provider_();
+        render_text(tr, ui_crop_text_front(tr, dir, card.w-16), card.x+8,
+                    path.y + (path.h-tr->get_font_line_height())/2, 0xFFFFFFFF);
     }
-
-    ctx->fill_rounded_rect(pencil_r, 4.0f, hover_host_folder_pencil_ ? 0xE36414FF : 0x004E7ACC);
-    ui_icons::draw_pencil(ctx, {pencil_r.x + 4.0f, pencil_r.y + 4.0f,
-                                pencil_r.w - 8.0f, pencil_r.h - 8.0f},
-                          hover_host_folder_pencil_ ? 0xFFFFFFFF : 0xF0F8FFFF);
-
-    const float div_y = host_folder_card_.y + kHeaderH;
-    ctx->fill_rect({host_folder_card_.x + 1.0f, div_y, host_folder_card_.w - 2.0f, 1.0f}, 0xFFFFFF66);
-
-    if (tr) {
-        const float body_y = div_y + 1.0f;
-        const float body_h = host_folder_card_.y + host_folder_card_.h - body_y;
-        const float lh = static_cast<float>(tr->get_font_line_height());
-        std::string dir = host_folder_path_provider_ ? host_folder_path_provider_() : std::string();
-        const float max_w = host_folder_card_.w - kPadX * 2.0f;
-        const std::string label = dir.empty()
-            ? std::string("Not configured")
-            : ui_crop_text_front(tr, dir, max_w);
-        render_text(tr, label, host_folder_card_.x + kPadX,
-                    body_y + (body_h - lh) * 0.5f,
-                    dir.empty() ? 0xCBEBFFFF : 0xFFFFFFFF);
+    for (int row = 0; row < 2; ++row) {
+        render_text(tr, row ? "ProDOS 8" : "GS/OS", card.x+8, card.y+31+row*52, 0xFFFFFFFF);
+        const auto mode = SystemSettings::instance().host_access(row ? HostOS::ProDOS8 : HostOS::GSOS);
+        for (int i = 0; i < 3; ++i) {
+            auto &button = access_buttons_[row][i];
+            button->set_active(mode == static_cast<HostAccess>(i));
+            button->render();
+        }
     }
+    ctx->draw_rounded_rect(card, 6, 0xFFFFFFFF, 1);
 
-    ctx->draw_rounded_rect(host_folder_card_, kCardRadius, 0xFFFFFFFF, 1.0f);
 }
 
 void SerialPortsOSD_t::render_overlay() {
@@ -935,12 +1003,28 @@ void SerialPortsOSD_t::render() {
             render_text(hdr_tr, "PARALLEL PORTS", hx, parallel_header_y_, kSectionLabelColor);
         }
         if (has_host_folder_section_) {
-            render_text(hdr_tr, "HOST FST", hx, host_folder_header_y_, kSectionLabelColor);
+            render_text(hdr_tr, "HOST FOLDER", hx, host_folder_header_y_, kSectionLabelColor);
         }
     }
 
     if (has_host_folder_section_) {
         render_host_folder_card();
+    }
+
+    if (bazfast_buttons_[0]) {
+        const auto &card = bazfast_card_;
+        render_text(hdr_tr, "BAZFAST 3", card.x+2,
+                    card.y-kSectionHeaderH-kSectionHeaderGap, kSectionLabelColor);
+        ctx->fill_rounded_rect(card, 6, 0x006399FF);
+        auto *tr = ctx->text_render;
+        if (tr) render_text(tr, "SmartPort units", card.x+8,
+                            card.y+(card.h-tr->get_font_line_height())/2, 0xFFFFFFFF);
+        const int units = SystemSettings::instance().bazfast_units(bazfast_iigs_);
+        for (int i = 0; i < 2; ++i) {
+            bazfast_buttons_[i]->set_active(units == kBazFastUnits[i]);
+            bazfast_buttons_[i]->render();
+        }
+        ctx->draw_rounded_rect(card, 6, 0xFFFFFFFF, 1);
     }
 
     if (has_overlay()) {

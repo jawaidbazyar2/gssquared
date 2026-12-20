@@ -497,6 +497,11 @@ endif()
 add_library(gs2_devices_hostfst ${GS2_HOSTFST_SOURCES})
 target_include_directories(gs2_devices_hostfst PRIVATE ${CMAKE_SOURCE_DIR}/src/devices/hostfst)
 target_link_libraries(gs2_devices_hostfst PUBLIC gs2_systemconfig gs2_paths gs2_cpu gs2_mmu)
+if(APPLE)
+    target_sources(gs2_devices_hostfst PRIVATE src/devices/hostfst/p8/p8host.cpp)
+    target_link_libraries(gs2_devices_pdblock3 PRIVATE gs2_devices_hostfst)
+endif()
+
 if(NOT EMSCRIPTEN)
     if(WIN32)
         set_source_files_properties(

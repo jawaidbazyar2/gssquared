@@ -816,7 +816,11 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
             const execution_modes_t prev = computer->execution_mode;
             computer->execution_mode = EXEC_NORMAL;
             if (computer->breakpoints && computer->cpu) {
-                if (prev == EXEC_STEP_INTO || g_last_stop_reason == STOP_BP_EXEC) {
+                // Post-instruction hits have not yet tested the next PC.
+                // The fast loop also skips on_instruction_retired when no BP remains.
+                computer->breakpoints->clear_exec_suppress();
+                if (computer->breakpoints->has_enabled() &&
+                    (g_last_stop_reason == STOP_BP_EXEC || g_last_stop_reason == STOP_STEP)) {
                     computer->breakpoints->arm_exec_suppress(computer->cpu->full_pc);
                 }
             }
@@ -1352,7 +1356,7 @@ void DebugProtocolServer::fill_live_trace(computer_t *computer, system_trace_ent
     }
 }
 
-void DebugProtocolServer::pack_stopped_event(std::vector<uint8_t> &out, const StopHit &hit,
+void DebugProtocolServer::pack_stopped_event(std::vector<uint8_t> &out, computer_t *computer, const StopHit &hit,
                                              uint32_t execution_mode, const system_trace_entry_t &trace) {
     constexpr uint32_t kHeaderSize = 32;
     constexpr uint32_t kTraceSize = 40;
@@ -1372,6 +1376,21 @@ void DebugProtocolServer::pack_stopped_event(std::vector<uint8_t> &out, const St
     std::memcpy(out.data() + 24, &execution_mode, 4);
     std::memcpy(out.data() + 28, &trace_size, 4);
     std::memcpy(out.data() + kHeaderSize, &trace, kTraceSize);
+
+    // Sample the stopped machine on the emulation thread. The trace may
+    // describe the start of the instruction that led to this stop.
+    if (computer && computer->clock) {
+        auto *clock = computer->clock;
+        auto *scanner = clock->get_video_scanner();
+        const uint16_t h = scanner ? scanner->get_hcount() : 0xFFFF;
+        const uint16_t v = scanner ? scanner->get_vcount() : 0xFFFF;
+        const uint64_t c14m = clock->get_c14m();
+        constexpr size_t offset = kHeaderSize + kTraceSize;
+        out.resize(offset + 12);
+        std::memcpy(out.data() + offset, &h, 2);
+        std::memcpy(out.data() + offset + 2, &v, 2);
+        std::memcpy(out.data() + offset + 4, &c14m, 8);
+    }
 }
 
 void DebugProtocolServer::emit_stopped(computer_t *computer, const StopHit &hit) {
@@ -1386,7 +1405,7 @@ void DebugProtocolServer::emit_stopped(computer_t *computer, const StopHit &hit)
         ? static_cast<uint32_t>(computer->execution_mode)
         : static_cast<uint32_t>(EXEC_PAUSED);
     std::vector<uint8_t> data;
-    pack_stopped_event(data, hit, mode, trace);
+    pack_stopped_event(data, computer, hit, mode, trace);
     enqueue_event(kEvtStopped, data);
 }
 
@@ -1403,7 +1422,7 @@ void DebugProtocolServer::emit_stopped_pause(computer_t *computer) {
         ? static_cast<uint32_t>(computer->execution_mode)
         : static_cast<uint32_t>(EXEC_PAUSED);
     std::vector<uint8_t> data;
-    pack_stopped_event(data, hit, mode, trace);
+    pack_stopped_event(data, computer, hit, mode, trace);
     enqueue_event(kEvtStopped, data);
 }
 
@@ -1422,7 +1441,7 @@ void DebugProtocolServer::emit_stopped_step(computer_t *computer) {
         ? static_cast<uint32_t>(computer->execution_mode)
         : static_cast<uint32_t>(EXEC_STEP_INTO);
     std::vector<uint8_t> data;
-    pack_stopped_event(data, hit, mode, trace);
+    pack_stopped_event(data, computer, hit, mode, trace);
     enqueue_event(kEvtStopped, data);
 }
 
