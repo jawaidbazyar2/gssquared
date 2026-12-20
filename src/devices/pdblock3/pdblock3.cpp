@@ -29,7 +29,12 @@
 #include "util/media.hpp"
 #include "util/ResourceFile.hpp"
 #include "util/mount.hpp"
+#include "util/SystemSettings.hpp"
 
+
+#ifdef GS2_P8_HOST_TEST
+#include "devices/hostfst/p8/p8host.hpp"
+#endif
 
 class PDBlock3; // forward declaration
 
@@ -53,6 +58,7 @@ private:
     bool disk_switched[PDB3_MAX_UNITS];
     media_t drives[PDB3_MAX_UNITS];
     uint8_t _slot;
+    const bool iigs_;
 
     std::unordered_map<storage_key_t, key_info_t> key_info;
 
@@ -91,7 +97,7 @@ private:
     }
 
 public:
-    PDBlock3(uint8_t slot, MMU *mmu) : _slot(slot), mmu(mmu) {
+    PDBlock3(uint8_t slot, MMU *mmu, bool iigs) : mmu(mmu), _slot(slot), iigs_(iigs) {
         for (int j = 0; j < PDB3_MAX_UNITS; j++) {
             drives[j].file = nullptr;
             drives[j].media = nullptr;
@@ -270,7 +276,9 @@ public:
                     case 0x00: { // device status (pg 122)
                         if (cmdlist.unit == 0) { // SmartPort Driver Status (pg 125)
                             sp_cmd0_statcode_00_driver s;
-                            s.num_devices = PDB3_MAX_UNITS;
+                            // Change discovery only. Keep existing mappings and I/O intact
+                            // until the guest rebuilds its own device table.
+                            s.num_devices = SystemSettings::instance().bazfast_units(iigs_);
                             memset(s.reserved, 0x00, sizeof(s.reserved));
                             write_to_memory(slptr, (uint8_t *)&s, sizeof(s));
                             cmd_buffer.status1 = sizeof(s);
@@ -802,7 +810,7 @@ void init_pdblock3(computer_t *computer, SlotType_t slot)
     computer->mmu->set_slot_rom(slot, rom_data, "PDBLK_ROM");
 
     // register drives with mounts for status reporting
-    PDBlock3 *pd3 = new PDBlock3(slot, pdblock_d->mmu);
+    PDBlock3 *pd3 = new PDBlock3(slot, pdblock_d->mmu, platform_is_iigs(computer->platform->id));
     pdblock_d->pdb = pd3;
 
     storage_key_t key;
@@ -823,5 +831,8 @@ void init_pdblock3(computer_t *computer, SlotType_t slot)
     computer->mmu->set_C0XX_read_handler((slot * 0x10) + PD_STATUS2_GET, { pdblock3_read_C0x0, pdblock_d });
     
     computer->mmu->set_C8xx_handler(slot, map_rom_pdblock3, pdblock_d);
+#ifdef GS2_P8_HOST_TEST
+    init_p8_host(computer, slot, rom_data);
+#endif
 
 }

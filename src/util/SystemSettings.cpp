@@ -134,6 +134,8 @@ bool SystemSettings::load() {
     last_config_path_.clear();
     last_disk_path_.clear();
     host_fst_dir_.clear();
+    bazfast_units_override_.reset();
+    gsos_access_ = p8_access_ = HostAccess::ReadWrite;
     apple_keys_ = apple_key_layout_id(default_apple_key_layout());
     delete_as_backspace_ = false;
     monitor_ = MonitorControls{};
@@ -204,7 +206,18 @@ bool SystemSettings::load() {
                 last_disk_path_ = *p;
             }
         }
+        const auto units = table["bazfast"]["units_override"].value<int>();
+        if (units == 8 || units == 32) bazfast_units_override_ = units;
         if (const auto* hf = table["host_fst"].as_table()) {
+            auto access = [&](const char *key) {
+                if (!hf->contains(key)) return HostAccess::ReadWrite;
+                const auto mode = (*hf)[key].value_or(std::string("off"));
+                if (mode == "rw") return HostAccess::ReadWrite;
+                if (mode == "ro") return HostAccess::ReadOnly;
+                return HostAccess::Off;
+            };
+            gsos_access_ = access("gsos");
+            p8_access_ = access("prodos8");
             if (const auto p = (*hf)["dir"].value<std::string>()) {
                 host_fst_dir_ = *p;
             }
@@ -282,8 +295,18 @@ bool SystemSettings::save() const {
     file_dialogs.insert("last_disk_path", last_disk_path_);
     table.insert("file_dialogs", std::move(file_dialogs));
 
+    // Saving unrelated preferences must leave platform defaults in effect.
+    if (bazfast_units_override_) {
+        table.insert("bazfast", toml::table{{"units_override", *bazfast_units_override_}});
+    }
+
     toml::table host_fst;
     host_fst.insert("dir", host_fst_dir_);
+    auto mode = [](HostAccess access) {
+        return access == HostAccess::ReadWrite ? "rw" : access == HostAccess::ReadOnly ? "ro" : "off";
+    };
+    host_fst.insert("gsos", mode(gsos_access_));
+    host_fst.insert("prodos8", mode(p8_access_));
     table.insert("host_fst", std::move(host_fst));
 
     toml::table emulation;
@@ -483,6 +506,19 @@ void SystemSettings::set_apple_keys(const std::string& id) {
         return;
     }
     apple_keys_ = canonical;
+    save();
+}
+
+void SystemSettings::set_bazfast_units(int units) {
+    if ((units != 8 && units != 32) || bazfast_units_override_ == units) return;
+    bazfast_units_override_ = units;
+    save();
+}
+
+void SystemSettings::set_host_access(HostOS os, HostAccess access) {
+    auto &current = os == HostOS::GSOS ? gsos_access_ : p8_access_;
+    if (current == access) return;
+    current = access;
     save();
 }
 

@@ -335,7 +335,13 @@ Shaders Galore to move a lot of rendering into GPU:
 
     [ ] Model unique shadow masks for Composite, RGB, and green screen
 
-[ ] ProDOS 8 host "FST".
+[ ] Expose the shared host folder as an AppleShare-style `/HOST` volume in ProDOS 8 through [BazFast 3 MLI interception](ProdosHostFiles.md).
+
+    Install the BazFast 3 slot-ROM wrapper automatically and use controller I/O offsets $8–$F so boot disks and CPU cores need no changes. Use Kelvin Sherlock's [ATINIT](https://github.com/ksherlock/host-fst/blob/HEAD/atinit.aii) and GSPlus `host_mli.c` as references. Verify activation timing and supported ProDOS versions.
+
+    Include `/HOST` in `ON_LINE`, handle absolute paths, prefixes and open file references, and pass unrelated calls through to ProDOS. The host volume provides file access only, with no raw block access.
+
+    Keep the MLI handler separate from the GS/OS FST. Reuse the shared folder settings and helpers in `src/devices/hostfst/` for directory scanning, file metadata, text conversion and host errors.
 
 [X] Implement the new fixed-point mockingboard AY synths
 

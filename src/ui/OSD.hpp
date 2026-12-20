@@ -18,6 +18,7 @@
 
 #include <vector>
 #include <map>
+#include <memory>
 #include <functional>
 #include <string>
 
@@ -156,6 +157,7 @@ protected:
     }; */
 
     Style_t ModalStyle = dialog_panel_style();
+    std::shared_ptr<int> host_dialog_lifetime_ = std::make_shared<int>(0);
     
 public:
     /**
@@ -197,7 +199,6 @@ public:
     /** Host file picker. In a pack session this does not copy the file into the pack. */
     void open_local_file_dialog(storage_key_t key);
     void open_host_fst_folder_dialog();
-    void refresh_host_fst_button();
 
     void refresh_serial_ports();
 

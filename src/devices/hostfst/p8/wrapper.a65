@@ -1,0 +1,40 @@
+; Experimental BazFast 3 slot 7 overlay. Assembled independently so that
+; disabling the test leaves the shipped ROM completely unchanged.
+        org $C774
+        php
+        sei
+        pha
+        phx
+        tsx
+        inx
+        inx
+        inx
+        stx $C0F8
+        sta $C0F9
+        lda $C0FC
+        beq native
+        cmp #2
+        beq combined
+        plx
+        pla
+        plp
+        bra result
+native  plx
+        pla
+        plp
+        jmp $BFB7
+combined plx
+        pla
+        plp
+        jsr $BFB7
+inline  db 0,0,0
+        php
+        sei
+        sta $C0FA
+        plp
+result  lda $C0FB
+        beq success
+        sec
+        rts
+success clc
+        rts

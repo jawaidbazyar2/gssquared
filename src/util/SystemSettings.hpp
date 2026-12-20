@@ -18,6 +18,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,9 @@ struct RecentConfigEntry {
     double score = 0.0;
     int64_t last_used = 0;  // unix seconds
 };
+
+enum class HostOS { GSOS, ProDOS8 };
+enum class HostAccess { Off, ReadOnly, ReadWrite };
 
 /** Kind of file dialog whose last path is tracked in SystemSettings. */
 enum class FileDialogKind { Config, Disk };
@@ -65,7 +69,10 @@ class SystemSettings {
     /** Last disk-image open selection (full file path when known). */
     std::string last_disk_path_;
 
-    /** Host FST shared folder (empty = Documents). */
+    std::optional<int> bazfast_units_override_;
+    HostAccess gsos_access_ = HostAccess::ReadWrite;
+    HostAccess p8_access_ = HostAccess::ReadWrite;
+    /** Empty selects the dedicated GS2HostFiles directory. */
     std::string host_fst_dir_;
 
     /**
@@ -163,7 +170,17 @@ public:
 
     void set_last_config_path(const std::string& path);
     void set_last_disk_path(const std::string& path);
+    HostAccess host_access(HostOS os) const {
+        return os == HostOS::GSOS ? gsos_access_ : p8_access_;
+    }
+    void set_host_access(HostOS os, HostAccess access);
     void set_host_fst_dir(const std::string& path);
+
+    int bazfast_units(bool iigs) const {
+        return bazfast_units_override_.value_or(iigs ? 32 : 8);
+    }
+    void set_bazfast_units(int units);
+
     bool delete_as_backspace() const { return delete_as_backspace_; }
     void toggle_delete_as_backspace();
     void set_apple_keys(const std::string& id);
