@@ -54,6 +54,9 @@ class Floppy35_woz : public Floppy_woz {
     int     side           = 0;     // 0 = lower, 1 = upper
     uint8_t step_dir       = 0;     // 0 = inward (toward higher tracks), 1 = outward
     bool    motor_on       = false; // spindle motor (CONT35 $4/$C)
+    uint64_t tach_last_cycle = 0;
+    uint64_t tach_phase = 0; // one pulse spans get_vid_cycles_per_second() units
+    uint8_t sample_tachometer();
     bool    disk_in_place  = false; // true after a successful mount()
     bool    disk_switched  = false; // set by eject control, cleared by reset-flag control
     bool    double_sided   = true;  // 3.5 WOZs in this emu are all 2-sided
@@ -62,14 +65,14 @@ class Floppy35_woz : public Floppy_woz {
     // selected. Recomputed any time the CA*/SEL state changes.
     uint8_t sense_out = 0;
 
-    // On track change or motor_on, set this to a positive number.
-    // when it counts down to 0 (based on number of reads of this sense)
-    // then set disk
-    uint64_t ready_cycles_end = 0;
-    bool     disk_ready = false;
+    // Video-clock deadlines. Residual speed only affects the next READY delay.
+    uint64_t coast_end = 0;
+    uint64_t spindle_ready_at = 0;
+    uint64_t head_ready_at = 0;
+    void set_spindle_motor(bool on);
 
     uint64_t stepping_cycles_end = 0;
-    bool     disk_stepping = false;
+    uint64_t track0_cycles_end = 0;
 
     uint64_t instanceID = 0;
 
@@ -120,40 +123,26 @@ public:
 
     int get_track() override { return (track_num << 1) | side; }
 
-    // 3.5 ENABLE just locks the disk + lights the LED. It does NOT
-    // start the spindle — the motor is controlled by CONT35 $4/$C.
-    // The base-class `enable` latch (which gates LSS spinning) is
-    // computed from (drive_selected && motor_on) via update_spinning().
+    // A brief controller disable preserves the motor command. Re-enabling
+    // the drive before its delayed stop also preserves spindle readiness.
     void set_enable(bool on) override {
-        if (!on && enable) {
-            schedule_motor_off();
-            // TODO: if a head movement is in progress, the motor off must be delayed until after the movement is complete, so have a "pending motor off" flag.
-        }
-        if (on) {
-            clock->c14m.cancel(instanceID); // cancel any pending motor off event
-        }
+        if (!on && enable) schedule_motor_off();
+        if (on) clock->c14m.cancel(instanceID);
         enable = on;
-        update_spinning();
         refresh_sense();
-        //fprintf(dbglog, "[%llu] 3.5 set_enable: %d\n", clock->get_vid_cycles(), on);
     }
 
-    void update_timers(uint64_t now) {
-        if (stepping_cycles_end && (now > stepping_cycles_end)) {
-            stepping_cycles_end = 0;
-            disk_stepping = false;
-        }
-        if (ready_cycles_end && (now > ready_cycles_end)) {
-            ready_cycles_end = 0;
-            disk_ready = true;
-        }
-        //fprintf(dbglog, "[%llu] 3.5 timers: (%d,%d) stepping_cycles_end: %llu, ready_cycles_end: %llu\n", now, disk_stepping, disk_ready, stepping_cycles_end, ready_cycles_end);
+    // Active rerouting drops the motor command immediately (IWMTest 08.5/9).
+    void deselect_for_other_drive() override {
+        clock->c14m.cancel(instanceID);
+        enable = false;
+        set_spindle_motor(false);
+        refresh_sense();
     }
 
-    uint64_t fast_forward(bool sync_write = false) override {
-        //update_timers(now); // if they're just cruising the disk, update timers
+    uint64_t fast_forward(bool sync_write = false, unsigned write_cell_ticks = 0) override {
         refresh_sense();
-        return Floppy_woz::fast_forward(sync_write);
+        return Floppy_woz::fast_forward(sync_write, write_cell_ticks);
     }
 
     // ── 3.5-specific API used by IWM ─────────────────────────────────────

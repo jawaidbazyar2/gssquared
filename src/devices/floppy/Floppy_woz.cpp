@@ -53,6 +53,8 @@ bool Floppy_woz::mount(uint64_t key, media_descriptor *media_in) {
     read_position = 0;
     head_position = 0;
     last_cycle    = get_current_time();
+    last_c14m = clock->get_c14m();
+    write_remainder = 0;
     pending_flux = 0;
     flux_remainder = bitstream_remainder = 0;
     cur_track_ptr = nullptr;
@@ -232,9 +234,12 @@ void Floppy_woz::debug_position(DebugFormatter *f) {
     f->addLine("Read Position: %llu.%llu", read.pos, read.fract);
 }
 
-uint64_t Floppy_woz::fast_forward(bool sync_write) {
+uint64_t Floppy_woz::fast_forward(bool sync_write, unsigned write_cell_ticks) {
     uint64_t now = get_current_time(); // use our own clock.
     uint64_t elapsed = now - last_cycle;
+    const auto c14m = clock->get_c14m();
+    const auto ticks = c14m - last_c14m;
+    last_c14m = c14m;
     last_cycle = now;
 
     if (!lss_disk_spinning()) {
@@ -243,24 +248,17 @@ uint64_t Floppy_woz::fast_forward(bool sync_write) {
 
     if (on_flux()) return advance_flux(elapsed);
 
-    // Bound LSS catch-up work. While the motor is on but no IWM register
-    // accesses are happening, head_position keeps advancing but read_position
-    // is frozen (only read_pulse/write_pulse move it). When the CPU finally
-    // pokes the IWM, the lag can be tens of thousands of bits, and we'd
-    // burn that many LSS iterations on output nobody will ever see. The
-    // LSS only has a few bits of effective state (data_register=8,
-    // internal_data_register=8, sequencer_state=1, windowBits' 4-zero
-    // detector=4, async_shift_reg=8); once we've fed it more than ~16
-    // bits, all prior history is gone. So when the lag exceeds this cap
-    // we snap read_position forward to leave a warm-up window in front
-    // of the head and discard the rest. The IWM2 fast_forward_impl loop
-    // drives one bit per iteration, so after MAX_BITS_TO_SIM iterations
-    // read_position catches up to the current bit cell.
+    // Async writes need the full interval, even over multiple revolutions.
+    // The serializer emits any queued bytes at the start, then skips empty
+    // cells while preserving the phase of the next byte transfer.
+    if (write_cell_ticks) {
+        const auto previous_cell = head_position >> POSITION_FP_SHIFT;
+        const uint64_t scaled = ticks * POSITION_FP_MUL + write_remainder;
+        head_position += scaled / write_cell_ticks;
+        write_remainder = scaled % write_cell_ticks;
+        return (head_position >> POSITION_FP_SHIFT) - previous_cell;
+    }
 
-    // Optimal Bit Timing counts 125 ns ticks. Both drive types use the
-    // base rate here. get_current_time() still supplies accelerated CPU
-    // cycles for 5.25" and video cycles for 3.5". Keep sub-position units
-    // across polls, including on empty tracks where the LSS clocks noise.
     if (sync_write) {
         // Disk II and synchronous IWM writes shift one bit per four
         // CPU cycles. A slower playback clock would drop the last bit
@@ -274,6 +272,8 @@ uint64_t Floppy_woz::fast_forward(bool sync_write) {
         bitstream_remainder = scaled % divisor;
     }
 
+    // Reads and synchronous writes retain the existing bounded catch-up
+    // window. Only simulate enough recent cells to warm up the sequencer.
     if (!cur_track_ptr || cur_track_ptr->bit_count == 0) {
         // No track under the head: read_pulse() will synthesize random
         // bits for the LSS. read_position doesn't wrap in this state

@@ -1,0 +1,12 @@
+0ca86f0f2e94781ecfa441ad020cf6791873e875
+Working tree with 3.5-inch tachometer and FPI motor detection. Release, ROM 01, default speed. C036 read as 84 at the first prompt. Bundled blank substituted for fixed1.woz.
+4f5977cf9afb85744364b523bd4dc24f77f5749000e6d14f362f3c51130e6050  build/GSSquared
+21057210856a52ee5ec7fbde1f9de2050bf418277a47ac4845d2fc223431133c  assets/floppyimages/blank-35-prodos.woz
+3769299ca4923aa483ff586e83ff40433d3755404a37109943c421e91ee224e7  src/mmus/mmu_iigs.cpp
+592c3b6eebb85eeeb4de89c5ab312e4cb789849fa623e00ef935717a5584b8b6  src/mmus/mmu_iigs.hpp
+2f410f4b9445639df5ff0069a09b27711a4f3ac354812cb5d1839614a34fde0d  src/devices/floppy/Floppy35_woz.cpp
+114800f67477af4b84334c815799f7870d41a1d6d44cd3ea09a79cfde5b58acd  src/devices/floppy/Floppy35_woz.hpp
+2bab0fced1839db9eb54688c5d5507a06c92714b2aa8a88a26024a44f1ab96bf  IWMTEST.SYSTEM
+cf267c706502d8957ec7ec2b8ee6bcc242ab19582be1bc6633cfe455f2d57789  iwmtest.po
+8b2792dd916d5ce7e9048793fe416be8c8c6d2b2742a1830b8f4b952b3843f3f  protected.woz
+21057210856a52ee5ec7fbde1f9de2050bf418277a47ac4845d2fc223431133c  fixed1.woz

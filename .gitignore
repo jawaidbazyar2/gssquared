@@ -72,3 +72,14 @@ __pycache__/
 .eggs/
 dist/
 .pytest_cache/
+
+!testdev/iwmprobe/
+testdev/iwmprobe/*
+!testdev/iwmprobe/*.s
+!testdev/iwmprobe/*.py
+!testdev/iwmprobe/README.md
+!testdev/issue125/
+testdev/issue125/*
+!testdev/issue125/*.py
+!testdev/issue125/shift.s
+!testdev/issue125/README.md

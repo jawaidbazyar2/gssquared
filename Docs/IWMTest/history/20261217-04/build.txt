@@ -1,0 +1,12 @@
+b56ce9dee74596d6095fb5ba04cf28f6b9b08bdc
+Working tree with linear spindle coast and independent head settling. Release, ROM 01, default speed. C036 read as 84 at the first prompt. Bundled blank substituted for fixed1.woz.
+c11893aa4ab519371d91410aadc31d095a29dea2cd57b5e418bb6a2dc6b36b46  build/GSSquared
+21057210856a52ee5ec7fbde1f9de2050bf418277a47ac4845d2fc223431133c  assets/floppyimages/blank-35-prodos.woz
+3769299ca4923aa483ff586e83ff40433d3755404a37109943c421e91ee224e7  src/mmus/mmu_iigs.cpp
+592c3b6eebb85eeeb4de89c5ab312e4cb789849fa623e00ef935717a5584b8b6  src/mmus/mmu_iigs.hpp
+3e67be18feb5667f7611db41deccf8604629710843b03999ccdef9fa6fe10671  src/devices/floppy/Floppy35_woz.cpp
+00f34957406ae3a6c398c7ee7fa9c207f90e7ce27c92d4e35bea358bbb737b8a  src/devices/floppy/Floppy35_woz.hpp
+2bab0fced1839db9eb54688c5d5507a06c92714b2aa8a88a26024a44f1ab96bf  IWMTEST.SYSTEM
+cf267c706502d8957ec7ec2b8ee6bcc242ab19582be1bc6633cfe455f2d57789  iwmtest.po
+8b2792dd916d5ce7e9048793fe416be8c8c6d2b2742a1830b8f4b952b3843f3f  protected.woz
+21057210856a52ee5ec7fbde1f9de2050bf418277a47ac4845d2fc223431133c  fixed1.woz

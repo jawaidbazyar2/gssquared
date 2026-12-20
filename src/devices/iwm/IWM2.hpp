@@ -1,5 +1,6 @@
 #pragma once
 
+#include "IWMWriteShift.hpp"
 #include "NClock.hpp"
 #include "computer.hpp"
 #include "util/SoundEffect.hpp"
@@ -58,7 +59,7 @@ class IWM : public StorageDevice {
         //
         //   /ENBL is asserted  <=>  iwm_enable == 1
         //                           OR the MC14536 motor-off timer is still
-        //                           running (MODE.M == 0 arms a ~1 s holdover
+        //                           running (MODE.M == 0 arms a holdover
         //                           started when iwm_enable transitions 1->0;
         //                           MODE.M == 1 means no holdover)
         //
@@ -137,14 +138,7 @@ class IWM : public StorageDevice {
             };
             uint8_t reg_mode; // write only
         };
-        union {
-            struct {
-                uint8_t hr_reserved : 6;
-                uint8_t hr_underrun : 1;
-                uint8_t hr_register_ready : 1;
-            };
-            uint8_t reg_handshake;
-        };
+        IWMWriteShift async_writer;
 
         // controller data register (CPU-visible on data-register reads)
         uint8_t data_register = 0;
@@ -153,28 +147,10 @@ class IWM : public StorageDevice {
         // byte has MSB set (Neil Parker: poll LDA Q6 / BPL until valid).
         uint8_t internal_data_register = 0;
 
-        // 3.5 async write (H=1): CPU loads bytes via odd Q6+Q7 writes; the IWM
-        // serializes at disk bit rate and raises handshake bit 7 when ready
-        // for the next byte (Neil Parker write example).
-        uint8_t async_shift_reg      = 0;
-        uint8_t async_bits_remaining = 0;
-        uint8_t async_buffer_register = 0;
-        // True only after a CPU data-register write in async mode. Without this,
-        // reset leaves hr_register_ready=0 ("busy"), and the LSS treats that as
-        // a queued byte — shifting stale async_buffer_register onto a mounted
-        // track during the ROM03 write-handshake self-test and marking the
-        // disk dirty even though firmware never wrote data.
-        bool async_buffer_valid = false;
-
         // LSS QA-hold sub-state: tracks whether we are in the first or second
         // bit-cell after bit 7 of the working shift register went high.
         // Mirrors OpenEmulator's `sequencerState` in the SEQUENCER_READSHIFT case.
         bool sequencer_state = false;
-
-        void update_handshake_ready(bool ready, bool no_underrun) {
-            hr_register_ready = ready ? 1 : 0;
-            hr_underrun         = no_underrun ? 1 : 0;
-        }
 
          /* Load our sound effects */
         const char *sound_files[5] = {
@@ -191,7 +167,7 @@ class IWM : public StorageDevice {
         bool enbl_asserted() {
             if (iwm_enable) return true;
             return mark_cycles_turnoff != 0 &&
-                   clock->get_c14m() <= mark_cycles_turnoff;
+                   clock->get_c14m() < mark_cycles_turnoff;
         }
 
         // Push the /ENBL routing + level into the four drives' enable
@@ -206,24 +182,27 @@ class IWM : public StorageDevice {
                 for (int unit = 0; unit < 2; unit++) {
                     const bool want =
                         (fam == dr_enable35 && unit == iwm_select) ? level : false;
-                    if (drives[fam][unit]->get_enable() != want) {
-                        drives[fam][unit]->set_enable(want);
-                    }
+                    auto *drive = drives[fam][unit];
+                    if (drive->get_enable() == want) continue;
+                    if (level && !want) drive->deselect_for_other_drive();
+                    else drive->set_enable(want);
                 }
             }
         }
 
         // ENABLE softswitch edge handling (decode() calls this after
         // updating switches[]): a 1->0 transition with MODE.M == 0 arms the
-        // MC14536 ~1 s /ENBL holdover; any assertion cancels it. Repeated
+        // mode-dependent /ENBL holdover; any assertion cancels it. Repeated
         // accesses at the same level are not transitions and leave a
         // running holdover untouched.
         void enable_switch_changed(uint8_t prev_enable) {
             if (iwm_enable) {
                 mark_cycles_turnoff = 0;  // asserted: cancel any holdover
             } else if (prev_enable && !mr_motorofftimer) {
-                mark_cycles_turnoff =
-                    clock->get_c14m() + clock->get_c14m_per_second();
+                // Rev B IWM measurements (Docs/IWM.md, Applefritter #74).
+                // LATCH shortens the divider. FCLK is half the IIgs master clock.
+                const uint64_t fclk_ticks = mr_latch ? 4'063 : 8'322'815;
+                mark_cycles_turnoff = clock->get_c14m() + 2 * fclk_ticks;
             } else if (prev_enable) {
                 mark_cycles_turnoff = 0;  // MODE.M=1: off immediately
             }
@@ -269,16 +248,8 @@ class IWM : public StorageDevice {
             disk_register = 0;
             mark_cycles_turnoff = 0;
             reg_mode = 0;
-            // Handshake bit7=1 means buffer empty / ready for CPU data.
-            // Reset must start ready; ready=0 is only set when the CPU loads
-            // the buffer (see write() below). Starting at 0 made the LSS
-            // believe a byte was queued and emit write_pulse during POST.
-            update_handshake_ready(true, true);
+            async_writer = {};
             internal_data_register = 0;
-            async_shift_reg          = 0;
-            async_bits_remaining     = 0;
-            async_buffer_register    = 0;
-            async_buffer_valid       = false;
             sequencer_state          = false;
             // iwm_enable == 0 and no holdover => /ENBL deasserted everywhere.
             sync_drive_enables();
@@ -290,7 +261,7 @@ class IWM : public StorageDevice {
         // status register / LSS see the drop immediately; this just brings
         // the per-drive enable flags along at frame granularity.)
         void check_motor_off_timer() {
-            if (mark_cycles_turnoff != 0 && (clock->get_c14m() > mark_cycles_turnoff)) {
+            if (mark_cycles_turnoff != 0 && (clock->get_c14m() >= mark_cycles_turnoff)) {
                 mark_cycles_turnoff = 0;
                 sync_drive_enables();
             }
@@ -318,13 +289,8 @@ class IWM : public StorageDevice {
             disk_register = data;
 
             if (dr_enable35 != prev_en35) {
-                // EN35 is a routing input to the /ENBL model: re-syncing
-                // moves the asserted /ENBL (if any) from the old family's
-                // selected drive to the new family's. 3.5 spindle state is
-                // internally latched in the Sony mechanism (CONT35 $4/$C),
-                // so losing /ENBL doesn't hard-stop a spinning motor — the
-                // drive's own set_enable(false) schedules its ~0.5 s
-                // spin-down, same as an explicit SELECT change would.
+                // Transfer an asserted /ENBL to the new family. When idle,
+                // changing EN35 alone leaves the drive motor latches alone.
                 sync_drive_enables();
             }
 
@@ -354,9 +320,8 @@ class IWM : public StorageDevice {
             if (!lss_active()) {
                 // LSS state machine is stopped (5.25 ENABLE'-off / 3.5
                 // motor-off). The drive itself still needs to tick: 3.5
-                // status flags like disk_stepping / disk_ready are
-                // time-based and only get re-evaluated inside the drive's
-                // fast_forward() -> refresh_sense() -> update_timers()
+                // STEP and READY are time-based and get re-evaluated in
+                // the drive's fast_forward() -> refresh_sense()
                 // chain. If we early-return without giving the drive a
                 // chance to run that chain, firmware that strobes a
                 // CONT35 step and then polls disk-is-stepping with the
@@ -387,7 +352,15 @@ class IWM : public StorageDevice {
         // fast_forward/get_write_protect) without an extra indirection.
         //template <typename Drive>
         void fast_forward_impl(/* uint64_t now, */ Floppy_woz *drive) {
-            uint64_t bits_to_sim = drive->fast_forward(iwm_q7 && !mr_hsprotocol && !dr_enable35);
+            const bool async_write = iwm_q7 && mr_hsprotocol;
+            // The IWM writes on its own clock. A 2 us cell is 14 FCLKs
+            // (28 C14M ticks), independent of the WOZ playback rate.
+            const unsigned cell_ticks = async_write ? (mr_bitcelltime ? 28 : 56) : 0;
+            const auto bits_to_sim = drive->fast_forward(iwm_q7 && !mr_hsprotocol && !dr_enable35, cell_ticks);
+            if (async_write) {
+                async_writer.advance(*drive, bits_to_sim);
+                return;
+            }
 
             // L (latch) and H (handshake protocol) are independent,
             // firmware-settable bits of the IWM's MODE register ($C03F
@@ -398,14 +371,13 @@ class IWM : public StorageDevice {
             // family select) bit. Previously both were gated by
             // `dr_enable35 &&`, so a self-test/probe that set MODE.H=1
             // (async/handshake) before flipping EN35 to 3.5 would never
-            // see `reg_handshake` update — the IIgs ROM03 power-on disk
+            // see `async_writer.handshake()` update — the IIgs ROM03 power-on disk
             // self-test does exactly this, and hangs forever polling a
             // handshake bit that can now never be set. Confirmed via
             // runtime trace (mr_hsprotocol=1, dr_enable35=0) while
             // gssquared spun on this loop under MCP control; see M0 boot
             // notes in system-settings-gs/docs/HARNESS.md.
             const bool latch_read = mr_latch;
-            const bool async_wr   = mr_hsprotocol;
 
             for (uint64_t i = 0; i < bits_to_sim; i++) {
                 if (iwm_q7 == 0 && iwm_q6 == 0) {
@@ -446,38 +418,7 @@ class IWM : public StorageDevice {
                     }
                     sequencer_state = false;
                 } else if (iwm_q7 == 1) {
-                    if (async_wr) {
-                        if (async_bits_remaining == 0) {
-                            if (hr_register_ready == 0 && async_buffer_valid) {
-                                // CPU has queued a byte; transfer to shift reg.
-                                async_shift_reg = async_buffer_register;
-                                async_bits_remaining = 8;
-                                async_buffer_valid = false;
-                                update_handshake_ready(true, true);
-                            } else if (hr_register_ready == 0) {
-                                // Busy with no valid buffer (should not happen
-                                // after reset init); do not mutate the surface.
-                                update_handshake_ready(true, true);
-                            } else {
-                                update_handshake_ready(true, false); // there was no data, flag underrun
-                            }
-                        }
-                        // Async write: IWM clocks bits out at disk rate; CPU
-                        // loads bytes via write() when handshake says ready.                        
-                        if (async_bits_remaining > 0) {
-                            uint8_t out_bit =
-                                static_cast<uint8_t>((async_shift_reg >> 7) & 0x01);
-                            drive->write_pulse(out_bit);
-                            async_shift_reg = static_cast<uint8_t>(async_shift_reg << 1);
-                            async_bits_remaining--;
-                        } else {
-                            // Waiting for next STA Q6+1 / underrun gap: keep
-                            // media timing aligned without flipping bits.
-                            // there's nothing left to write, so we emit 0's..
-                            //drive->write_pulse(0);
-                            drive->tick_no_write();
-                        }
-                    } else if (!dr_enable35) {
+                    if (!dr_enable35) {
                         // 5.25 WRITESHIFT / WRITELOAD (sync): per OE both Q6
                         // sub-modes behave identically — shift QA out to disk,
                         // then shift data_register left.
@@ -514,6 +455,10 @@ class IWM : public StorageDevice {
             // detected after the switch-state update below.
             const uint8_t prev_select = iwm_select;
             const uint8_t prev_enable = iwm_enable;
+
+            // Probe 2: Q7 restart recovers from underrun. An ENABLE pulse
+            // or another store with Q7 already high leaves it latched.
+            if (reg == IWM_Q7_ON && !iwm_q7) async_writer = {};
 
             // Update the switch state.
             switches[reg>>1] = reg & 0x01;
@@ -578,7 +523,7 @@ class IWM : public StorageDevice {
             writing to the disk in asynchronous mode (when bit 1 of the
             mode register is on). Q6 off, Q7 on, even address. */
             if (address_even(reg) && !iwm_q6 && iwm_q7) {
-                return reg_handshake;
+                return async_writer.handshake();
             }
             /* Data register: Q6 off, Q7 off, even address. Same path for
             5.25 and 3.5 — the LSS above has already latched the result in
@@ -615,16 +560,12 @@ class IWM : public StorageDevice {
             }
             /* Data-register write: Q6+Q7 on, odd address, motor running.
             5.25 sync: LSS consumes data_register each WRITESHIFT step.
-            3.5 async (H=1): bytes queue into async_shift_reg; handshake
+            3.5 async (H=1): bytes queue in the write buffer; handshake
             clears until another byte is needed (Neil Parker write sequence). */
             else if (enbl_asserted() && address_odd(reg) && iwm_q6 && iwm_q7) {
                 data_register = data;
                 if (dr_enable35 && mr_hsprotocol) {
-                    async_buffer_register = data;
-                    async_buffer_valid = true;
-                    /* async_shift_reg      = data;
-                    async_bits_remaining = 8; */
-                    update_handshake_ready(false, true); // mark busy (i.e. loaded)
+                    async_writer.load(data);
                 }
             }
         }
@@ -636,7 +577,7 @@ class IWM : public StorageDevice {
                 disk_register, dr_enable35, dr_hdsel);
             df->addLine("Mode: %02X  ClkSpd: %d  BitCell: %d  MotorOff: %d  HSProtocol: %d Ltch: %d",
                 reg_mode, mr_clockspeed, mr_bitcelltime, mr_motorofftimer, mr_hsprotocol, mr_latch);
-            df->addLine("Handshake: %02X  Status: %02X", reg_handshake, read_status_register());
+            df->addLine("Handshake: %02X  Status: %02X", async_writer.handshake(), read_status_register());
             df->addLine("Active: %s drive %d   LSS: %s",
                 dr_enable35 ? "3.5" : "5.25", iwm_select,
                 lss_active() ? "running" : "stopped");

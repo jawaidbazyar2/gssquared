@@ -104,16 +104,11 @@ At least this only does the odd banks. But clearly is a hack for one piece of so
 
 ### 3-0: Slot 7-4 disk motor-on detect
 
-The motor on detect watches for reads/writes to C0x8 and C0x9. If the bit here is on, and the corresponding slot is marked as "enabled" (by tracking the C0x8 and C0x9 addresses), 
+The FPI watches reads and writes to the motor switches before passing the access to the Mega II. Bits 0–3 of $C036 mask the four slot latches. Each $C0x9 access sets a latch and $C0x8 clears it, with x = C, D, E, F for slots 4–7 respectively. Reset clears all four latches.
 
-So, we can regsister those addresses (double register) and modify the system speed accordingly. system speed selected needs to be AND gated:
+The CPU runs slow when bit 7 is clear or any enabled latch is set. Changing the mask immediately reevaluates the latched state. Reading $C036 returns the programmed value. For example, with $C036 = $84, access to $C0E9 selects slow execution until $C0E8, including when $C031 selects a 3.5-inch drive. The IWM can keep /ENBL asserted after $C0E8 while the processor resumes fast execution.
 
-speed = !cpuspeed & !slot7enable & !slot6enable
-speed=0 is 1.0, speed=1 is "fast" (whatever that is right now)
-
-
-The CYA (Speed) reg is cleared to zeros on reset or power up
-
+See [Apple IIgs Hardware Reference, Table 2-2](https://downloads.reactivemicro.com/Apple%20II%20Items/Documentation/Manuals/IIgs/IIgs%20Hardware%20Reference.pdf#page=24).
 
 ## $C029 - newvideo register
 

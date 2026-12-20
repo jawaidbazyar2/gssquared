@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include "devices/floppy/Floppy_woz.hpp"
+#include "devices/iwm/IWMWriteShift.hpp"
 
 uint64_t debug_level = 0;
 void SoundEffect::play(uint64_t, SoundChannel) {} // No audio backend in this test.
@@ -184,7 +185,11 @@ int main() {
     // Real base clocks, including Border Zone's 28-tick cells. Carry
     // fractions across short polls and compare to a single long advance.
     for (auto region : {CLOCK_SET_US, CLOCK_SET_PAL}) {
-        NClockII source(region);
+        struct TestClock : NClockII {
+            using NClockII::NClockII;
+            using NClockII::add_c14m;
+        };
+        TestClock source(region);
         const auto rate = source.get_vid_cycles_per_second();
         for (unsigned timing : {16, 28, 32}) {
             b[21] = timing == 16 ? 2 : 1;
@@ -201,6 +206,40 @@ int main() {
             }
             bulk.advance(rate);
             CHECK(bulk.position() == polled.position());
+            if (timing == 16) {
+                // This track wraps every eight bits. A long gap must retain
+                // byte phase, leave the gap untouched and latch underrun.
+                IWMWriteShift writer;
+                auto tick = [&](unsigned ticks) {
+                    source.add_c14m(ticks);
+                    writer.advance(polled, polled.fast_forward(false, 28));
+                };
+                CHECK(polled.mount(0, &media));
+                CHECK(writer.handshake() == 0xff);
+                writer.load(0x55);
+                CHECK(writer.handshake() == 0x7f);
+                tick(27);
+                CHECK(writer.handshake() == 0x7f);
+                tick(1);
+                CHECK(writer.handshake() == 0xff);
+                writer.load(0x11);
+                writer.load(0xd5); // last pending store wins
+                tick(27 * 28); // 16 data bits, then 12 empty cells
+                CHECK(writer.handshake() == 0xbf);
+                CHECK(polled.track().bits[0] == 0xd5);
+                writer.load(0xab);
+                tick(4 * 28);
+                CHECK(writer.handshake() == 0x3f);
+                tick(28);
+                CHECK(writer.handshake() == 0xbf);
+                tick(7 * 28);
+                CHECK(polled.track().bits[0] == 0xab);
+                writer = {};
+                CHECK(writer.handshake() == 0xff);
+                tick(101 * 28);
+                CHECK(writer.handshake() == 0xbf);
+                CHECK(polled.track().bits[0] == 0xab);
+            }
             if (timing == 32) {
                 // A Disk II byte must finish before the next CPU load,
                 // even at a fractional starting phase. This track is 8 bits.
