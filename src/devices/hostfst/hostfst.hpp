@@ -24,4 +24,3 @@ std::string hostfst_resolved_dir();
 std::string hostfst_apply_dir(const std::string &path);
 std::string hostfst_apply_access(HostOS os, HostAccess access);
 bool hostfst_prepare_dir();
-HostAccess hostfst_access(HostOS os);

@@ -18,6 +18,7 @@
 //#include <stdio.h>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -32,7 +33,7 @@
 #include "util/SystemSettings.hpp"
 
 
-#ifdef GS2_P8_HOST_TEST
+#ifdef __APPLE__
 #include "devices/hostfst/p8/p8host.hpp"
 #endif
 
@@ -801,10 +802,10 @@ void init_pdblock3(computer_t *computer, SlotType_t slot)
         std::cerr << "Failed to load pdblock3.rom" << std::endl;
         return;
     }
-    pdblock_d->rom->load();
-
-    // memory-map the page. Refactor to have a method to get and set memory map.
-    uint8_t *rom_data = (uint8_t *)(pdblock_d->rom->get_data());
+    uint8_t *rom_data = pdblock_d->rom->load();
+    if (pdblock_d->rom->size() != 2048) {
+        throw std::runtime_error("Expected a 2 KiB pdblock3.rom");
+    }
 
     // register slot ROM
     computer->mmu->set_slot_rom(slot, rom_data, "PDBLK_ROM");
@@ -831,7 +832,7 @@ void init_pdblock3(computer_t *computer, SlotType_t slot)
     computer->mmu->set_C0XX_read_handler((slot * 0x10) + PD_STATUS2_GET, { pdblock3_read_C0x0, pdblock_d });
     
     computer->mmu->set_C8xx_handler(slot, map_rom_pdblock3, pdblock_d);
-#ifdef GS2_P8_HOST_TEST
+#ifdef __APPLE__
     init_p8_host(computer, slot, rom_data);
 #endif
 

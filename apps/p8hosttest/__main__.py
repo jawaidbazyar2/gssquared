@@ -61,7 +61,7 @@ def basic(c, share, writable, quota=False, kernel=None):
         print('\n'.join(row for row in rows if row))
         import re
         counts = re.findall(r'(?:BLOCKS FREE|BLOCKS USED|TOTAL BLOCKS):\s*([0-9]+)', ' '.join(rows))
-        assert counts == ['5','5','10'], counts
+        assert counts == ['5','3','8'], counts
         return
     if writable:
         def command(line):
@@ -856,8 +856,10 @@ def main():
             (home/'SECRET').write_bytes(b'outside')
             (share/'ESCAPE').symlink_to(home/'SECRET')
             (share/'OUTSIDE').symlink_to(home, target_is_directory=True)
-        (prefs/'system_settings.toml').write_text(
-            f"gs2_settings_version = 1\n[host_fst]\ndir = '{share}'\n")
+        settings = f"gs2_settings_version = 1\n[host_fst]\ndir = '{share}'\n"
+        if not args.live:
+            settings += "prodos8 = 'rw'\n" if args.writable else "prodos8 = 'ro'\n"
+        (prefs/'system_settings.toml').write_text(settings)
         conflict = None
         if args.conflict:
             conflict = home/'conflict.po'
@@ -876,15 +878,10 @@ def main():
         original = disk.read_bytes()
         disk.chmod(0o644 if args.filer or args.transition else 0o444)
         sock = str(home/'test.sock')
-        env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home), GS2_P8_HOST_TEST='rw' if args.writable else '1')
-        if args.live:
-            env.pop('GS2_P8_HOST_TEST',None)
-        env.pop('GS2_P8_HOST_QUOTA',None)
-        env.pop('GS2_P8_HOST_FAULT',None)
-        if args.failures=='quota':
-            env['GS2_P8_HOST_QUOTA']='10' if args.basic else '17'
-        if args.failures=='fault':
-            env['GS2_P8_HOST_FAULT']='short:3,enospc:7,flush,close'
+        env = dict(os.environ, HOME=str(home), CFFIXED_USER_HOME=str(home))
+        if args.failures in ('fault', 'quota'):
+            from faults import prepare_io
+            prepare_io(home, env, args.failures, args.basic)
         with (home/'emu.log').open('w') as log:
             slot = 7 if args.transition else 6
             proc = subprocess.Popen([ROOT/'build/GSSquared','-p',str(args.platform),f'-ds{slot}d1={disk}',

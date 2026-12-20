@@ -5,7 +5,7 @@
 #include "mmus/mmu_iigs.hpp"
 #include "util/SystemSettings.hpp"
 #include "devices/hostfst/hostfst.hpp"
-#include "p8faults.hpp"
+#include "p8write.hpp"
 #include "p8unit.hpp"
 #include <array>
 #include <algorithm>
@@ -13,16 +13,10 @@
 #include <unistd.h>
 
 namespace {
-constexpr uint8_t wrapper[] = {
-#include "wrapper.inc"
-};
-constexpr unsigned entry = 0x74, params = 0x9c;
+// BazFast slot 7 firmware ABI. The operands and inline parameters are
+// writable only in this controller's in-memory copy of the ROM.
+constexpr unsigned mli_entry = 0xc774, params = 0x9c;
 constexpr unsigned jump_operand = 0x94, call_operand = params-2;
-static_assert(entry + sizeof(wrapper) <= 0xfb);
-static_assert(wrapper[jump_operand-entry-1] == 0x4c && wrapper[jump_operand-entry] == 0xb7 &&
-              wrapper[jump_operand-entry+1] == 0xbf, "check native JMP offset in wrapper.a65");
-static_assert(wrapper[params-entry-3] == 0x20 && wrapper[params-entry-2] == 0xb7 &&
-              wrapper[params-entry-1] == 0xbf, "check inline JSR offset in wrapper.a65");
 
 unsigned word(const uint8_t *p) { return p[0] | (p[1] << 8); }
 void put(uint8_t *p, unsigned n) { p[0] = n; p[1] = n >> 8; }
@@ -63,18 +57,14 @@ struct Handle {
     int translation = translate_none;
     uint8_t mask = 0, newline = 0;
 
-    int flush(p8::Faults &faults) {
-        if (dirty && std::exchange(faults.fail_flush,false)) return p8::failure(EIO);
+    int flush() {
         if (dirty && fsync(file.fd)) return p8::failure();
         dirty = false;
         return 0;
     }
 
-    int resize(int root, const p8::Faults &faults, unsigned length) {
+    int resize(int root, unsigned length) {
         if (int err = writer.check(root)) return err;
-        unsigned allowed = length;
-        if (int err = faults.capacity(root,size,allowed)) return err;
-        if (allowed != length) return 0x48;
         if (ftruncate(file.fd,length)) return p8::failure();
         size = length;
         mark = std::min(mark,size);
@@ -82,21 +72,16 @@ struct Handle {
         return writer.changed(file.fd);
     }
 
-    int write_data(int root, p8::Faults &faults, const uint8_t *in, unsigned count, uint8_t *transferred) {
+    int write_data(int root, const uint8_t *in, unsigned count, uint8_t *transferred) {
         if (int err = writer.check(root)) return err;
         if (count > 0xffffff - mark) return 0x4d;
-        unsigned end = mark+count;
-        if (int err = faults.capacity(root,size,end)) return err;
-        bool full = end < mark+count;
-        count = end-mark;
-        if (!count) return 0x48;
         std::vector<uint8_t> data(in,in+count);
         if (translation == translate_crlf) host_cr_to_lf(data.data(),count);
         if (translation == translate_merlin) host_merlin_to_text(data.data(),count);
         unsigned done = 0;
         int err = 0;
         while (done < count) {
-            ssize_t n = faults.write(file.fd,data.data()+done,count-done,mark);
+            ssize_t n = pwrite(file.fd,data.data()+done,count-done,mark);
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0) { err = n ? p8::failure() : 0x27; break; }
             done += n;
@@ -107,8 +92,7 @@ struct Handle {
         dirty = true;
         size = std::max(size,mark);
         int status = writer.changed(file.fd);
-        if (err || status) return err ? err : status;
-        return full ? 0x48 : 0;
+        return err ? err : status;
     }
 
     bool open() const { return file.fd >= 0 || !directory.empty(); }
@@ -190,13 +174,12 @@ struct ProDOSHost {
     MMU_II *mmu;       // slot ROM and I/O, including the Mega II on a IIgs
     MMU_IIgs *fpi;     // bank zero is fast RAM on the IIgs
     uint8_t *ram;
-    uint8_t rom[256];
+    uint8_t *rom;
     p8::NetworkUnit device;
     bool name_conflict = false;
     bool root_offline = false;
     p8::Descriptor root;
     std::string root_path;
-    p8::Faults faults;
 
     // A pinned descriptor can still work after the selected directory
     // has been moved. Refuse that mount until the original is restored.
@@ -207,7 +190,6 @@ struct ProDOSHost {
     }
     std::string prefix;
     bool writable = false;
-    bool trace = getenv("GS2_P8_TRACE") != nullptr;
     int host_error = 0;
     bool set_prefix_flag = false;
 
@@ -223,9 +205,9 @@ struct ProDOSHost {
     Pending pending = Pending::None;
     uint8_t action = 0, result = 0;
 
-    ProDOSHost(MMU_II *slots, MMU_IIgs *fast)
+    ProDOSHost(MMU_II *slots, MMU_IIgs *fast, uint8_t *slot_rom)
         : mmu(slots), fpi(fast), ram(fast ? fast->get_memory_base() : slots->get_memory_base()),
-          device(ram+0xbf31) {}
+          rom(slot_rom), device(ram+0xbf31) {}
 
     ~ProDOSHost() {
         // The MMU may have gone away. Only touch host resources here.
@@ -267,7 +249,7 @@ struct ProDOSHost {
     }
 
     bool owns_vector() const {
-        return ram[0xbf00] == 0x4c && word(ram+0xbf01) == 0xc774;
+        return ram[0xbf00] == 0x4c && word(ram+0xbf01) == mli_entry;
     }
 
     void reset() {
@@ -314,9 +296,8 @@ struct ProDOSHost {
         put(rom+jump_operand,native_entry);
         put(rom+call_operand,native_entry);
         device.attach();
-        put(ram+0xbf01,0xc774);
+        put(ram+0xbf01,mli_entry);
         installed = true;
-        fprintf(stderr,"P8 host: installed BazFast slot 7 wrapper at $C774, /HOST unit $%02x\n",device.unit());
     }
 
     void online(unsigned addr) {
@@ -416,11 +397,10 @@ struct ProDOSHost {
     }
 
     int retire(Handle &h, bool release = true) {
-        int err = h.flush(faults);
+        int err = h.flush();
         if (h.file.fd >= 0) {
             int status = close(h.file.release());
             if (status && !err) err = p8::failure();
-            if (!err && std::exchange(faults.fail_close,false)) err = p8::failure(EIO);
         }
         if (release) reserve(h.io_buffer,false);
         h.clear();
@@ -431,7 +411,7 @@ struct ProDOSHost {
         int first = 0;
         for (auto &h : handles) {
             if (!h.open() || h.level < level) continue;
-            int err = closing ? retire(h) : h.flush(faults);
+            int err = closing ? retire(h) : h.flush();
             if (!first) first = err;
         }
         return first;
@@ -502,14 +482,6 @@ struct ProDOSHost {
             if (d[3]&0x18) return 0x4e;
             entry.access = d[3]|0x20;
             entry.created = word(d+8) | (uint32_t(word(d+10))<<16);
-            if (faults.quota) {
-                p8::Parent parent;
-                if (int err = parent.lookup(root.fd,path)) return err;
-                if (int err = parent.available(parent.leaf)) return err;
-                unsigned used = 0;
-                if (int err = faults.usage(root.fd,used,"/HOST",path.substr(0,path.rfind('/')))) return err;
-                if (used >= faults.quota) return 0x48;
-            }
             return p8::create(root.fd,path,entry);
         }
         p8::Descriptor object;
@@ -541,12 +513,7 @@ struct ProDOSHost {
             for (const auto &[name, child] : files) used += child.blocks();
             used = std::min(used,65535u);
             total = used;
-            if (faults.quota) {
-                used = 0;
-                if (int err = faults.usage(root.fd,used)) return err;
-                total = faults.quota;
-                used = std::min(used,total);
-            } else if (writable) {
+            if (writable) {
                 struct statvfs space{};
                 if (fstatvfs(root.fd,&space)) return p8::failure();
                 uint64_t free = uint64_t(space.f_bavail)*space.f_frsize/512;
@@ -688,7 +655,7 @@ struct ProDOSHost {
         if (!h.open()) return transfer_error(0x43);
         if (cmd==0xcc || cmd==0xcd) {
             if (d[0]!=1) return 4;
-            return cmd==0xcc ? retire(h) : h.flush(faults);
+            return cmd==0xcc ? retire(h) : h.flush();
         }
         if (!online_root()) return transfer_error(0x45);
         if (cmd == 0xc9) {
@@ -719,7 +686,7 @@ struct ProDOSHost {
         if (!parameters(addr, 5)) return 0x56;
         if (cmd>=0xce && cmd<=0xd1) {
             if (d[0]!=2) return 4;
-            if (cmd==0xd0) return h.resize(root.fd,faults,word(d+2) | (d[4]<<16));
+            if (cmd==0xd0) return h.resize(root.fd,word(d+2) | (d[4]<<16));
             if (cmd==0xce) {
                 unsigned mark = word(d+2) | (d[4]<<16);
                 if (mark>h.size) return 0x4d;
@@ -744,7 +711,7 @@ struct ProDOSHost {
         if (!buffer(out,count)) return 0x56;
         int error;
         if (cmd==0xcb) {
-            error = h.write_data(root.fd,faults,ram+out,count,d+6);
+            error = h.write_data(root.fd,ram+out,count,d+6);
         } else {
             if (!available(out,count)) return 0x56;
             error = h.read(ram+out, count, d+6);
@@ -758,7 +725,7 @@ struct ProDOSHost {
         action = 0;
         if (!armed) return;
         armed = false;
-        if (!main_page(1) || !main_page(0xbf) || word(ram+0xbf01)!=0xc774) return;
+        if (!main_page(1) || !main_page(0xbf) || word(ram+0xbf01)!=mli_entry) return;
         auto &lo = ram[0x100+((sp+1)&255)];
         auto &hi = ram[0x100+((sp+2)&255)];
         unsigned ret = lo | (hi<<8);
@@ -770,7 +737,6 @@ struct ProDOSHost {
             if (!root_offline) device.reconcile();
         }
         int rc = pending != Pending::None ? 0x50 : dispatch(cmd,addr);
-        if (trace) fprintf(stderr,"P8 MLI $%02x list $%04x result %d\n",cmd,addr,rc);
         if (rc>=0) ram[0xbf95] = 0; // ExitMLI clears BUBit after every call.
         if (rc==-1) return;
         // RTS adds one. Both handled and combined paths skip the inline bytes.
@@ -851,24 +817,24 @@ std::string p8_change_host(const std::string &path, HostAccess mode, bool changi
     return {};
 }
 
-void init_p8_host(computer_t *computer, SlotType_t slot, const uint8_t *rom) {
+void init_p8_host(computer_t *computer, SlotType_t slot, uint8_t *rom) {
     const auto platform = computer->platform->id;
     const bool gs = platform_is_iigs(platform);
     if (slot != SLOT_7 || (!gs && platform != PLATFORM_APPLE_IIE_ENHANCED)) return;
-    auto *fast = gs ? static_cast<MMU_IIgs *>(computer->cpu->mmu) : nullptr;
-    auto s = std::make_shared<ProDOSHost>(computer->mmu,fast);
-    if (!s->faults.configure()) {
-        fprintf(stderr,"P8 host: invalid quota or fault setting, leaving adapter off\n");
+    // Older ROMs contain padding here. Never redirect the MLI into it.
+    if (rom[mli_entry & 0xff] != 0x08 || rom[jump_operand-1] != 0x4c ||
+        word(rom+jump_operand) != 0xbfb7 || rom[call_operand-1] != 0x20 ||
+        word(rom+call_operand) != 0xbfb7) {
+        fprintf(stderr,"P8 host: incompatible BazFast ROM, leaving native MLI in place\n");
         return;
     }
+    auto *fast = gs ? static_cast<MMU_IIgs *>(computer->cpu->mmu) : nullptr;
+    auto s = std::make_shared<ProDOSHost>(computer->mmu,fast,rom);
     current_host = s;
-    const auto mode = hostfst_access(HostOS::ProDOS8);
+    const auto mode = SystemSettings::instance().host_access(HostOS::ProDOS8);
     if (mode != HostAccess::Off && (!hostfst_prepare_dir() ||
         !p8_change_host(hostfst_resolved_dir(),mode,false).empty()))
         fprintf(stderr,"P8 host: select an accessible Host Folder first\n");
-    memcpy(s->rom,rom,256);
-    memcpy(s->rom+entry,wrapper,sizeof(wrapper));
-    s->mmu->set_slot_rom(slot,s->rom,"P8_HOST_ROM");
     s->mmu->set_C0XX_write_handler(0xc006,{ProDOSHost::slots_visible,s.get()});
     if (gs) s->mmu->set_C0XX_write_handler(0xc068,{ProDOSHost::slots_visible,s.get()});
     for (int i=0xc0f8; i<=0xc0fa; ++i) s->mmu->set_C0XX_write_handler(i,{ProDOSHost::write_io,s.get()});

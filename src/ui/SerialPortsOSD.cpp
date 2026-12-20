@@ -828,7 +828,7 @@ void SerialPortsOSD_t::render_host_folder_card() {
     }
     for (int row = 0; row < 2; ++row) {
         render_text(tr, row ? "ProDOS 8" : "GS/OS", card.x+8, card.y+31+row*52, 0xFFFFFFFF);
-        const auto mode = hostfst_access(row ? HostOS::ProDOS8 : HostOS::GSOS);
+        const auto mode = SystemSettings::instance().host_access(row ? HostOS::ProDOS8 : HostOS::GSOS);
         for (int i = 0; i < 3; ++i) {
             auto &button = access_buttons_[row][i];
             button->set_active(mode == static_cast<HostAccess>(i));

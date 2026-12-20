@@ -1,6 +1,6 @@
 # ProDOS 8 host files
 
-**Phase 6B implemented on macOS.** Open **F4 → Connections → Host Folder** on an enhanced IIe or IIgs. Click the pathname to choose the shared directory. GS/OS and ProDOS 8 have independent access settings. Both default to **Read/Write**, so guest software can change or delete real files in the selected directory.
+On macOS, open **F4 → Connections → Host Folder** on an enhanced IIe or IIgs. Click the pathname to choose the shared directory. GS/OS and ProDOS 8 have independent access settings. Both default to **Read/Write**, so guest software can change or delete real files in the selected directory.
 
 | Guest | Current requirements | Guest volume |
 |---|---|---|
@@ -13,9 +13,9 @@ For a logical slot and drive, select **8** under [F4 → Connections → BazFast
 
 ### Build and launch
 
-The [build option](../CMakeLists.txt) `GS2_P8_HOST_TEST` defaults to ON on macOS. A build directory that cached OFF needs `-DGS2_P8_HOST_TEST=ON` to include the adapter. [CMake](../src/devices/hostfst/p8/CMakeLists.txt) builds it into `gs2_devices_hostfst`, assembling [wrapper.a65](../src/devices/hostfst/p8/wrapper.a65) with Merlin32 when available and using [wrapper_bytes.inc](../src/devices/hostfst/p8/wrapper_bytes.inc) otherwise. Keep the assembled copy synchronized when changing the wrapper. The shipped BazFast ROM is unchanged.
+On macOS, [CMake](../CMakeLists.txt) builds the C++ adapter into `gs2_devices_hostfst`. The [BazFast 3 ROM](../assets/roms/cards/pdblock3/pdblock3.rom) includes the ProDOS 8 wrapper. Building GSSquared requires neither Merlin32 nor the firmware source tree.
 
-Normal launches need no environment variable. The `GS2_P8_HOST_TEST` environment variable overrides only the initial ProDOS 8 selection for tests. `1` selects Read Only, `rw` selects Read/Write on macOS and every other set value selects Off. A successful change to a different ProDOS 8 mode in F4 supersedes the override for the rest of the session and saves the new preference. Remove the variable to use the saved setting at the next launch.
+At launch the adapter uses the saved ProDOS 8 access setting. Changes accepted in F4 take effect immediately and persist across launches.
 
 ## User contract
 
@@ -85,11 +85,11 @@ On refusal, show a heads-up message identifying the conflict, preserve the curre
 
 | Component | Responsibility |
 |---|---|
-| [BazFast 3](../src/devices/pdblock3/pdblock3.cpp) | Initialize the optional adapter after installing the controller ROM. Continue to handle native disk commands. |
+| [BazFast 3](../src/devices/pdblock3/pdblock3.cpp) | Initialize the adapter after installing the controller ROM. Continue to handle native disk commands. |
 | [Host device](../src/devices/hostfst/hostfst.cpp) | Resolve the configured folder for both operating systems. Own the GS/OS worker and remount logic. |
 | [Engine adapter](../src/devices/hostfst/hostfst_engine.cpp) | Bind the GS/OS engine to CPU and memory state. |
 | [Common helpers](../src/devices/hostfst/host_common.h) | Share type inference, FinderInfo encoding and decoding, ProDOS date conversion and text translation. |
-| [P8 adapter](../src/devices/hostfst/p8/p8host.cpp) and [wrapper](../src/devices/hostfst/p8/wrapper.a65) | Install the MLI hook, handle the slot registers, validate guest buffers, route calls and manage prefixes and open references. |
+| [P8 adapter](../src/devices/hostfst/p8/p8host.cpp) and [firmware](#firmware-maintenance) | Install the MLI hook, handle the slot registers, validate guest buffers, route calls and manage prefixes and open references. |
 | [P8 unit](../src/devices/hostfst/p8/p8unit.hpp) | Allocate and maintain the PFI-style logical device in ProDOS. |
 | [P8 files](../src/devices/hostfst/p8/p8files.hpp) and [writes](../src/devices/hostfst/p8/p8write.hpp) | Resolve paths relative to open directory descriptors, encode directory streams and apply native filesystem changes. |
 | [GS/OS handler](../src/devices/hostfst/host_fst.c) and [Windows handler](../src/devices/hostfst/win32_host_fst.c) | Keep GS/OS call classes, parameter blocks, forks and open-file state private to the FST. |
@@ -127,7 +127,7 @@ Reads have no side effects. Only writes to command registers can initiate work. 
 
 ### Slot ROM layout and native calls
 
-BazFast calls `init_p8_host` with its slot and ROM. The adapter copies the 256-byte slot page, overlays the 58-byte wrapper at `$C774` and maps that private page. The native `JMP` and `JSR` operands are patched to the kernel’s original entry at installation. For a combined call, the adapter places the command and parameter pointer at `$C79C–$C79E` immediately after the `JSR`. ProDOS reads those bytes as inline parameters and returns to the wrapper’s tail. No resident guest RAM is allocated.
+BazFast calls `init_p8_host` with its slot and ROM. The adapter checks the wrapper entry and native call sites in the loaded ROM. With an older or incompatible ROM it leaves the ProDOS vector alone. Only the in-memory copy for this controller changes. The native `JMP` and `JSR` operands are patched to the kernel’s original entry at installation. For a combined call, the adapter places the command and parameter pointer at `$C79C–$C79E` immediately after the `JSR`. ProDOS reads those bytes as inline parameters and returns to the wrapper’s tail. No resident guest RAM is allocated.
 
 | Path | Firmware sequence |
 |---|---|
@@ -172,11 +172,13 @@ The IIgs FPI controls which fast RAM the CPU sees. Use physical bank zero for th
 
 When the adapter writes guest data directly, mirror the changed bytes into Mega II RAM wherever the current shadow register enables it. Check each 1 KiB region separately. This includes directory reads, file buffer preloads, transfer counts and other output parameters. Leave unrelated display bytes intact. The wrapper continues to use 8-bit instructions in the ProDOS 8 environment. Host-only calls preserve the hidden accumulator byte. A combined call retains native MLI behavior.
 
-### Future firmware integration
+### Firmware maintenance
 
-The external BazFast source is `pdblock3/pd_block3_firmware.a65` in the firmware checkout. Its first page assembles at `$C800` and also maps at `$Cn00`. The current listing leaves 135 bytes at `$Cn74–$CnFA` between `driver_end` and `BYTES_ADDR`. Preserve the `sp_entry = pd_entry + 3` relationship, identification bytes at `$CnFB–$CnFF` and driver origin at `$C900`.
+The wrapper lives in `~/src/gs2_firmware/pdblock3/pd_block3_firmware.a65`. To publish a firmware change, run `make` in that directory. Its Makefile invokes Merlin32 and copies the 2 KiB image into `assets/roms/cards/pdblock3/pdblock3.rom`. Rebuild GSSquared to refresh its resources. Include the updated ROM in the GSSquared commit.
 
-For arbitrary slots, relocate all slot-dependent operands, choose one eligible controller when several are present and verify operation when another card selects its expansion ROM. Compare the assembled [2 KiB ROM](../assets/roms/cards/pdblock3/pdblock3.rom) in a scratch directory before changing the shipped asset. The Phase 6B build requires no external firmware installation.
+The first page assembles at `$C800` and also maps at `$Cn00`. The 58-byte wrapper occupies `$Cn74–$CnAD`. Keep the native operands at `$Cn94` and `$Cn9A` and the inline parameters at `$Cn9C` synchronized with the [adapter](../src/devices/hostfst/p8/p8host.cpp). Preserve `sp_entry = pd_entry + 3`, the identification bytes at `$CnFB–$CnFF` and the driver origin at `$C900`.
+
+For arbitrary slots, relocate all slot-dependent operands, choose one eligible controller when several are present and verify operation when another card selects its expansion ROM.
 
 ## MLI dispatch
 
@@ -265,7 +267,6 @@ For the root, `GET_FILE_INFO` returns total blocks in the auxiliary field and us
 - Read Only reports total equal to used. A display of 12 used and 0 free can therefore indicate read-only access.
 - Read/Write adds the space available to the host user from `fstatvfs`, converted to 512-byte blocks. Total is capped at 65,535. If usage already fills that counter and host space remains, the adapter reduces the displayed usage to leave up to 32,768 blocks free. The display limit does not constrain the folder’s actual size.
 - When the native device table is full, BASIC.SYSTEM can query the last native unit for space after listing the host directory. The stock IIgs 2.4.3 test showed the 280-block boot floppy’s figures. Treat that footer as unreliable in this configuration. The values returned by a direct `GET_FILE_INFO` on `/HOST` still use the host calculation.
-- The [test quota](../src/devices/hostfst/p8/p8faults.hpp) replaces normal accounting with a recursive count of visible entries and a fixed total. This lets tests exercise disk-full recovery without filling the host disk.
 
 ### Host data and metadata
 
@@ -304,26 +305,26 @@ Use host error helpers as a starting point. Translate to P8 codes explicitly and
 
 | Area | Verified on macOS |
 |---|---|
-| Build | Release builds with P8 included and omitted both passed. The assembled wrapper matched the checked-in byte sequence. |
+| Build | The macOS Release build includes the adapter. The shipped ROM matches the external firmware build byte for byte. |
 | Five [kernel profiles](#kernel-recognition) | Each passed BASIC.SYSTEM catalog and nested reads, save and run after cold boot, read-only and writable MLI tests, mixed native and host calls, PFI enumeration, and rejection of busy or altered global pages. The original 1.1.1 User’s Disk also reached its startup menu with the share available. |
-| [BazFast selector](../testdev/p8host/README.md#bazfast-selector) | On the enhanced IIe and both IIgs ROMs, standard and extended STATUS followed the F4 selection. At 8 units, ProDOS 2.4.3 returned `/HOST` at S3D1 through `ON_LINE` and showed host space in BASIC.SYSTEM. Restoring the default and rebooting restored the original device list. With ten mounted BazFast volumes, ORCA `SHOW UNITS` listed eight at the smaller setting and all ten at the default. |
+| [BazFast selector](../apps/p8hosttest/README.md#bazfast-selector) | On the enhanced IIe and both IIgs ROMs, standard and extended STATUS followed the F4 selection. At 8 units, ProDOS 2.4.3 returned `/HOST` at S3D1 through `ON_LINE` and showed host space in BASIC.SYSTEM. Restoring the default and rebooting restored the original device list. With ten mounted BazFast volumes, ORCA `SHOW UNITS` listed eight at the smaller setting and all ten at the default. |
 | IIgs standalone | ROM 01 and ROM 03 passed the stock 2.4.3 Bitsy Bye launch, BASIC.SYSTEM catalog and nested reads, hidden accumulator and shadow RAM checks. Both saved, cold booted, loaded and ran a program on a 2.4.3 BASIC boot volume. ROM 01 also passed the P8 F4 permission checks and standalone 2.0.3 BASIC reads. |
-| [GS/OS round trip](../testdev/p8host/README.md#gsos-round-trip) | On ROM 01 and ROM 03, a test System:Start launched System:P8 2.0.3 and BASIC.SYSTEM 1.5. After a fresh prompt, both cataloged /HOST, loaded a text file and saved an Applesoft program. BYE returned to GS/OS with the wrapper gone. Host FST found both files. This test bypasses Finder. |
+| [GS/OS round trip](../apps/p8hosttest/README.md#gsos-round-trip) | On ROM 01 and ROM 03, a test System:Start launched System:P8 2.0.3 and BASIC.SYSTEM 1.5. After a fresh prompt, both cataloged /HOST, loaded a text file and saved an Applesoft program. BYE returned to GS/OS with the wrapper gone. Host FST found both files. This test bypasses Finder. |
 | Applications | FILER 1.0.1 from the 1.1.1 User’s Disk copied files both ways under the 2.4.3 kernel. AppleWorks 4.3 saved a document. Copy II Plus 8.4 listed the logical device but could not catalog or copy through physical directory blocks. |
-| Failure cases | The [failure suite](../testdev/p8host/README.md#phase-5-failure-tests) exercised quotas, unexpected disk-full errors, short writes, flush and close errors, root replacement, case collisions, reset and invalid guest inputs. |
-| Live access | [F4 tests](../testdev/p8host/live.py) exercised independent mode changes, refusals, preserved references, write protection and reactivation on the IIe and IIgs. The IIgs test invoked the WDM handler directly. Finder caching remains unverified. |
+| Failure cases | The [failure suite](../apps/p8hosttest/README.md#failure-tests) exercised quotas, unexpected disk-full errors, short writes, flush and close errors, root replacement, case collisions, reset and invalid guest inputs. |
+| Live access | [F4 tests](../apps/p8hosttest/live.py) exercised independent mode changes, refusals, preserved references, write protection and reactivation on the IIe and IIgs. The IIgs test invoked the WDM handler directly. Finder caching remains unverified. |
 | Shared folder | Tests simulated the native picker returning a different directory on each machine. An open reference blocked the switch. Closing it allowed the change. P8 then read the new directory’s contents. The native picker interaction itself remains a manual check. |
 | Defaults and persistence | Verified creation of `Documents/GS2HostFiles` separately from the machine directory, startup with saved GS/OS Read Only and P8 Off, and enabling P8 from BASIC without rebooting. |
 
 ### Reproducing the checks
 
-Use the [smoke harness](../testdev/p8host/README.md) with disposable host folders and temporary disk copies. The `--kernel` option copies the input before CiderPress2 builds a BASIC boot volume from its `PRODOS` and `BASIC.SYSTEM`. Run these commands from the repository root with `disk` pointing to a 2.4.3 source image.
+Use the [regression CLI](../apps/p8hosttest/README.md) with disposable host folders and temporary disk copies. The `--kernel` option copies the input before CiderPress2 builds a BASIC boot volume from its `PRODOS` and `BASIC.SYSTEM`. Run these commands from the repository root with `disk` pointing to a 2.4.3 source image.
 
 ```sh
-python3 -B testdev/p8host/smoke.py "$disk" --platform 5
-python3 -B testdev/p8host/smoke.py "$disk" --platform 6
-python3 -B testdev/p8host/smoke.py "$disk" --kernel 2.4.3 --live p8
-python3 -B testdev/p8host/smoke.py "$disk" --kernel 2.4.3 --live gsos
+python3 -B apps/p8hosttest "$disk" --platform 5
+python3 -B apps/p8hosttest "$disk" --platform 6
+python3 -B apps/p8hosttest "$disk" --kernel 2.4.3 --live p8
+python3 -B apps/p8hosttest "$disk" --kernel 2.4.3 --live gsos
 ```
 
 Use `--kernel` with the matching version for each source disk. Run the default MLI suite and repeat with `--writable`, `--basic` and `--basic --writable` separately. End scripted [debug sessions](gs2debug.md) with `c.quit()`. Keep originals unchanged.
@@ -355,7 +356,7 @@ The following matrix includes future qualification work. The results above ident
 - Verify boot and SmartPort signatures, disk status, reads and writes before and after activation. Exercise native disk I/O between head and tail, including a call that selects another card's expansion ROM. Confirm command buffers and results remain independent.
 - Test mode changes, reset and removal while a completion is pending. Verify vector restoration, no repeated installation and no changes to boot media.
 
-Keep call tracing optional. Log activation decisions, command, routing, unit or reference, result and transfer count. Omit file contents and absolute host paths by default. Provide a visible reason when a configured share cannot activate.
+Provide a visible reason when a configured share cannot activate.
 
 ### Remaining compatibility questions
 

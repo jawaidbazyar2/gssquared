@@ -1,27 +1,20 @@
 # BazFast 3 ProDOS 8 host test
 
-The [adapter and ROM wrapper](../../src/devices/hostfst/p8/) build as part of the Host FST library. This directory contains the regression harness and failure scenarios. The harness tests the [slot-ROM design](../../Docs/ProdosHostFiles.md) on the enhanced IIe and IIgs with BazFast 3 in slot 7 and the [recognized ProDOS kernels](../../Docs/ProdosHostFiles.md#kernel-recognition). The adapter builds by default on macOS. F4 exposes a shared Host Folder with separate GS/OS and ProDOS 8 permissions, both initially Read/Write. The environment variable overrides the initial ProDOS selection for testing.
-
-| GS2_P8_HOST_TEST | P8 access |
-|---|---|
-| unset | Saved preference |
-| `0` | Off |
-| `1` | Read only |
-| `rw` | Read/write on macOS |
+The [ProDOS 8 adapter](../../src/devices/hostfst/p8/) builds as part of the Host FST library. This directory contains the regression harness and failure scenarios. The harness tests the [slot-ROM design](../../Docs/ProdosHostFiles.md) on the enhanced IIe and IIgs with BazFast 3 in slot 7 and the [recognized ProDOS kernels](../../Docs/ProdosHostFiles.md#kernel-recognition). The macOS build includes the adapter. F4 exposes a shared Host Folder with separate GS/OS and ProDOS 8 permissions, both initially Read/Write. The CLI writes isolated preferences for each run. Live controls start with the application defaults.
 
 **Writable mode lets guest software change and delete real files in the selected folder.** Use a disposable folder and trusted software. GS/OS continues to use the same folder setting and its own access rules.
 
 ## Build and test on macOS
 
-Run from the GSSquared repository root. The build uses the assembled `wrapper_bytes.inc` when Merlin32 is unavailable. To rebuild the overlay it looks for Merlin32 on PATH or in `~/src/Merlin32_v1.1/MacOs`. You can also supply `-DMERLIN32=/absolute/path/to/Merlin32`.
+Run from the GSSquared repository root. The shipped BazFast 3 ROM contains the wrapper. See [firmware maintenance](../../Docs/ProdosHostFiles.md#firmware-maintenance) for instructions on rebuilding the ROM separately.
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS2_P8_HOST_TEST=ON
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel --target GSSquared
 disk="$HOME/src/AppleIIDisks/Prodos Various/ProDOS_2_4_3.po"
-python3 testdev/p8host/smoke.py "$disk" --conflict
-python3 testdev/p8host/smoke.py "$disk" --writable
-python3 testdev/p8host/smoke.py "$disk" --filer "$HOME/src/AppleIIDisks/Prodos Various/ProDOS 1.1.1.dsk"
+python3 -B apps/p8hosttest "$disk" --conflict
+python3 -B apps/p8hosttest "$disk" --writable
+python3 -B apps/p8hosttest "$disk" --filer "$HOME/src/AppleIIDisks/Prodos Various/ProDOS 1.1.1.dsk"
 ```
 
 The first test waits for the Bitsy Bye menu, cold-resets the machine, and verifies the wrapper after the menu returns. It injects a small MLI caller into disposable guest RAM and checks the stack, registers, carry, native disk reads, combined and host-only ON_LINE, catalogs, file data, EOF, write refusal and closed references. It also exercises native and host prefix changes, eight simultaneous handles, newline reads, Finder metadata, symlink exclusion, directory refresh and a two-block directory. The macOS harness isolates settings under a temporary home, selects a temporary Host Folder, boots a read-only copy of the image and exits through the debug protocol.
@@ -36,10 +29,10 @@ Use `--kernel` with `1.1.1`, `1.9`, `2.0.3`, `2.4.2` or `2.4.3`. The harness cop
 
 ```sh
 disk="$HOME/src/AppleIIDisks/Prodos Various/ProDOS 1.1.1.dsk"
-python3 -B testdev/p8host/smoke.py "$disk" --kernel 1.1.1
-python3 -B testdev/p8host/smoke.py "$disk" --kernel 1.1.1 --writable
-python3 -B testdev/p8host/smoke.py "$disk" --kernel 1.1.1 --basic
-python3 -B testdev/p8host/smoke.py "$disk" --kernel 1.1.1 --basic --writable
+python3 -B apps/p8hosttest "$disk" --kernel 1.1.1
+python3 -B apps/p8hosttest "$disk" --kernel 1.1.1 --writable
+python3 -B apps/p8hosttest "$disk" --kernel 1.1.1 --basic
+python3 -B apps/p8hosttest "$disk" --kernel 1.1.1 --basic --writable
 ```
 
 The read-only MLI run also simulates replacement of the global page, checks rejection of invalid or busy kernels, then restores a valid page and verifies reinstallation. The native comparison uses the original entry for each kernel.
@@ -52,8 +45,8 @@ tmp=$(mktemp -d)
 "$cp2" cdi "$tmp/basic.po" 140k prodos
 cp "$disk" "$tmp/source.po"
 "$cp2" copy "$tmp/source.po" PRODOS BASIC.SYSTEM "$tmp/basic.po"
-python3 testdev/p8host/smoke.py --basic "$tmp/basic.po"
-python3 testdev/p8host/smoke.py --basic --writable "$tmp/basic.po"
+python3 -B apps/p8hosttest --basic "$tmp/basic.po"
+python3 -B apps/p8hosttest --basic --writable "$tmp/basic.po"
 ```
 
 The read-only BASIC test enters `CATALOG /HOST` and `BLOAD /HOST/HELLO.TXT,A$4000,TTXT` and checks the bytes at $4000. It then changes the prefix, lists a subdirectory and checks a relative load at $4100. The writable test creates a directory, changes the prefix, saves an Applesoft program and verifies its type. It cold-boots, loads the program from /HOST and checks the output of RUN. All tests use the normal batched CPU without ATINIT.
@@ -65,14 +58,14 @@ Run the original 2.4.3 Bitsy Bye disk through the harness. It copies the image, 
 ```sh
 for platform in 5 6
 do
-    python3 -B testdev/p8host/smoke.py "$disk" --platform "$platform"
-    python3 -B testdev/p8host/smoke.py "$disk" --platform "$platform" --basic --kernel 2.4.3 --writable
+    python3 -B apps/p8hosttest "$disk" --platform "$platform"
+    python3 -B apps/p8hosttest "$disk" --platform "$platform" --basic --kernel 2.4.3 --writable
 done
 ```
 
 ### BazFast selector
 
-Run `python3 -B testdev/p8host/smoke.py "$disk" --kernel 2.4.3 --platform 5 --live bazfast`. Repeat with platforms 3 and 6. The test sends standard and extended SmartPort STATUS calls, changes the F4 selector from the platform default (8 on the IIe, 32 on the IIgs) to the other count and back, and cold boots after each change. At eight units it checks the ProDOS network entry, catalog and `ON_LINE` result for S3D1.
+Run `python3 -B apps/p8hosttest "$disk" --kernel 2.4.3 --platform 5 --live bazfast`. Repeat with platforms 3 and 6. The test sends standard and extended SmartPort STATUS calls, changes the F4 selector from the platform default (8 on the IIe, 32 on the IIgs) to the other count and back, and cold boots after each change. At eight units it checks the ProDOS network entry, catalog and `ON_LINE` result for S3D1.
 
 ### GS/OS round trip
 
@@ -83,7 +76,7 @@ Set `gsdisk` to a GS/OS boot HDV with Host FST installed, System:P8 version 2.0.
     set -e
     tmp=$(mktemp -d)
     cp "$gsdisk" "$tmp/boot.hdv"
-    cp testdev/p8host/transition.s "$tmp/"
+    cp apps/p8hosttest/transition.s "$tmp/"
     (
         cd "$tmp"
         cp2="$HOME/src/cp2_1.0.5_osx-x64_sc/cp2"
@@ -94,46 +87,32 @@ Set `gsdisk` to a GS/OS boot HDV with Host FST installed, System:P8 version 2.0.
     )
     for platform in 5 6
     do
-        python3 -B testdev/p8host/smoke.py "$tmp/boot.hdv" --platform "$platform" --transition
+        python3 -B apps/p8hosttest "$tmp/boot.hdv" --platform "$platform" --transition
     done
 )
 ```
 
 The [launcher](transition.s) queries Host FST, launches BASIC.SYSTEM through QuitGS and returns after BYE. The harness sends Return for a fresh BASIC prompt before issuing commands. It catalogs /HOST, loads HELLO.TXT, verifies its contents in memory, saves ROUNDTRIP and checks the saved Applesoft bytes. On return, the launcher records successful GetFileInfoGS results for both HELLO.TXT and ROUNDTRIP in text RAM. The harness checks those results and verifies the ProDOS vector has been replaced. It makes a fresh writable copy for each run.
 
-## Phase 5 failure tests
+## Failure tests
 
-Run these from the repository root using the disk variables above. Each invocation creates an isolated host folder, settings and boot disk copy. The harness clears inherited quota and fault settings before selecting a scenario.
+Run these from the repository root using the disk variables above. Each invocation creates an isolated host folder, settings and boot disk copy.
 
 ```sh
-python3 -B testdev/p8host/smoke.py "$disk" --failures quota
-python3 -B testdev/p8host/smoke.py "$disk" --failures fault
-python3 -B testdev/p8host/smoke.py "$disk" --failures safety
-python3 -B testdev/p8host/smoke.py "$tmp/basic.po" --basic --failures quota
-python3 -B testdev/p8host/smoke.py "$disk" --failures collision --temp-dir "$case_sensitive_dir"
+python3 -B apps/p8hosttest "$disk" --failures quota
+python3 -B apps/p8hosttest "$disk" --failures fault
+python3 -B apps/p8hosttest "$disk" --failures safety
+python3 -B apps/p8hosttest "$tmp/basic.po" --basic --failures quota
+python3 -B apps/p8hosttest "$disk" --failures collision --temp-dir "$case_sensitive_dir"
 ```
 
 For the collision test, set `case_sensitive_dir` to a writable folder on a case-sensitive filesystem. It creates two files with names that fold to the same ProDOS name. OPEN, CREATE and DESTROY must reject both names and the catalog must omit them.
 
-To exercise disk-full handling interactively with a disposable Host Folder, use either command below. Both modes perform real writes to that folder.
+For `quota` and `fault`, the CLI uses Clang to compile [io.c](io.c) into a temporary macOS library. It loads the library only in the child emulator via `DYLD_INSERT_LIBRARIES`. Use the local development executable. The fixture limits its effects to the temporary share. Normal builds contain no failure controls.
 
-```sh
-GS2_P8_HOST_TEST=rw GS2_P8_HOST_QUOTA=100 ./build/GSSquared -p 3
-GS2_P8_HOST_TEST=rw GS2_P8_HOST_FAULT=short:3,enospc:7,flush,close ./build/GSSquared -p 3
-```
+The quota scenario models a 14-block volume. It checks partial writes, overwrites, directory growth, truncation and space recovery. The BASIC scenario checks an 8-block volume with 3 blocks used and 5 free. Both exercise the adapter’s normal free-space reporting.
 
-The quota is a simulated capacity of 1 through 65,535 logical 512-byte blocks. It counts existing visible files, index blocks and directories under the share, including the root. Subdirectories are scanned synchronously up to the ProDOS path limit. Use a small local folder. The displayed usage stops at the quota if other host programs add files. Overwrites within the current allocation still work. CREATE and SET_EOF reject unaffordable growth with $48. WRITE accepts the largest prefix that fits and returns $48 with the transferred count. Truncation and deletion release blocks.
-
-The fault list is independent of reported capacity. It applies to all host files on this adapter, in request order. Relaunch to rearm it.
-
-| Setting | Effect |
-|---|---|
-| `short:N` | Limit each underlying write to N bytes and exercise the retry loop. |
-| `enospc:N` | After N accepted bytes, fail one underlying write with ENOSPC. Zero fails the first write. |
-| `flush` | Fail the first dirty flush with $27 and keep the file dirty for retry. |
-| `close` | Report $27 after the first successful regular file close. The reference is retired. |
-
-Byte limits are decimal and at most 65,535. Invalid settings leave the writable adapter disabled. These test controls have no effect in read-only mode. A guest reset leaves the adapter's remaining fault budget intact.
+The fault scenario limits writes to three bytes, returns ENOSPC once after seven bytes, and checks retries. It also fails one flush and reports an error after closing the file. The test verifies that ProDOS keeps the reference after a failed flush and retires it after close.
 
 The safety scenario checks invalid buffers and paths, permission loss, external edits and deletion, replacement of the selected folder and a cold reset with an open writable file. The adapter reports $45 while the original root is missing or replaced. The test restores the original root before reset and checks the persisted data again after emulator shutdown.
 
@@ -142,8 +121,8 @@ The safety scenario checks invalid buffers and paths, permission loss, external 
 Use a 2.4.3 BASIC boot disk prepared above. These checks use F4 and the standard macOS IIe and IIgs panel layouts. The `--live gsos` test invokes the emulator’s GS/OS WDM handler directly. Use `--platform 5 --live p8` to check ProDOS permissions on the IIgs. It does not exercise Finder caching.
 
 ```sh
-python3 -B testdev/p8host/smoke.py "$tmp/basic.po" --live p8
-python3 -B testdev/p8host/smoke.py "$tmp/basic.po" --live gsos
+python3 -B apps/p8hosttest "$tmp/basic.po" --live p8
+python3 -B apps/p8hosttest "$tmp/basic.po" --live gsos
 ```
 
 Check that writable references block Read Only and Off, readers allow Read Only, the other OS can change independently, and re-enabling access works without rebooting. For a manual folder test, select a different directory while a host reference is open. Confirm the old path remains selected. Close the reference, repeat the selection and reopen the catalog.
@@ -153,12 +132,12 @@ Check that writable references block Read Only and Off, readers allow Read Only,
 Open F4 on the enhanced IIe or IIgs and click the Host Folder path to select a disposable folder. This test exposes the selected folder's eligible regular files for reading by guest software. Use only a trusted boot disk. Close open host files before changing the root. Reopen a catalog to see additions and removals within that root.
 
 ```sh
-GS2_P8_HOST_TEST=1 ./build/GSSquared -p 3 -ds6d1="$tmp/basic.po"
+./build/GSSquared -p 3 -ds6d1="$tmp/basic.po"
 ```
 
-For writes, replace `GS2_P8_HOST_TEST=1` with `GS2_P8_HOST_TEST=rw`. Set `GS2_P8_TRACE=1` to log the MLI command, parameter list address and dispatch result. A result of -1 means native pass-through and -2 means a combined call.
+Select **Read Only** or **Read/Write** in the ProDOS 8 row of F4.
 
-With the stock ProDOS 2.4.3 image, select BASIC.SYSTEM in Bitsy Bye and enter `CATALOG /HOST`. A successful installation prints `P8 host: installed BazFast slot 7 wrapper at $C774` in the terminal. In BASIC.SYSTEM, `PRINT PEEK(48897),PEEK(48898)` should show 116 and 199 for the wrapper, or 183 and 191 for the original 2.4.3 dispatcher. On 1.9 and 2.0.3 the original values are 75 and 191.
+With the stock ProDOS 2.4.3 image, select BASIC.SYSTEM in Bitsy Bye and enter `CATALOG /HOST`. In BASIC.SYSTEM, `PRINT PEEK(48897),PEEK(48898)` should show 116 and 199 for the wrapper, or 183 and 191 for the original 2.4.3 dispatcher. On 1.9 and 2.0.3 the original values are 75 and 191.
 
 Both absolute and relative names work. For a shared folder containing `Work/Sub/Lines.Txt`, try
 
@@ -171,11 +150,9 @@ BLOAD SUB/LINES.TXT,A$4100,TTXT
 
 Use ProDOS-compatible names of up to 15 letters, digits and periods starting with a letter. The expanded path must fit in 64 bytes. An open directory is a snapshot. The root block count includes immediate entries and their directory streams, without traversing all descendants.
 
-To omit the adapter entirely, configure with `cmake -S . -B build -DGS2_P8_HOST_TEST=OFF` followed by `cmake --build build --parallel`.
+## Device enumeration
 
-## Phase 5A device enumeration
-
-The slot 7 ROM supplies the MLI wrapper. ProDOS assigns the share a separate logical slot and drive using [Apple PFI allocation order](../../Docs/ProdosHostFiles.md#phase-5a--volume-identity-and-enumeration). With 32 units on the enhanced IIe the 13 native entries left slot 2 drive 2 available. The adapter logged unit $A0 and added $A4 to DEVLST. Other configurations can produce a different assignment. A full table leaves /HOST accessible by pathname only. In that case BASIC.SYSTEM can report block counts for the last native device even when the directory listing comes from /HOST.
+The slot 7 ROM supplies the MLI wrapper. ProDOS assigns the share a separate logical slot and drive using [Apple PFI allocation order](../../Docs/ProdosHostFiles.md#phase-5a--volume-identity-and-enumeration). With 32 units on the enhanced IIe the 13 native entries left slot 2 drive 2 available. The adapter selected unit $A0 and added $A4 to DEVLST. Other configurations can produce a different assignment. A full table leaves /HOST accessible by pathname only. In that case BASIC.SYSTEM can report block counts for the last native device even when the directory listing comes from /HOST.
 
 The read-only suite compares all-unit ON_LINE against the original MLI dispatcher, checks the device list and driver vectors, exercises low-nibble variations, reboots, and simulates full, reduced and empty device lists. The optional `--conflict` check uses CiderPress2 to create a temporary native /HOST disk and mounts it in drive 2. All-unit ON_LINE gives the native name priority until a subsequent scan finds it gone.
 
@@ -194,7 +171,7 @@ This tests FILER running under 2.4.3. Use the kernel compatibility tests above t
 
 ## What this proves
 
-- Merlin32 assembles a 58-byte overlay for $C774. The controller maps a private copy of the slot page. The external firmware source, shipped ROM and CPU core remain unchanged.
+- The BazFast 3 ROM provides the 58-byte wrapper at $C774. The adapter updates the native call operands and inline parameters in the controller’s in-memory ROM.
 - A frame callback verifies the dispatcher at $BFB7 and redirects the $BF00 jump operand when a recognized kernel is idle. It watches the vector for replacement and resumes detection if a new boot overwrites the wrapper. This also permits late disk insertion. A second handler on $C006 retries the same checks when the machine switches from internal to slot ROM. The IIgs also retries on state register writes to $C068. This covers Bitsy Bye waiting inside the internal ROM between frames. No SmartPort status call or per-instruction execution hook is required.
 - The wrapper writes its entry SP to $C0F8 and triggers dispatch at $C0F9. The controller adjusts the stacked return for handled and combined calls. For a combined ON_LINE it supplies three inline bytes at $C79C. The firmware calls native ProDOS and writes A to $C0FA before returning.
 - Host access uses the configured Host FST path and its FinderInfo, type inference, date and text converters. Directory scans and file lookups use pinned descriptors and reject links. Each open file has its own mark, I/O buffer and newline settings. Read-only mode reports zero free blocks. Writable mode uses available filesystem space, bounded by the ProDOS 16-bit volume fields. For shares too large to represent, the displayed usage is approximate.

@@ -10,7 +10,6 @@ build/*
 gs2.dSYM/
 hw.dSYM/
 testdev/*
-!testdev/p8host/
 !testdev/gputest/
 testdev/gputest/*
 !testdev/gputest/*.s

@@ -1,4 +1,17 @@
-"""Phase 5 guest MLI checks. Invoked by smoke.py with disposable fixtures."""
+"""Guest MLI checks using disposable fixtures."""
+import json
+from pathlib import Path
+import subprocess
+
+
+def prepare_io(home, env, scenario, basic):
+    """Build the macOS I/O fixture for this child process only."""
+    library = home/'io.dylib'
+    capacity = (8 if basic else 14) if scenario == 'quota' else 0
+    subprocess.run(['clang', '-dynamiclib', '-Wall', '-DCAPACITY='+str(capacity),
+                    '-DSHARE='+json.dumps(str(home/'share')), Path(__file__).with_name('io.c'),
+                    '-o', library], check=True)
+    env['DYLD_INSERT_LIBRARIES'] = str(library)
 
 
 def exercise_failures(c, share, scenario, caller, wait_for_menu, unit):
@@ -60,11 +73,11 @@ def exercise_failures(c, share, scenario, caller, wait_for_menu, unit):
     create('TARGET')
     ref = opened()
     if scenario=='quota':
-        assert space()==(17,14), space()
+        assert space()==(14,11), space()
         data = bytes(range(256))*7
         store(data,0x48,1536)
         assert pos(0xcf)==pos(0xd1)==1536
-        assert target.read_bytes()==data[:1536] and space()==(17,17)
+        assert target.read_bytes()==data[:1536] and space()==(14,14)
         create('FULL',0x48)
         assert not (share/'FULL').exists()
         pos(0xd0,1537,0x48)
@@ -74,28 +87,28 @@ def exercise_failures(c, share, scenario, caller, wait_for_menu, unit):
         store(b'OK')
         assert target.read_bytes()==data[:510]+b'OK'+data[512:1536]
         pos(0xd0,512)
-        assert space()==(17,14)
+        assert space()==(14,11)
         create('A')
         create('B')
         pos(0xd0,513,0x48)  # one free block, but a sapling needs an index too
         remove('A')
         pos(0xd0,513)
-        assert space()==(17,17)
+        assert space()==(14,14)
         assert target.read_bytes()==data[:510]+b'OK\0'
         call(0xcc,[1,ref])
         remove('TARGET')
         remove('B')
-        assert space()==(17,13)
+        assert space()==(14,10)
         # Simulate external additions. The 13th child grows the directory.
         for i in range(7,10):
             (share/f'F{i}').touch()
-        assert space()==(17,16)
+        assert space()==(14,13)
         create('FULL',0x48)
         assert not (share/'FULL').exists()
         remove('F9')
         create('FIT')
-        assert space()==(17,16)
-        # A host-side addition can exceed the simulated volume size.
+        assert space()==(14,13)
+        # A host-side addition can exceed capacity. Used space still reflects all visible files.
         (share/'EXTERNAL').write_bytes(bytes(1024))
         assert space()==(17,17)
         create('FULL',0x48)

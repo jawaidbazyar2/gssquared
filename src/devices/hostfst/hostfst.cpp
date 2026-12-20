@@ -17,11 +17,9 @@
 #include "util/SystemSettings.hpp"
 
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <string>
-#include <string_view>
-#ifdef GS2_P8_HOST_TEST
+#ifdef __APPLE__
 #include "p8/p8host.hpp"
 #endif
 
@@ -42,22 +40,6 @@ bool hostfst_prepare_dir() {
         if (ec || fs::is_symlink(path, ec) || ec) return false;
     }
     return fs::is_directory(path, ec);
-}
-
-// Test launches can override the initial selection. A successful user
-// change takes precedence for the rest of the session.
-static bool use_p8_launch_mode = true;
-
-HostAccess hostfst_access(HostOS os) {
-    if (os == HostOS::ProDOS8 && use_p8_launch_mode) {
-        if (const char *env = std::getenv("GS2_P8_HOST_TEST")) {
-            const std::string_view value(env);
-            if (value == "1") return HostAccess::ReadOnly;
-            if (value == "rw") return HostAccess::ReadWrite;
-            return HostAccess::Off;
-        }
-    }
-    return SystemSettings::instance().host_access(os);
 }
 
 #if defined(__EMSCRIPTEN__)
@@ -142,7 +124,7 @@ struct hostfst_state_t {
 hostfst_state_t *g_hostfst = nullptr;
 
 void configure_gsos() {
-    const auto mode = hostfst_access(HostOS::GSOS);
+    const auto mode = SystemSettings::instance().host_access(HostOS::GSOS);
     g_cfg_host_read_only = mode != HostAccess::ReadWrite;
     g_cfg_host_enabled = mode != HostAccess::Off && hostfst_prepare_dir();
     hostfst_set_host_path(g_cfg_host_enabled ? hostfst_resolved_dir().c_str() : "");
@@ -216,7 +198,7 @@ void hostfst_wdm(cpu_state *cpu, void *context) {
 // guest operations on the main thread. Never remount for a mode change
 // that can preserve the existing references.
 std::string hostfst_apply_access(HostOS os, HostAccess mode) {
-    const auto old = hostfst_access(os);
+    const auto old = SystemSettings::instance().host_access(os);
     if (old == mode) return {};
     if (os == HostOS::GSOS) {
         if (mode == HostAccess::Off && host_fst_busy(false))
@@ -226,13 +208,12 @@ std::string hostfst_apply_access(HostOS os, HostAccess mode) {
     }
     if (old == HostAccess::Off && !hostfst_prepare_dir())
         return "Host Folder unavailable";
-#ifdef GS2_P8_HOST_TEST
+#ifdef __APPLE__
     if (os == HostOS::ProDOS8) {
         auto error = p8_change_host(hostfst_resolved_dir(), mode, false);
         if (!error.empty()) return error;
     }
 #endif
-    if (os == HostOS::ProDOS8) use_p8_launch_mode = false;
     SystemSettings::instance().set_host_access(os,mode);
     if (os == HostOS::GSOS && g_hostfst) {
         if (old == HostAccess::Off || mode == HostAccess::Off) {
@@ -252,8 +233,8 @@ std::string hostfst_apply_dir(const std::string &path) {
     if (ec || !fs::is_directory(dir,ec)) return "Host Folder unavailable";
     if (fs::equivalent(dir,hostfst_resolved_dir(),ec)) return {};
     if (host_fst_busy(false)) return "Close open GS/OS Host files first";
-#ifdef GS2_P8_HOST_TEST
-    auto error = p8_change_host(dir.string(),hostfst_access(HostOS::ProDOS8),true);
+#ifdef __APPLE__
+    auto error = p8_change_host(dir.string(),SystemSettings::instance().host_access(HostOS::ProDOS8),true);
     if (!error.empty()) return error;
 #endif
     SystemSettings::instance().set_host_fst_dir(dir.string());
