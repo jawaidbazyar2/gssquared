@@ -68,7 +68,7 @@ In the [browser build](Web.md), mounts use a file picker or drag-drop into an in
 
 **File → Mount Drivers** mounts GSSquared’s built-in drivers disk (`/GS2.DRIVERS`) onto an empty BazFast drive. Check the menu item to mount; uncheck it to unmount that same drive.
 
-The image is write-protected. Run the installer on that volume; it has options to install **Host FST**, **Marinetti**, and **Uthernet II**. See [Host FST](HostFST.md) and [Uthernet II](Cards_UthernetII.md). The menu item is grayed out if the current machine has no BazFast card, or if emulation is not running. If all six BazFast icons already have media mounted, Mount Drivers does nothing until you free a drive.
+The image is write-protected. Run the installer on that volume; it has options to install **[BazFast Driver](BazFastDriver.md)**, **Host FST**, **Marinetti**, and **Uthernet II**. See [Host FST](HostFST.md) and [Uthernet II](Cards_UthernetII.md). The menu item is grayed out if the current machine has no BazFast card, or if emulation is not running. If all six BazFast icons already have media mounted, Mount Drivers does nothing until you free a drive.
 
 ## Controllers
 
@@ -108,7 +108,7 @@ You can mount any 800K image onto a 3.5 drive. As with a 5.25 floppy, changes ar
 
 BazFast is a SmartPort hard drive device — mount 512-byte block images **800K or larger**. 140K images are refused (ProDOS treats that size as a Disk II); put those on a 5.25" drive. The same host file cannot be mounted twice.
 
-BazFast transfers data into the emulated machine using a kind of "Super DMA" that takes no processor cycles. It's about as fast as it can get.
+BazFast transfers data into the emulated machine using a kind of "Super DMA" that takes no processor cycles. The optional GS/OS driver batches contiguous reads and writes into one card request. Install it with **File → Mount Drivers** and restart GS/OS.
 
 You can have up to 32 media mounted on BazFast. The upper limit on volume size under ProDOS 8 is 32M. The limit on GS/OS is 2 GiB.
 

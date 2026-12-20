@@ -359,7 +359,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
 [ ] Debug enhancements (see Debugger.md)
 
-[ ] Native GS/OS driver to accelerate bazfast accesses
+[X] [Native GS/OS driver for BazFast](BazFastDriver.md)
 
 ## V1.x Bug Fixes
 
