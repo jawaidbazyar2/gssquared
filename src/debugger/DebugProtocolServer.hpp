@@ -81,7 +81,7 @@ private:
     void wake_bridge_locked();
 
     static void fill_live_trace(computer_t *computer, system_trace_entry_t *out);
-    static void pack_stopped_event(std::vector<uint8_t> &out, const StopHit &hit,
+    static void pack_stopped_event(std::vector<uint8_t> &out, computer_t *computer, const StopHit &hit,
                                    uint32_t execution_mode, const system_trace_entry_t &trace);
 
     std::string socket_path_;

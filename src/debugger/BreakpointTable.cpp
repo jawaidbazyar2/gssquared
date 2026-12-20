@@ -1,6 +1,7 @@
 #include "debugger/BreakpointTable.hpp"
 
 #include "cpu.hpp"
+#include "NClock.hpp"
 
 namespace {
 
@@ -20,7 +21,7 @@ uint32_t BreakpointTable::add(const bp_entry_t &in, const char **error_msg) {
         }
         return 0;
     }
-    if (in.kind != BP_KIND_EXEC && in.kind != BP_KIND_DATA && in.kind != BP_KIND_IO) {
+    if (in.kind != BP_KIND_EXEC && in.kind != BP_KIND_DATA && in.kind != BP_KIND_IO && in.kind != BP_KIND_RASTER) {
         if (error_msg) {
             *error_msg = "bad kind";
         }
@@ -44,7 +45,21 @@ uint32_t BreakpointTable::add(const bp_entry_t &in, const char **error_msg) {
         }
         return 0;
     }
-    if (in.kind == BP_KIND_EXEC) {
+    if (in.kind == BP_KIND_RASTER) {
+        auto *scanner = clock_ ? clock_->get_video_scanner() : nullptr;
+        const uint32_t lines = scanner ? scanner->get_frame_cycles() / 65 : 262;
+        const uint32_t v = in.address >> 16;
+        const uint32_t h = in.address & 0xFFFF;
+        if (h >= 65 || (v != BP_ANY_LINE && v >= lines) || in.length != 1 || in.domain != 0) {
+            if (error_msg) *error_msg = "out of range";
+            return 0;
+        }
+        if (in.flags & BP_FLAG_DATA_MATCH) {
+            if (error_msg) *error_msg = "bad flags";
+            return 0;
+        }
+    }
+    if (in.kind == BP_KIND_EXEC || in.kind == BP_KIND_RASTER) {
         if (in.access != BP_ACCESS_NONE) {
             if (error_msg) {
                 *error_msg = "bad access";
@@ -188,6 +203,9 @@ std::optional<StopHit> BreakpointTable::check_pre(cpu_state *cpu) {
     if (!cpu || enabled_count_ == 0) {
         return std::nullopt;
     }
+    if (clock_ && clock_->get_video_scanner()) {
+        raster_before_ = clock_->get_video_scanner()->get_scan_cycle();
+    }
     uint32_t fullpc = cpu->full_pc;
     if (suppress_exec_active_) {
         if (fullpc != suppress_exec_pc_) {
@@ -244,6 +262,33 @@ std::optional<StopHit> BreakpointTable::check_post(cpu_state *cpu, const system_
         }
         bool matched = false;
         uint32_t reason = 0;
+        if (e.kind == BP_KIND_RASTER) {
+            auto *scanner = clock_ ? clock_->get_video_scanner() : nullptr;
+            ++i;
+            if (!scanner) continue;
+
+            // Match (before, after] so a fast CPU can stay in a slot without
+            // retriggering, and a slow instruction can cross several slots.
+            const uint32_t frame = scanner->get_frame_cycles();
+            const uint32_t after = scanner->get_scan_cycle();
+            const uint32_t elapsed = (after + frame - raster_before_) % frame;
+            if (!elapsed) continue;
+            const uint32_t v = e.address >> 16;
+            const uint32_t h = e.address & 0xFFFF;
+            uint32_t target = v * 65 + h;
+            if (v == BP_ANY_LINE) {
+                target = (raster_before_ / 65) * 65 + h;
+                if (target <= raster_before_) target = (target + 65) % frame;
+            }
+            // A IIgs can switch from PAL to NTSC with a breakpoint armed.
+            if (target >= frame) continue;
+            const uint32_t distance = (target + frame - raster_before_) % frame;
+            if (distance == 0 || distance > elapsed) continue;
+            auto hit = maybe_hit(e, STOP_BP_RASTER, fullpc, raster_position(target / 65, h),
+                                 BP_ACCESS_NONE, raster_position(after / 65, after % 65));
+            if (hit) return hit;
+            continue;
+        }
         if (e.kind == BP_KIND_DATA) {
             if (address_match(eaddr, e) && access_match(e.access, is_write) && data_match(e, observed)) {
                 matched = true;
