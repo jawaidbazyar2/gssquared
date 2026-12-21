@@ -326,6 +326,8 @@ static void build_menu_bar()
             ImGui::Separator();
             if (ImGui::MenuItem("Delete as Backspace", nullptr, mi->getDeleteAsBackspace(), mi->canToggleDeleteAsBackspace()))
                 mi->toggleDeleteAsBackspace();
+            if (ImGui::MenuItem("Show IIgs Keyboard", nullptr, mi->keyboardWindowOpen(), mi->canShowKeyboardWindow()))
+                mi->toggleKeyboardWindow();
             end_menu();
         }
 

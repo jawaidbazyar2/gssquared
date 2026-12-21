@@ -587,6 +587,13 @@ add_library(gs2_util src/util/media.cpp src/util/apm.cpp src/util/ResourceFile.c
     src/util/MenuInterface.cpp src/util/BlankDisk.cpp src/util/ProDOSFormat.cpp
     src/util/CheckForUpdates.cpp)
 
+add_library(gs2_osk STATIC
+    src/ui/osk/IIgsKeyboard.cpp
+    src/ui/osk/OnScreenKeyboard.cpp
+    src/ui/osk/PhysicalHighlights.cpp
+)
+target_link_libraries(gs2_osk PUBLIC ${GS2_SDL3_TTF} PRIVATE gs2_paths)
+
 add_library(gs2_ui src/ui/AssetAtlas.cpp src/ui/Container.cpp src/ui/DiskII_Button.cpp src/ui/AppleDisk_525_Button.cpp src/ui/AppleDisk_35_Button.cpp src/ui/Unidisk_Button.cpp
     src/ui/MousePositionTile.cpp src/ui/OSD.cpp src/ui/Tile.cpp src/ui/Button.cpp src/ui/MainAtlas.cpp src/ui/ModalContainer.cpp
     src/ui/FadeButton.cpp src/ui/Clipboard.cpp src/ui/ScreenshotWriter.cpp src/ui/TextInput.cpp src/ui/SelectSystem.cpp src/ui/SystemButton.cpp
@@ -752,6 +759,7 @@ if(WIN32)
 endif()
 add_executable(GSSquared src/gs2.cpp src/debug.cpp  src/opcodes.cpp 
     src/platforms.cpp
+    src/ui/osk/OnScreenKeyboardController.cpp
     src/slots.cpp src/systemconfig.cpp
     src/videosystem.cpp
     src/util/AudioSystem.cpp
@@ -773,6 +781,7 @@ if(WIN32)
 endif()
 target_link_libraries(GSSquared 
     PUBLIC
+    gs2_osk
     gs2_cpu_new
     gs2_computer
     gs2_mmu
@@ -827,6 +836,7 @@ if(NOT EMSCRIPTEN)
     enable_testing()
 
     add_subdirectory(apps/adbtest)
+    add_subdirectory(apps/osktest)
 
     add_subdirectory(apps/mbtest)
 

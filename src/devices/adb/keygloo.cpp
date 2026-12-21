@@ -30,13 +30,16 @@ uint8_t keygloo_read_C000(void *context, uint32_t address) {
 uint8_t keygloo_read_C010(void *context, uint32_t address) {
     keygloo_state_t *kb_state = (keygloo_state_t *)context;
     KeyGloo *kg = kb_state->kg;
-    return kg->read_key_strobe();
+    uint8_t value = kg->read_key_strobe();
+    keygloo_update_interrupt_status(kb_state, kg);
+    return value;
 }
 
 void keygloo_write_C010(void *context, uint32_t address, uint8_t value) {
     keygloo_state_t *kb_state = (keygloo_state_t *)context;
     KeyGloo *kg = kb_state->kg;
     kg->write_key_strobe(value);
+    keygloo_update_interrupt_status(kb_state, kg);
 }
 
 uint8_t keygloo_read_C025(void *context, uint32_t address) {
@@ -138,7 +141,10 @@ void init_slot_keygloo(computer_t *computer, SlotType_t slot) {
     KeyGloo *kg = new KeyGloo(kb_state->reset_control, rom03);
     kb_state->kg = kg;
     kg->set_host_context(kb_state);
-
+    computer->mbus->send(&kg->keyboard_state);
+    keyboard_events::listen(*computer->dispatch, [kb_state](const SDL_Event &event) {
+        return keygloo_process_event(kb_state, event);
+    });
     computer->dispatch->registerHandler(SDL_EVENT_KEY_DOWN, [kb_state](const SDL_Event &event) {
         if (event.key.key == SDLK_INSERT && event.key.mod & SDL_KMOD_SHIFT) {
             char *text = SDL_GetClipboardText();
@@ -188,11 +194,18 @@ void init_slot_keygloo(computer_t *computer, SlotType_t slot) {
         }
     );
 
+    computer->register_shutdown_handler([kb_state]() {
+        delete kb_state->kg;
+        delete kb_state;
+        return true;
+    });
+
     computer->register_reset_handler([kb_state](bool cold_start) {
         if (cold_start) {
             kb_state->kg->zero_0x51();
         }
         kb_state->kg->reset();
+        keygloo_update_interrupt_status(kb_state, kb_state->kg);
         return true;
     });
 

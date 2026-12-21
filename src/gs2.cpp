@@ -28,6 +28,7 @@
 #include <SDL3/SDL_main.h>
 
 #include "gs2.hpp"
+#include "ui/osk/OnScreenKeyboardController.hpp"
 #include "platform-specific/menu.h"
 #include "Module_ID.hpp"
 #include "paths.hpp"
@@ -243,9 +244,9 @@ static bool window_has_input_focus(SDL_Window *window) {
     return (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
-// The user is still in this app if any video output window or an open debugger
-// window has input focus. Same rule as display-sleep inhibition.
+// Focus in the keyboard, debugger or any video output counts as in-app focus.
 static bool emulator_or_debugger_focused(computer_t *computer) {
+    if (osk::OnScreenKeyboardController::hasFocus()) return true;
     if (computer == nullptr) {
         return false;
     }
@@ -672,6 +673,7 @@ enum AppPhase {
 
 /* This is "application state" as passed by SDL into the various AppCallbacks routines */
 struct GS2AppState {
+    osk::OnScreenKeyboardController keyboard;
     AppPhase phase = PHASE_SYSTEM_SELECT;
 
     // Parsed from command line (persistent across system-select cycles)
@@ -1085,6 +1087,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
         computer->begin_ludicrous_calibration();
     }
     getMenuInterface()->setComputer(computer);
+    state->keyboard.attach(*computer);
 
     //computer->set_cpu(new cpu_state(platform->cpu_type));
 
@@ -1786,6 +1789,7 @@ bool transition_to_shutdown(GS2AppState *state) {
     delete osd;
     osd = nullptr;
 
+    state->keyboard.detach();
     platform_info *platform = computer->platform;
     getMenuInterface()->setComputer(nullptr);
     computer->set_system_config(nullptr);
@@ -1959,6 +1963,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_COPYRIGHT_STRING, "Copyright 2025-2026 by Jawaid Bazyar");
     SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_CREATOR_STRING, "Jawaid Bazyar");
     SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_URL_STRING, "https://github.com/jawaidbazyar/gssquared");
+    // SDL_AppEvent handles the primary close explicitly, even with other
+    // windows open. Suppress SDL's second quit when it is the last window.
+    SDL_SetHintWithPriority(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0", SDL_HINT_OVERRIDE);
     // for the scrollback in the debugger.
     SDL_SetHint(SDL_HINT_MAC_SCROLL_MOMENTUM, "1");
 
@@ -2122,6 +2129,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     }
 
     gs2_app_values.menu_event_type = SDL_RegisterEvents(1);
+    osk::OnScreenKeyboardController::initialize();
 
     // Debug print mounted media
     std::cout << "Mounted Media (" << state->disks_to_mount.size() << " disks):" << std::endl;
@@ -2218,6 +2226,27 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     GS2AppState *state = (GS2AppState *)appstate;
 
+    // The primary window also hosts the selector and editor. Use each
+    // phase's normal quit flow and leave auxiliary closes to their owners.
+    SDL_Event quit;
+    if (event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && state && state->computer) {
+        auto *video = state->computer->video_system;
+        if (video && video->window && event->window.windowID == SDL_GetWindowID(video->window)) {
+            quit = {};
+            quit.type = SDL_EVENT_QUIT;
+            quit.quit.timestamp = event->window.timestamp;
+            event = &quit;
+        }
+    }
+
+    if (state && state->phase == PHASE_EMULATION) {
+        if (event->type == gs2_app_values.menu_event_type && event->user.code == MENU_TOGGLE_OSK) {
+            state->keyboard.toggle();
+            return SDL_APP_CONTINUE;
+        }
+        if (state->keyboard.handleEvent(*event)) return SDL_APP_CONTINUE;
+    }
+
     // Let the platform menu consume the event first (Linux hamburger/right-click)
     if (handleMenuEvent(event)) return SDL_APP_CONTINUE;
 
@@ -2298,10 +2327,6 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
         }
         handle_single_event(computer, cpu, *event);
 
-        // handled in computer now
-        /* if (event->type == SDL_EVENT_QUIT) {
-            cpu->halt = HLT_USER;
-        } */
         return SDL_APP_CONTINUE;
     }
 
@@ -2433,7 +2458,7 @@ static bool should_pause_for_minimize(computer_t *computer) {
     if ((SDL_GetWindowFlags(vs->window) & SDL_WINDOW_MINIMIZED) == 0) {
         return false;
     }
-    if (vs->any_video_output_focused()) {
+    if (osk::OnScreenKeyboardController::hasFocus() || vs->any_video_output_focused()) {
         return false;
     }
     if (computer->debug_window != nullptr && computer->debug_window->window_open
@@ -2620,6 +2645,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
         computer_t *computer = state->computer;
 
 #ifndef __EMSCRIPTEN__
+        state->keyboard.refresh();
         // Opt-in: don't run the guest while minimized. SDL_AppIterate otherwise
         // spins, and a bare pause return would peg a core. Leave execution_mode
         // alone so a manual pause or debugger step is still there on restore.
@@ -2704,6 +2730,7 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result) {
 #endif
     if (!state) return;
 
+    state->keyboard.detach();
     // Stop the debug protocol thread before tearing down computer/SDL objects;
     // otherwise the bridge thread can race AppQuit and trip SDL object asserts.
     if (state->debug_protocol) {
