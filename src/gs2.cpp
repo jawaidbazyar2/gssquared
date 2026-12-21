@@ -1764,7 +1764,7 @@ static bool web_bram_dirty(const GS2AppState *state) {
 /*
  * Clean up emulation state and transition to system select or exit.
  */
-void transition_to_shutdown(GS2AppState *state) {
+bool transition_to_shutdown(GS2AppState *state) {
 #ifndef __EMSCRIPTEN__
     clear_pack_fetch(state);
 #endif
@@ -1823,6 +1823,7 @@ void transition_to_shutdown(GS2AppState *state) {
 
     // Recreate AssetAtlas with the new renderer
     state->aa = new AssetAtlas_t(vs->renderer, "img/atlas.png");
+    if (!state->aa->is_valid()) return false;
     state->aa->set_elements(MainAtlas_count, asset_rects);
 
     state->select_system = new SelectSystem(vs, state->aa);
@@ -1841,6 +1842,7 @@ void transition_to_shutdown(GS2AppState *state) {
     state->persist_config.reset();
     state->disks_to_mount.clear();
     state->auto_launched = false;
+    return true;
 }
 
 #ifndef __EMSCRIPTEN__
@@ -1981,14 +1983,11 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     };
 
     if (isatty(fileno(stdin)) || argc > 1) {
-        // argc>1: scripted/CLI launch (often no TTY) still needs program-files
-        // resource paths (…/resources/) so fonts and ROMs resolve.
         gs2_app_values.console_mode = true;
     }
-    Paths::initialize(gs2_app_values.console_mode);
+    Paths::initialize();
 
-    gs2_app_values.base_path = get_base_path(gs2_app_values.console_mode);
-    printf("base_path: %s\n", gs2_app_values.base_path.c_str());
+    printf("base_path: %s\n", Paths::resource("").c_str());
     gs2_app_values.pref_path = get_pref_path();
     printf("pref_path: %s\n", gs2_app_values.pref_path.c_str());
 
@@ -2150,6 +2149,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     initMenu(vs->window);
 
     state->aa = new AssetAtlas_t(vs->renderer, "img/atlas.png");
+    if (!state->aa->is_valid()) {
+        *appstate = state; // SDL_AppQuit releases the partially initialized application.
+        return SDL_APP_FAILURE;
+    }
     state->aa->set_elements(MainAtlas_count, asset_rects);
 
     state->select_system = new SelectSystem(vs, state->aa);
@@ -2655,7 +2658,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
                 const std::string path = std::move(state->pending_config_path);
                 state->pending_config_path.clear();
                 state->switch_after_halt = false;
-                transition_to_shutdown(state);
+                if (!transition_to_shutdown(state)) return SDL_APP_FAILURE;
                 std::string error;
                 if (!launch_config_and_emulate(state, path, true, error)) {
                     std::string diag = "Failed to load system config '" + path + "':\n" + error;
@@ -2685,7 +2688,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
                 }
                 return SDL_APP_SUCCESS;
             }
-            transition_to_shutdown(state);
+            if (!transition_to_shutdown(state)) return SDL_APP_FAILURE;
         }
         return SDL_APP_CONTINUE;
     }

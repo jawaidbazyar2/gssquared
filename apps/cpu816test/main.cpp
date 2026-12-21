@@ -128,8 +128,7 @@ int main(int argc, char **argv) {
     printf("Starting CPU test...\n");
 
 
-    gs2_app_values.base_path = "./";
-    gs2_app_values.pref_path = gs2_app_values.base_path;
+    gs2_app_values.pref_path = "./";
     gs2_app_values.console_mode = false;
 
 // create MMU, map all pages to our "ram"

@@ -50,6 +50,19 @@ static bool load_and_check(const std::filesystem::path& path, bool quiet) {
         } \
     } while (0)
 
+static bool test_shipped_resources() {
+    for (const char *stub : {"img/atlas.png", "fonts/OpenSans-Regular.ttf", "roms/apple2e_enh/char.rom"}) {
+        const auto path = Paths::resource(stub);
+        std::string legacy;
+        Paths::calc_base(legacy, stub);
+        CHECK(path == legacy, "resource lookup differs for " << stub);
+        const auto file = std::filesystem::u8path(path);
+        CHECK(file.is_absolute() && std::ifstream(file, std::ios::binary).good(),
+              "cannot open " << stub << " at " << path);
+    }
+    return true;
+}
+
 static bool test_minimal() {
     const auto path = fixture_dir() / "MinimalIIe.gs2";
     SystemConfig config;
@@ -555,6 +568,7 @@ static bool run_self_tests() {
         bool (*fn)();
     };
     static const test_fn tests[] = {
+        {"shipped_resources", test_shipped_resources},
         {"minimal", test_minimal},
         {"apple2plus", test_apple2plus},
         {"platforms", test_platforms},
@@ -600,7 +614,7 @@ static bool run_self_tests() {
 }
 
 int main(int argc, char* argv[]) {
-    Paths::initialize(true);
+    Paths::initialize();
 
     if (argc >= 2 && std::string(argv[1]) == "--self-test") {
         return run_self_tests() ? EXIT_SUCCESS : EXIT_FAILURE;

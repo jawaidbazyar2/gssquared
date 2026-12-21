@@ -1333,8 +1333,7 @@ int main(int argc, char **argv) {
         trace_on = atoi(argv[1]);
     }
 
-    gs2_app_inues.base_path = "./";
-    gs2_app_inues.pref_path = gs2_app_inues.base_path;
+    gs2_app_inues.pref_path = "./";
     gs2_app_inues.console_mode = false;
 
 

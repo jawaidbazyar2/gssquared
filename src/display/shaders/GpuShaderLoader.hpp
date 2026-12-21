@@ -5,10 +5,10 @@
 #include <string>
 #include <vector>
 
-// Load a UTF-8 text file relative to gs2_app_values.base_path.
+// Load a UTF-8 text file from a resource stub.
 bool load_resource_text(const char *relative_path, std::string &out);
 
-// Load a binary file relative to gs2_app_values.base_path (DXIL, SPIR-V, etc.).
+// Load a binary file from a resource stub (DXIL, SPIR-V, etc.).
 bool load_resource_bytes(const char *relative_path, std::vector<uint8_t> &out);
 
 // Load shader code from a resource path and create an SDL_GPUShader.

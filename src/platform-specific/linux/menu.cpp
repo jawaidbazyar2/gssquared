@@ -12,6 +12,7 @@
 #include "util/CheckForUpdates.hpp"
 #include "util/MenuInterface.h"
 #include "gs2.hpp"
+#include "paths.hpp"
 
 static constexpr float MENU_FONT_SIZE = 20.0f;
 
@@ -497,7 +498,7 @@ void initMenu(SDL_Window *window)
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange; // don't let ImGui hide the cursor
 
     // Load project font at a comfortable size; fall back to built-in if not found
-    std::string font_path = gs2_app_values.base_path + "fonts/OpenSans-Regular.ttf";
+    std::string font_path = Paths::resource("fonts/OpenSans-Regular.ttf");
     ImFont *font = io.Fonts->AddFontFromFileTTF(font_path.c_str(), MENU_FONT_SIZE);
     if (!font) {
         SDL_Log("initMenu: could not load %s, using default font", font_path.c_str());

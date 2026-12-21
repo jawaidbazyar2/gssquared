@@ -615,7 +615,7 @@ add_library(gs2_ntsc
     src/display/PhosphorPersist.cpp
 )
 
-target_link_libraries(gs2_displaypp PUBLIC gs2_ntsc)
+target_link_libraries(gs2_displaypp PUBLIC gs2_ntsc gs2_paths)
 
 #add_library(gs2_diskii src/devices/diskii/ndiskii.cpp)
 
@@ -722,7 +722,7 @@ if(WIN32)
     target_link_libraries(gs2_debugger ws2_32)
 endif()
 # Connections.cpp constructs SerialDevice subclasses; link after gs2_util for GNU ld.
-target_link_libraries(gs2_util PUBLIC gs2_serial_devices ${GS2_SDL3} ${GS2_SDL3_TTF} gs2_toml)
+target_link_libraries(gs2_util PUBLIC gs2_paths gs2_serial_devices ${GS2_SDL3} ${GS2_SDL3_TTF} gs2_toml)
 target_link_libraries(gs2_computer ${GS2_SDL3_TTF})
 target_link_libraries(gs2_cpu gs2_trace)
 target_link_libraries(gs2_mmu gs2_trace gs2_cpu)
@@ -1306,6 +1306,8 @@ if((UNIX) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT EMSCRIPTEN)
         set(GS2_GNU_INSTALL_DIRS ON)
         include(GNUInstallDirs)
         set(GS2_INSTALL_DATADIR "${CMAKE_INSTALL_DATADIR}/GSSquared")
+        file(RELATIVE_PATH GS2_RELATIVE_DATADIR "${CMAKE_INSTALL_FULL_BINDIR}"
+            "${CMAKE_INSTALL_FULL_DATADIR}/GSSquared")
         install(TARGETS GSSquared
             TYPE RUNTIME
             COMPONENT Runtime
