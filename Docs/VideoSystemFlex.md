@@ -131,7 +131,7 @@ Videosystem walks outputs for:
 - Event dispatch: window ID → that output’s filter, then the usual sys / OSD / Apple path on the primary
 - Present (see §5)
 
-Closing the **primary** window is still quit (or the existing close flow). Closing a **secondary** video output is delivered to the card that registered it; default is unregister and hide, not quit.
+Closing the **primary** window runs the normal quit flow even when the debugger, on-screen keyboard or another display is open. `SDL_AppEvent` routes the primary window ID explicitly. SDL’s automatic last-window quit is disabled to avoid duplicate prompts. Closing a **secondary** video output notifies the card that registered it and removes only that output. The debugger and on-screen keyboard handle their own close requests.
 
 ## 4. Layers (compositor, per output)
 

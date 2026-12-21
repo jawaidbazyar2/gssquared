@@ -22,6 +22,7 @@
 #include <SDL3_image/SDL_image.h>
 
 #include "gs2.hpp"
+#include "paths.hpp"
 #include "AssetAtlas.hpp"
 #include "util/dialog.hpp"
 #include "devices/displaypp/RGBA.hpp"
@@ -31,27 +32,26 @@ AssetAtlas_t::AssetAtlas_t(SDL_Renderer *renderer, const char *path, int target_
     elementCount = 1;
     elements = &default_element;
 
-    std::string filename_t;
-    filename_t.assign(gs2_app_values.base_path);
-    filename_t.append(path);
-
-    SDL_Surface* original = IMG_Load(filename_t.c_str());
+    const std::string filename = Paths::resource(path);
+    SDL_Surface* original = IMG_Load(filename.c_str());
     if (!original) {
-        char error_message[256];
-        snprintf(error_message, sizeof(error_message), "Failed to load image: %s", path);
-        system_failure(error_message);
+        system_failure(("Failed to load image: " + filename + "\n" + SDL_GetError()).c_str());
+        return;
     }
-    
+
     if (target_w > 0 && target_h > 0) {
         SDL_Surface* scaled = SDL_CreateSurface(target_w, target_h, PIXEL_FORMAT);
-        SDL_BlitSurfaceScaled(original, NULL, scaled, NULL, SDL_SCALEMODE_LINEAR);
-        image = SDL_CreateTextureFromSurface(renderer, scaled);
-        SDL_DestroySurface(scaled);
+        if (scaled) {
+            if (SDL_BlitSurfaceScaled(original, NULL, scaled, NULL, SDL_SCALEMODE_LINEAR))
+                image = SDL_CreateTextureFromSurface(renderer, scaled);
+            SDL_DestroySurface(scaled);
+        }
         default_element = {0, 0, (float)target_w, (float)target_h};
     } else {
         image = SDL_CreateTextureFromSurface(renderer, original);
         default_element = {0, 0, (float)original->w, (float)original->h};
     }
+    if (!image) system_failure(("Failed to create texture: " + filename + "\n" + SDL_GetError()).c_str());
     SDL_DestroySurface(original);
 };
 

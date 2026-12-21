@@ -128,6 +128,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)joyportSelect:(id)sender;
 - (void)appleKeyLayout:(id)sender;
 - (void)toggleDeleteAsBackspace:(id)sender;
+- (void)toggleKeyboardWindow:(id)sender;
 - (void)toggleDisconnectedWhenNoGamepad:(id)sender;
 - (void)monitorComposite:(id)sender;
 - (void)monitorGSRGB:(id)sender;
@@ -214,6 +215,10 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 		[menuItem setState:([menuItem tag] == current) ? NSControlStateValueOn : NSControlStateValueOff];
 		return getMenuInterface()->isEmulationRunning()
 			&& getMenuInterface()->getCurrentControllerMode() == 2;
+	}
+	if (menuItem.action == @selector(toggleKeyboardWindow:)) {
+		[menuItem setState:getMenuInterface()->keyboardWindowOpen() ? NSControlStateValueOn : NSControlStateValueOff];
+		return getMenuInterface()->canShowKeyboardWindow();
 	}
 	if (menuItem.action == @selector(toggleDeleteAsBackspace:)) {
 		[menuItem setState:getMenuInterface()->getDeleteAsBackspace() ? NSControlStateValueOn : NSControlStateValueOff];
@@ -342,6 +347,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 	getMenuInterface()->setJoyportSelect((int)[item tag]);
 }
 
+- (void)toggleKeyboardWindow:(id)sender { getMenuInterface()->toggleKeyboardWindow(); (void)sender; }
 - (void)toggleDeleteAsBackspace:(id)sender { getMenuInterface()->toggleDeleteAsBackspace(); (void)sender; }
 
 - (void)appleKeyLayout:(id)sender {
@@ -898,6 +904,12 @@ static void setupMenus(void) {
 		keyEquivalent:@""] autorelease];
 	[deleteAsBackspaceItem setTarget:sMenuHandler];
 	[keyboardMenu addItem:deleteAsBackspaceItem];
+	NSMenuItem *keyboardWindowItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Show IIgs Keyboard", nil)
+		       action:@selector(toggleKeyboardWindow:)
+		keyEquivalent:@""] autorelease];
+	[keyboardWindowItem setTarget:sMenuHandler];
+	[keyboardMenu addItem:keyboardWindowItem];
 
 	NSMenuItem *keyboardMenuItem = [[[NSMenuItem alloc]
 		initWithTitle:NSLocalizedString(@"Keyboard", nil)

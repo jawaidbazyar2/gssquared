@@ -325,8 +325,8 @@ video_system_t::video_system_t(computer_t *computer) {
     });
 
     // Closing a secondary video window notifies its owner and removes the
-    // output without quitting the emulator. Primary close stays on the existing
-    // quit path.
+    // output without quitting the emulator. SDL_AppEvent routes primary
+    // closes through the normal quit flow before dispatch.
     computer->sys_event->registerHandler(SDL_EVENT_WINDOW_CLOSE_REQUESTED, [this](const SDL_Event &event) {
         video_output_t *out = find_output_by_window_id(event.window.windowID);
         if (out && !out->primary) {

@@ -11,3 +11,6 @@ if(APPLE)
         "-framework Cocoa"
     )
 endif()
+
+add_executable(adb_layouts layouts.cpp)
+add_test(NAME adb_layouts COMMAND adb_layouts)

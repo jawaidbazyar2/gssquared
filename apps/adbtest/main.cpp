@@ -52,8 +52,7 @@ void get_display_modes(SDL_DisplayID did) {
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     SDL_Init(SDL_INIT_VIDEO);
 
-    gs2_app_values.base_path = "./assets/";
-    gs2_app_values.pref_path = gs2_app_values.base_path;
+    gs2_app_values.pref_path = "./assets/";
     gs2_app_values.console_mode = false;
 
     SDL_Window *window = SDL_CreateWindow("DisplayPP Test Harness", 800, 600, SDL_WINDOW_RESIZABLE);

@@ -90,6 +90,7 @@ typedef struct gamec_state_t {
     // ~100ms @ 1MHz on II/IIe; ~200ms @ 2.8MHz on IIgs (ROM self-test is slower).
     uint64_t joyport_suspend_cycles = 100000;
 
+    int mouse_paddle_x = 128, mouse_paddle_y = 128;
     int mouse_wheel_pos_0; // only one wheel per mouse.
     int paddle_flip_01;
 

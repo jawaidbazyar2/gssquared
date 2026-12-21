@@ -228,6 +228,11 @@ static void updatePopupState(HMENU popup)
         int n = GetMenuItemCount(g_keyboardMenu);
         for (int i = 0; i < n; ++i) {
             int id = static_cast<int>(getItemId(g_keyboardMenu, i));
+            if (id == MENU_TOGGLE_OSK) {
+                setItemCheck(g_keyboardMenu, i, mi->keyboardWindowOpen());
+                setItemEnable(g_keyboardMenu, i, mi->canShowKeyboardWindow());
+                continue;
+            }
             if (id == MENU_DELETE_AS_BACKSPACE) {
                 setItemCheck(g_keyboardMenu, i, mi->getDeleteAsBackspace());
                 setItemEnable(g_keyboardMenu, i, mi->canToggleDeleteAsBackspace());
@@ -534,6 +539,7 @@ static void dispatchCommand(UINT id)
     case MENU_CONTROLLER_JOYPORT_CENTER: mi->setJoyportSelect(1); return;
     case MENU_CONTROLLER_JOYPORT_RIGHT:  mi->setJoyportSelect(2); return;
 
+    case MENU_TOGGLE_OSK:             mi->toggleKeyboardWindow(); return;
     case MENU_DELETE_AS_BACKSPACE:    mi->toggleDeleteAsBackspace(); return;
     case MENU_APPLE_KEYS_COMMAND:     mi->setAppleKeyLayout(0); return;
     case MENU_APPLE_KEYS_ALT:         mi->setAppleKeyLayout(1); return;
@@ -716,6 +722,7 @@ static void setupMenus()
     AppendMenuW(g_keyboardMenu, MF_STRING, MENU_APPLE_KEYS_LEFT_OPTION, L"Left Option = Open Apple");
     AppendMenuW(g_keyboardMenu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(g_keyboardMenu, MF_STRING, MENU_DELETE_AS_BACKSPACE, L"Delete as Backspace");
+    AppendMenuW(g_keyboardMenu, MF_STRING, MENU_TOGGLE_OSK, L"Show IIgs Keyboard");
     AppendMenuW(g_settingsPopup, MF_STRING | MF_POPUP,
                 reinterpret_cast<UINT_PTR>(g_keyboardMenu), L"Keyboard");
 

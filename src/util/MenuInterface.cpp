@@ -1,4 +1,5 @@
 #include "util/MenuInterface.h"
+#include "util/KeyboardEvents.hpp"
 #include "util/Gs2Pack.hpp"
 #include "gs2.hpp"
 #include "NClock.hpp"
@@ -311,6 +312,18 @@ void MenuInterface::setJoyportSelect(int select) {
 
 int MenuInterface::getJoyportSelect() {
 	return (int)get_joyport_select();
+}
+
+bool MenuInterface::canShowKeyboardWindow() const {
+	return keyboard_events::down && canOpenControlPanel();
+}
+
+bool MenuInterface::keyboardWindowOpen() const {
+	return keyboard_events::source != 0;
+}
+
+void MenuInterface::toggleKeyboardWindow() {
+	if (canShowKeyboardWindow()) pushMenuEvent(MENU_TOGGLE_OSK);
 }
 
 bool MenuInterface::canToggleDeleteAsBackspace() const {

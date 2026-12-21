@@ -351,7 +351,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
 [ ] IIgs Virtual Memory: memory protection, paging
 
-[ ] IIgs other foreign language keyboard layouts
+[x] IIgs other foreign language keyboard layouts ([mapping and tests](KeyboardShortcuts.md#apple-iigs-adb))
 
 [ ] IIgs ADB - emulate the microcontroller itself
 

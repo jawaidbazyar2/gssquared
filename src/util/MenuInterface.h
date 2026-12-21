@@ -80,6 +80,9 @@ public:
 	void setJoyportSelect(int select);
 	void setAppleKeyLayout(int layout);
 	void toggleDeleteAsBackspace();
+	void toggleKeyboardWindow();
+	bool canShowKeyboardWindow() const;
+	bool keyboardWindowOpen() const;
 
 	int  getCurrentSpeed();
 	int  getCurrentMonitor();
