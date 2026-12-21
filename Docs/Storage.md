@@ -48,7 +48,9 @@ Click a disk drive that you want to mount a disk on. If a disk is already mounte
 
 If the disk is a 5.25 and has been modified, you will be asked if you want to Save or Discard changes, or Cancel the unmount.
 
-Clicking on an unmounted drive, will present your system's file picker, and you can then select a disk image.
+Click an empty drive to open the file picker. GSSquared remembers the last image across drives. Your operating system determines whether the picker highlights that file.
+
+On macOS, Windows, and Linux, you can select several images at once for an empty BazFast icon. GSSquared mounts them in alphabetical order by filename, ignoring case. Each image gets its own SmartPort unit, and clicking the icon again ejects the whole group. Partition maps keep their internal order.
 
 If the disk image is not compatible with that drive, you will see an error at the top of the screen.
 

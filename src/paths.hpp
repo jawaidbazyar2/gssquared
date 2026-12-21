@@ -46,8 +46,8 @@ class Paths {
         /**
          * Platform-adjusted default_location for SDL open dialogs given a stored
          * last path (file or directory). Empty input → empty output.
-         * Windows: full file path when known; directory with trailing sep otherwise.
-         * macOS/Linux: directory only.
+         * Keep an existing filename, otherwise return the closest existing
+         * directory with a trailing separator for SDL.
          */
         static std::string adapt_open_dialog_location(const std::string& stored_path);
 

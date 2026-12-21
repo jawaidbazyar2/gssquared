@@ -317,7 +317,7 @@ When closing an item, prefer also updating the source doc checkbox (and closing 
 
 ## V1.x Features
 
-The goal of 1.X train features is: only one major feature per release. Slow the Releases to maybe 6 or 4 per year (maybe 4) so I can reduce the time I'm spending on the emulator.
+The goal of 1.X train features is: only one major feature per release. (ok, well I blew that up, lol) Slow the Releases to maybe 6 or 4 per year (maybe 4) so I can reduce the time I'm spending on the emulator.
 
 Shaders Galore to move a lot of rendering into GPU:
 

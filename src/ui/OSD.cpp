@@ -74,57 +74,37 @@
 #include "StorageButtonFactory.hpp"
 #include "version.h"
 
-// we need to use data passed to us, and pass it to the ShowOpenFileDialog, so when the file select event
-// comes back later, we know which drive this was for.
-// TODO: only allow one of these to be open at a time. If one is already open, disregard.
+namespace {
 
-struct diskii_callback_data_t {
+struct DiskDialog {
     OSD *osd;
+    std::weak_ptr<int> lifetime;
     storage_key_t key;
+    std::vector<std::string> paths;
 };
 
-struct diskii_modal_callback_data_t {
-    OSD *osd;
-    ModalContainer_t *container;
-    storage_key_t key;
-};
-
-/** handle file dialog callback — userdata is owned by the caller, not freed here */
-static void /* SDLCALL */ file_dialog_callback(void* userdata, const char* const* filelist, int filter)
-{
-     diskii_callback_data_t *data = (diskii_callback_data_t *)userdata;
-
-    OSD *osd = data->osd;
-    osd->set_raise_window();
-
-    // SDL: NULL = error; non-NULL with filelist[0] == NULL = cancel (portal uses { NULL })
-    if (!filelist || !filelist[0]) return;
-
-    // returns callback: /Users/bazyar/src/AppleIIDisks/33master.dsk when selecting
-    // a disk image file.
-    printf("file_dialog_callback: %s\n", filelist[0]);
-
-    SystemSettings::instance().remember_file_dialog_selection(FileDialogKind::Disk, filelist[0]);
-    
-    // 1. unmount current image (if present).
-    // 2. mount new image.
-
-    disk_mount_t dm;
-    dm.filename = strndup(filelist[0], 1024);
-    dm.slot = data->key.slot;
-    dm.drive = data->key.drive;   
-    bool result = osd->computer->mounts->mount_media(dm);
-    if (!result) {
-        osd->set_heads_up_message("Failed to mount media", 512);
+void file_dialog_callback(void *userdata, const char *const *files, int) {
+    auto *data = static_cast<DiskDialog *>(userdata);
+    // SDL owns the filenames and may invoke this callback on another thread.
+    if (files) {
+        for (; *files; ++files) data->paths.emplace_back(*files);
     }
+    if (!SDL_RunOnMainThread([](void *arg) {
+        std::unique_ptr<DiskDialog> result(static_cast<DiskDialog *>(arg));
+        if (result->lifetime.expired()) return;
+        OSD *osd = result->osd;
+        osd->set_raise_window();
+        if (result->paths.empty()) return;
 
+        SystemSettings::instance().remember_file_dialog_selection(
+            FileDialogKind::Disk, result->paths.back());
+        if (!osd->computer->mounts->mount_selection(result->key, std::move(result->paths))) {
+            osd->set_heads_up_message("Failed to mount media", 512);
+        }
+    }, data, false)) delete data;
 }
 
-/** Wrapper used when userdata was heap-allocated: delegates then frees. */
-static void menu_file_dialog_callback(void* userdata, const char* const* filelist, int filter) {
-    file_dialog_callback(userdata, filelist, filter);
-    delete (diskii_callback_data_t*)userdata;
-}
+}  // namespace
 
 void OSD::open_file_dialog(storage_key_t key) {
     if (gs2pack::active() != nullptr) {
@@ -136,29 +116,28 @@ void OSD::open_file_dialog(storage_key_t key) {
 }
 
 void OSD::open_local_file_dialog(storage_key_t key) {
-    static const SDL_DialogFileFilter filters[] = {
-        { "Disk Images",  "do;po;woz;dsk;hdv;2mg;img;hda" },
-        //{ "Partition Maps", "pmap" }, // this doesn't go here.
-        { "All files",   "*" }
-    };
-
-    diskii_callback_data_t *data = new diskii_callback_data_t();
-    data->osd = this;
-    data->key = key;
-
+    const auto id = computer->get_system()->slot_devices[key.slot];
+    const bool bazfast = id == DEVICE_ID_PD_BLOCK3;
+    const bool block = bazfast || id == DEVICE_ID_PD_BLOCK2 || id == DEVICE_ID_PRODOS_BLOCK;
+    auto *data = new DiskDialog{this, dialog_lifetime_, key, {}};
 #if defined(__EMSCRIPTEN__)
-    web_open_file_dialog(menu_file_dialog_callback, data,
-        ".do,.po,.woz,.dsk,.hdv,.2mg,.img,.hda");
+    web_open_file_dialog(file_dialog_callback, data, block
+        ? ".po,.dsk,.hdv,.2mg,.img,.hda,.pmap,.iso"
+        : ".do,.po,.woz,.dsk,.hdv,.2mg,.img,.hda");
 #else
+    static const SDL_DialogFileFilter floppy_filters[] = {
+        { "Disk Images", "do;po;woz;dsk;hdv;2mg;img;hda" },
+        { "All files", "*" }
+    };
+    static const SDL_DialogFileFilter block_filters[] = {
+        { "Disk Images", "po;dsk;hdv;2mg;img;hda;pmap;iso" },
+        { "All files", "*" }
+    };
+    const auto &filters = block ? block_filters : floppy_filters;
     const std::string last_path =
         SystemSettings::instance().get_file_dialog_default_location(FileDialogKind::Disk);
-    SDL_ShowOpenFileDialog(menu_file_dialog_callback,
-        data,
-        get_window(),
-        filters,
-        sizeof(filters)/sizeof(SDL_DialogFileFilter),
-        last_path.empty() ? nullptr : last_path.c_str(),
-        false);
+    SDL_ShowOpenFileDialog(file_dialog_callback, data, get_window(),
+        filters, SDL_arraysize(filters), last_path.empty() ? nullptr : last_path.c_str(), bazfast);
 #endif
 }
 
@@ -191,7 +170,7 @@ void OSD::open_host_fst_folder_dialog() {
 #if defined(__EMSCRIPTEN__)
     set_heads_up_message("Host FST folder picker unavailable", 120);
 #else
-    auto *data = new host_fst_dialog_data_t{this, host_dialog_lifetime_, {}};
+    auto *data = new host_fst_dialog_data_t{this, dialog_lifetime_, {}};
     const std::string current = hostfst_resolved_dir();
     const std::string loc = Paths::adapt_open_dialog_location(current);
     SDL_ShowOpenFolderDialog(host_fst_folder_dialog_callback,
@@ -214,51 +193,6 @@ void handle_disk_toggle(computer_t *computer, OSD *osd, storage_key_t key) {
     }
     osd->open_file_dialog(key);
 }
-
-void diskii_button_click(void *userdata) {
-    diskii_callback_data_t *data = (diskii_callback_data_t *)userdata;
-    handle_disk_toggle(data->osd->computer, data->osd, data->key);
-}
-
-// TODO: not unidisk, actually BazFast
-void bazfast_button_click(void *userdata) {
-    diskii_callback_data_t *data = (diskii_callback_data_t *)userdata;
-    OSD *osd = data->osd;
-
-    if (osd->computer->mounts->media_status(data->key).is_mounted) {
-        disk_mount_t dm;
-        osd->computer->mounts->unmount_media(data->key, DISCARD); // TODO: we write blocks as we go, there is nothing to 'save' here.
-        return;
-    }
-    
-    static const SDL_DialogFileFilter filters[] = {
-        { "Disk Images",  "po;dsk;hdv;2mg;img;hda;pmap;iso" },
-        { "All files",   "*" }
-    };
-
-    printf("unidisk button clicked\n");
-    if (gs2pack::active() != nullptr) {
-        osd->open_file_dialog(data->key);
-        delete data;
-        return;
-    }
-#if defined(__EMSCRIPTEN__)
-    web_open_file_dialog(file_dialog_callback, userdata,
-        ".po,.dsk,.hdv,.2mg,.img,.hda,.pmap,.iso");
-#else
-    const std::string last_path =
-        SystemSettings::instance().get_file_dialog_default_location(FileDialogKind::Disk);
-    SDL_ShowOpenFileDialog(file_dialog_callback, 
-        userdata, 
-        osd->get_window(),
-        filters,
-        sizeof(filters)/sizeof(SDL_DialogFileFilter),
-        last_path.empty() ? nullptr : last_path.c_str(),
-        false);
-#endif
-}
-
-/** -------------------------------------------------------------------------------------------------- */
 
 SDL_Window* OSD::get_window() { 
     return window; 
@@ -336,11 +270,7 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
     drive_container->size(400, panel_height);
     drive_container->set_button_style(DS);
     drive_container->set_click_handler([this](StorageButton *button, const SDL_Event&) {
-        const storage_key_t key = button->get_key();
-        void (*click_fn)(void*) = (button->get_drive_type() == DRIVE_TYPE_PRODOS_BLOCK)
-            ? bazfast_button_click
-            : diskii_button_click;
-        click_fn(new diskii_callback_data_t{this, key});
+        handle_disk_toggle(this->computer, this, button->get_key());
     });
 
     std::vector<drive_spec_t> drive_specs;

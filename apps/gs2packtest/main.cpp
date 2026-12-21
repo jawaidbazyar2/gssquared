@@ -283,12 +283,19 @@ static bool test_pack_urls() {
     CHECK(path == "/tmp/a.gs2pack", path);
     CHECK(!gs2url::decode_file_url("/tmp/a.gs2pack", path), "plain path is not a file url");
 
-    const std::string cache = gs2url::pack_cache_file(url);
-    CHECK(cache.find("Library/Caches/GSSquared/packs") != std::string::npos, cache);
-    CHECK(cache.size() >= url.cache_name.size()
-              && cache.compare(cache.size() - url.cache_name.size(), url.cache_name.size(),
-                               url.cache_name) == 0,
-          "cache file uses the cache name");
+    const std::filesystem::path cache = gs2url::pack_cache_file(url);
+    const auto directory = cache.parent_path().generic_string();
+#if defined(__APPLE__)
+    const std::string suffix = "/Library/Caches/GSSquared/packs";
+#elif defined(_WIN32)
+    const std::string suffix = "/GSSquared/packs";
+#else
+    const std::string suffix = "/gssquared/packs";
+#endif
+    CHECK(directory.size() >= suffix.size()
+              && directory.compare(directory.size() - suffix.size(), suffix.size(), suffix) == 0,
+          cache);
+    CHECK(cache.filename() == url.cache_name, "cache file uses the cache name");
 
     const auto dir = std::filesystem::temp_directory_path() / "gs2packtest-token";
     std::filesystem::remove_all(dir);

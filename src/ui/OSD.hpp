@@ -157,7 +157,7 @@ protected:
     }; */
 
     Style_t ModalStyle = dialog_panel_style();
-    std::shared_ptr<int> host_dialog_lifetime_ = std::make_shared<int>(0);
+    std::shared_ptr<int> dialog_lifetime_ = std::make_shared<int>(0);
     
 public:
     /**

@@ -79,6 +79,9 @@ protected:
 public:
     Mounts() {}
     bool mount_media(disk_mount_t disk_mount, bool force_write_protected = false);
+    // Submit all selected images as one group under a single drive icon.
+    bool mount_selection(storage_key_t key, std::vector<std::string> paths,
+                         bool force_write_protected = false);
     bool unmount_media(storage_key_t key, unmount_action_t action);
     /** Write a mounted image back to its file and leave it mounted. */
     bool writeback_media(storage_key_t key);

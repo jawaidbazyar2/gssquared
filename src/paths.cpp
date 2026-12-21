@@ -59,19 +59,6 @@ std::string path_as_directory(const std::string& stored) {
     return dir.lexically_normal().string();
 }
 
-#if defined(_WIN32)
-std::string ensure_trailing_sep(std::string dir) {
-    if (dir.empty()) {
-        return dir;
-    }
-    const char last = dir.back();
-    if (last != '\\' && last != '/') {
-        dir.push_back('\\');
-    }
-    return dir;
-}
-#endif
-
 /** Join dir/file with the native separator (SDL folders already have a trailing sep). */
 std::string join_under(const std::string& dir, const std::string& file) {
     if (file.empty()) {
@@ -264,18 +251,26 @@ std::string Paths::adapt_open_dialog_location(const std::string& stored_path) {
         return {};
     }
 
-#if defined(_WIN32)
-    // Windows: full file path pre-fills the name; directory-only needs a trailing sep.
+    namespace fs = std::filesystem;
     std::error_code ec;
-    if (std::filesystem::is_directory(std::filesystem::path(stored_path), ec) ||
-        stored_path.back() == '\\' || stored_path.back() == '/') {
-        return ensure_trailing_sep(path_as_directory(stored_path));
+    fs::path path(stored_path);
+    if (fs::is_regular_file(path, ec)) {
+        return path.make_preferred().string();
     }
-    return stored_path;
-#else
-    // macOS / Linux open dialogs take a folder.
-    return path_as_directory(stored_path);
-#endif
+
+    // SDL interprets the last component as a filename without a trailing separator.
+    // If the last selection disappeared, start in its nearest existing directory.
+    while (!path.empty()) {
+        if (fs::is_directory(path, ec)) {
+            path /= "";
+            return path.make_preferred().string();
+        }
+        if (path == path.root_path()) {
+            break;
+        }
+        path = path.parent_path();
+    }
+    return {};
 }
 
 std::string Paths::make_save_dialog_location(const std::string& last_config_path,

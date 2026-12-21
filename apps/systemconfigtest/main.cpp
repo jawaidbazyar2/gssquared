@@ -29,6 +29,11 @@ static std::filesystem::path fixture_dir() {
     return dir;
 }
 
+static std::string read_config_file(const std::filesystem::path& path) {
+    std::ifstream in(path);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
 static bool load_and_check(const std::filesystem::path& path, bool quiet) {
     SystemConfig config;
     std::string error;
@@ -78,9 +83,7 @@ static bool test_speed_display() {
     const auto tmp = std::filesystem::temp_directory_path() / "gssquared_speed_display_roundtrip.gs2";
     CHECK(config.save(tmp.string(), error), "save: " << error);
 
-    std::ifstream in(tmp);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_config_file(tmp);
     CHECK(contents.find("speed = \"7.159mhz\"") != std::string::npos, "wrote speed");
     CHECK(contents.find("display = \"rgb\"") != std::string::npos, "wrote display");
 
@@ -100,9 +103,7 @@ static bool test_save_omits_unset_speed_display() {
 
     const auto tmp = std::filesystem::temp_directory_path() / "gssquared_omit_speed_display.gs2";
     CHECK(config.save(tmp.string(), error), "save: " << error);
-    std::ifstream in(tmp);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_config_file(tmp);
     CHECK(contents.find("speed") == std::string::npos, "did not invent speed");
     CHECK(contents.find("display") == std::string::npos, "did not invent display");
     std::filesystem::remove(tmp);
@@ -160,9 +161,7 @@ static bool test_save_relative_paths() {
     std::string error;
     CHECK(config.save(gs2.string(), error), "save same-dir relative: " << error);
 
-    std::ifstream in(gs2);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_config_file(gs2);
     CHECK(contents.find("image = \"disks/game.woz\"") != std::string::npos,
           "saved relative image, got:\n" << contents);
 
@@ -175,9 +174,7 @@ static bool test_save_relative_paths() {
     mount.filename = sibling.string();
     config.set_from_parts(sc, {mount}, {});
     CHECK(config.save(gs2.string(), error), "save parent-relative: " << error);
-    std::ifstream in2(gs2);
-    const std::string contents2((std::istreambuf_iterator<char>(in2)),
-                                std::istreambuf_iterator<char>());
+    const std::string contents2 = read_config_file(gs2);
     CHECK(contents2.find("image = \"../gssquared_relpath_other/vol.po\"") != std::string::npos,
           "saved ../ relative image, got:\n" << contents2);
 
@@ -209,9 +206,7 @@ static bool test_bram_roundtrip() {
     std::string error;
     CHECK(config.save(tmp.string(), error), "save bram: " << error);
 
-    std::ifstream in(tmp);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_config_file(tmp);
     const auto bram_at = contents.find("bram = \"");
     const auto cards_at = contents.find("[[cards]]");
     CHECK(bram_at != std::string::npos, "wrote bram field");
