@@ -1244,7 +1244,7 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
             } else {
                 const int ax = static_cast<int>(std::lround(gx));
                 const int ay = static_cast<int>(std::lround(gy));
-                const int xmax = keygloo_mouse_sync::shr_320_mode(computer) ? 319 : 639;
+                const int xmax = keygloo_mouse_sync::desktop_320_mode(computer) ? 319 : 639;
                 if (ax < 0 || ax > xmax || ay < 0 || ay > 199) {
                     bridge_error_ = kEBadLength;
                     bridge_error_text_ = "MOUSEEVENT EM x/y out of range";

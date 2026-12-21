@@ -621,7 +621,7 @@ UTF-8 multibyte is out of scope (same as UI paste). Typically ASCII.
 Inject one SDL mouse event (`SDL_PushEvent`), as `KEYEVENT` does for keys. `space` selects the coordinate system.
 
 - `space = 0` (**window**, default): `(x, y)` are SDL **window** coordinates, as a real mouse reports them. Handled on the protocol thread.
-- `space = 1` (**Event Manager**): `(x, y)` are IIgs Event Manager / SHR pixels — `0..639` × `0..199` in 640-column mode, `0..319` × `0..199` in 320-column mode (line-0 SCB bit 7, same as KeyGloo). The main thread inverts `host_to_a2` through the guest content rect and `SDL_RenderCoordinatesToWindow`, then injects the resulting window event. IIgs only.
+- `space = 1` (**Event Manager**): `(x, y)` are IIgs Event Manager / SHR pixels — `0..639` × `0..199` in 640-column mode, `0..319` × `0..199` in 320-column mode (QuickDraw MasterSCB bit 7, falling back to standard full-screen mouse bounds and then the line-0 SCB, same as KeyGloo). The main thread inverts `host_to_a2` through the guest content rect and `SDL_RenderCoordinatesToWindow`, then injects the resulting window event. IIgs only.
 
 On a IIgs with the Event Manager running (GS/OS desktop), KeyGloo's mouse sync then walks the guest cursor to that screen point over the next frames, so clients should wait for the guest's cursor position before pressing a button.
 
