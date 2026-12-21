@@ -249,7 +249,7 @@ IIe-only soft-switch **status** reads (`$C01A` TEXT, `$C01D` HIRES, …) are inv
 | `examples/test_load_mem.py` | `LOADMEM` binary file load (whole file, slice, raw domain, error paths) |
 | `examples/test_video_text.py` | `VIDEO_TEXT` CURRENT + TEXT40/TEXT80 (IIe Enhanced `-p 3`) |
 | `examples/test_media_mount.py` | `MOUNT` / `UNMOUNT` Disk II slot 6 unit 0 (IIe Enhanced `-p 3`) |
-| `examples/test_mouse_event.py` | `MOUSEEVENT` bounds (window + Event Manager space); with `--desktop`, IIgs pointer follows both |
+| `examples/test_mouse_event.py` | Checks `MOUSEEVENT` bounds. Use `--desktop` for window and Event Manager motion on a 640-column desktop or `--gallery` for mixed-mode tracking after clicking the right arrow in HyperCard's Color.Gallery. |
 
 All under `clients/python/`. Each file’s header has concrete Usage lines.
 

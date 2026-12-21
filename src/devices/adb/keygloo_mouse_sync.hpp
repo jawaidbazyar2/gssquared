@@ -46,9 +46,10 @@ inline bool em_memory_patch_enabled() {
     return !KEYGLOO_MOUSE_SYNC_INJECTION_ONLY;
 }
 
-static constexpr uint32_t GS_RAM_SIZE = 8u * 1024u * 1024u;
 static constexpr uint32_t TOOL_LOCATOR_LO = 0x103C8;
-static constexpr int EM_TOOL_ACTIVE_OFFSET = 6 * 4;
+static constexpr int QD_TOOL = 4;
+static constexpr int EM_TOOL = 6;
+static constexpr uint32_t QD_MASTER_SCB = 0x08;
 static constexpr uint32_t EM_MOUSE_X_LO = 0x047C;
 static constexpr uint32_t EM_MOUSE_X_HI = 0x057C;
 static constexpr uint32_t EM_MOUSE_Y_LO = 0x04FC;
@@ -82,8 +83,37 @@ inline uint8_t read_shr_scb_line0(computer_t *computer) {
     return read_megaii_linear(computer->mmu, 0x10000u | phys);
 }
 
-inline bool shr_320_mode(computer_t *computer) {
-    // Line 0 SCB bit 7 clear => 320-column SHR (KEGS adb_update_mouse).
+// $E1/03C8 points to the system tool work areas table in fast RAM.
+// Each four-byte entry starts with the tool's bank-zero direct page.
+// Read physical RAM without touching guest I/O or changing CPU timing.
+inline uint16_t tool_direct_page(computer_t *computer, unsigned tool) {
+    if (!computer || !computer->mmu || !computer->cpu || !computer->cpu->mmu) return 0;
+    const auto *locator = computer->mmu->get_memory_base() + TOOL_LOCATOR_LO;
+    const uint32_t table = locator[0] | (locator[1] << 8) | (locator[2] << 16);
+    MMU *fpi = computer->cpu->mmu;
+    const uint32_t entry = table + tool * 4;
+    const auto *ram = fpi->get_memory_base();
+    if (!ram || table < 0x20000 || entry + 4 > fpi->get_memory_size()) return 0;
+    return ram[entry] | (ram[entry + 1] << 8);
+}
+
+inline bool desktop_320_mode(computer_t *computer) {
+    // QuickDraw's logical cursor width survives per-line mode changes (#269).
+    const uint16_t dp = tool_direct_page(computer, QD_TOOL);
+    if (dp >= 0x0200 && dp + QD_MASTER_SCB < 0xc000) {
+        return (computer->cpu->mmu->get_memory_base()[dp + QD_MASTER_SCB] & 0x80) == 0;
+    }
+
+    // Without QuickDraw, recognize only standard full-screen ClampMouse
+    // rectangles. A temporary restriction must not rescale the desktop.
+    if (computer && computer->mmu) {
+        const auto *bounds = computer->mmu->get_memory_base() + 0x102b8; // $E1/02B8
+        const auto word = [bounds](int i) { return bounds[i] | (bounds[i + 1] << 8); };
+        if (word(0) == 0 && word(2) == 0 && word(6) == 199) {
+            if (word(4) == 319) return true;
+            if (word(4) == 639) return false;
+        }
+    }
     return (read_shr_scb_line0(computer) & 0x80) == 0;
 }
 
@@ -168,7 +198,7 @@ inline void host_to_a2(computer_t *computer, float render_x, float render_y, int
     py = clamp_int(py, 0, 399);
     ay = py >> 1;
     ax = px;
-    if (shr_320_mode(computer)) {
+    if (desktop_320_mode(computer)) {
         ax = ax >> 1;
     }
 }
@@ -185,7 +215,7 @@ inline bool a2_to_window(computer_t *computer, int ax, int ay, float &wx, float 
         return false;
     }
 
-    const float px = shr_320_mode(computer)
+    const float px = desktop_320_mode(computer)
         ? static_cast<float>(ax) * 2.0f + 0.5f
         : static_cast<float>(ax);
     const float py = static_cast<float>(ay) * 2.0f + 0.5f;
@@ -249,22 +279,7 @@ inline bool compute_em_active(keygloo_state_t *kb_state) {
         return false;
     }
 
-    // Tool Locator pointer at $103C8 lives in MegaII RAM (computer->mmu).
-    // The pointer it yields is a 24-bit FPI address; read the EM active word
-    // through cpu->mmu so bank shadowing is respected.
-    MMU_II *megaii = kb_state->mmu;
-    uint32_t tool_start =
-        (static_cast<uint32_t>(read_megaii_linear(megaii, TOOL_LOCATOR_LO + 2)) << 16) |
-        (static_cast<uint32_t>(read_megaii_linear(megaii, TOOL_LOCATOR_LO + 1)) << 8) |
-        static_cast<uint32_t>(read_megaii_linear(megaii, TOOL_LOCATOR_LO));
-
-    bool active = false;
-    if (tool_start >= 0x20000 && tool_start < (GS_RAM_SIZE - 28)) {
-        MMU *fpi = kb_state->computer->cpu->mmu;
-        uint8_t active_lo = fpi->read(tool_start + EM_TOOL_ACTIVE_OFFSET);
-        uint8_t active_hi = fpi->read(tool_start + EM_TOOL_ACTIVE_OFFSET + 1);
-        active = (active_lo | (active_hi << 8)) != 0;
-    }
+    bool active = tool_direct_page(kb_state->computer, EM_TOOL) != 0;
 
     // GNO/ME starts Event Manager without the SHR desktop. Targeting —
     // including hiding the host cursor for the guest pointer — is only
@@ -540,10 +555,10 @@ inline void KeyGloo::handle_em_mouse_motion(float wx, float wy) {
         // (step_em_closed_loop) reads the guest's live EM position and injects.
         pending_target = true;
         if (keygloo_mouse_sync::sync_trace_enabled()) {
-            printf("KeyGloo sync: closed-loop target (%d,%d) from SDL (%.0f,%.0f) scb=%02X %s\n",
+            printf("KeyGloo sync: closed-loop target (%d,%d) from SDL (%.0f,%.0f) line0=%02X desktop=%s\n",
                 target_x, target_y, wx, wy,
                 keygloo_mouse_sync::read_shr_scb_line0(host_ctx->computer),
-                keygloo_mouse_sync::shr_320_mode(host_ctx->computer) ? "320" : "640");
+                keygloo_mouse_sync::desktop_320_mode(host_ctx->computer) ? "320" : "640");
         }
         return;
     }
