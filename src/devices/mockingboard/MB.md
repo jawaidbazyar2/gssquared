@@ -300,7 +300,7 @@ continuous mode {
 	By loading the latches only, the CPU can access the timer during each countdown operation without affecting the timeout in progress.
 	This will then only affect the -next- countdown period.
 
-	The counter will start·counting down on the next C783K clock pulse following the load sequence into TlCH. The new value takes effect NEXT cycle.
+	The counter will startÂ·counting down on the next C783K clock pulse following the load sequence into TlCH. The new value takes effect NEXT cycle.
 }
 
 ok, let's think about this. I already know that I -have to- be called every cycle. So I might as well just use the cycle-at-a-time design, which is significantly simpler to write and think about. ok, let's try that.
@@ -321,7 +321,7 @@ So now we are initializing T1L and T1C with pseudo-random values, and I guess wh
 [ ] Also, while the "mono fix" helped a lot it's not perfect. I should try a longer period than 16 samples.  
 
 oops, test 11:14:02 was failing because of a CPU phantom read problem:
-The NMOS 6502 phantom read for STA (zp),Y in write_direct_ind_x (src/cpus/base_6502.cpp:1060) used (eaddr + index) & 0xFF, which evaluated to base_lo + 2·index — not the correct base_lo + index. On STA (MBBase),Y with Y=$84 to chip-B's T1L_L, that produced a spurious phantom read at $C408 (chip-A's T2C_L), whose read side-effect silently cleared chip-A's IFR.T2 between the underflow and the ISR, dropping the T2 interrupt mb-audit 11:14:02 was expecting. Fixed to (base & 0xFF00) | (eaddr & 0xFF) (same fix applied to the page-cross phantom in read_direct_ind_x for consistency).
+The NMOS 6502 phantom read for STA (zp),Y in write_direct_ind_x (src/cpus/base_6502.cpp:1060) used (eaddr + index) & 0xFF, which evaluated to base_lo + 2Â·index â€” not the correct base_lo + index. On STA (MBBase),Y with Y=$84 to chip-B's T1L_L, that produced a spurious phantom read at $C408 (chip-A's T2C_L), whose read side-effect silently cleared chip-A's IFR.T2 between the underflow and the ISR, dropping the T2 interrupt mb-audit 11:14:02 was expecting. Fixed to (base & 0xFF00) | (eaddr & 0xFF) (same fix applied to the page-cross phantom in read_direct_ind_x for consistency).
 
 need to check other code in CPU for the same problem.
 
@@ -331,33 +331,213 @@ it should be vid_cycles. Why would it have changed this..
 
 # Phasor Card
 
-This has same components as the Mockingboard but a slightly different layout:
+Select **Phasor** in the system configuration editor or set `card = "phasor"`
+in the `.gs2` file to use the four-AY card with two SSI-263 chips.
+The separate `card = "mockingboard"` setting selects the Mockingboard C with
+two AY chips and one SSI-263.
 
-| Chip Number | Control Reg | Data Reg | Latch | Write |
-|-|-|-|-|-|
-| 1 | Cs10 | Cs11 | $0F, $0C | $0E, $0C |
-| 2 | Cs10 | Cs11 | $17, $14 | $16, $14 |
-| 3 | Cs80 | Cs81 | $0F, $0C | $0E, $0C |
-| 4 | Cs80 | Cs81 | $17, $14 | $16, $14 |
+The emulated Applied Engineering Phasor powers up in mode 0, so existing
+software sees an ordinary two-VIA, two-AY Mockingboard unless it deliberately
+selects an extended mode. The three defined modes are:
 
-Differences:
-* instead of being at Cs00, the 2nd 6522 is at Cs10. 
-* Each 6522 controls TWO AY chips; these have different control/data reg values.
+| Mode | Name | Visible hardware |
+|---:|---|---|
+| 0 | Mockingboard compatible | Two mirrored VIAs, one primary AY behind each VIA, and both SSI-263 write decodes |
+| 5 | Phasor native | Interleaved VIAs, all four AYs at twice the Mockingboard clock, both SSI-263 write decodes, native D7 reads, and direct speech IRQs |
+| 7 | Echo+ | One fully mirrored VIA and its primary/secondary AY pair at the normal Mockingboard clock; SSI bus decode is hidden |
 
-Chip 1 CE is set via bit [3]. Chip 2 CE is set via bit [4] in each value.
+## Mode softswitch
 
-That's pretty straightforward.
+The 16-byte slot softswitch is at `$C080 + slot * $10`. Thus slot 4 uses
+`$C0C0-$C0CF`. Both reads and writes change the mode. Each access first clears
+the accumulated mode to zero when offset bit 3 is set, then ORs offset bits
+2-0 into it:
 
-However, there are maybe also these "activate" or configuration locations.
-"These 3 lines enable communications with the Phasor Card and initialize the sound chips. The addresses
-change based on the slot where the Phasor is installed. "
 ```
-C0CD
-C493:FF
-C492:FF
+if X & $08: mode = 0
+mode = mode | (X & $07)
 ```
 
-Oh, it says C490-C493 are for talking to the speech chip. I never did figure out what memory locations are used on a regular mockingboard for that..
+This explains the formerly mysterious `$C0CD` access: in slot 4, offset `$D`
+resets the accumulator and selects mode 5 in one operation. `$C0CF` similarly
+selects Echo+ mode 7, and `$C0C8` returns the card to Mockingboard mode 0.
+Accesses without bit 3 set can accumulate the selection over several bus
+cycles. A card reset also restores mode 0.
 
-It seems like you can write to both AYs at the same time. So each 6522 controls a left/right pair? Interesting.
-Unclear what C0CD is. 
+## VIA and AY decode
+
+Mode 0 retains the classic mirrored layout: VIA-A responds throughout
+`$Cx00-$Cx7F`, and VIA-B throughout `$Cx80-$CxFF`. In native mode, address bit
+4 selects VIA-A and address bit 7 selects VIA-B. A native write for which both
+bits are set reaches both VIAs; a read ORs their results. Echo+ mode mirrors
+VIA-B throughout the complete `$Cx00-$CxFF` slot page.
+
+Native-mode reads of either VIA's T1C-L or T2C-L advance that selected timer by
+one additional 1 MHz tick, matching the Phasor detection timing. As on
+Appletini, the read returns the counter from before that extra tick (the value
+is served before the read strobe ticks the timer). This extra tick does not
+apply in mode 0 or Echo+ mode.
+
+Each VIA has a primary and a secondary AY-3-8913-compatible PSG. Port B bits 1
+and 0 remain BDIR and BC1, and bit 2 remains the active-low AY reset. In the
+extended modes, bit 4 is the active-low primary-AY select and bit 3 is the
+active-low secondary-AY select. Native Phasor latch behavior is deliberately
+asymmetric: selecting the secondary AY for a latch cycle latches both AYs,
+whereas selecting only the primary latches only it. The remembered selections
+then permit primary, secondary, or simultaneous reads and writes; data from
+two selected readers is ORed. The usual native Port-B sequences are:
+
+| AY select | Latch / idle | Write / idle |
+|---|---|---|
+| Primary | `$0F`, `$0C` | `$0E`, `$0C` |
+| Secondary | `$17`, `$14` | `$16`, `$14` |
+
+Mode 0 ignores the extra chip-select behavior and exposes only the two primary
+AYs. Mode 5 exposes all four and doubles their master clock, as a real Phasor
+does. Mode 7 exposes the two AYs behind VIA-B but leaves their clock at the
+normal Mockingboard rate. Each AY channel has an independent pan setting.
+Both AY banks behind one VIA share PB2. Either ORB or DDRB can assert or
+release it. While low, the AY divider, noise,
+envelope, registers, and address latch remain reset rather than merely receiving
+a reset pulse.
+
+AY synthesis follows Appletini's YM2149 core at the master-clock edge level:
+the shared divide-by-eight tone cadence, divide-by-sixteen noise cadence,
+17-bit noise polynomial and toggle, registered envelope enables, all 16
+five-bit envelope shapes, and register 6/13 reset-pulse priority. The unusual
+zero-period tone output also preserves the RTL's literal one-based mixer-bit
+index. Tone and noise gate the volume of each channel. A 32-entry AY DAC
+table supplies the 8-bit channel level. The mixer applies the channel's pan,
+sums the AY levels for each side and multiplies by 16 to convert to PCM.
+A single full-scale AY voice contributes at most 4080 counts to either side.
+
+## Dual SSI-263 sockets
+
+Both physical speech sockets contain SSI-263AP devices; there is no SC-01 or
+Votrax substitution. Speech writes are an additional decode beside the VIA
+write, rather than a replacement for it. In modes 0 and 5:
+
+| Address condition | SSI socket | Completion route in mode 0 |
+|---|---|---|
+| A6 = 1 | Primary | CA1 of VIA-B (`$Cx80` half) |
+| A5 = 1 | Secondary | CA1 of VIA-A (`$Cx00` half) |
+
+A2-A0 select registers 0-7, with 4-7 all aliasing FILFREQ. Because the selects
+are independent, a write with both A6 and A5 set reaches both speech chips.
+The coincident VIA decode still occurs according to the current card mode.
+
+Each SSI produces signed mono samples. The card holds the latest sample from
+each socket. SSI0 is the secondary socket and defaults to the left output.
+SSI1 is the primary socket and defaults to the right. A shared gain sets
+speech volume from −5 to +5 dB. Each socket has its own pan control from
+0 (left) to 15 (right). At 8, the signal reaches both outputs at full level.
+The four gain coefficients move toward their targets in steps of up to 64
+Q14 units per 48 kHz tick.
+
+The card sums the panned AY channels and speech for each output, then clips
+each sum to signed 16-bit PCM. Both channels pass through the card's tone
+controls, fixed +8 warmth setting and soft knee. GSSquared computes the
+tone-filter response at the sample boundary. The FPGA time-multiplexes those
+filters on the fabric clock. The RTL test holds each input sample for one
+48 kHz interval. Before tone processing, the digital mix matches exactly.
+With the default +8 warmth, the peak difference in that test is 23 counts
+in signed 16-bit PCM. Each Phasor card has its own mix settings.
+[Phasor mixer fields in `.gs2`](../../../Docs/SystemConfigTOML.md#phasor-mixer)
+
+The exact 48 kHz synthesis stream is independent of the host audio device
+clock. The SDL output starts behind a 50 ms safety prefill, targets a 60 ms
+queue, and trims host consumption by at most +/-0.5 percent. This prevents a
+normal 1024-frame device callback or modest scheduling jitter from padding a
+one-video-frame queue with audible silence; it does not duplicate, drop, or
+retime SSI/AY synthesis samples.
+
+Mode 0 slot-page reads continue to return the VIA, so SSI D7 is not directly
+visible there. In mode 5 a native speech-status read requires A4 = 0, A7 = 0,
+and either A6 or A5. D7 returns the selected chip's pending A/!R status and the
+lower seven data bits are floating; when both speech selects are present, the
+secondary socket has priority.
+
+When enabled, a mode-0 completion drives the corresponding VIA CA1 input. The
+VIA's PCR edge selection, IFR.CA1 latch, IER gating, and normal Port-A/IFR
+acknowledgement rules then apply. In native mode the same completion asserts a
+direct card IRQ rather than passing through the VIA. A pending D7 request is
+level-routed when the mode changes: entering mode 0 presents it to CA1,
+entering mode 5 asserts the direct IRQ, and leaving native mode removes that
+direct assertion. Thus switching modes neither loses nor duplicates a pending
+speech response.
+
+## SSI-263 bus timing and reset behavior
+
+The card divides Q3 by two for the effective SSI clock (XCK, about 1 MHz).
+The Apple-visible response counters run on this clock. With duration field
+`D` and RATE high nibble `R`, one complete phone cycle takes
+
+```
+(4 - D) * 4096 * (16 - R) effective XCK edges
+```
+
+Each socket advances its controller, pitch, source and tract on the effective
+XCK timeline. The 48 kHz card output samples the resulting signal. Register
+writes within a video frame affect subsequent output.
+
+Response mode 1 requests service every `4096 * (16 - R)` effective XCK edges.
+Modes 2 and 3 request service at the complete phone boundary. A zero function
+field on CTL release disables the external interrupt while retaining the prior
+response function. D7 still records a completion. The counters repeat while
+the phone stays active.
+
+Writes to DURPHON, INFLECT and RATEINF acknowledge D7. DURPHON starts the
+latched phone. INFLECT and RATEINF update their respective registers and
+preserve the current response interval. RATE takes effect at the next slot
+reload. It also sets the rate of pitch glide in transitioned-inflection mode.
+Articulation uses a separate reference rate in this firmware.
+
+CTTRAMP bit 7 powers down speech excitation, clears the request and masks new
+A/!R assertions. Lowering the bit latches the requested function and starts
+the latched phone with a fresh response interval.
+
+A cold reset sets DURPHON to `$C0`, CTTRAMP to `$80`, and INFLECT, RATEINF
+and FILFREQ to zero. It clears D7 and the synthesis history. An Apple warm
+reset powers down the SSI-263AP, releases D7/IRQ and clears dynamic source
+and tract state. It retains DURPHON, INFLECT, RATEINF, FILFREQ, and the
+pitch glide and divider phase.
+
+FILFREQ occupies register 4 and its aliases 5–7. The native filter divider
+reloads with `256 - FILFREQ` effective XCK edges per half-period. Thus a
+complete filter cycle takes `2 * (256 - FILFREQ)` edges. At `$00` each
+half-period takes 256 edges. At `$FF` it takes one. The five-formant tract
+updates on divider transitions and retains charge across ordinary phone
+writes. For a steady inflection code `I`, the pitch period is
+`8 * (4096 - I)` effective XCK edges.
+
+## Speech synthesis fidelity
+
+The emulated sockets follow the production native SSI-263/SC-02 engine in
+Appletini F1.3.11. The reference revision is
+[`d225b751`](https://github.com/hasseily/appletini-one/tree/d225b7512e7b1fdf7162a1d90a55e4ef2927ad9d).
+For this GSSquared port, Henri Asseily licenses his Appletini speech engine and mixer code
+and his transcription of the 512-byte SSI-263A parameter table under the
+GNU General Public License, version 3 or (at your option) any later version.
+Portions of the earlier implementation in `SSI263.cpp` also carry
+Olivier Galibert's BSD-3-Clause notice and conditions.
+The [GPL version 3 text](PhasorSpeech.LICENSE) accompanies the port.
+
+Each socket reads the same [parameter table](PhasorSpeechRom.hpp) for 64 phones.
+Henri Asseily transcribed the values from photographs of the chip die and
+then verified them against other sources.
+
+ROM scan, selector latches and pitch transitions drive the native voice and
+noise sources. The tract stores charge for five formants and reconstructs
+signed 16-bit output at 48 kHz. The active table has SHA-256
+`101d129a5f104e6190f2eca518bbf9ef65bf4ff92684d29eba56d9641aa02b0a`.
+Physical-chip audio also depends on analog component behavior. The following
+checks use the firmware RTL as their reference.
+
+The regular `ssi263`, `phasor` and `ay_envelope` CTest targets run within
+GSSquared. To compare native voice output and the stereo mixer against the
+pinned Appletini RTL, install Verilator 5 and a C++17 compiler. From the
+GSSquared repository root, run
+
+```sh
+bash scripts/compare_phasor_speech.sh /path/to/appletini-one
+```

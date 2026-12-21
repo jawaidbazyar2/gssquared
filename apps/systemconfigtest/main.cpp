@@ -9,10 +9,12 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "paths.hpp"
+#include "util/ConfigDraft.hpp"
 #include "util/SystemConfig.hpp"
 
 uint64_t debug_level = 0;
@@ -27,6 +29,12 @@ static std::filesystem::path fixture_dir() {
     static const std::filesystem::path dir =
         std::filesystem::path(__FILE__).parent_path() / "fixtures";
     return dir;
+}
+
+static std::string read_test_file(const std::filesystem::path& path) {
+    std::ifstream input(path);
+    if (!input) throw std::runtime_error("Cannot read test file " + path.string());
+    return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
 }
 
 static bool load_and_check(const std::filesystem::path& path, bool quiet) {
@@ -78,9 +86,7 @@ static bool test_speed_display() {
     const auto tmp = std::filesystem::temp_directory_path() / "gssquared_speed_display_roundtrip.gs2";
     CHECK(config.save(tmp.string(), error), "save: " << error);
 
-    std::ifstream in(tmp);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_test_file(tmp);
     CHECK(contents.find("speed = \"7.159mhz\"") != std::string::npos, "wrote speed");
     CHECK(contents.find("display = \"rgb\"") != std::string::npos, "wrote display");
 
@@ -100,9 +106,7 @@ static bool test_save_omits_unset_speed_display() {
 
     const auto tmp = std::filesystem::temp_directory_path() / "gssquared_omit_speed_display.gs2";
     CHECK(config.save(tmp.string(), error), "save: " << error);
-    std::ifstream in(tmp);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_test_file(tmp);
     CHECK(contents.find("speed") == std::string::npos, "did not invent speed");
     CHECK(contents.find("display") == std::string::npos, "did not invent display");
     std::filesystem::remove(tmp);
@@ -160,9 +164,7 @@ static bool test_save_relative_paths() {
     std::string error;
     CHECK(config.save(gs2.string(), error), "save same-dir relative: " << error);
 
-    std::ifstream in(gs2);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_test_file(gs2);
     CHECK(contents.find("image = \"disks/game.woz\"") != std::string::npos,
           "saved relative image, got:\n" << contents);
 
@@ -175,9 +177,7 @@ static bool test_save_relative_paths() {
     mount.filename = sibling.string();
     config.set_from_parts(sc, {mount}, {});
     CHECK(config.save(gs2.string(), error), "save parent-relative: " << error);
-    std::ifstream in2(gs2);
-    const std::string contents2((std::istreambuf_iterator<char>(in2)),
-                                std::istreambuf_iterator<char>());
+    const std::string contents2 = read_test_file(gs2);
     CHECK(contents2.find("image = \"../gssquared_relpath_other/vol.po\"") != std::string::npos,
           "saved ../ relative image, got:\n" << contents2);
 
@@ -209,9 +209,7 @@ static bool test_bram_roundtrip() {
     std::string error;
     CHECK(config.save(tmp.string(), error), "save bram: " << error);
 
-    std::ifstream in(tmp);
-    const std::string contents((std::istreambuf_iterator<char>(in)),
-                               std::istreambuf_iterator<char>());
+    const std::string contents = read_test_file(tmp);
     const auto bram_at = contents.find("bram = \"");
     const auto cards_at = contents.find("[[cards]]");
     CHECK(bram_at != std::string::npos, "wrote bram field");
@@ -299,6 +297,74 @@ static bool test_dual_mockingboard() {
     CHECK(config.load(path.string(), error), "DualMock load: " << error);
     CHECK(config.config().slot_devices[4] == DEVICE_ID_MOCKINGBOARD, "mb slot 4");
     CHECK(config.config().slot_devices[7] == DEVICE_ID_MOCKINGBOARD, "mb slot 7");
+    return true;
+}
+
+static bool test_phasor_card_identity() {
+    const auto path = fixture_dir() / "Phasor.gs2";
+    SystemConfig config;
+    std::string error;
+    CHECK(config.load(path.string(), error), "Phasor load: " << error);
+    CHECK(config.config().slot_devices[4] == DEVICE_ID_PHASOR,
+          "phasor maps to the Phasor device id");
+    const PhasorConfig& defaults = config.config().phasor[4];
+    CHECK(defaults.ssi_volume_db == 0 && defaults.ssi_pan[0] == 0 && defaults.ssi_pan[1] == 15,
+          "existing Phasor configurations retain firmware speech defaults");
+
+    const auto choices = cards_allowed_for_slot(PLATFORM_APPLE_IIE_ENHANCED, 4);
+    int matching_choices = 0;
+    for (const auto& choice : choices) {
+        if (choice.id != DEVICE_ID_PHASOR) continue;
+        ++matching_choices;
+        CHECK(std::string(choice.toml_name) == "phasor", "picker canonical token");
+        CHECK(std::string(choice.display_name) == "Phasor", "picker display name");
+    }
+    CHECK(matching_choices == 1, "picker has exactly one Phasor choice");
+
+    const auto tmp = std::filesystem::temp_directory_path() / "gs2_phasor_roundtrip.gs2";
+    CHECK(config.save(tmp.string(), error), "save Phasor: " << error);
+    const std::string text = read_test_file(tmp);
+    CHECK(text.find("card = \"phasor\"") != std::string::npos,
+          "save uses canonical phasor token");
+    CHECK(text.find("card = \"mockingboard\"") == std::string::npos,
+          "save does not emit Mockingboard token");
+
+    SystemConfig reloaded;
+    CHECK(reloaded.load(tmp.string(), error), "reload Phasor: " << error);
+    CHECK(reloaded.config().slot_devices[4] == DEVICE_ID_PHASOR,
+          "phasor roundtrip device id");
+    const std::string custom = read_test_file(path) +
+        "\n[[cards]]\nslot = 5\ncard = \"phasor\"\n"
+        "ssi_volume_db = -5\nssi_pan = [15, 8]\n"
+        "ay_pan = [0,1,2,3,4,5,6,7,8,9,10,15]\n"
+        "bass = 8\nmid = -8\ntreble = 2\nvolume = -4\n";
+    std::ofstream(tmp) << custom;
+    CHECK(config.load(tmp.string(), error), "load independent Phasor mixers: " << error);
+    CHECK(config.warnings().empty(), "all mixer properties recognized");
+    ConfigDraft draft;
+    draft.load_from(config);
+    SystemConfig edited;
+    edited.set_from_parts(draft.config(), draft.mounts(), draft.connections());
+    CHECK(edited.save(tmp.string(), error) && reloaded.load(tmp.string(), error),
+          "editor save and reload: " << error);
+    const PhasorConfig& mixer = reloaded.config().phasor[5];
+    CHECK(reloaded.config().phasor[4].ssi_volume_db == 0 && mixer.ssi_volume_db == -5 &&
+          mixer.ssi_pan[0] == 15 && mixer.ssi_pan[1] == 8, "independent speech gain/pans");
+    for (int i = 0; i < 12; ++i)
+        CHECK(mixer.ay_pan[i] == (i == 11 ? 15 : i), "AY pan order");
+    CHECK(mixer.bass == 8 && mixer.mid == -8 && mixer.treble == 2 && mixer.volume == -4,
+          "card tone settings survive editor save");
+    draft.set_slot_device(5, DEVICE_ID_MOCKINGBOARD);
+    draft.set_slot_device(5, DEVICE_ID_PHASOR);
+    CHECK(draft.config().phasor[5].ssi_pan == defaults.ssi_pan,
+          "replacing a card restores its defaults");
+
+    for (const auto* field : {"ssi_pan = [0]", "ssi_pan = [0, 16]", "ay_pan = [0, 1]",
+                              "ssi_volume_db = -6", "volume = 9", "bass = 1.5"}) {
+        std::ofstream(tmp) << read_test_file(path) << '\n' << field << '\n';
+        CHECK(!config.load(tmp.string(), error), "invalid mixer field accepted: " << field);
+    }
+    std::filesystem::remove(tmp);
     return true;
 }
 
@@ -563,6 +629,7 @@ static bool run_self_tests() {
         {"save_omits_unset_speed_display", test_save_omits_unset_speed_display},
         {"aliases", test_aliases},
         {"dual_mockingboard", test_dual_mockingboard},
+        {"phasor_card_identity", test_phasor_card_identity},
         {"storage_multivolume", test_storage_multivolume},
         {"parallel_output", test_parallel_output},
         {"clipboard_connection", test_clipboard_connection},

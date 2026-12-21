@@ -1,6 +1,8 @@
 #pragma once
 
+#include <cstddef>
 #include <functional>
+#include <limits>
 #include <vector>
 
 #include <SDL3/SDL.h>
@@ -43,7 +45,7 @@ public:
     ~AudioSystem();
 
     SDL_AudioStream *create_stream(int sample_rate, int channels, SDL_AudioFormat sample_format, bool apply_volume = false);
-    void update_stream(SDL_AudioStream *stream, int sample_rate, int channels, SDL_AudioFormat sample_format, bool apply_volume = false);
+    bool update_stream(SDL_AudioStream *stream, int sample_rate, int channels, SDL_AudioFormat sample_format, bool apply_volume = false);
     void destroy_stream(SDL_AudioStream *stream);
     int get_stream_available(SDL_AudioStream *stream) { return SDL_GetAudioStreamAvailable(stream); }
     int get_stream_queued(SDL_AudioStream *stream) { return SDL_GetAudioStreamQueued(stream); }
@@ -58,8 +60,14 @@ public:
 
     uint16_t get_stream_count();
     
-    inline bool put_stream_data(SDL_AudioStream *stream, const void *data, uint32_t len) {
-        return SDL_PutAudioStreamData(stream, data, len);
+    inline bool put_stream_data(SDL_AudioStream *stream, const void *data,
+                                size_t len) {
+        if (len > static_cast<size_t>(std::numeric_limits<int>::max())) {
+            SDL_SetError("Audio stream input exceeds SDL's signed byte limit");
+            return false;
+        }
+        return SDL_PutAudioStreamData(
+            stream, data, static_cast<int>(len));
     }
     void set_volume(uint16_t volume); // Apply volume to all streams marked "apply_volume=true"
     inline float get_gain() { return gain; }
@@ -78,7 +86,9 @@ public:
     // device was paused during a format/device change.
     void clear_all_streams() {
         for (auto &streamr : allocated_streams) {
-            SDL_ClearAudioStream(streamr.stream);
+            if (!SDL_ClearAudioStream(streamr.stream)) {
+                SDL_Log("Failed to clear audio stream: %s", SDL_GetError());
+            }
         }
     }
 
