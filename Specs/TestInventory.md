@@ -28,7 +28,7 @@ names and working directories when moving targets. Run individual cases with
 | `iiemmu2test` | `iiemmu2test` | IIe mapping. Move together with the golden file and independent oracle in `iiemmutest`. |
 | `uartbaudtest` | `uartbaudtest` | SCC and 6551 receive timing on the 14 MHz clock. |
 | `vsgtest` | `vsgtest` | Frame equivalence against frozen video implementation. Separate timing measurements from equivalence. |
-| `systemconfigtest` | `systemconfigtest`, `dialogpathstest`, `mountselectiontest` | Configuration fixtures, dialog paths and mount selections. |
+| `systemconfigtest` | `systemconfigtest`, `dialogpathstest`, `mountselectiontest`, `vocinputtest` | Configuration fixtures, dialog paths, mount selections and VOC input selection. |
 | `gs2packtest` | `gs2packtest` | Package handling. Preserve fixtures. |
 | `ssgputexttest` | `ssgputexttest` | Second Sight GPU Text instruction checks. |
 

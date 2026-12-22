@@ -14,3 +14,7 @@ add_test(NAME dialogpathstest COMMAND dialogpathstest)
 add_executable(mountselectiontest mount_selection.cpp)
 target_link_libraries(mountselectiontest PRIVATE gs2_util gs2_paths)
 add_test(NAME mountselectiontest COMMAND mountselectiontest)
+
+add_executable(vocinputtest voc_input.cpp)
+target_link_libraries(vocinputtest PRIVATE gs2_ui gs2_util gs2_paths)
+add_test(NAME vocinputtest COMMAND vocinputtest)

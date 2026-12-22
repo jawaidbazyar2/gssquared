@@ -13,6 +13,7 @@
   "checks": {
     "systemconfigtest": {"description": "System configuration fixtures", "source": "CTest systemconfigtest", "expected": true},
     "dialogpathstest": {"description": "Dialog path selection", "source": "CTest dialogpathstest", "expected": true},
+    "vocinputtest": {"description": "Video Overlay Card input selection", "source": "CTest vocinputtest", "expected": true},
     "mountselectiontest": {"description": "Mount selection", "source": "CTest mountselectiontest", "expected": true}
   }
 }

@@ -28,6 +28,8 @@
 #include "devices/displaypp/frame/Frames.hpp"
 #include "util/DebugHandlerIDs.hpp"
 #include "videosystem.hpp"
+#include "VocInput.hpp"
+#include "util/SystemSettings.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -59,6 +61,7 @@ struct voc_data : public SlotData {
     std::unique_ptr<AppleII_View> view;
     std::unique_ptr<Frame640x400> frame;
 #if !defined(__EMSCRIPTEN__)
+    VocInput input;
     SDL_Camera *camera = nullptr;
     SDL_Surface *camera_surf = nullptr;
     int camera_w = 0;
@@ -180,26 +183,14 @@ bool voc_pick_camera_spec(SDL_CameraID id, SDL_CameraSpec *out) {
     return true;
 }
 
-void voc_open_camera(voc_data *d) {
-    if (!SDL_InitSubSystem(SDL_INIT_CAMERA)) {
-        fprintf(stderr, "VOC camera: SDL_INIT_CAMERA failed: %s\n", SDL_GetError());
-        return;
-    }
-    d->camera_subsystem = true;
-    int n = 0;
-    SDL_CameraID *ids = SDL_GetCameras(&n);
-    if (!ids || n <= 0) {
-        fprintf(stderr, "VOC camera: no devices\n");
-        SDL_free(ids);
-        return;
-    }
+void voc_open_camera(voc_data *d, SDL_CameraID id) {
     SDL_CameraSpec spec{};
-    const SDL_CameraSpec *use = voc_pick_camera_spec(ids[0], &spec) ? &spec : nullptr;
-    d->camera = SDL_OpenCamera(ids[0], use);
+    const SDL_CameraSpec *use = voc_pick_camera_spec(id, &spec) ? &spec : nullptr;
+    d->camera = SDL_OpenCamera(id, use);
     if (!d->camera) {
         fprintf(stderr, "VOC camera: open failed: %s\n", SDL_GetError());
     } else {
-        const char *name = SDL_GetCameraName(ids[0]);
+        const char *name = SDL_GetCameraName(id);
         printf("VOC camera: %s", name ? name : "(unnamed)");
         if (use) {
             printf(" %dx%d @ %d/%d", use->width, use->height,
@@ -207,7 +198,6 @@ void voc_open_camera(voc_data *d) {
         }
         printf("\n");
     }
-    SDL_free(ids);
 }
 
 void voc_close_camera(voc_data *d) {
@@ -222,10 +212,66 @@ void voc_close_camera(voc_data *d) {
         d->camera = nullptr;
     }
     d->camera_frame_ok = false;
-    if (d->camera_subsystem) {
-        SDL_QuitSubSystem(SDL_INIT_CAMERA);
-        d->camera_subsystem = false;
+}
+
+// Reconcile only on source changes or hotplug, never in the frame loop.
+void voc_refresh_camera(voc_data *d, bool retry = false) {
+    auto &input = d->input;
+    std::vector<std::pair<uint32_t, std::string>> devices;
+    int count = 0;
+    SDL_CameraID *ids = SDL_GetCameras(&count);
+    for (int i = 0; i < count; ++i) {
+        const char *name = SDL_GetCameraName(ids[i]);
+        devices.emplace_back(ids[i], name && *name ? name : "Unnamed camera");
     }
+    SDL_free(ids);
+    input.rebuild(devices);
+    const auto *source = input.selected();
+    const SDL_CameraID id = source ? source->id : 0;
+    if (!retry && d->camera && SDL_GetCameraID(d->camera) == id) return;
+    voc_close_camera(d);
+    if (id) voc_open_camera(d, id);
+}
+
+void voc_init_camera(voc_data *d) {
+    auto &input = d->input;
+    input.selection = SystemSettings::instance().voc_input();
+    input.status = [d]() -> std::string {
+        const auto *source = d->input.selected();
+        if (!source) return "Unavailable: " + d->input.selection.substr(d->input.selection.find(':') + 1);
+        if (source->key == "off") return source->label;
+        if (!d->camera_subsystem) return "Camera system unavailable";
+        if (!source->id) return "No cameras found";
+        if (!d->camera) return "Open failed: " + source->label;
+        const auto permission = SDL_GetCameraPermissionState(d->camera);
+        if (permission < 0) return "Camera access denied";
+        if (permission == 0) return "Waiting for permission";
+        return source->label;
+    };
+    input.select = [d](const std::string &key) {
+        d->input.selection = key;
+        SystemSettings::instance().set_voc_input(key);
+        if (d->camera_subsystem) voc_refresh_camera(d, true);
+    };
+    d->computer->voc_input = &input;
+    d->camera_subsystem = SDL_InitSubSystem(SDL_INIT_CAMERA);
+    if (!d->camera_subsystem) {
+        fprintf(stderr, "VOC camera: SDL_INIT_CAMERA failed: %s\n", SDL_GetError());
+        input.rebuild({});
+        return;
+    }
+    voc_refresh_camera(d);
+    auto refresh = [d](const SDL_Event &event) {
+        // A disconnected SDL camera can remain listed while we hold it open.
+        if (event.type == SDL_EVENT_CAMERA_DEVICE_REMOVED && d->camera &&
+            SDL_GetCameraID(d->camera) == event.cdevice.which) {
+            voc_close_camera(d);
+        }
+        voc_refresh_camera(d);
+        return true;
+    };
+    d->computer->sys_event->registerHandler(SDL_EVENT_CAMERA_DEVICE_ADDED, refresh);
+    d->computer->sys_event->registerHandler(SDL_EVENT_CAMERA_DEVICE_REMOVED, refresh);
 }
 
 bool voc_drain_camera(voc_data *d, video_system_t * /*vs*/) {
@@ -432,7 +478,7 @@ void init_voc(computer_t *computer, SlotType_t slot) {
         });
 
 #if !defined(__EMSCRIPTEN__)
-    voc_open_camera(d);
+    voc_init_camera(d);
 #endif
 
     computer->register_reset_handler([d](bool /*cold_start*/) {
@@ -447,7 +493,9 @@ void init_voc(computer_t *computer, SlotType_t slot) {
             vs->unregister_card_picture();
         }
 #if !defined(__EMSCRIPTEN__)
+        d->computer->voc_input = nullptr;
         voc_close_camera(d);
+        if (d->camera_subsystem) SDL_QuitSubSystem(SDL_INIT_CAMERA);
 #endif
         delete d;
         return true;

@@ -18,6 +18,7 @@
 #include "util/Connections.hpp"
 
 class TextRenderer;
+struct VocInput;
 
 using ConnectionApplyHandler = std::function<void(
     connection_key_t key,
@@ -41,6 +42,7 @@ class SerialPortsOSD_t : public Container_t {
         ASSIGN,
         NET_PRINTER,
         HOST_SERIAL,
+        VIDEO_INPUT,
     };
 
     std::vector<SerialPortButton *> cards_;
@@ -57,10 +59,16 @@ class SerialPortsOSD_t : public Container_t {
     bool has_serial_section_ = false;
     bool has_parallel_section_ = false;
     bool has_host_folder_section_ = false;
+    float scroll_y_ = 0;
+    float max_scroll_y_ = 0;
     float serial_header_y_ = 0.0f;
     float parallel_header_y_ = 0.0f;
     float host_folder_header_y_ = 0.0f;
     SDL_FRect host_folder_card_{0, 0, 0, 0};
+    VocInput *voc_input_ = nullptr;
+    SDL_FRect video_card_{};
+    bool hover_video_ = false;
+    int first_source_ = 0;
     bool bazfast_iigs_ = false;
     SDL_FRect bazfast_card_{};
     std::unique_ptr<SelectButton_t> bazfast_buttons_[2];
@@ -120,6 +128,7 @@ public:
     void set_status_provider(SerialPortButton::StatusProvider provider);
     void set_serial_port_manager(SerialPortManager *mgr) { serial_port_manager_ = mgr; }
     void set_overlay_open_handler(std::function<void()> cb) { overlay_open_handler_ = std::move(cb); }
+    void set_video_input(VocInput *input) { voc_input_ = input; layout(); }
     void enable_bazfast_controls(bool iigs, std::function<void()> on_change);
     void set_host_folder_callbacks(std::function<std::string()> path_provider,
                                    std::function<void()> on_pick,

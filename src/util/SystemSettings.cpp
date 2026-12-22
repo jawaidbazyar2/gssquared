@@ -125,6 +125,7 @@ bool SystemSettings::load() {
     disconnected_when_no_gamepad_ = false;
     joyport_select_ = 1; // center
     ss_text_mode_ = false;
+    voc_input_.clear();
     card_monitor_separate_ = false;
     mono_persistence_ = true;
     scaling_sharp_ = false;
@@ -192,6 +193,7 @@ bool SystemSettings::load() {
         }
         if (const auto* display = table["display"].as_table()) {
             ss_text_mode_ = (*display)["ss_text_mode"].value_or(false);
+            voc_input_ = (*display)["voc_input"].value_or("");
             card_monitor_separate_ = (*display)["card_monitor_separate"].value_or(false);
             mono_persistence_ = (*display)["mono_persistence"].value_or(true);
             if (const auto s = (*display)["scaling"].value<std::string>()) {
@@ -285,6 +287,7 @@ bool SystemSettings::save() const {
 
     toml::table display;
     display.insert("ss_text_mode", ss_text_mode_);
+    display.insert("voc_input", voc_input_);
     display.insert("card_monitor_separate", card_monitor_separate_);
     display.insert("mono_persistence", mono_persistence_);
     display.insert("scaling", scaling_sharp_ ? "sharp" : "smooth");
@@ -406,6 +409,12 @@ void SystemSettings::set_ss_text_mode(bool enabled) {
         return;
     }
     ss_text_mode_ = enabled;
+    save();
+}
+
+void SystemSettings::set_voc_input(const std::string &source) {
+    if (voc_input_ == source) return;
+    voc_input_ = source;
     save();
 }
 

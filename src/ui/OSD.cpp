@@ -292,6 +292,7 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
     serial_ports_container = new SerialPortsOSD_t(&ui_ctx, SP);
     serial_ports_container->set_position(330, panel_top);
     serial_ports_container->size(260, panel_height);
+    serial_ports_container->set_video_input(computer->voc_input);
     serial_ports_container->set_serial_port_manager(computer->serial_ports);
     serial_ports_container->set_apply_handler(
         [this](connection_key_t key, connection_device_type_t type,

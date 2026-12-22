@@ -46,12 +46,16 @@ Detection reads at `$C0B7`, `$C0B8`, and `$C0BD` return `$00` so Uthernet / Seco
 
 ## Overlay (camera + Mega II key)
 
+On desktop, open **F4 → Connections → Video Overlay Card** and click the current input. Choose a camera or capture device to switch immediately. **Automatic** uses the first camera reported by SDL. **Off** closes the camera and leaves the card’s 640×400 mode available. Press Escape to cancel the picker.
+
+GSSquared remembers this choice in the host settings. If a selected device is missing, the panel shows **Unavailable** and waits for it to return. Cameras with identical names are numbered in the order SDL reports them. Check the selection if that order changes. The panel also reports permission and open failures.
+
 When the VOC is installed, genlock is enabled (`$C0B5` `GenLockDisable` = 0), 640×400 interlace is off, and a host camera is open and permitted, GSSquared uses compositor **case C** ([VOC_SPEC.md](VOC_SPEC.md) §5.5):
 
-1. **Base:** first SDL3 camera, native spec closest to **640×480** at 60 Hz or 59.94 Hz (`60000/1001`). No camera picker this version. Web/emscripten has no camera.
+1. **Base:** selected SDL3 camera, native spec closest to **640×480** at 60 Hz or 59.94 Hz (`60000/1001`). Web/emscripten has no camera.
 2. **Overlay:** Mega II (normal IIgs video) keyed over that picture.
 
-`$C0B0` bit 3 (`VideoDetected`) means the camera is present and permitted; bit 4 (`GenLocked`) means a frame was received recently. The 14M clock is **not** slaved to the camera. The camera stays open while the VOC is installed; frames are acquired only when genlock is on, 640×400 is off, and some dissolve would show video (key on with `KeyDissolve` > 0, or `NonKeyDissolve` > 0).
+`$C0B0` bit 3 (`VideoDetected`) means the camera is present and permitted; bit 4 (`GenLocked`) means a frame was received recently. The 14M clock is **not** slaved to the camera. The selected camera stays open while the VOC is installed. Frames are acquired only when genlock is on, 640×400 is off, and some dissolve would show video (key on with `KeyDissolve` > 0, or `NonKeyDissolve` > 0).
 
 The mix is a GPU fragment shader: key at Apple texel size, then scale that RGBA with the normal FUZZ/PIXELART blit over the camera. There is no CPU readback path; without an SDL GPU renderer there is no per-pixel key — only opaque Apple or skip-Apple.
 
@@ -63,7 +67,7 @@ Chroma-key uses `$C0B3`–`$C0B5`:
 - Keyed pixels use `KeyDissolve`; others use `NonKeyDissolve` (`0` = 100% graphics, `7` = 100% video).
 - Key off: every pixel uses `NonKeyDissolve`.
 
-Hardware reset is `$C0B3=$07` (Key = video, Non-Key = graphics) with key on, i.e. punch-through black. GSSquared cold-starts `$C0B3` at `$00` so both dissolves are 100% graphics and the host camera is not acquired until guest software writes a non-zero dissolve. Enhanced dissolve, hue/sat, and analog YUV key are not implemented.
+Hardware reset is `$C0B3=$07` (Key = video, Non-Key = graphics) with key on, i.e. punch-through black. GSSquared cold-starts `$C0B3` at `$00` so both dissolves are 100% graphics and camera frames are first acquired when guest software writes a non-zero dissolve. Enhanced dissolve, hue/sat, and analog YUV key are not implemented.
 
 macOS asks for camera permission (`NSCameraUsageDescription`). Denied permission or an unplugged camera does not stall the emulator; overlay simply does not run.
 

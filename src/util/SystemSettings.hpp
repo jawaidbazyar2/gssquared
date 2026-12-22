@@ -52,6 +52,7 @@ class SystemSettings {
     /** When true and Apple II is in full-screen TEXT, Second Sight renders A2 text via VGA text. */
     bool ss_text_mode_ = false;
     /** Card picture (Videx, later SS/VOC) on its own window instead of the Apple window. */
+    std::string voc_input_;
     bool card_monitor_separate_ = false;
     /** GPU monochrome phosphor persistence. */
     bool mono_persistence_ = true;
@@ -132,6 +133,8 @@ public:
     bool disconnected_when_no_gamepad() const { return disconnected_when_no_gamepad_; }
     int joyport_select() const { return joyport_select_; }
     bool ss_text_mode() const { return ss_text_mode_; }
+    const std::string &voc_input() const { return voc_input_; }
+    void set_voc_input(const std::string &source);
     bool card_monitor_separate() const { return card_monitor_separate_; }
     bool mono_persistence() const { return mono_persistence_; }
     bool scaling_sharp() const { return scaling_sharp_; }

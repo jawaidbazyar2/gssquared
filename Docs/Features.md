@@ -461,6 +461,7 @@ See [Cards_Parallel.md](Cards_Parallel.md).
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
 |------|---------|--------|-------|---------------|--------|------------|-------|
 | `device.voc.interlace` | 640×400 SHR interlace | Complete | all | IIgs slot 3 | Desktop patterns | manual | [Cards_VOC.md](Cards_VOC.md) |
+| `device.voc.input` | Choose a live overlay input or turn it off | Complete | desktop | IIgs slot 3 | F4 → Connections → Video Overlay Card | `vocinputtest` for picker, manual for live video | [Cards_VOC.md](Cards_VOC.md) |
 
 ### Second Sight (`second_sight`)
 

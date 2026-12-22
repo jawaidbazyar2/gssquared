@@ -11,6 +11,7 @@
 #include "FaceButton.hpp"
 #include "VectorIcons.hpp"
 #include "devices/hostfst/hostfst.hpp"
+#include "devices/voc/VocInput.hpp"
 #include "serial_devices/host/HostSerial.hpp"
 #include "util/TextRenderer.hpp"
 #include "util/SystemSettings.hpp"
@@ -226,7 +227,7 @@ void SerialPortsOSD_t::rebuild(const std::vector<connection_port_spec_t> &ports)
         add(card);
     }
 
-    if (has_overlay() && !find_spec(overlay_key_)) {
+    if (has_overlay() && overlay_mode_ != OverlayMode::VIDEO_INPUT && !find_spec(overlay_key_)) {
         dismiss_overlay();
     }
     layout();
@@ -241,7 +242,7 @@ void SerialPortsOSD_t::layout() {
 
     const float card_x = tp.x + kOuterPad;
     const float card_w = std::max(120.0f, tp.w - kOuterPad * 2.0f);
-    float y = tp.y + kOuterPad;
+    float y = tp.y + kOuterPad - scroll_y_;
 
     bool placed_serial = false;
     for (SerialPortButton *card : cards_) {
@@ -282,8 +283,15 @@ void SerialPortsOSD_t::layout() {
         y += ch + kCardGap;
     }
 
+    if (voc_input_) {
+        if (placed_serial || placed_parallel) y += kSectionBreakGap - kCardGap;
+        y += kSectionHeaderH + kSectionHeaderGap;
+        video_card_ = {card_x, y, card_w, 32};
+        y += video_card_.h + kCardGap;
+    }
+
     if (host_folder_path_provider_) {
-        if (placed_serial || placed_parallel) {
+        if (placed_serial || placed_parallel || voc_input_) {
             y += (kSectionBreakGap - kCardGap);
         }
         has_host_folder_section_ = true;
@@ -305,7 +313,7 @@ void SerialPortsOSD_t::layout() {
     }
 
     if (bazfast_buttons_[0]) {
-        if (placed_serial || placed_parallel || has_host_folder_section_)
+        if (placed_serial || placed_parallel || voc_input_ || has_host_folder_section_)
             y += kSectionBreakGap - kCardGap;
         y += kSectionHeaderH + kSectionHeaderGap;
         bazfast_card_ = {card_x, y, card_w, 41};
@@ -314,6 +322,16 @@ void SerialPortsOSD_t::layout() {
             bazfast_buttons_[i]->set_position(card_x + card_w - 6 - (2-i)*width, y + 6);
             bazfast_buttons_[i]->size(width, 29);
         }
+        y += bazfast_card_.h + kCardGap;
+    }
+
+    // Fully configured serial and parallel ports can push the last card
+    // below the panel. Clamp again when changing a port shortens the list.
+    max_scroll_y_ = std::max(0.0f, y + scroll_y_ - tp.y - tp.h);
+    if (scroll_y_ > max_scroll_y_) {
+        scroll_y_ = max_scroll_y_;
+        layout();
+        return;
     }
 
     if (has_overlay()) {
@@ -465,12 +483,18 @@ void SerialPortsOSD_t::layout_overlay() {
                 + 20.0f + 3.0f + kFieldH + 8.0f
                 + 20.0f + 3.0f + kFieldH + 12.0f
                 + kActionBtnH + kSheetPad;
-    } else if (overlay_mode_ == OverlayMode::HOST_SERIAL) {
-        const size_t n = std::max<size_t>(1, host_serial_ports_.size());
+    } else if (overlay_mode_ == OverlayMode::HOST_SERIAL || overlay_mode_ == OverlayMode::VIDEO_INPUT) {
+        const size_t n = overlay_mode_ == OverlayMode::VIDEO_INPUT
+            ? voc_input_->sources.size() : std::max<size_t>(1, host_serial_ports_.size());
         const float rows_h = static_cast<float>(n) * kRowH + static_cast<float>(n - 1) * kRowGap;
         sheet_h = kSheetPad + kSheetHeaderH + 8.0f + rows_h + kSheetPad;
     }
 
+    if (overlay_mode_ == OverlayMode::VIDEO_INPUT) {
+        const int capacity = static_cast<int>((max_h - 2*kSheetPad - kSheetHeaderH - 6 + kRowGap)
+                                              / (kRowH + kRowGap));
+        first_source_ = std::clamp(first_source_, 0, std::max(0, int(voc_input_->sources.size()) - capacity));
+    }
     sheet_h = std::min(sheet_h, max_h);
     const float sheet_x = tp.x + kSheetInset;
     const float sheet_y = tp.y + (tp.h - sheet_h) * 0.5f;
@@ -561,6 +585,7 @@ void SerialPortsOSD_t::confirm_net_printer() {
 }
 
 void SerialPortsOSD_t::update() {
+    if (overlay_mode_ == OverlayMode::VIDEO_INPUT) layout_overlay();
     if (net_host_input_) net_host_input_->update();
     if (net_port_input_) net_port_input_->update();
 
@@ -581,6 +606,13 @@ bool SerialPortsOSD_t::needs_redraw() const {
 
 bool SerialPortsOSD_t::handle_overlay_event(const SDL_Event &event) {
     if (!has_overlay()) return false;
+
+    if (overlay_mode_ == OverlayMode::VIDEO_INPUT && event.type == SDL_EVENT_MOUSE_WHEEL) {
+        if (event.wheel.y != 0) first_source_ += event.wheel.y > 0 ? -1 : 1;
+        hover_row_ = -1;
+        layout_overlay();
+        return true;
+    }
 
     if (event.type == SDL_EVENT_KEY_DOWN) {
         if (event.key.key == SDLK_ESCAPE) {
@@ -640,8 +672,10 @@ bool SerialPortsOSD_t::handle_overlay_event(const SDL_Event &event) {
                     break;
                 }
             }
-        } else if (overlay_mode_ == OverlayMode::HOST_SERIAL) {
-            for (size_t i = 0; i < host_serial_ports_.size(); ++i) {
+        } else if (overlay_mode_ == OverlayMode::HOST_SERIAL || overlay_mode_ == OverlayMode::VIDEO_INPUT) {
+            const int rows = overlay_mode_ == OverlayMode::VIDEO_INPUT
+                ? int(voc_input_->sources.size()) - first_source_ : int(host_serial_ports_.size());
+            for (int i = 0; i < rows; ++i) {
                 SDL_FRect rr = overlay_row_rect(static_cast<int>(i));
                 if (rr.y + rr.h > overlay_sheet_.y + overlay_sheet_.h - kSheetPad) break;
                 if (hit_rect(mx, my, rr)) {
@@ -719,6 +753,19 @@ bool SerialPortsOSD_t::handle_overlay_event(const SDL_Event &event) {
             return true;
         }
 
+        if (overlay_mode_ == OverlayMode::VIDEO_INPUT) {
+            for (int i = first_source_; i < int(voc_input_->sources.size()); ++i) {
+                const auto rr = overlay_row_rect(i - first_source_);
+                if (rr.y + rr.h > overlay_sheet_.y + overlay_sheet_.h - kSheetPad) break;
+                if (hit_rect(mx, my, rr)) {
+                    const auto key = voc_input_->sources[i].key;
+                    dismiss_overlay();
+                    voc_input_->select(key);
+                    break;
+                }
+            }
+            return true;
+        }
         if (overlay_mode_ == OverlayMode::HOST_SERIAL) {
             for (size_t i = 0; i < host_serial_ports_.size(); ++i) {
                 SDL_FRect rr = overlay_row_rect(static_cast<int>(i));
@@ -740,6 +787,30 @@ bool SerialPortsOSD_t::handle_overlay_event(const SDL_Event &event) {
 
 bool SerialPortsOSD_t::handle_mouse_event(const SDL_Event &event) {
     if (!active || !visible) return false;
+    if (!has_overlay() && max_scroll_y_ > 0) {
+        const SDL_FRect bounds{tp.x, tp.y, tp.w, tp.h};
+        if (event.type == SDL_EVENT_MOUSE_WHEEL && hit_rect(event.wheel.mouse_x, event.wheel.mouse_y, bounds)) {
+            scroll_y_ = std::clamp(scroll_y_ - event.wheel.y * 32.0f, 0.0f, max_scroll_y_);
+            layout();
+            return true;
+        }
+        if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !hit_rect(event.button.x, event.button.y, bounds))
+            return false;
+    }
+    if (voc_input_) {
+        if (event.type == SDL_EVENT_MOUSE_MOTION)
+            hover_video_ = !has_overlay() && hit_rect(event.motion.x, event.motion.y, video_card_);
+        if (event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE) hover_video_ = false;
+        if (!has_overlay() && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+            event.button.button == SDL_BUTTON_LEFT && hit_rect(event.button.x, event.button.y, video_card_)) {
+            if (overlay_open_handler_) overlay_open_handler_();
+            hover_video_ = false;
+            first_source_ = 0;
+            overlay_mode_ = OverlayMode::VIDEO_INPUT;
+            layout_overlay();
+            return true;
+        }
+    }
     if (has_overlay()) {
         hover_host_folder_ = false;
         return handle_overlay_event(event);
@@ -842,8 +913,9 @@ void SerialPortsOSD_t::render_host_folder_card() {
 void SerialPortsOSD_t::render_overlay() {
     if (!has_overlay() || !ctx) return;
 
-    const connection_port_spec_t *spec = find_spec(overlay_key_);
-    if (!spec) return;
+    const bool video = overlay_mode_ == OverlayMode::VIDEO_INPUT;
+    const connection_port_spec_t *spec = video ? nullptr : find_spec(overlay_key_);
+    if (!video && !spec) return;
 
     TextRenderer *main_tr = ctx->text_render;
     TextRenderer *sub_tr = small_tr_ ? small_tr_ : main_tr;
@@ -870,8 +942,7 @@ void SerialPortsOSD_t::render_overlay() {
         title_x = back_r.x + back_r.w + 6.0f;
     }
 
-    const std::string port_short = connection_short_port_label(spec->display_name);
-    std::string title = port_short;
+    std::string title = video ? "Video Input" : connection_short_port_label(spec->display_name);
     if (overlay_mode_ == OverlayMode::ASSIGN) title += " - Device";
     else if (overlay_mode_ == OverlayMode::NET_PRINTER) title += " - Net Printer";
     else if (overlay_mode_ == OverlayMode::HOST_SERIAL) title += " - Host Serial";
@@ -947,18 +1018,20 @@ void SerialPortsOSD_t::render_overlay() {
                     apply_btn_rect_.x + apply_btn_rect_.w * 0.5f,
                     apply_btn_rect_.y + (apply_btn_rect_.h - sh) * 0.5f,
                     valid ? 0xFFFFFFFF : 0xA6C4D8FF, TEXT_ALIGN_CENTER);
-    } else if (overlay_mode_ == OverlayMode::HOST_SERIAL) {
-        if (host_serial_ports_.empty()) {
+    } else if (overlay_mode_ == OverlayMode::HOST_SERIAL || video) {
+        if (!video && host_serial_ports_.empty()) {
             const SDL_FRect rr = overlay_row_rect(0);
             render_text(sub_tr, "No host serial ports found",
                         rr.x + rr.w * 0.5f, rr.y + (rr.h - sh) * 0.5f,
                         0xCBEBFFFF, TEXT_ALIGN_CENTER);
         } else {
-            for (size_t i = 0; i < host_serial_ports_.size(); ++i) {
+            const int rows = video ? int(voc_input_->sources.size()) - first_source_ : int(host_serial_ports_.size());
+            for (int i = 0; i < rows; ++i) {
                 const SDL_FRect rr = overlay_row_rect(static_cast<int>(i));
                 if (rr.y + rr.h > overlay_sheet_.y + overlay_sheet_.h - kSheetPad) break;
-                const bool selected =
-                    (spec->device == connection_device_type_t::SERIAL &&
+                const bool selected = video
+                    ? voc_input_->sources[first_source_ + i].key == voc_input_->selection
+                    : (spec->device == connection_device_type_t::SERIAL &&
                      spec->path == host_serial_ports_[i].path);
                 const bool hovered = (hover_row_ == static_cast<int>(i));
 
@@ -970,8 +1043,10 @@ void SerialPortsOSD_t::render_overlay() {
                 }
 
                 const float max_w = rr.w - (selected ? 30.0f : 16.0f);
-                const std::string label = ui_crop_text_front(
-                    sub_tr, host_serial_basename(host_serial_ports_[i].display), max_w);
+                const auto label = video && first_source_ + i == 0
+                    ? ui_crop_text_end(sub_tr, voc_input_->sources.front().label, max_w)
+                    : ui_crop_text_front(sub_tr, video ? voc_input_->sources[first_source_ + i].label
+                                                      : host_serial_basename(host_serial_ports_[i].display), max_w);
                 render_text(sub_tr, label, rr.x + 8.0f, rr.y + (rr.h - sh) * 0.5f, 0xFFFFFFFF);
 
                 if (selected) {
@@ -989,6 +1064,20 @@ void SerialPortsOSD_t::render_overlay() {
 void SerialPortsOSD_t::render() {
     if (!visible) return;
 
+    SDL_Rect previous_clip{};
+    const bool scrolling = max_scroll_y_ > 0;
+    const bool clipped = scrolling && SDL_RenderClipEnabled(ctx->renderer);
+    if (scrolling) {
+        SDL_Rect clip{int(tp.x), int(tp.y), int(tp.w), int(tp.h)};
+        if (clipped) {
+            SDL_GetRenderClipRect(ctx->renderer, &previous_clip);
+            SDL_Rect intersection{};
+            if (!SDL_GetRectIntersection(&clip, &previous_clip, &intersection)) return;
+            clip = intersection;
+        }
+        SDL_SetRenderClipRect(ctx->renderer, &clip);
+    }
+
     // Draw outer Connections container background, border, and port cards
     Container_t::render();
 
@@ -1005,6 +1094,20 @@ void SerialPortsOSD_t::render() {
         if (has_host_folder_section_) {
             render_text(hdr_tr, "HOST FOLDER", hx, host_folder_header_y_, kSectionLabelColor);
         }
+    }
+
+    if (voc_input_) {
+        const auto &card = video_card_;
+        render_text(hdr_tr, "VIDEO OVERLAY CARD", card.x+2,
+                    card.y-kSectionHeaderH-kSectionHeaderGap, kSectionLabelColor);
+        ctx->fill_rounded_rect(card, 6, hover_video_ ? kRowHoverBg : kRowSelectedBg);
+        if (hdr_tr) {
+            const auto label = ui_crop_text_end(hdr_tr, voc_input_->status(), card.w - 32);
+            const float y = card.y + (card.h - hdr_tr->get_font_line_height()) / 2;
+            render_text(hdr_tr, label, card.x + 8, y, 0xFFFFFFFF);
+            render_text(hdr_tr, ">", card.x + card.w - 8, y, 0xFFFFFFFF, TEXT_ALIGN_RIGHT);
+        }
+        ctx->draw_rounded_rect(card, 6, 0xFFFFFFFF, 1);
     }
 
     if (has_host_folder_section_) {
@@ -1027,6 +1130,11 @@ void SerialPortsOSD_t::render() {
         ctx->draw_rounded_rect(card, 6, 0xFFFFFFFF, 1);
     }
 
+    if (scrolling) {
+        const float scale = tp.h / (tp.h + max_scroll_y_);
+        ctx->fill_rect({tp.x + tp.w - 4, tp.y + scroll_y_ * scale, 3, tp.h * scale}, kSectionLabelColor);
+        SDL_SetRenderClipRect(ctx->renderer, clipped ? &previous_clip : nullptr);
+    }
     if (has_overlay()) {
         render_overlay();
     }
