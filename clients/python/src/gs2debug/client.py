@@ -63,8 +63,10 @@ from .types import (
     STOP_STEP,
     MOUNT,
     UNMOUNT,
+    DISK_SAVE,
     VIDEO_MODE_CURRENT,
     VIDEO_PAGE_CURRENT,
+    VIDEO_PNG,
     VIDEO_TEXT,
     WRITEMEM,
 )
@@ -567,17 +569,48 @@ class Client:
         (status,) = struct.unpack("<I", reply)
         return status
 
-    def unmount(self, slot: int, unit: int) -> int:
-        """UNMOUNT media at slot/unit (0-based), discard dirty. Returns MEDIA_* status."""
+    def disk_save(self, slot: int, unit: int) -> int:
+        """Save the mounted floppy in place, without ejecting it. Returns MEDIA_* status."""
+        if not self._handshaked:
+            raise RuntimeError("hello() required before disk_save()")
+        if not 0 <= slot <= 0xffff:
+            raise ValueError("slot must fit in 16 bits")
+        if unit < 0 or unit > 5:
+            raise ValueError("unit must be 0..5")
+        reply = self.request(DISK_SAVE, struct.pack("<II", slot, unit))
+        if len(reply) != 4:
+            raise ProtocolError(0, f"DISK_SAVE reply length {len(reply)}, expected 4")
+        (status,) = struct.unpack("<I", reply)
+        return status
+
+    def unmount(self, slot: int, unit: int, *, save: bool = False) -> int:
+        """Eject media. With save=True, write the floppy first and retain it on failure."""
         if not self._handshaked:
             raise RuntimeError("hello() required before unmount()")
         if unit < 0 or unit > 5:
             raise ValueError("unit must be 0..5")
-        reply = self.request(UNMOUNT, struct.pack("<II", slot, unit))
+        if not isinstance(save, bool):
+            raise TypeError("save must be a boolean")
+        if not 0 <= slot <= 0xffff:
+            raise ValueError("slot must fit in 16 bits")
+        # Old servers reject the extended payload rather than discard an unsaved disk.
+        payload = struct.pack("<III", slot, unit, 1) if save else struct.pack("<II", slot, unit)
+        reply = self.request(UNMOUNT, payload)
         if len(reply) != 4:
             raise ProtocolError(0, f"UNMOUNT reply length {len(reply)}, expected 4")
         (status,) = struct.unpack("<I", reply)
         return status
+
+    def video_png(self) -> bytes:
+        """Return the last rendered primary guest frame as a PNG."""
+        if not self._handshaked:
+            raise RuntimeError("hello() required before video_png()")
+        data = self.request(VIDEO_PNG, timeout=5.0)
+        if (len(data) < 57 or data[:16] != bytes.fromhex("89504e470d0a1a0a0000000d49484452")
+                or not data.endswith(bytes.fromhex("0000000049454e44ae426082"))
+                or not all(struct.unpack_from(">II", data, 16))):
+            raise ProtocolError(0, "invalid VIDEO_PNG reply")
+        return data
 
     def video_text(
         self,

@@ -56,9 +56,11 @@ Import path: `clients/python/src` on `PYTHONPATH`, or `pip install -e clients/py
 | `get_regs()` → `bytes` | Live 40-byte CPU snapshot (same layout as stop/trace) |
 | `set_regs(mask, *, pc=…, a=…, …)` | Masked register write (`REG_PC`, `REG_A`, …) |
 | `find_mem(domain, address, length, pattern, *, mask=None, max_hits=16)` → `list[int]` | Pattern search; optional wildcard mask |
+| `video_png()` → `bytes` | Last rendered primary guest frame as a PNG |
 | `video_text(page=CURRENT, mode=CURRENT)` → `VideoText` | Linearized text page; `.page`/`.mode` resolved; `.as_lines()` |
 | `mount(slot, unit, path)` → `int` | Mount media (0-based `unit`); prefer absolute `path`; returns `MEDIA_*` |
-| `unmount(slot, unit)` → `int` | Unmount discard; returns `MEDIA_*` |
+| `unmount(slot, unit, *, save=False)` → `int` | Discard by default. Use `save=True` to write a floppy before ejecting. Save failure leaves it mounted. Returns `MEDIA_*`. |
+| `disk_save(slot, unit)` → `int` | Write a floppy back in place and keep it mounted. Returns `MEDIA_*`. |
 | `state_get(device_id)` → `bytes` | Device snapshot blob (`DEVICE_ID_ENSONIQ`, …) |
 | `bp_set(...)` → `id` | Create EXEC/DATA/IO breakpoint (see DebugProtocol.md) |
 | `bp_clear(id)` / `bp_clear_all()` / `bp_enable(id, enabled)` / `bp_list()` | Breakpoint table |
@@ -141,6 +143,16 @@ hits = c.find_mem(MEM_MAIN, 0x0000, 0x1000, sig)
 assert 0x300 in hits
 # Wildcard: match GS2???? with mask clearing last 4 bytes
 hits = c.find_mem(MEM_MAIN, 0x0000, 0x1000, b"GS2XXXX", mask=b"\xff\xff\xff\x00\x00\x00\x00")
+```
+
+### Guest screenshot
+
+Wait for the guest to draw the desired screen before capturing it. This
+works in graphics and text modes and uses the primary Apple display.
+
+```python
+from pathlib import Path
+Path("result.png").write_bytes(c.video_png())
 ```
 
 ### Text screen snapshot

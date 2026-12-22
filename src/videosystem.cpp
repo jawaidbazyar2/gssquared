@@ -6,6 +6,7 @@
 #include "display/display.hpp"
 #include "ui/Clipboard.hpp"
 #include "ui/ScreenshotWriter.hpp"
+#include <SDL3_image/SDL_image.h>
 #include "paths.hpp"
 #include "util/Event.hpp"
 #include <algorithm>
@@ -1124,12 +1125,42 @@ SDL_Surface *video_system_t::capture_output_surface(video_output_t &out) {
         return nullptr;
     }
     SDL_SetTextureBlendMode(out.last_texture, SDL_BLENDMODE_NONE);
-    SDL_SetRenderTarget(out.renderer, staging);
-    SDL_RenderTexture(out.renderer, out.last_texture, &out.last_srcrect, nullptr);
-    SDL_Surface *surface = SDL_RenderReadPixels(out.renderer, nullptr);
-    SDL_SetRenderTarget(out.renderer, nullptr);
+    SDL_Texture *previous = SDL_GetRenderTarget(out.renderer);
+    SDL_Surface *surface = nullptr;
+    if (SDL_SetRenderTarget(out.renderer, staging)) {
+        if (SDL_RenderTexture(out.renderer, out.last_texture, &out.last_srcrect, nullptr)) {
+            surface = SDL_RenderReadPixels(out.renderer, nullptr);
+        }
+        SDL_SetRenderTarget(out.renderer, previous);
+    }
     SDL_DestroyTexture(staging);
     return surface;
+}
+
+// Debug captures always use the primary guest frame, independent of window focus.
+bool video_system_t::primary_png(std::vector<uint8_t> &png) {
+    if (outputs.empty() || !outputs.front()) return false;
+    auto &out = *outputs.front();
+    SDL_Surface *surface = capture_output_surface(out);
+    if (!surface) return false;
+    if (out.double_scanlines) {
+        auto *scaled = SDL_ScaleSurface(surface, surface->w, surface->h * 2, SDL_SCALEMODE_NEAREST);
+        SDL_DestroySurface(surface);
+        if (!scaled) return false;
+        surface = scaled;
+    }
+    SDL_IOStream *stream = SDL_IOFromDynamicMem();
+    bool ok = stream && IMG_SavePNG_IO(surface, stream, false);
+    SDL_DestroySurface(surface);
+    if (ok) {
+        const auto size = SDL_TellIO(stream);
+        const auto *data = static_cast<const uint8_t *>(SDL_GetPointerProperty(
+            SDL_GetIOProperties(stream), SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, nullptr));
+        ok = data && size > 0;
+        if (ok) png.assign(data, data + size);
+    }
+    if (stream) SDL_CloseIO(stream);
+    return ok;
 }
 
 // Copy Screen: focused video output's last guest frame onto the clipboard.

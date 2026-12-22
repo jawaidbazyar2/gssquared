@@ -282,6 +282,7 @@ public:
     void set_display_mono_color(display_mono_color_t mode);
     void copy_screen();
     void save_screenshot();
+    bool primary_png(std::vector<uint8_t> &png);
     void flip_display_scale_mode();
     void set_display_pixel_mode(display_pixel_mode_t mode);
     void set_mono_persistence(bool enabled);

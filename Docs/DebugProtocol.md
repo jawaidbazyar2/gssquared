@@ -17,7 +17,7 @@ This document is the source of truth for the wire format. Exploratory notes in `
 - TCP listen/connect (frame is ready; transport comes later).
 - Required request pipelining (header supports it; implementation may allow only one outstanding request).
 - MCP, GDB RSP, or an embedded script runtime.
-- Full debug command set — session meta plus GET_STATUS / RESET / PAUSE / CONTINUE / STEP_INTO / GET_TRACE / GET_REGS / SET_REGS / READMEM / WRITEMEM / FINDMEM / LOADMEM / BP_* / KEYEVENT / PASTE_TEXT / STATE_GET / STATE_SET / VIDEO_TEXT / MOUNT / UNMOUNT / QUIT below.
+- Full debug command set — session meta plus GET_STATUS / RESET / PAUSE / CONTINUE / STEP_INTO / GET_TRACE / GET_REGS / SET_REGS / READMEM / WRITEMEM / FINDMEM / LOADMEM / BP_* / KEYEVENT / PASTE_TEXT / STATE_GET / STATE_SET / VIDEO_TEXT / VIDEO_PNG / MOUNT / UNMOUNT / DISK_SAVE / QUIT below.
 
 ---
 
@@ -197,8 +197,10 @@ Rules:
 | `STATE_GET` | 6 | 1 | `0x00000601` | main | device-specific blob |
 | `STATE_SET` | 6 | 2 | `0x00000602` | main | empty (or device ack) |
 | `VIDEO_TEXT` | 7 | 1 | `0x00000701` | main | 20-byte header + linearized chars |
+| `VIDEO_PNG` | 7 | 2 | `0x00000702` | main | PNG bytes |
 | `MOUNT` | 8 | 1 | `0x00000801` | main | 4 bytes: `status` |
 | `UNMOUNT` | 8 | 2 | `0x00000802` | main | 4 bytes: `status` |
+| `DISK_SAVE` | 8 | 3 | `0x00000803` | main | 4 bytes: `status` |
 
 ### Protocol version
 
@@ -801,15 +803,28 @@ Linearized text-page snapshot (de-skewed Apple II `$0400`/`$0800` layout). Retur
 
 **Bounds:** handshake required; payload exactly 8 bytes; bad page → `E_BAD_LENGTH`; reserved mode → `E_BAD_LENGTH` / `unsupported video mode`; TEXT80 without aux → `E_INTERNAL` / `TEXT80 not available`; no display → `E_INTERNAL` / `no machine`.
 
+#### `VIDEO_PNG` — main 7, sub 2 (`0x00000702`)
+
+Send an empty payload after HELLO. The reply payload is one PNG file with
+no extra header. It captures the last rendered primary guest texture,
+including scanline duplication when enabled. Focus, desktop contents,
+window decorations and host overlays are excluded. This reads the guest
+blit before final display effects such as the shadow mask. The request
+does not advance a paused guest or wait for pending video changes.
+
+A nonempty request returns `E_BAD_LENGTH`. An unavailable frame, failed
+encoding or PNG exceeding the 1 MiB payload limit returns `E_INTERNAL`.
+The server accepts no filename. The client decides where to save the bytes.
+
 ### Storage (`main == 8`)
 
 Commands call the unified `Mounts` layer (same as CLI `-dsXdY=` and the OSD). They run on the **main emulation thread**.
 
 **Unit numbering:** protocol `unit` is **0-based** (`storage_key_t.drive`). Disk II / IWM 5.25 / 3.5: `0`–`1`. BazFast: `0`–`5`. CLI/TOML use **1-based** drives (`-ds6d1=` → protocol slot `6`, unit `0`).
 
-#### Media status codes (MOUNT / UNMOUNT reply)
+#### Media status codes (MOUNT / UNMOUNT / DISK_SAVE reply)
 
-Logical results are returned as a 4-byte `status` on the MOUNT/UNMOUNT reply (not as `ERROR`). Framing/payload problems still use `ERROR`.
+Logical results are returned as a 4-byte `status` on the media reply (not as `ERROR`). Framing/payload problems still use `ERROR`.
 
 | Code | Name | Meaning |
 |------|------|---------|
@@ -818,6 +833,7 @@ Logical results are returned as a 4-byte `status` on the MOUNT/UNMOUNT reply (no
 | `2` | `MEDIA_MOUNT_FAILED` | Identify/open/format/`fopen` failed |
 | `3` | `MEDIA_UNMOUNT_FAILED` | Unmount returned false |
 | `4` | `MEDIA_BAD_PATH` | Empty path on MOUNT |
+| `5` | `MEDIA_SAVE_FAILED` | Empty drive, protected media, unsupported device or writeback failure |
 
 #### `MOUNT` — main 8, sub 1 (`0x00000801`)
 
@@ -839,11 +855,23 @@ Already-mounted behavior matches CLI/UI (floppy replaces without writeback; BazF
 
 #### `UNMOUNT` — main 8, sub 2 (`0x00000802`)
 
-**Request:** exactly 8 bytes — `slot`, `unit` (0-based). Always **discard** dirty (no save prompt).
+Send two little-endian u32 values (`slot`, zero-based `unit`) for the
+original discard operation. A third u32 `save` may be supplied. Zero
+discards changes and one saves the mounted floppy before ejecting.
+Save failure leaves the disk mounted. Never retry a rejected save request
+as a legacy discard. Older servers reject the 12-byte request.
 
-**Success reply:** 4 bytes `status`.
+#### `DISK_SAVE` — main 8, sub 3 (`0x00000803`)
 
-**Bounds:** handshake; payload not 8 bytes / `unit > 5` → `E_BAD_LENGTH`; no `mounts` → `E_INTERNAL`.
+Send two little-endian u32 values (`slot`, zero-based `unit`) to write the
+mounted floppy back to its original file and leave it mounted. Both save
+operations skip writes for clean writable floppies. Use disposable images
+for testing. Writes are in place and a host I/O error can leave a partial
+file. Block devices and protected disks are unsupported.
+
+Both commands require HELLO and return a four-byte media status. Invalid
+lengths, units above 5, save values above 1 and save slots above 65535
+produce `E_BAD_LENGTH`. Missing mount infrastructure produces `E_INTERNAL`.
 
 ---
 

@@ -33,6 +33,7 @@
 #include <SDL3/SDL.h>
 
 #include "computer.hpp"
+#include "videosystem.hpp"
 #include "cpu.hpp"
 #include "Device_ID.hpp"
 #include "devices/adb/keygloo_mouse_sync.hpp"
@@ -83,8 +84,10 @@ constexpr uint32_t kTypeMouseEvent = 0x00000503;
 constexpr uint32_t kMouseSpaceWindow = 0;
 constexpr uint32_t kMouseSpaceEm = 1;
 constexpr uint32_t kTypeVideoText = 0x00000701;
+constexpr uint32_t kTypeVideoPng = 0x00000702;
 constexpr uint32_t kTypeMount     = 0x00000801;
 constexpr uint32_t kTypeUnmount   = 0x00000802;
+constexpr uint32_t kTypeDiskSave  = 0x00000803;
 
 constexpr uint32_t kEvtStopped   = 1;
 constexpr uint32_t kEvtRunState  = 2;
@@ -136,6 +139,7 @@ constexpr uint32_t kMediaNoDrive       = 1;
 constexpr uint32_t kMediaMountFailed   = 2;
 constexpr uint32_t kMediaUnmountFailed = 3;
 constexpr uint32_t kMediaBadPath       = 4;
+constexpr uint32_t kMediaSaveFailed    = 5;
 constexpr uint32_t kMaxMediaPathLen    = 4096;
 constexpr uint32_t kMaxMediaUnit       = 5;
 
@@ -1073,6 +1077,14 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
                 pack_bp_fields(rec + 8, e);
             }
         }
+    } else if (bridge_type_ == kTypeVideoPng) {
+        if (!computer || !computer->video_system || !computer->video_system->primary_png(bridge_reply_)) {
+            bridge_error_ = kEInternal;
+            bridge_error_text_ = "guest frame unavailable";
+        } else if (bridge_reply_.size() > kMaxPayload) {
+            bridge_error_ = kEInternal;
+            bridge_error_text_ = "guest PNG exceeds protocol payload limit";
+        }
     } else if (bridge_type_ == kTypeVideoText) {
         const uint32_t req_page = bridge_arg0_;
         const uint32_t req_mode = bridge_arg1_;
@@ -1195,7 +1207,7 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
             bridge_reply_.resize(4);
             std::memcpy(bridge_reply_.data(), &status, 4);
         }
-    } else if (bridge_type_ == kTypeUnmount) {
+    } else if (bridge_type_ == kTypeUnmount || bridge_type_ == kTypeDiskSave) {
         const uint32_t slot = bridge_arg0_;
         const uint32_t unit = bridge_arg1_;
         uint32_t status = kMediaOk;
@@ -1209,7 +1221,10 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
             key.subunit = 0;
             if (!computer->mounts->has_drive(key)) {
                 status = kMediaNoDrive;
-            } else if (!computer->mounts->unmount_media(key, DISCARD)) {
+            } else if ((bridge_type_ == kTypeDiskSave || bridge_arg2_ == 1) &&
+                       !computer->mounts->save_floppy(key)) {
+                status = kMediaSaveFailed;  // Leave the disk mounted for retry.
+            } else if (bridge_type_ == kTypeUnmount && !computer->mounts->unmount_media(key, DISCARD)) {
                 status = kMediaUnmountFailed;
             }
         }
@@ -2416,6 +2431,21 @@ next_request:
             REPLY_OK(kTypeBpList, hdr.seq, reply.data(), static_cast<uint32_t>(reply.size()));
             break;
         }
+        case kTypeVideoPng: {
+            if (hdr.length != 0) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "VIDEO_PNG requires an empty payload");
+            }
+            std::vector<uint8_t> reply;
+            uint32_t err = 0;
+            if (!submit_and_wait(kTypeVideoPng, hdr.seq, 0, 0, 0, payload, reply, err, kMainThreadTimeoutMs)) {
+                return;
+            }
+            if (err != 0) {
+                REJECT(client_fd, hdr.seq, err, bridge_error_message(err));
+            }
+            REPLY_OK(kTypeVideoPng, hdr.seq, reply.data(), static_cast<uint32_t>(reply.size()));
+            break;
+        }
         case kTypeVideoText: {
             if (hdr.length != kVideoTextReqSize) {
                 REJECT(client_fd, hdr.seq, kEBadLength, "VIDEO_TEXT requires 8-byte payload");
@@ -2488,20 +2518,30 @@ next_request:
             REPLY_OK(kTypeMount, hdr.seq, reply.data(), 4);
             break;
         }
+        case kTypeDiskSave:
         case kTypeUnmount: {
-            if (hdr.length != 8) {
-                REJECT(client_fd, hdr.seq, kEBadLength, "UNMOUNT requires 8-byte payload");
+            if (hdr.length != 8 && !(hdr.type == kTypeUnmount && hdr.length == 12)) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "invalid media command length");
             }
-            uint32_t slot = 0, unit = 0;
+            uint32_t slot = 0, unit = 0, save = 0;
+            if (hdr.length == 12) {
+                std::memcpy(&save, payload.data() + 8, 4);
+                if (save > 1) {
+                    REJECT(client_fd, hdr.seq, kEBadLength, "UNMOUNT save must be 0 or 1");
+                }
+            }
             std::memcpy(&slot, payload.data() + 0, 4);
             std::memcpy(&unit, payload.data() + 4, 4);
+            if ((hdr.type == kTypeDiskSave || save) && slot > 0xffffu) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "save slot out of range");
+            }
             if (unit > kMaxMediaUnit) {
-                REJECT(client_fd, hdr.seq, kEBadLength, "UNMOUNT unit out of range");
+                REJECT(client_fd, hdr.seq, kEBadLength, "media command unit out of range");
             }
             std::vector<uint8_t> reply;
             uint32_t err = 0;
             static const std::vector<uint8_t> kEmptyRequest;
-            if (!submit_and_wait(kTypeUnmount, hdr.seq, slot, unit, 0, kEmptyRequest, reply, err,
+            if (!submit_and_wait(hdr.type, hdr.seq, slot, unit, save, kEmptyRequest, reply, err,
                                  kMainThreadTimeoutMs)) {
                 return;
             }
@@ -2509,9 +2549,9 @@ next_request:
                 REJECT(client_fd, hdr.seq, err, bridge_error_message(err));
             }
             if (reply.size() != 4) {
-                REJECT(client_fd, hdr.seq, kEInternal, "bad unmount reply");
+                REJECT(client_fd, hdr.seq, kEInternal, "bad media reply");
             }
-            REPLY_OK(kTypeUnmount, hdr.seq, reply.data(), 4);
+            REPLY_OK(hdr.type, hdr.seq, reply.data(), 4);
             break;
         }
         case kTypeKeyEvent: {

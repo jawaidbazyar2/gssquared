@@ -113,6 +113,16 @@ bool Mounts::writeback_media(storage_key_t key) {
     return it->second.device->writeback(key);
 }
 
+bool Mounts::save_floppy(storage_key_t key) {
+    auto it = storage_devices.find(key);
+    if (it == storage_devices.end() || it->second.drive_type == DRIVE_TYPE_PRODOS_BLOCK)
+        return false;
+    const auto status = media_status(key);
+    if (!status.is_mounted || status.is_write_protected) return false;
+    // Avoid re-encoding an untouched disk, especially a copy-protected image.
+    return !status.is_modified || writeback_media(key);
+}
+
 bool Mounts::unmount_media(storage_key_t key, unmount_action_t action) {
     auto it = storage_devices.find(key);
     if (it == storage_devices.end()) {
