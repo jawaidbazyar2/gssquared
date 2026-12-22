@@ -1,0 +1,10 @@
+{
+  "id":"plus-diag","suite":"diagnostics","version":"652-0334","scoring":"1",
+  "platforms":[1],"tags":["accuracy","diagnostics","memory"],"timeout":350,
+  "completion":"Apple II Plus Dealer Service Programs motherboard RAM test displays final chip map",
+  "inputs":{"boot":{"path":"AppleIIDisks/Apple II+ Products diagnostic 652-0334.dsk","sha256":"fe54e25b29b1c6d70aa2671fa4628725ddc9839fd45dffe57c8d2ecff580133f"}},
+  "checks":{
+    "ram":{"description":"RAM chip map","source":"Dealer program reports missing or bad RAM in inverse text","expected":true},
+    "e2":{"description":"Language card E2 RAM","source":"Dealer program E2 status message","expected":true}
+  }
+}

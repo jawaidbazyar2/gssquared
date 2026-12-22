@@ -41,18 +41,18 @@ See [Keyboard Shortcuts](KeyboardShortcuts.md#apple-iigs-adb) for typing example
 | Original decoder | ROM 01 and ROM 03 each matched 47 main typing positions × 2 states × 10 layouts, 1,880 comparisons total. |
 | French regression | All 128 ADB codes × 8 Shift, Control and Caps combinations matched the translator from commit `47cfdbb8`. French PNGs matched the earlier captures byte for byte on both ROMs. |
 | Live modern typing | The [debug client test](../clients/python/examples/test_iigs_layouts.py) injected 12 physical positions plain and shifted for each layout on both ROMs. All 480 echoed latch bytes and corresponding rendered glyphs passed across 20 captures. |
-| Synthetic input | [adb_layouts](../apps/adbtest/layouts.cpp) checks scancode translation, modifiers, representative modern keys and variant selection. |
+| Synthetic input | [adb_layouts](../tests/harnesses/adbtest/layouts.cpp) checks scancode translation, modifiers, representative modern keys and variant selection. |
 
 These baseline tests predate the OSK harness. The live test writes the guest configuration registers directly and uses synthetic SDL input. Physical international keyboards, all OS input variants and Control Panel navigation still need user testing.
 
 ## Implementation plan
 
-Start **each phase** in the same standalone [osktest harness](../apps/osktest/main.cpp). Build and exercise the phase there before wiring it into GSSquared. Keep automated checks from earlier phases running as the harness grows. Follow with the [acceptance tests](#acceptance-tests) that require a running machine.
+Start **each phase** in the same standalone [osktest harness](../tests/harnesses/osktest/main.cpp). Build and exercise the phase there before wiring it into GSSquared. Keep automated checks from earlier phases running as the harness grows. Follow with the [acceptance tests](#acceptance-tests) that require a running machine.
 
 ### Source and test boundaries
 
 - Keep reusable UI code in [src/ui/osk/](../src/ui/osk/) and link it through `gs2_osk`. Native ADB codes and translation stay in [src/devices/adb/](../src/devices/adb/). Share the same compiled code between the harness and the emulator.
-- Keep the harness entry point, fixtures, test assertions and inspection controls in `apps/osktest/`. Supply simulated state and record outputs at the integration boundaries. Do not duplicate layouts, hit testing, translation, rendering, repeat logic or ADB device behavior in the harness.
+- Keep the harness entry point, fixtures, test assertions and inspection controls in `tests/harnesses/osktest/`. Supply simulated state and record outputs at the integration boundaries. Do not duplicate layouts, hit testing, translation, rendering, repeat logic or ADB device behavior in the harness.
 - Keep `--self-test` headless and registered with CTest. Interactive checks start in phase 3. The existing `adb_layouts` test owns the optional independent ROM decoder comparison. Neither headless test requires a running guest.
 
 From the repository root, with a configured desktop build, run the following commands.
@@ -66,15 +66,15 @@ ctest --test-dir build -R '^(osktest|osk_window|adb_layouts)$' --output-on-failu
 
 `--layout` takes the numeric ID in the [mapping table](#modern-host-mappings-already-implemented). It prints the original keyboard rows in plain, Shift and Caps Lock states. Use 2 for French or 4 for Spanish. The text output shows key order and legends. In `--window`, use F1–F10 for layouts 0–9 (F5 for Spanish) and hold Shift, Control, Command or Option to inspect the legends. Move over a key to see its legend in the title bar. Click keys to see native ADB transitions and latch bytes in the terminal. The harness uses the bundled Open Sans font.
 
-`--self-test` runs the geometry and legend checks plus [SDL input tests](../apps/osktest/input.cpp) with the real EventDispatcher, ADB keyboard, KeyGloo and message bus. These tests skip loading controller ROM data. The separate `osk_window` CTest uses SDL dummy video and software rendering. Run `./build/osktest --window-test build/keyboard.bmp` for an automated native-window run with a Spanish Shift capture.
+`--self-test` runs the geometry and legend checks plus [SDL input tests](../tests/harnesses/osktest/input.cpp) with the real EventDispatcher, ADB keyboard, KeyGloo and message bus. These tests skip loading controller ROM data. The separate `osk_window` CTest uses SDL dummy video and software rendering. Run `./build/osktest --window-test build/keyboard.bmp` for an automated native-window run with a Spanish Shift capture.
 
 ### Verification through phase 5
 
 - The event tests cover the Spanish `$DD` pair, mixed-source reports, overlapping ownership, cancellation, repeat timing, Caps Lock, Control–Power, service requests, raw Talk and non-consuming snapshot reads. The French original key left of Space produces `<` while the host grave key retains `@`.
-- The [window harness](../apps/osktest/window.cpp) renders all ten layouts in four modifier states, resizes the window, checks every key region including both Return rectangles, tests pointer routing, then closes and reopens the window. The macOS native run used 1× output. The harness also checks the transform with simulated 2× coordinates.
+- The [window harness](../tests/harnesses/osktest/window.cpp) renders all ten layouts in four modifier states, resizes the window, checks every key region including both Return rectangles, tests pointer routing, then closes and reopens the window. The macOS native run used 1× output. The harness also checks the transform with simulated 2× coordinates.
 - Temporary startup instrumentation invoked the menu command in the macOS emulator. On ROM 03, all ten layouts passed guest latch and screen pixel comparisons with the keyboard open. On ROM 01, the guest echoed `$DD` for synthetic native Shift+2 and again for physical-path Shift+Equals after the OSK closed. The instrumentation has been removed. These runs used synthetic SDL input. Native menu interaction, physical international keyboards, actual high-DPI output, Windows and Linux remain manual checks.
 
-- The [pointer harness](../apps/osktest/pointer.cpp) injects SDL mouse events at key centers and outside the window. It exercises both controller configurations, sticky modifier order, overlap with physical input, Caps Lock, repeat timing and suppression, interrupts, focus loss, application deactivation, a rejected release event and closing with Power held.
+- The [pointer harness](../tests/harnesses/osktest/pointer.cpp) injects SDL mouse events at key centers and outside the window. It exercises both controller configurations, sticky modifier order, overlap with physical input, Caps Lock, repeat timing and suppression, interrupts, focus loss, application deactivation, a rejected release event and closing with Power held.
 - On macOS, temporary instrumentation sent SDL mouse events through the running ROM 01 and ROM 03 emulators. Clicking Shift then holding 2 produced `$DD` on the initial press and repeat. Both screen glyphs matched ¿ in the Spanish character ROM. The keyboard IRQ cleared after the guest acknowledged the strobe. Clicking Control, Open Apple and Escape delivered the desktop manager bit (`$20`) at `$C026`. Control–Power held reset until mouse-up. Both ROMs followed a test warm-start vector with Control–Power and cleared it with Control–Open Apple–Power. They sampled Open Apple at roughly 198 and 362 ms after release at 2.8 MHz. ROM 03 also rebooted at 1 MHz, with its second read at about 405 ms. The test hooks have been removed. Manual pointer capture across desktop boundaries still needs verification.
 
 - The physical-key tests cover letters, arrows, keypad identity, shared destinations, language and modifier changes during a press, raw bytes and unmatched input. On macOS, synthetic host events in ROM 01 and ROM 03 sessions verified independent Up Arrow and A releases, Spanish Shift+Equals, releasing Shift first, and modern Italian W. Temporary logging confirmed the highlights and zero OSK presses. The guest echoed the expected bytes.
@@ -98,7 +98,7 @@ ctest --test-dir build -R '^(osktest|osk_window|adb_layouts)$' --output-on-failu
 
 - [x] Define [key geometry](#geometry) in keyboard units, including both Space neighbors, both Shift caps, the L-shaped Return, Power and the keypad. Give each cap a stable visual ID and native ADB position.
 - [x] Extract data-only definitions as needed. Implement a shared lookup from language, native position and modifiers to the original IIgs byte and Unicode legend. Keep the French position adjustment separate from the raw ADB code.
-- [x] Check the printable positions, both Shift states and Caps Lock in `osktest`. Compare the original plain and Shift bytes against the decoder ROMs in `apps/adbtest/layouts.cpp`.
+- [x] Check the printable positions, both Shift states and Caps Lock in `osktest`. Compare the original plain and Shift bytes against the decoder ROMs in `tests/harnesses/adbtest/layouts.cpp`.
 
 **Done when** the tests run without a window, both ADB ROM comparisons pass, and the French < and > key, Spanish tilde and Italian QZERTY positions are covered. See acceptance tests 1 and 7.
 

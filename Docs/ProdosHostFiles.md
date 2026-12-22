@@ -307,24 +307,24 @@ Use host error helpers as a starting point. Translate to P8 codes explicitly and
 |---|---|
 | Build | The macOS Release build includes the adapter. The shipped ROM matches the external firmware build byte for byte. |
 | Five [kernel profiles](#kernel-recognition) | Each passed BASIC.SYSTEM catalog and nested reads, save and run after cold boot, read-only and writable MLI tests, mixed native and host calls, PFI enumeration, and rejection of busy or altered global pages. The original 1.1.1 User’s Disk also reached its startup menu with the share available. |
-| [BazFast selector](../apps/p8hosttest/README.md#bazfast-selector) | On the enhanced IIe and both IIgs ROMs, standard and extended STATUS followed the F4 selection. At 8 units, ProDOS 2.4.3 returned `/HOST` at S3D1 through `ON_LINE` and showed host space in BASIC.SYSTEM. Restoring the default and rebooting restored the original device list. With ten mounted BazFast volumes, ORCA `SHOW UNITS` listed eight at the smaller setting and all ten at the default. |
+| [BazFast selector](../tests/system/p8hosttest/README.md#bazfast-selector) | On the enhanced IIe and both IIgs ROMs, standard and extended STATUS followed the F4 selection. At 8 units, ProDOS 2.4.3 returned `/HOST` at S3D1 through `ON_LINE` and showed host space in BASIC.SYSTEM. Restoring the default and rebooting restored the original device list. With ten mounted BazFast volumes, ORCA `SHOW UNITS` listed eight at the smaller setting and all ten at the default. |
 | IIgs standalone | ROM 01 and ROM 03 passed the stock 2.4.3 Bitsy Bye launch, BASIC.SYSTEM catalog and nested reads, hidden accumulator and shadow RAM checks. Both saved, cold booted, loaded and ran a program on a 2.4.3 BASIC boot volume. ROM 01 also passed the P8 F4 permission checks and standalone 2.0.3 BASIC reads. |
-| [GS/OS round trip](../apps/p8hosttest/README.md#gsos-round-trip) | On ROM 01 and ROM 03, a test System:Start launched System:P8 2.0.3 and BASIC.SYSTEM 1.5. After a fresh prompt, both cataloged /HOST, loaded a text file and saved an Applesoft program. BYE returned to GS/OS with the wrapper gone. Host FST found both files. This test bypasses Finder. |
+| [GS/OS round trip](../tests/system/p8hosttest/README.md#gsos-round-trip) | On ROM 01 and ROM 03, a test System:Start launched System:P8 2.0.3 and BASIC.SYSTEM 1.5. After a fresh prompt, both cataloged /HOST, loaded a text file and saved an Applesoft program. BYE returned to GS/OS with the wrapper gone. Host FST found both files. This test bypasses Finder. |
 | Applications | FILER 1.0.1 from the 1.1.1 User’s Disk copied files both ways under the 2.4.3 kernel. AppleWorks 4.3 saved a document. Copy II Plus 8.4 listed the logical device but could not catalog or copy through physical directory blocks. |
-| Failure cases | The [failure suite](../apps/p8hosttest/README.md#failure-tests) exercised quotas, unexpected disk-full errors, short writes, flush and close errors, root replacement, case collisions, reset and invalid guest inputs. |
-| Live access | [F4 tests](../apps/p8hosttest/live.py) exercised independent mode changes, refusals, preserved references, write protection and reactivation on the IIe and IIgs. The IIgs test invoked the WDM handler directly. Finder caching remains unverified. |
+| Failure cases | The [failure suite](../tests/system/p8hosttest/README.md#failure-tests) exercised quotas, unexpected disk-full errors, short writes, flush and close errors, root replacement, case collisions, reset and invalid guest inputs. |
+| Live access | [F4 tests](../tests/system/p8hosttest/live.py) exercised independent mode changes, refusals, preserved references, write protection and reactivation on the IIe and IIgs. The IIgs test invoked the WDM handler directly. Finder caching remains unverified. |
 | Shared folder | Tests simulated the native picker returning a different directory on each machine. An open reference blocked the switch. Closing it allowed the change. P8 then read the new directory’s contents. The native picker interaction itself remains a manual check. |
 | Defaults and persistence | Verified creation of `Documents/GS2HostFiles` separately from the machine directory, startup with saved GS/OS Read Only and P8 Off, and enabling P8 from BASIC without rebooting. |
 
 ### Reproducing the checks
 
-Use the [regression CLI](../apps/p8hosttest/README.md) with disposable host folders and temporary disk copies. The `--kernel` option copies the input before CiderPress2 builds a BASIC boot volume from its `PRODOS` and `BASIC.SYSTEM`. Run these commands from the repository root with `disk` pointing to a 2.4.3 source image.
+Use the [regression CLI](../tests/system/p8hosttest/README.md) with disposable host folders and temporary disk copies. The `--kernel` option copies the input before CiderPress2 builds a BASIC boot volume from its `PRODOS` and `BASIC.SYSTEM`. Run these commands from the repository root with `disk` pointing to a 2.4.3 source image.
 
 ```sh
-python3 -B apps/p8hosttest "$disk" --platform 5
-python3 -B apps/p8hosttest "$disk" --platform 6
-python3 -B apps/p8hosttest "$disk" --kernel 2.4.3 --live p8
-python3 -B apps/p8hosttest "$disk" --kernel 2.4.3 --live gsos
+python3 -B tests/system/p8hosttest "$disk" --platform 5
+python3 -B tests/system/p8hosttest "$disk" --platform 6
+python3 -B tests/system/p8hosttest "$disk" --kernel 2.4.3 --live p8
+python3 -B tests/system/p8hosttest "$disk" --kernel 2.4.3 --live gsos
 ```
 
 Use `--kernel` with the matching version for each source disk. Run the default MLI suite and repeat with `--writable`, `--basic` and `--basic --writable` separately. End scripted [debug sessions](gs2debug.md) with `c.quit()`. Keep originals unchanged.

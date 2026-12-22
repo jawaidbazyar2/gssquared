@@ -60,7 +60,10 @@ python3 report.py
 
 The lab relinks a separate `GS2FloppyLab` with screenshots directed to the run
 directory and explicit writeback on the selected destination's debug unmount.
-Stock debug UNMOUNT discards edits and QUIT bypasses the save prompt.
+For new runs use the stock debugger on scratch copies. Check that
+`c.unmount(slot, unit, save=True)` returns `MEDIA_OK` before remounting.
+Use `c.disk_save(slot, unit)` to save without ejecting. Ordinary unmount
+discards edits and QUIT bypasses the save prompt.
 For manual tests use the UI to save before ejecting. Always remount saved
 outputs before verification. The client uses zero-based drive units.
 

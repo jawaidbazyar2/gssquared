@@ -218,7 +218,7 @@ either LC bank, exactly as it does in `$E0`. Together with the LC bank 1 `$D000`
 image and write protection, that is the full "LC arrangement must still be
 respected" requirement noted above. GSSquared returned `CC CC 6F 6F 4C CC` before
 this was implemented in `bank_e1_read` / `bank_e1_write`; see tests 41-46 in
-`apps/iigsmmutest/tests.hpp`.
+`tests/harnesses/iigsmmutest/tests.hpp`.
 
 Still unmeasured: whether the FPI serves that ROM read as a fast cycle. Our `$E1`
 handlers keep `CYCLE_TYPE_SYNC` for it, unlike banks `$00`/`$01` where
@@ -241,7 +241,7 @@ address+bank pattern and compares them back in the same order, so bank `$E1` is
 written first and `$E0`'s stale-aux writes clobbered it before the compare:
 `04E1E000` before the `$E1` LC decode above was implemented, `04E1D000` after, since
 that moved which address collides first. Regression test 47 in
-`apps/iigsmmutest/tests.hpp`.
+`tests/harnesses/iigsmmutest/tests.hpp`.
 
 Note the diagnostic inhibits all shadowing (`$C035 = $7F`) while it runs, so its own
 `LDA $C08B` with DB=0 reads bank `$00` RAM rather than the softswitch - the LC

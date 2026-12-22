@@ -1,0 +1,98 @@
+{
+  "beach": {
+    "file": "media/beach.woz",
+    "sha256": "19282049e094caa9b0e9909c4f03421b0567853cf82bb872729e9640485c1524",
+    "title": "BeachHead-Disk1_A",
+    "expected": "Pass track 18 check at $4635 and reach game"
+  },
+  "f15": {
+    "file": "media/f15.nib",
+    "sha256": "58594a21cecd8168b541675bd40ad4bb79b834ca8f98c96edcc74c67ae3239e1",
+    "title": "F-15 Strike Eagle",
+    "expected": "Title then mission selection menu"
+  },
+  "f15woz": {
+    "file": "media/f15woz.woz",
+    "sha256": "8a78b9b3fac9a84d24e7ebdf34de7c81de674f3a5bb7e123789af279fe7a2e9c",
+    "title": "F-15 Strike Eagle rev. 1 (WOZ)",
+    "expected": "Mission selection menu"
+  },
+  "alienmind": {
+    "file": "media/alienmind.woz",
+    "sha256": "59df88edbf2adb95c9e14fa9ad14e2d5cf671cef4d03d9ab7b51c0893b7575ea",
+    "title": "Alien Mind IIgs - Disk 1",
+    "expected": "Start Game menu at 90 s"
+  },
+  "tomahawk": {
+    "file": "media/tomahawk.woz",
+    "sha256": "11231e48d1d185d8f02cf1465e03725700bf37c8ad94fa0b656a82358071f9fd",
+    "title": "Tomahawk IIgs",
+    "expected": "Flight Control and sound settings with Continue at 90 s"
+  },
+  "galactic": {
+    "file": "media/galactic.nib",
+    "sha256": "9066af3b4387a271a41c18cfb05dc2214a6b289961dad489e2daf3c51f09b0ab",
+    "title": "Galactic Wars",
+    "expected": "Galactic Wars title or demo"
+  },
+  "rescue": {
+    "file": "media/rescue.nib",
+    "sha256": "60a3984fff3fdf7fca28e104afbcb3e37a87d1dfa3d821cfceef3cc716e9f338",
+    "title": "Rescue_Raiders-(1_3)-(frodo_baggins_crack)",
+    "expected": "Rescue Raiders title"
+  },
+  "lock": {
+    "file": "media/lock.dsk",
+    "sha256": "2b93af3993d97a91247169390737032107a89d99519686fed99998029f3d1957",
+    "title": "Locksmith 6.0 rev A",
+    "expected": "Locksmith 6 menu"
+  },
+  "demo": {
+    "file": "media/demo.dsk",
+    "sha256": "008a6394387f3621d9117090c7ff8d80e25853482e1320500eb83f074ed7cda9",
+    "title": "Activision demo disk",
+    "expected": "Activision demo"
+  },
+  "p243": {
+    "file": "media/p243.po",
+    "sha256": "398d333cb2ab92df9f8bb2cf64b946f2567116910eb8359cf4bdee5d4194f0fa",
+    "title": "ProDOS_2_4_3",
+    "expected": "ProDOS launcher with COPYIIPLUS.8.4"
+  },
+  "pascal": {
+    "file": "media/pascal.po",
+    "sha256": "ff5ce078485f98b1990a56c93843f153c1c4f85928ad1bf70e4eaebd354d22fc",
+    "title": "Apple Pascal - Disk 0",
+    "expected": "NO FILE SYSTEM.APPLE (Disk 0 is not the system disk)"
+  },
+  "bankmap": {
+    "file": "media/bankmap.po",
+    "sha256": "d37e8c898941c49f04ae87f0e67adb42c8ffd496ae5c80accbd56a565c7603e2",
+    "title": "BankMap_260511",
+    "expected": "BankMap startup or memory map"
+  },
+  "artwhere": {
+    "file": "media/artwhere.po",
+    "sha256": "76d7bf7db5eb16bbac598785af69a67039db52b128536cf6b1b119dba630e3d1",
+    "title": "artwhere",
+    "expected": "Artwhere startup"
+  },
+  "p19": {
+    "file": "media/p19.po",
+    "sha256": "c66a3ffe7fcb207327ea1aeaa5c0efab26c6fa67aa804eb5943c19f8de770c3d",
+    "title": "ProDOS1.9",
+    "expected": "ProDOS startup"
+  },
+  "lemon": {
+    "file": "media/lemon.do",
+    "sha256": "8bbecd5defb22e716a7d0bca366ca89ee5b19f42d006470064ac473131cf5e35",
+    "title": "Lemonade_Stand_1979_Apple",
+    "expected": "Lemonade Stand title or prompts"
+  },
+  "lode": {
+    "file": "media/lode.do",
+    "sha256": "22b3b578e254c781fd456fbbf7c22124e970997f328cd83b89ca29a1219c871e",
+    "title": "Lode_Runner_1983_Broderbund_cr_Reset_Vector",
+    "expected": "Lode Runner title or demo"
+  }
+}

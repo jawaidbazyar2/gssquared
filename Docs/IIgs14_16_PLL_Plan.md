@@ -143,7 +143,7 @@ future shader can reuse the phase calculation without applying it twice.
 
 ## 5. Test before judging the picture
 
-Extend [`apps/vsgtest/main.cpp`](../apps/vsgtest/main.cpp) using the
+Extend [`tests/harnesses/vsgtest/main.cpp`](../tests/harnesses/vsgtest/main.cpp) using the
 software renderer, `StreamBuilder` and sentinel checks in `check_shr_scanline()`.
 
 - Check zero startup, both isolated steps, exponential decay, a rapid

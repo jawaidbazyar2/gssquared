@@ -1,0 +1,54 @@
+{
+  "id": "plus-rom",
+  "suite": "diagnostics",
+  "version": "652-0334",
+  "scoring": "1",
+  "platforms": [
+    1
+  ],
+  "tags": [
+    "accuracy",
+    "diagnostics",
+    "memory"
+  ],
+  "timeout": 350,
+  "completion": "Observe each ROM verdict and return to the dealer menu",
+  "inputs": {
+    "boot": {
+      "path": "AppleIIDisks/Apple II+ Products diagnostic 652-0334.dsk",
+      "sha256": "fe54e25b29b1c6d70aa2671fa4628725ddc9839fd45dffe57c8d2ecff580133f"
+    }
+  },
+  "checks": {
+    "d0": {
+      "description": "APPLESOFT D0 ROM",
+      "expected": true,
+      "source": "II Plus motherboard ROM test NO ERRORS ENCOUNTERED"
+    },
+    "d8": {
+      "description": "APPLESOFT D8 ROM",
+      "expected": true,
+      "source": "II Plus motherboard ROM test NO ERRORS ENCOUNTERED"
+    },
+    "e0": {
+      "description": "APPLESOFT E0 ROM",
+      "expected": true,
+      "source": "II Plus motherboard ROM test NO ERRORS ENCOUNTERED"
+    },
+    "e8": {
+      "description": "APPLESOFT E8 ROM",
+      "expected": true,
+      "source": "II Plus motherboard ROM test NO ERRORS ENCOUNTERED"
+    },
+    "f0": {
+      "description": "APPLESOFT F0 ROM",
+      "expected": true,
+      "source": "II Plus motherboard ROM test NO ERRORS ENCOUNTERED"
+    },
+    "monitor": {
+      "description": "AUTOSTART MONITOR",
+      "expected": true,
+      "source": "II Plus motherboard ROM test NO ERRORS ENCOUNTERED"
+    }
+  }
+}

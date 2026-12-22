@@ -1,0 +1,17 @@
+{
+  "id": "rom-selftest",
+  "suite": "diagnostics",
+  "version": "1",
+  "scoring": "1",
+  "platforms": [3, 5, 6],
+  "tags": ["accuracy", "diagnostics"],
+  "timeout": 360,
+  "completion": "The onboard diagnostic displays its terminal result",
+  "checks": {
+    "diagnostic": {
+      "description": "Built-in firmware self-test reports success",
+      "source": "IIe Enhanced System OK or IIgs System Good on the firmware diagnostic screen",
+      "expected": true
+    }
+  }
+}

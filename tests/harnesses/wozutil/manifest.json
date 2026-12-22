@@ -1,0 +1,17 @@
+{
+  "id": "wozutil",
+  "suite": "storage",
+  "tags": [
+    "native",
+    "disk",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "wozflux": {"description": "WOZ flux and writeback", "source": "CTest wozflux", "expected": true},
+    "woznib": {"description": "NIB mapping and writes", "source": "CTest woznib", "expected": true}
+  }
+}

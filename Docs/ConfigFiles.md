@@ -518,4 +518,4 @@ App settings and leftover PrefPath BRAM stay in the per-user prefs directory (`S
 ## Further reading
 
 - **[SystemConfigTOML.md](SystemConfigTOML.md)** — full schema, validation rules, connection port registry, load/save behavior, and design notes.
-- **Fixture examples in the repo** — `apps/systemconfigtest/fixtures/*.gs2` and `* Settings.txt` are real files GS2’s tests load successfully; useful as copy-paste starting points.
+- **Fixture examples in the repo** — `tests/harnesses/systemconfigtest/fixtures/*.gs2` and `* Settings.txt` are real files GS2’s tests load successfully; useful as copy-paste starting points.

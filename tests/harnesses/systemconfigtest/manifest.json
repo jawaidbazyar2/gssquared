@@ -1,0 +1,18 @@
+{
+  "id": "systemconfigtest",
+  "suite": "application",
+  "tags": [
+    "native",
+    "config",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "systemconfigtest": {"description": "System configuration fixtures", "source": "CTest systemconfigtest", "expected": true},
+    "dialogpathstest": {"description": "Dialog path selection", "source": "CTest dialogpathstest", "expected": true},
+    "mountselectiontest": {"description": "Mount selection", "source": "CTest mountselectiontest", "expected": true}
+  }
+}

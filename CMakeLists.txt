@@ -831,72 +831,20 @@ target_link_libraries(GSSquared
 # Ensure building just GSSquared still triggers the resource assembly step.
 add_dependencies(GSSquared assemble_resources)
 
-# The auxiliary apps are developer tools and are not part of the web build.
+# Native developer tools and test harnesses are excluded from the web build.
 if(NOT EMSCRIPTEN)
     enable_testing()
 
-    add_subdirectory(apps/adbtest)
-    add_subdirectory(apps/osktest)
-
-    add_subdirectory(apps/mbtest)
-
-    #add_subdirectory(apps/nibblizer)
-    #add_subdirectory(apps/denibblizer)
-    add_subdirectory(apps/vgatext)
-
-    add_subdirectory(apps/ntsc1120)
-
-    add_subdirectory(apps/ssppu)
-
-    add_subdirectory(apps/diskid)
-
-    # Temporary disabled, need to refactor it to match new nibblizer API.
-    add_subdirectory(apps/wozutil)
-
-    #add_subdirectory(apps/speaker) # Temporarily remove until I make a "fake computer" interface.
-
-    add_subdirectory(apps/gstrace)
-
-    add_subdirectory(apps/iigsmmutest)
-
-    add_subdirectory(apps/mmutest)
-
-    # iiemmutest drove the removed iiememory device. The golden and oracle stay
-    # for iiemmu2test. Do not build apps/iiemmutest.
-    add_subdirectory(apps/iiemmu2test)
-
-    add_subdirectory(apps/cputest)
-
-    add_subdirectory(apps/montest)
-
-    add_subdirectory(apps/cycletest)
-
-    add_subdirectory(apps/uartbaudtest)
-
-    #add_subdirectory(apps/dpp)
-    add_subdirectory(apps/vpp)
-    add_subdirectory(apps/vsgtest)
-
-    add_subdirectory(apps/iieromcsum)
-
     add_subdirectory(apps/binprint)
-
-    add_subdirectory(apps/cpu816test)
-
-    add_subdirectory(apps/cpuperftest)
-
+    add_subdirectory(apps/diskid)
+    add_subdirectory(apps/gstrace)
+    add_subdirectory(apps/iieromcsum)
+    add_subdirectory(apps/ntsc1120)
     add_subdirectory(apps/ui)
-
-    add_subdirectory(apps/rtctest)
-
-    add_subdirectory(apps/doc)
-
-    add_subdirectory(apps/mousebugtest)
-
-    add_subdirectory(apps/systemconfigtest)
-    add_subdirectory(apps/gs2packtest)
-
-    add_subdirectory(apps/ssgputexttest)
+    add_subdirectory(apps/vgatext)
+    add_subdirectory(apps/vpp)
+    add_subdirectory(apps/wozutil)
+    add_subdirectory(tests)
 endif()
 
 ################################################################################

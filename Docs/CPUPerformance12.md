@@ -279,11 +279,11 @@ Clearing a shadow inhibit bit (shadow turns on) makes a previously cached range 
 
 ### Verification
 
-* `get_read_range()` against `read()`, as `apps/iigsmmutest` does now.
+* `get_read_range()` against `read()`, as `tests/harnesses/iigsmmutest` does now.
 * `get_write_range()` against `write()`, with a different oracle than `read()`:
   * Cacheable address: a direct store to `ptr[addr - base]` and `mmu->write` change the same single byte, leave Mega II unchanged, and leave the cycle type alone.
   * Shadowed text / hires / SHR address: the range is empty, and `write()` updates both fast RAM and Mega II.
   * `RAMWRT` only, and a text or hires bit in `$C035`: the read epoch stays put, the write epoch changes, and the write pointer moves.
   * Language-card bank 2: the `$D000` write pointer is the `$C000` image. Write enable off: empty range, including when the read range is live ROM.
   * Stale-epoch rejection across aux, LC write enable, LC bank, `SHADOW`, and `SPEED_SHADOW_ALL`.
-* Benchmark via `apps/cpuperftest` (and real IIgs/IIe workloads) to confirm net gain and monitor register pressure across all three 2-slot caches (`icache`, `dread`, `dwrite`) on both ARM64 and x86-64. The write-cache win is zero page, stack, and non-video bank `$00` / `$02+` RAM. Shadowed text and hires stay on `mmu->write`.
+* Benchmark via `tests/performance/cpuperftest` (and real IIgs/IIe workloads) to confirm net gain and monitor register pressure across all three 2-slot caches (`icache`, `dread`, `dwrite`) on both ARM64 and x86-64. The write-cache win is zero page, stack, and non-video bank `$00` / `$02+` RAM. Shadowed text and hires stay on `mmu->write`.
