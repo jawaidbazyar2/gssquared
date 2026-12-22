@@ -516,6 +516,11 @@ void initMenu(SDL_Window *window)
     style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.35f, 0.35f, 0.65f, 0.90f);
 
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    // On X11 the menu backend releases SDL's global mouse capture every
+    // idle frame, cancelling clicks held in the separate IIgs keyboard.
+    ImGui_ImplSDL3_SetMouseCaptureMode(ImGui_ImplSDL3_MouseCaptureMode_Disabled);
+#endif
     ImGui_ImplSDLRenderer3_Init(renderer);
 
     g_imgui_inited = true;
