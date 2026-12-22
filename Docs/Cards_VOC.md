@@ -40,13 +40,15 @@ Even lines come from `$E12000` (aux); odd lines from `$E02000` (main). Each bank
 **Display → Card Monitor** (same menu as Videx):
 
 - **Primary:** VOC picture is the Apple window. 640×400 replaces Mega II; camera overlay keys Mega II over the camera in that window.
-- **Separate:** extra window is the VOC monitor (640×400, or camera + keyed Mega II, or pass-through graphics). The Apple window stays the IIgs Mega II/VGC picture. Videosystem copies guest textures into the extra renderer (they cannot be shared across windows).
+- **Separate:** extra window is the VOC monitor (640×400, or camera + keyed GS video, or pass-through graphics). The Apple window stays the regular IIgs picture. See [Two monitors](Displays.md#two-monitors) to copy either picture.
 
 Detection reads at `$C0B7`, `$C0B8`, and `$C0BD` return `$00` so Uthernet / Second Sight probes do not see those cards.
 
 ## Overlay (camera + Mega II key)
 
 On desktop, open **F4 → Connections → Video Overlay Card** and click the current input. Choose a camera or capture device to switch immediately. **Automatic** uses the first camera reported by SDL. **Off** closes the camera and leaves the card’s 640×400 mode available. Press Escape to cancel the picker.
+
+Choosing a camera alone leaves the Apple picture unchanged. Run IIgs software such as Apple VideoMix and enable video mixing to see the camera behind the graphics.
 
 GSSquared remembers this choice in the host settings. If a selected device is missing, the panel shows **Unavailable** and waits for it to return. Cameras with identical names are numbered in the order SDL reports them. Check the selection if that order changes. The panel also reports permission and open failures.
 

@@ -87,7 +87,18 @@ Use full-screen mode to make your classic Apple II games the full size of your m
 
 **F3** toggles between Full-Screen and Windowed modes.
 
+## Two monitors
+
+On desktop, choose **Display → Card Monitor → Separate** to keep the Apple display in the main window and see a slot card's video output alongside it.
+
+* With a [Videx VideoTerm](Cards_Videx.md), the second window shows 80-column text.
+* With a [Video Overlay Card](Cards_VOC.md), the second window shows the card’s output, including any live video mix. The main window shows the normal IIgs screen.
+
+Click the window you want to copy, then choose **Edit → Copy Screen** or press **PrintScreen**. Choose **Display → Card Monitor → Primary** to return to one window.
+
 ## PAL timing
+
+On the IIgs, software can switch between 50 Hz (PAL) and 60 Hz (NTSC) by softswitch. This does not require using `clock` in the IIgs configuration .gs2 file.
 
 II / II+ / IIe configs can use European **PAL** video timing (50 Hz) instead of NTSC. Shipped examples include a PAL //e `.gs2` in `Documents/GSSquared/`. In a hand-written config, set `clock = "pal"` (not valid on IIgs). See [Writing Config Files Manually](ConfigFiles.md).
 

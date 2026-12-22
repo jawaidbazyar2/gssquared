@@ -197,7 +197,7 @@ Native menus: [Menus.md](Menus.md). Control Panel / hover strip / drives: [OSD.m
 | `workflow.osd.mount-drive` | Mount/unmount via drive icons | Complete | all | — | Picker; dirty save prompt | both | `MOUNT` / `UNMOUNT` |
 | `workflow.osd.drag-drop-disk` | Drag disk image onto window | Complete | all | — | Panel opens; drop on drive | manual | |
 | `workflow.osd.serial-buttons` | Serial/parallel attachment UI | Complete | all | Ports present | File/Printer/modem/clipboard/serial/netprinter | manual | [SerialConnections.md](SerialConnections.md) |
-| `workflow.osd.host-folder` | Host Folder card (Host FST) | Complete | macOS, win, linux | IIgs running | `:Host` path changes | manual | Pencil on connections row; not on web |
+| `workflow.osd.host-folder` | Host Folder card (Host FST) | Complete | macOS, win, linux | IIgs running | `:Host` path changes | manual | [F4 → Connections → Host Folder](HostFST.md) |
 | `workflow.osd.slot-view` | Slot card display | Complete | all | — | Cards listed | manual | Editable when configuring |
 
 ### Docs menu
@@ -367,7 +367,7 @@ DMA SmartPort-style block storage (up to six drives).
 
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
 |------|---------|--------|-------|---------------|--------|------------|-------|
-| `device.bazfast.multi-drive` | Up to six SmartPort units | Complete | all | Card | CP shows 6 icons | manual | |
+| `device.bazfast.multi-drive` | Six mount icons, 8 or 32 advertised SmartPort units | Complete | all | Card | F4 → Connections → BazFast 3 | manual | [Storage](Storage.md) |
 | `device.bazfast.block-images` | HDV/IMG/HDA/2MG | Complete | all | — | Format/partition | both | |
 | `device.bazfast.mount-drivers-vol` | `/GS2.DRIVERS` RO volume | Complete | all | Free drive | Installer runs | manual | File → Mount Drivers |
 
@@ -485,7 +485,8 @@ Share host folder as GS/OS `:Host`.
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
 |------|---------|--------|-------|---------------|--------|------------|-------|
 | `device.hostfst.install` | Install FST from `/GS2.DRIVERS` | Complete | macOS, win, linux | GS/OS + BazFast | Installer | manual | One-time per boot volume |
-| `device.hostfst.pick-folder` | Host Folder card | Complete | macOS, win, linux | IIgs running | Finder shows `:Host` | manual | Pencil on Control Panel connections row; default: Documents |
+| `device.hostfst.pick-folder` | Host Folder card | Complete | macOS, win, linux | IIgs running | Finder shows `:Host` | manual | Click the path, default `Documents/GS2HostFiles` |
+| `device.hostfst.prodos8` | ProDOS 8 host folder | Complete | macOS | Enhanced IIe or IIgs, BazFast 3 in slot 7, supported kernel | `CATALOG /HOST` | both | [ProDOS 8 host files](ProdosHostFiles.md) |
 | `device.hostfst.windows-ads` | NTFS ADS metadata on Windows | Complete | win | NTFS folder | Forks preserved | manual | [HostFST.md](HostFST.md) |
 
 ### Motherboard: display (`display`)

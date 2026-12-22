@@ -2,12 +2,13 @@
 
 ## Unreleased
 
-Covers commits after `v1.1.0` through `2de179f` (2026-12-22).
+Covers commits after `v1.1.0` through `0dd4b52` (2026-12-22).
 
 ### Features
 
 - **Two monitors.** Choose **Display → Card Monitor → Separate** to put Videx or Video Overlay Card output in its own window while the main window shows the Apple display. Screen copy also works in the extra window. (`ab538c7`, `24c813e`, `8817515`)
-- **Video Overlay Card.** On desktop, IIgs software can now use the card’s chroma key to overlay Apple graphics on live video from a camera or capture device. Choose the input or turn it off in **F4 → Connections → Video Overlay Card**. The GPU mixes the two pictures. The card’s 640×400 mode remains separate from camera overlay. (`df1d506`, `dc20ce1`, `e77fa8e`)
+- **Video Overlay Card.** On desktop, IIgs software can now use the card’s chroma key to overlay Apple graphics on live video from a camera or capture device. The GPU mixes the two pictures. The card’s 640×400 mode remains separate from camera overlay. (`df1d506`, `dc20ce1`, `e77fa8e`)
+- **Camera selection.** In **F4 → Connections → Video Overlay Card**, choose a camera, use **Automatic** for the first available device, or select **Off** to stop capture. GSSquared remembers your choice and waits for a missing camera to reconnect. Scroll the Connections panel with the mouse wheel when controls extend below the window. (`0dd4b52`)
 - **Adjust Picture.** **Display → Adjust Picture…** offers horizontal and vertical size and position sliders on all monitors, plus hue and saturation on composite monitors. Settings persist across launches. (`9eeb795`, `0d1015f`)
 - **IIgs PAL timing.** Software can switch between 50 Hz and 60 Hz through the LANGSEL register at `$C02B`. (`e3da1b5`)
 - **International IIgs keyboards (#140).** Host key mappings follow the keyboard language selected in the IIgs Control Panel. **Settings → Keyboard → Show IIgs Keyboard** opens a clickable original IIgs layout. Physical keystrokes light up the corresponding keys. Click a modifier to latch it or hold a key to repeat. (`9d0f3e3`)

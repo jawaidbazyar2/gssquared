@@ -62,7 +62,8 @@ Import path: `clients/python/src` on `PYTHONPATH`, or `pip install -e clients/py
 | `unmount(slot, unit, *, save=False)` → `int` | Discard by default. Use `save=True` to write a floppy before ejecting. Save failure leaves it mounted. Returns `MEDIA_*`. |
 | `disk_save(slot, unit)` → `int` | Write a floppy back in place and keep it mounted. Returns `MEDIA_*`. |
 | `state_get(device_id)` → `bytes` | Device snapshot blob (`DEVICE_ID_ENSONIQ`, …) |
-| `bp_set(...)` → `id` | Create EXEC/DATA/IO breakpoint (see DebugProtocol.md) |
+| `bp_set(...)` → `id` | Create an execution, data, I/O or raster breakpoint (see [Debug Protocol](DebugProtocol.md)) |
+| `bp_raster(v, h=0)` → `id` | Stop after the instruction that crosses line `v` at horizontal position `h` (0–64). Use `v=None` for every line. Lines include blanking (0–261 NTSC, 0–311 PAL). |
 | `bp_clear(id)` / `bp_clear_all()` / `bp_enable(id, enabled)` / `bp_list()` | Breakpoint table |
 | `wait_event()` / `wait_stopped()` | Block for unsolicited EVENT / parse `EVT_STOPPED` |
 | `read_mem(domain, address, length)` → `bytes` | Peek (`MEM_MAIN` / `MEM_MAIN_RAW`; `MEM_MEGAII` / `MEM_MEGAII_RAW` on IIgs) |

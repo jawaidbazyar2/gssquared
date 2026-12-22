@@ -67,7 +67,7 @@ Backspace sends Delete (`0x7F`) by default. Enable **Settings → Keyboard → D
 
 ## Apple IIgs (ADB)
 
-Choose the keyboard layout in the **IIgs Control Panel**. GSSquared assumes a modern keyboard in the selected language, even if the host input source is US. It checks SDL for variants within that language. French retains its existing AZERTY mapping on every host. Choose the corresponding display character set separately to see national characters in text mode. For example, German Shift+3 produces byte `$40`, which appears as § with the German display and @ with the US display.
+Choose **Machine → Control Panel** to send **Control–Open Apple–Escape** if your computer intercepts the shortcut. In the IIgs Control Panel, select the keyboard layout. GSSquared assumes a modern keyboard in the selected language, even if the host input source is US. It checks SDL for variants within that language. French retains its existing AZERTY mapping on every host. Choose the corresponding display character set separately to see national characters in text mode. For example, German Shift+3 produces byte `$40`, which appears as § with the German display and @ with the US display.
 
 | IIgs keyboard | Display | Try these physical positions on a US keyboard |
 | --- | --- | --- |
