@@ -890,6 +890,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1058,6 +1114,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1122,6 +1206,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3681,8 +3821,8 @@ engines) in two phases:</p>
   phase 2 (web build, hosts without Metal / D3D12 / Vulkan, software rendering).</li>
 <li><strong>Phase 2: GPU decoder.</strong> A fragment shader replaces <code>NTSC560::render</code> and
   <code>Monochrome560::render</code> when the SDL GPU renderer is active. The phase 1
-  buffer is uploaded as-is (~15 KB) instead of the full 910×263 RGBA texture
-  (957 KB).</li>
+  buffer is uploaded as-is (~15 KB) instead of the full 1040×263 RGBA texture
+  (1.09 MB).</li>
 </ul>
 <p>Phase 1 stands on its own and is a prerequisite for phase 2. The packed layout
 and the display geometry below are shared by both.</p>
@@ -3696,7 +3836,7 @@ they write colors straight into <code>frame_vsg</code>.</p>
    That is a 560×192 bitstream, one byte (0/1) per dot, plus a per-line
    <code>color_mode_t</code> (colorburst, phase_offset). Mixed mode is already resolved here.</li>
 <li><code>NTSC560::render()</code> (or <code>Monochrome560::render()</code>) converts each line to RGBA
-   and writes it into <code>frame_vsg</code>, a 910×263 streaming <code>SDL_Texture</code>, at row
+   and writes it into <code>frame_vsg</code>, a 1040×263 streaming <code>SDL_Texture</code>, at row
    <code>y+35</code>, starting at column <code>168 - 7*shift_enabled</code>. <code>NTSC560</code> rebuilds a
    15-bit window from the bytes with a shift register and looks it up in <code>g_hgr_LUT</code>.</li>
 <li><code>update_display_apple2_cycle()</code> locks and unlocks <code>frame_vsg</code> around step 2-3.
@@ -3713,6 +3853,9 @@ Raspberry Pi 4 class CPU, all of these are expected to be several times larger.<
 memory bandwidth is not the cost. The cost is instruction count: 14 stores per
 screen byte in step 2, then one load and a shift-register step per dot in step 3.</p>
 <h2 id="display-geometry-shared">Display geometry (shared)<a class="headerlink" href="#display-geometry-shared" title="Permanent link">&para;</a></h2>
+<p><code>FrameVSG</code> reserves 65 cycles × 16 dots = 1040 pixels per row, including
+blanking. A legacy line still uses 65 × 14 = 910 pixels. The extra storage
+keeps a full IIgs SHR line within its row without changing the visible crop.</p>
 <p>Each line is 560 dots, but the visible display area is not always 560 dots
 wide. It depends on the platform:</p>
 <table>
@@ -3780,7 +3923,7 @@ screens (e.g. 80-column text under graphics) show both offsets in one frame.</p>
 </table>
 <ul>
 <li>Region: columns <code>[168 - shift, 168 + 560)</code>, rows <code>[35, 35+192)</code> of the
-  910×263 frame texture. Display column <code>c</code> is 0-based within the region.</li>
+  1040×263 frame texture. Display column <code>c</code> is 0-based within the region.</li>
 <li>Each line occupies dots <code>[line_start, line_start + 560)</code>, where
   <code>line_start = (shift == 7 &amp;&amp; phase_offset == 0) ? 7 : 0</code>. On the IIe,
   40-column lines start at 7 and 80-column lines at 0. On II Plus and IIgs every
@@ -3949,7 +4092,7 @@ generator already clears colorburst for those lines.</p>
 <ul>
 <li><strong>Old vs new output:</strong> render the same scan streams through the current
   pipeline (byte frame → <code>NTSC560</code> / <code>Monochrome560</code>) and the new one, and
-  compare the full 910×263 output. They must be identical. Cover every mode
+  compare the full 1040×263 output. They must be identical. Cover every mode
   (TEXT40 with flash and inverse, TEXT80, LORES, LORES_7M, DLORES, HIRES with
   and without the delay bit, HIRES_NOSHIFT, DHIRES), mixed mode, and IIe screens
   mixing 40- and 80-column lines. Run both engines.</li>
@@ -3999,7 +4142,7 @@ the phase 1 CPU decoders.</p>
   the integration below in <code>decode()</code>. <code>video_system_t</code> creates it at startup
   (<code>get_ntsc_gpu()</code> is null when unavailable). The generator's renderer on the
   GPU path is <code>PackedOnly</code>, a no-op <code>Render</code>. <code>display_state_t::frame_ntsc</code> is
-  the 910×263 target.</li>
+  the 1040×263 target.</li>
 <li><strong>Override.</strong> <code>--ntsc-cpu</code> forces the CPU decoders even when the shader is available.</li>
 <li><strong>IIgs composite border.</strong> <code>frame_ntsc</code> is cleared to black outside the
   decoded region every frame, so the IIgs border is black in the composite and
@@ -4115,7 +4258,7 @@ on the two's-complement value still gives the right phase (e.g. -1 → 3).</p>
 <ul>
 <li><strong><code>video_system_t</code></strong>: <code>ntsc_shader</code> / <code>ntsc_state</code>, created next to <code>crt_state</code>
   in the same way: <code>SDL_CreateGPURenderState</code> with the fragment shader and one
-  uniform slot. Also <code>ntsc_bits</code> (19×192 streaming) and <code>frame_ntsc</code> (910×263,
+  uniform slot. Also <code>ntsc_bits</code> (19×192 streaming) and <code>frame_ntsc</code> (1040×263,
   <code>SDL_TEXTUREACCESS_TARGET</code>, blend mode none).</li>
 <li><strong><code>NTSC560GPU : Render</code></strong>: replaces both <code>NTSC560</code> and <code>Monochrome560</code> on the
   GPU path. <code>render()</code> does no decoding: it hands the packed frame to the upload
@@ -4132,7 +4275,7 @@ GPU path available:</p>
 <li>Select <code>NTSC560GPU</code> as the renderer, with <code>force_mono</code> off for
    <code>DM_ENGINE_NTSC</code> and on for <code>DM_ENGINE_MONO</code>.</li>
 <li><strong>Do not</strong> <code>frame_vsg-&gt;open()/close()</code>. <code>VideoScanGenerator_Comp</code> only touches
-   <code>frame_vsg</code> through <code>render</code>, so skipping the lock removes the 957 KB upload.</li>
+   <code>frame_vsg</code> through <code>render</code>, so skipping the lock removes the 1.09 MB upload.</li>
 <li><code>generate_frame(scanbuf)</code>, which fills the packed frame.</li>
 <li><code>SDL_UpdateTexture(ntsc_bits, …)</code> from the packed frame; update <code>ntsc_state</code>
    uniforms (<code>Wrgb</code>, region origin, <code>black_padding</code>, <code>force_mono</code>).</li>
@@ -4454,7 +4597,7 @@ history + glow × 0.15. The result smeared text vertically:</p>
 <h3 id="design">Design<a class="headerlink" href="#design" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>Persistence stays at source resolution.</strong> It is a temporal effect, one value
-  per phosphor dot, so it belongs on the 910x263 texture (<code>PhosphorPersist</code>).</li>
+  per phosphor dot, so it belongs on the 1040×263 texture (<code>PhosphorPersist</code>).</li>
 <li><strong>Glow runs in screen space, after scaling.</strong> Halation is light scattering in
   the faceplate glass, with a fixed physical radius, so define the radius in
   output pixels (for example, a fraction of the output height). It also comes

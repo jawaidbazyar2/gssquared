@@ -1,0 +1,4011 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>Video system as compositor (proposal) - GSSquared Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#video-system-as-compositor-proposal" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="GSSquared Documentation" class="md-header__button md-logo" aria-label="GSSquared Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            GSSquared Documentation
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Video system as compositor (proposal)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="green"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/jawaidbazyar2/gssquared" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jawaidbazyar2/gssquared
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../Documentation/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Overview
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../Roadmap/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Roadmap
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../AppleIIe/" class="md-tabs__link">
+          
+  
+  
+  Supported Systems
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../Cards_UthernetII/" class="md-tabs__link">
+          
+  
+  
+  Cards & Devices
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../CPUs/" class="md-tabs__link">
+          
+  
+  
+  Internals
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../UserInterface/" class="md-tabs__link">
+          
+  
+  
+  Misc
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../DevelopLog/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Development Journal
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="GSSquared Documentation" class="md-nav__button md-logo" aria-label="GSSquared Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    GSSquared Documentation
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/jawaidbazyar2/gssquared" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jawaidbazyar2/gssquared
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Documentation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Test Suites
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Menus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Menus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Select/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Selecting a System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CommandLine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command Line
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../OSD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    On Screen Display (OSD)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../KeyboardShortcuts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using a Keyboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Mouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using a Mouse
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Joysticks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Joysticks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Displays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Displays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage & Disks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BlankFloppy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Blank Disk Images
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HostFST/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Host FST
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SerialConnections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial & Parallel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Serial_Modem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial / Modem
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Play in the Browser
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ConfigEditor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Config Editor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ConfigFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing Config Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Gs2Pack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GS2 Packs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProtocolHandlers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    File Types & URLs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UsingTheDebugger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported Systems
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Supported Systems
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIc
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIgs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple III
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility (II/IIe/IIc)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CompatibilityGS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility (IIgs)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cards & Devices
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Cards & Devices
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_UthernetII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uthernet II
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_SuperSerial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Super Serial Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_AppleMouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Mouse III
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Parallel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parallel Interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_VOC/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Overlay Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_SecondSight/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Second Sight
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Mockingboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard (user)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Videx/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Videx VideoTerm
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_VIDHD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VIDHD
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Clock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clock cards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DiskII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Disk II
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SmartPort/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SmartPort
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../IWM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IWM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProDOS_Block/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS Block
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleMouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Mouse Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleMemoryExpansionCard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Memory Expansion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Mockingboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Ensoniq5503/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ensoniq ES5503
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MIDI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MIDI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Networking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Networking
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Parallel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parallel Port
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SCC8530_Serial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial (SCC8530)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Clock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clock Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Thunderclock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thunderclock
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../GSClockBatteryRAM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GS Clock & Battery RAM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../VideoTerm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Term
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EpsonMX80/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Epson MX-80
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Imagewriter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Imagewriter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PrinterEmulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Printer emulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ADB/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Joyport/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Joyport
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WDM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    WDM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Internals
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CPUs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPUs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../65816/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    65816
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MMU/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MMU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgs-Memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIgs Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HiRes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hi-Res Graphics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DoubleHiRes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Double Hi-Res
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DisplayNG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display (Next Gen)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DisplayPP/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display (Post-Processing)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../VideoScanner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Scanner
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PAL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PAL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../XRGB/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    XRGB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../C800-CFFF/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C800-CFFF
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runloop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run Loop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppCallbacks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    App Callbacks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PowerOnStates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Power-On States
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgsDiagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IIgs Diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Tracing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tracing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MockingboardBugAnalysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard Bug Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CPURefactor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPU Refactor Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../StateRefactor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    State Refactor Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UI Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Misc
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Misc
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UserInterface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ControlOverlay/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Control Overlay
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Clipboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clipboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SaveAndRestore/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Save & Restore State
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Debugger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DevelopLog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development Journal
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#completion-checklist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Completion checklist
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-use-cases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Use cases
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-ownership" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Ownership
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Outputs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Outputs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31-aspect-ratio-per-output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 Aspect ratio per output
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-layers-compositor-per-output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Layers (compositor, per output)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Layers (compositor, per output)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-case-b-second-window-from-the-cards-side" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 Case B (second window) from the card’s side
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-present-and-shadow-mask" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Present and Shadow Mask
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. Present and Shadow Mask">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#51-why-present-lives-in-videosystem" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5.1 Why present lives in videosystem
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-capture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. Capture
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-events-and-mouse" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Events and mouse
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-mapping-from-today-and-from-pr-239" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Mapping from today and from PR #239
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-out-of-scope-this-proposal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Out of scope (this proposal)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-suggested-implementation-order" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Suggested implementation order
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="video-system-as-compositor-proposal">Video system as compositor (proposal)<a class="headerlink" href="#video-system-as-compositor-proposal" title="Permanent link">&para;</a></h1>
+<p>Status: <strong>partially implemented (native).</strong> Track progress in the checklist below. Written against <code>ss-prs</code> after reviewing GitHub PR #239 (<code>card_monitor</code>), which this is meant to replace rather than extend.</p>
+<h2 id="completion-checklist">Completion checklist<a class="headerlink" href="#completion-checklist" title="Permanent link">&para;</a></h2>
+<p>Checked items match the tree as of the compositor work in <code>src/videosystem.hpp</code> / <code>src/videosystem.cpp</code>. Unchecked lines are still open or intentionally deferred (see §9).</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: center;"></th>
+<th style="text-align: left;">Task</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.1</strong> Video loop owned by videosystem: <code>run_one_frame()</code> calls <code>video_system-&gt;frame()</code>; no <code>frame_video_update()</code></td>
+</tr>
+<tr>
+<td style="text-align: center;">[ ]</td>
+<td style="text-align: left;"><strong>§10.1</strong> Step-into video scanner catch-up lives in the Mega II layer only (not the <code>gs2.cpp</code> <code>video_cycle()</code> pump)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.2</strong> Output registry: primary output 0 plus <code>add_output()</code> / <code>remove_output()</code></td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.2</strong> Per-output 4:3 aspect pin, letterbox (<code>calculate_target_rect</code>), resize routed by window ID</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.2</strong> Focus, pause-when-minimized, screensaver: any video output counts (<code>any_video_output_focused</code>)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.2</strong> Relative mouse capture applied to every video output</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.3</strong> Compose layers per output; Shadow Mask (<code>present_output</code>) on each presented window</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.3</strong> OSD / menu on primary only, after guest present and CRT pass</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.4</strong> Copy Screen / Save Screenshot use focused output capture (not global primary <code>last_texture</code>)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.4</strong> Per-output source geometry: <code>last_srcrect</code>, <code>last_dstrect</code>, <code>double_scanlines</code></td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.5</strong> <strong>Case B (Videx / VOC):</strong> second window with Apple on primary (<code>register_card_picture</code>, Display → Card Monitor → Separate)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[ ]</td>
+<td style="text-align: left;"><strong>§10.5</strong> <strong>Case B (Second Sight):</strong> separate monitor output with Mega II on primary</td>
+</tr>
+<tr>
+<td style="text-align: center;">[ ]</td>
+<td style="text-align: left;"><strong>§10.5</strong> Cards own extra outputs via <code>add_output()</code> + <code>add_layer()</code> directly (today: centralized <code>register_card_picture</code> + user setting)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.6</strong> <strong>Case C:</strong> primary <code>base</code> + <code>overlay</code> layers (VOC camera base, Mega II overlay)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§10.6</strong> VOC chroma-key / dissolve in the compositor path (<code>overlay_chroma_blit</code>, <code>voc</code> GPU pass)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[ ]</td>
+<td style="text-align: left;"><strong>§10.6</strong> VOC camera base on web (<code>__EMSCRIPTEN__</code>)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>Case A:</strong> exclusive layers on primary (weight / z; first active exclusive wins)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>Case D:</strong> capture follows focused video window</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>Case E:</strong> same Shadow Mask user toggle when any video output is presented</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§3</strong> Secondary window close → owner <code>on_close</code> / unregister; primary close stays quit</td>
+</tr>
+<tr>
+<td style="text-align: center;">[ ]</td>
+<td style="text-align: left;"><strong>§7</strong> Optional per-output event filter (e.g. mouse on card monitor remapped to primary <code>content</code>)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[ ]</td>
+<td style="text-align: left;"><strong>§3 / web</strong> Second SDL video output on web (native-only <code>add_output</code> today)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[ ]</td>
+<td style="text-align: left;"><strong>§9</strong> Web: two guest layers side-by-side on one canvas (<code>beside</code> layout)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§9</strong> Debugger remains a separate window (not a video output)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[ ]</td>
+<td style="text-align: left;"><strong>§8</strong> <code>register_frame_processor(weight)</code> kept as migration API (removed; layers only)</td>
+</tr>
+<tr>
+<td style="text-align: center;">[x]</td>
+<td style="text-align: left;"><strong>§8</strong> Retire PR #239 <code>card_monitor</code> draw / CRT bypass / <code>card_picture_shown</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>video_system_t</code> today is a thin wrapper around <strong>one</strong> SDL window and renderer, plus a first-true-wins frame-processor list. That list is the right tool for “one picture in the Apple window.” It is the wrong tool for a second monitor, for VOC-style overlay, for Copy Screen of the focused picture, and for applying Shadow Mask to every guest video window.</p>
+<p>The <strong>video loop</strong> — “emit a guest frame, composite, present” — also lives in the wrong place. <code>run_one_frame()</code> in <code>gs2.cpp</code> calls <code>frame_video_update()</code>, which special-cases the Apple II video scanner, then <code>update_display()</code> / <code>present_scene()</code>. Mega II is registered as the weight-0 processor, so the Apple II display module is effectively the default owner of that loop. Cards that want a second picture have to fight that default.</p>
+<p>Videosystem should own the video loop. Mega II is one producer among others.</p>
+<p>This document splits those jobs.</p>
+<h2 id="1-use-cases">1. Use cases<a class="headerlink" href="#1-use-cases" title="Permanent link">&para;</a></h2>
+<p>Three guest-video cases, plus capture and Shadow Mask, which are not “who draws”:</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Case</th>
+<th>Today</th>
+<th>Desired</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>One window, a card sometimes <strong>takes it over</strong> (Videx AN0 + text, VOC 640×400, Second Sight “card only”)</td>
+<td>Frame processor weight 1, <code>return true</code></td>
+<td>Unchanged: exclusive layer on the <strong>primary</strong> output</td>
+</tr>
+<tr>
+<td>B</td>
+<td><strong>Two windows</strong>: Apple stays in the main window; the card has its own monitor</td>
+<td>Not supported. Videx auto-switches in the same window. PR #239 adds a parallel <code>draw</code> hook and layout enum</td>
+<td>Card <strong>requests</strong> a second output. It draws that picture. It <code>return false</code> so Mega II still runs on the primary. The card does <strong>not</strong> <code>SDL_RenderPresent</code></td>
+</tr>
+<tr>
+<td>C</td>
+<td><strong>Overlay</strong> in one window: external / card video as the base, Apple text (or Mega II) composited on top with alpha or chroma-key (VOC genlock/overlay)</td>
+<td>No primitive. <code>return true</code> skips Apple</td>
+<td>Base + overlay <strong>layers</strong> on the same output; both run</td>
+</tr>
+<tr>
+<td>D</td>
+<td>Copy Screen / screenshot</td>
+<td><code>last_texture</code> from whoever last called <code>render_frame</code> on the primary renderer</td>
+<td>The <strong>focused output</strong>’s capture callback</td>
+</tr>
+<tr>
+<td>E</td>
+<td>Shadow Mask (CRT)</td>
+<td>One <code>scene_target</code> + <code>present_scene()</code> on the primary renderer. PR #239 turns the GPU pass <strong>off</strong> when a card picture replaces Apple</td>
+<td>Same user toggle, applied when <strong>any video output is presented</strong></td>
+</tr>
+</tbody>
+</table>
+<p>The debugger window is <strong>not</strong> a video output. It stays a separate SDL window, as today.</p>
+<h2 id="2-ownership">2. Ownership<a class="headerlink" href="#2-ownership" title="Permanent link">&para;</a></h2>
+<p><strong>Guest picture</strong> (pixels, “is this monitor even on,” how to turn guest memory into a texture) belongs to the producer: Mega II / display module, Videx, VOC, Second Sight. The Apple II <strong>video scanner</strong> (VBL, cycle-accurate samples) stays with Mega II / <code>NClock</code>; it is not a present detail.</p>
+<p><strong>The video loop, windows, renderers, letterbox, Shadow Mask, present</strong> belong to <code>video_system_t</code>.</p>
+<p><code>run_one_frame()</code> keeps owning the <strong>emulation</strong> frame: CPU, clock, device 60 Hz ticks, then one call into videosystem. It does not know about scanners, claiming, or CRT.</p>
+<pre><code>run_one_frame
+  execute CPU / clock to end of 14M frame
+  device_frame_dispatcher
+  video_system-&gt;frame()          // the video loop
+    for each video output:
+      composite layers into scene_target or swapchain
+      present (Shadow Mask if on)
+    OSD / menu on the primary only
+</code></pre>
+<p>Mega II no longer <em>is</em> the video loop. It registers a layer (today’s weight-0 handler). Videx, VOC, Second Sight register layers and/or extra outputs. Videosystem decides who draws, in what order, on which window, and it always presents.</p>
+<p>Step-into’s “pump the Apple scanner so VBL still fires when Mega II did not blit” is <strong>Mega II producer work</strong>, not <code>frame_video_update</code> in <code>gs2.cpp</code>. If the Apple layer is skipped this frame (exclusive card on the primary) or the CPU did not run a full scanner frame, the Mega II module still advances its scanner. Videosystem may pass <code>force_full_frame</code> into layer <code>draw()</code>; it does not <code>#include</code> display internals.</p>
+<p>A card does not call <code>SDL_CreateWindow</code> / <code>SDL_CreateRenderer</code> / <code>SDL_RenderPresent</code> for a guest monitor. It asks videosystem for an extra <strong>output</strong>, draws into that output’s target (or submits a texture), and lets videosystem present. The card still <strong>owns the output’s lifetime</strong>: it creates the need, it unregisters on shutdown, it decides title and default size, it handles “user closed the monitor window” as a card/view choice (e.g. go back to Apple-only).</p>
+<p>That is the push-back on PR #239: the side window is not a <code>std::function</code> the card fills in on a public struct, and it is not a second ad-hoc SDL stack the card presents itself. Videosystem encapsulates video windows; the card encapsulates the <strong>card</strong>.</p>
+<p>Web (one canvas, no real second window) does not get a second output. A later view setting may place two <strong>layers</strong> on the primary output. That is layout, not a fake SDL window.</p>
+<h2 id="3-outputs">3. Outputs<a class="headerlink" href="#3-outputs" title="Permanent link">&para;</a></h2>
+<p>An <strong>output</strong> is one guest video window videosystem knows how to present.</p>
+<p>The primary output always exists (today’s <code>window</code> / <code>renderer</code> / <code>target</code> / <code>content</code>). Additional outputs are registered by cards.</p>
+<p>Each output has:</p>
+<ul>
+<li><code>SDL_Window *</code> and <code>SDL_Renderer *</code> created by videosystem (GPU renderer when possible, same policy as the primary)</li>
+<li>Its own <strong>aspect ratio</strong> (see §3.1), letterbox <code>target</code> / <code>content</code>, and resize handling — the same pipeline the primary window already uses</li>
+<li>An optional offscreen <code>scene_target</code> used when Shadow Mask is on</li>
+<li>Layer list (see §4)</li>
+<li>Optional event filter (mouse/keys on this window remapped onto the existing Apple input path, or consumed)</li>
+<li>Optional capture callback (see §6)</li>
+<li>Source geometry for the last submitted guest frame (width/height in texture pixels, and whether rows are already 1:1 or Apple “one row per two”). Present uses this for CRT uniforms. Capture uses it for scanline doubling.</li>
+</ul>
+<h3 id="31-aspect-ratio-per-output">3.1 Aspect ratio per output<a class="headerlink" href="#31-aspect-ratio-per-output" title="Permanent link">&para;</a></h3>
+<p>Videosystem keeps and <strong>enforces</strong> an aspect-ratio constraint on every open video window, the same way it does for the primary today:</p>
+<ol>
+<li>Store <code>aspect_ratio</code> on the output. For every retro CRT in this project that is <strong>4:3</strong> (Apple II composite, Videx VideoTerm, VGA, AppleColor RGB). That is the <strong>monitor</strong>, not the framebuffer. Videx’s 640×216 pixels and VGA 720×400 are non-square dots on a 4:3 tube; they do not make the window 640:216 or 9:5.</li>
+<li>Native builds: <code>SDL_SetWindowAspectRatio(window, aspect, aspect)</code> so the user cannot drag the window into a different proportion. Not on the web: the canvas size is owned by the page stylesheet, as today.</li>
+<li>On resize (and at create): <code>calculate_target_rect</code> from the <strong>renderer’s pixel output</strong>, letterboxing if the drawable is off-ratio (fullscreen, or a platform that ignored the constraint). That writes this output’s <code>target</code> (and then <code>content</code> when a layer blits). The 4:3 hole is where the guest picture is scaled; pixel aspect is a blit/CRT-uniform problem, not a window-shape problem.</li>
+<li>Fullscreen on an output clears the SDL constraint (<code>0, 0</code>) while fullscreen, then reapplies that output’s <code>aspect_ratio</code> on return to windowed — same as <code>set_window_fullscreen</code> on the primary.</li>
+</ol>
+<p>The <strong>primary</strong> output already aims at that 4:3 family (today’s nominal size with bezels and 2×4 scale). Secondary video windows use the same <strong>4:3</strong> pin. Videosystem does not derive the window ratio from source width/height.</p>
+<p>A card still tells videosystem the <strong>source pixel size</strong> (Videx 640×216, 640×480, 720×400, …) for scaling into the 4:3 <code>target</code> and for Shadow Mask uniforms. Changing mode updates source geometry and may change <code>content</code> / CRT uniforms. It does <strong>not</strong> change <code>aspect_ratio</code>. 720×400 on a VGA CRT is still 4:3.</p>
+<p>The card does not call <code>SDL_SetWindowAspectRatio</code> or implement its own <code>calculate_target_rect</code>.</p>
+<p>A non-4:3 output would be an explicit exception (none of the guest monitors here). Do not add 16:9 pins for “HD” framebuffer modes.</p>
+<p>Minimum window size is per output (today: half the nominal size on the primary). Same idea on extras.</p>
+<p>Resize events are dispatched by window ID to <strong>that</strong> output only. The primary handler must not ignore foreign IDs by returning after a mismatch without letting other outputs see the event — each output’s resize updates its own <code>target</code> and <code>scene_target</code>.</p>
+<p>Videosystem walks outputs for:</p>
+<ul>
+<li>App focus (busy-wait vs sleep, screensaver inhibit) — same rule as today’s debugger: a focused video window counts as “in the app”</li>
+<li>Pause-when-minimized: do not pause if <strong>any</strong> video output (or the debugger) has focus</li>
+<li>Mouse-capture: relative mode applied to every video output, not only the primary</li>
+<li>Event dispatch: window ID → that output’s filter, then the usual sys / OSD / Apple path on the primary</li>
+<li>Present (see §5)</li>
+</ul>
+<p>Closing the <strong>primary</strong> window runs the normal quit flow even when the debugger, on-screen keyboard or another display is open. <code>SDL_AppEvent</code> routes the primary window ID explicitly. SDL’s automatic last-window quit is disabled to avoid duplicate prompts. Closing a <strong>secondary</strong> video output notifies the card that registered it and removes only that output. The debugger and on-screen keyboard handle their own close requests.</p>
+<h2 id="4-layers-compositor-per-output">4. Layers (compositor, per output)<a class="headerlink" href="#4-layers-compositor-per-output" title="Permanent link">&para;</a></h2>
+<p>Weight today means exclusive ownership of the one window. Keep that as a <strong>mode</strong>, not as the only axis.</p>
+<p>Each output has an ordered list of layers. A layer:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>z</code></td>
+<td>Back to front</td>
+</tr>
+<tr>
+<td><code>mode</code></td>
+<td><code>exclusive</code> | <code>base</code> | <code>overlay</code></td>
+</tr>
+<tr>
+<td><code>blend</code></td>
+<td>Opaque, alpha, or chroma-key (VOC). Ignored for <code>exclusive</code></td>
+</tr>
+<tr>
+<td><code>active()</code></td>
+<td>Whether this layer wants to draw this frame</td>
+</tr>
+<tr>
+<td><code>draw(target)</code></td>
+<td>Produce pixels into the current render target (the output’s <code>scene_target</code> if Shadow Mask is on, else the swapchain)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Exclusive</strong> (case A): among active exclusive layers, highest priority wins; other layers on that output do not run. This <strong>is</strong> today’s weight-1 <code>return true</code> on the primary output. Mega II is the default exclusive layer at the bottom of that priority.</p>
+<p><strong>Base + overlay</strong> (case C): no exclusive layer is active. Draw all <code>base</code> layers back to front, then all <code>overlay</code> layers with their blend. VOC external/genlock is a base; Mega II text/graphics is an overlay. Both <code>active()</code> and both <code>draw()</code>.</p>
+<p><strong>Second window</strong> (case B): the card’s output has a single exclusive (or single base) layer — the card picture. The primary output is unchanged: Mega II exclusive, as if the card’s frame processor returned <code>false</code>.</p>
+<p>A layer’s <code>draw</code> is the same work today’s <code>videx_frame</code> / <code>voc_frame</code> / <code>update_display_apple2</code> does: produce a texture and blit it into the target videosystem has already selected. Producers do not call <code>update_display</code>, <code>present_scene</code>, <code>clear</code> on the primary, or <code>SDL_RenderPresent</code>.</p>
+<p><code>register_frame_processor(weight)</code> remains the migration API for exclusive layers on the primary. What goes away is treating <code>return true/false</code> as the whole compositor, and treating Mega II as the loop that those returns interrupt.</p>
+<h3 id="41-case-b-second-window-from-the-cards-side">4.1 Case B (second window) from the card’s side<a class="headerlink" href="#41-case-b-second-window-from-the-cards-side" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Register (or lazy-open) an extra output with videosystem.</li>
+<li>Register a layer on <strong>that</strong> output whose <code>draw</code> uploads this frame’s card picture.</li>
+<li>Do not register an exclusive claim on the primary (or register one that is inactive). Mega II stays the primary exclusive layer.</li>
+<li>Do not present.</li>
+</ol>
+<p>On <code>video_system-&gt;frame()</code>, videosystem runs Mega II on the primary and the card layer on the second output, then presents both.</p>
+<h2 id="5-present-and-shadow-mask">5. Present and Shadow Mask<a class="headerlink" href="#5-present-and-shadow-mask" title="Permanent link">&para;</a></h2>
+<p>Shadow Mask is a <strong>user display setting</strong> (Display → Shadow Mask / F7 / <code>-g</code>). It is not a property of a card, and it is not “the Apple CRT pass” vs “the card rolls its own scan.” When it is on and the GPU pass exists, it applies to <strong>every video output</strong> videosystem presents.</p>
+<p><code>video_system_t::frame()</code> is the body of the video loop. Per output, each frame:</p>
+<ol>
+<li>If Shadow Mask is on and that output’s renderer has a working CRT pass: set render target to that output’s <code>scene_target</code>.</li>
+<li>Clear.</li>
+<li>Run that output’s layers (§4) into the current target.</li>
+<li>Present:</li>
+<li>Shadow Mask on: blit <code>scene_target</code> to the swapchain through the CRT pass, with uniforms from <strong>this output’s</strong> source geometry (not a global <code>last_texture</code> / <code>last_srcrect</code>).</li>
+<li>Shadow Mask off: layers already drew to the swapchain.</li>
+<li>Host UI (OSD, ImGui menu) is drawn only on the <strong>primary</strong> output, after guest present, as today.</li>
+</ol>
+<p><code>crt_shader_available()</code> stays “the GPU CRT pass exists,” independent of whether any card is installed. Enabling it does not require a card to advertise a fake pass.</p>
+<p>If a secondary output’s renderer could not get a GPU device, that output presents without Shadow Mask; the primary is unaffected. Videosystem should try to create secondary renderers the same way as the primary so this is rare.</p>
+<p>OSD / menu are not Shadow-Masked (they are drawn after the CRT blit on the primary, as today).</p>
+<h3 id="51-why-present-lives-in-videosystem">5.1 Why present lives in videosystem<a class="headerlink" href="#51-why-present-lives-in-videosystem" title="Permanent link">&para;</a></h3>
+<p>The CRT pass is bound to a renderer and a <code>scene_target</code>. Cards must not each clone <code>present_scene()</code> and guess uniforms. The only code that sets GPU render state for Shadow Mask is videosystem’s present-output path.</p>
+<p>Cards that currently apply their own scan filter when Shadow Mask is on (the direction PR #239 / later Second Sight work was heading) should <strong>stop</strong>. Submit the raw guest frame; videosystem’s present applies the mask.</p>
+<h2 id="6-capture">6. Capture<a class="headerlink" href="#6-capture" title="Permanent link">&para;</a></h2>
+<p><code>last_texture</code> on the primary renderer is not a capture API.</p>
+<p>Each output may register <code>capture()</code> → <code>SDL_Surface *</code> (or videosystem readback of that output’s last presented guest target). Copy Screen and Save Screenshot:</p>
+<ol>
+<li>Pick the focused video output (fall back to primary).</li>
+<li>Call that output’s capture.</li>
+<li>Scanline doubling is the producer’s contract: Apple Mega II still doubles; a 1:1 VGA or Videx 640×216 frame does not. That flag lives on the output’s source geometry, not a <code>card_picture_shown</code> boolean set by a post-Apple <code>draw</code>.</li>
+</ol>
+<p>Clipboard BMP row padding (24 bpp, <code>width % 4</code> bytes) is a bugfix in the clipboard writer and is independent of this spec.</p>
+<p>Growing screenshot/clipboard buffers for frames larger than 910×263 is plumbing for capture, not for compositing.</p>
+<h2 id="7-events-and-mouse">7. Events and mouse<a class="headerlink" href="#7-events-and-mouse" title="Permanent link">&para;</a></h2>
+<p>Primary window events stay on the existing path (menu, sys, debugger, OSD, Apple dispatch).</p>
+<p>Secondary video output events:</p>
+<ul>
+<li>Window close → card</li>
+<li>Resize → videosystem letterboxes that output from its stored <code>aspect_ratio</code> and recreates <code>scene_target</code> if the pixel size changed</li>
+<li>Mouse / key: optional filter on the output. Typical card filter remaps the pointer into <strong>primary</strong> <code>content</code> coordinates and dispatches through the existing Apple mouse/keyboard path, then consumes so the event is not applied twice</li>
+<li>Unfiltered keys on a focused card window still go to the Apple keyboard (same machine)</li>
+</ul>
+<p><code>content</code> on the primary remains the Apple guest hole for mouse mapping. A card overlay or second window that wants clicks on <strong>its</strong> picture remaps in its filter; videosystem does not invent a second mouse coordinate space.</p>
+<h2 id="8-mapping-from-today-and-from-pr-239">8. Mapping from today and from PR #239<a class="headerlink" href="#8-mapping-from-today-and-from-pr-239" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Mechanism</th>
+<th>Keep?</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>frame_video_update()</code> in <code>gs2.cpp</code></td>
+<td>No</td>
+<td>Becomes <code>video_system-&gt;frame()</code>. Scanner catch-up moves into the Mega II layer</td>
+</tr>
+<tr>
+<td>Mega II as implicit owner of the video loop</td>
+<td>No</td>
+<td>Mega II is a layer on the primary output</td>
+</tr>
+<tr>
+<td><code>aspect_ratio</code> + <code>SDL_SetWindowAspectRatio</code> + <code>calculate_target_rect</code></td>
+<td>Yes, <strong>per output</strong></td>
+<td>Card supplies guest geometry; videosystem owns the constraint and letterbox</td>
+</tr>
+<tr>
+<td><code>register_frame_processor(weight)</code></td>
+<td>Yes, as exclusive layers on the <strong>primary</strong></td>
+<td>Case A</td>
+</tr>
+<tr>
+<td>Card <code>return false</code> meaning “I am not claiming the primary”</td>
+<td>Yes, as inactive exclusive / no primary layer</td>
+<td>Case B</td>
+</tr>
+<tr>
+<td><code>card_monitor.place</code> (<code>separate</code> / <code>replace</code> / <code>beside</code>)</td>
+<td>No</td>
+<td>View policy belongs to the card or a user setting the card reads. <code>separate</code> is “I have another output.” <code>replace</code> is exclusive on primary. <code>beside</code> is two layers on primary (web / one-canvas), later</td>
+</tr>
+<tr>
+<td><code>card_monitor.draw</code> after the Apple frame loop</td>
+<td>No</td>
+<td>Layers + present replace “draw after Apple and maybe mutate <code>target</code>”</td>
+</tr>
+<tr>
+<td><code>card_monitor.event</code> / <code>.window</code></td>
+<td>Replace with output registry</td>
+<td>Same needs, not a public struct of <code>std::function</code>s</td>
+</tr>
+<tr>
+<td><code>card_picture_shown</code></td>
+<td>No</td>
+<td>Source geometry on the output</td>
+</tr>
+<tr>
+<td>Skip CRT when card replaces Apple</td>
+<td>No</td>
+<td>Shadow Mask still runs on that output</td>
+</tr>
+<tr>
+<td><code>crt_shader_available() \|\| card_monitor.draw</code></td>
+<td>No</td>
+<td>Availability is the GPU pass</td>
+</tr>
+</tbody>
+</table>
+<p>Videx auto-switch (AN0 + text claims the primary) remains case A until someone registers a second output and stops claiming.</p>
+<p>VOC 640×400 exclusive remains case A until overlay/genlock is implemented as case C.</p>
+<h2 id="9-out-of-scope-this-proposal">9. Out of scope (this proposal)<a class="headerlink" href="#9-out-of-scope-this-proposal" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Implementing VOC chroma-key / dissolve (the compositor must be able to express it; the filter can come later)</li>
+<li>Web side-by-side layout of two layers in one canvas</li>
+<li>Debugger hosted as a video output</li>
+<li>Videosystem as a general SDL window manager for non-video UI</li>
+</ul>
+<h2 id="10-suggested-implementation-order">10. Suggested implementation order<a class="headerlink" href="#10-suggested-implementation-order" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Move the video loop into videosystem.</strong> <code>run_one_frame()</code> only calls <code>video_system-&gt;frame()</code>. Fold <code>frame_video_update</code> + <code>update_display</code> + <code>present_scene</code> together. Mega II remains the weight-0 exclusive layer; scanner catch-up for step-into lives in that layer, not in <code>gs2.cpp</code>.</li>
+<li><strong>Output registry:</strong> primary is output 0; API to add/remove a secondary video output (window + renderer + scene_target + <strong>per-output aspect constraint and letterbox</strong>). Focus / minimize / screensaver use the list.</li>
+<li><strong>Present per output</strong>, including Shadow Mask on every video window. A dummy second window presenting a static texture is enough to prove CRT on both.</li>
+<li><strong>Capture per output.</strong> Move Copy Screen off global <code>last_texture</code>.</li>
+<li><strong>Videx or Second Sight case B:</strong> card registers an output and a layer there; Mega II keeps the primary. Apple window stays Apple.</li>
+<li><strong>Layers on primary</strong> (<code>base</code> / <code>overlay</code>) when VOC overlay is actually drawn.</li>
+</ol>
+<p>PR #239 should not land as-is on this branch. Pieces that remain useful: clipboard buffer growth, BMP padding fix, screenshot buffer growth — those are capture plumbing (step 3), not <code>card_monitor</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "search.highlight", "search.suggest", "content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

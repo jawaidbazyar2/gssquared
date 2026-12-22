@@ -1,0 +1,4194 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>IIgs on-screen keyboard - GSSquared Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#iigs-on-screen-keyboard" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="GSSquared Documentation" class="md-header__button md-logo" aria-label="GSSquared Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            GSSquared Documentation
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              IIgs on-screen keyboard
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="green"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/jawaidbazyar2/gssquared" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jawaidbazyar2/gssquared
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../Documentation/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Overview
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../Roadmap/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Roadmap
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../AppleIIe/" class="md-tabs__link">
+          
+  
+  
+  Supported Systems
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../Cards_UthernetII/" class="md-tabs__link">
+          
+  
+  
+  Cards & Devices
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../CPUs/" class="md-tabs__link">
+          
+  
+  
+  Internals
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../UserInterface/" class="md-tabs__link">
+          
+  
+  
+  Misc
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../DevelopLog/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Development Journal
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="GSSquared Documentation" class="md-nav__button md-logo" aria-label="GSSquared Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    GSSquared Documentation
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/jawaidbazyar2/gssquared" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jawaidbazyar2/gssquared
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Documentation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Test Suites
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Menus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Menus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Select/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Selecting a System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CommandLine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command Line
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../OSD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    On Screen Display (OSD)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../KeyboardShortcuts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using a Keyboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Mouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using a Mouse
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Joysticks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Joysticks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Displays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Displays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage & Disks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BlankFloppy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Blank Disk Images
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HostFST/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Host FST
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SerialConnections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial & Parallel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Serial_Modem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial / Modem
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Play in the Browser
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ConfigEditor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Config Editor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ConfigFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing Config Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Gs2Pack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GS2 Packs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProtocolHandlers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    File Types & URLs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UsingTheDebugger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported Systems
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Supported Systems
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIc
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIgs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple III
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility (II/IIe/IIc)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CompatibilityGS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility (IIgs)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cards & Devices
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Cards & Devices
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_UthernetII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uthernet II
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_SuperSerial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Super Serial Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_AppleMouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Mouse III
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Parallel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parallel Interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_VOC/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Overlay Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_SecondSight/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Second Sight
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Mockingboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard (user)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Videx/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Videx VideoTerm
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_VIDHD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VIDHD
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Clock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clock cards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DiskII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Disk II
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SmartPort/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SmartPort
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../IWM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IWM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProDOS_Block/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS Block
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleMouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Mouse Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleMemoryExpansionCard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Memory Expansion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Mockingboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Ensoniq5503/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ensoniq ES5503
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MIDI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MIDI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Networking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Networking
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Parallel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parallel Port
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SCC8530_Serial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial (SCC8530)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Clock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clock Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Thunderclock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thunderclock
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../GSClockBatteryRAM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GS Clock & Battery RAM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../VideoTerm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Term
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EpsonMX80/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Epson MX-80
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Imagewriter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Imagewriter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PrinterEmulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Printer emulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ADB/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Joyport/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Joyport
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WDM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    WDM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Internals
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CPUs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPUs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../65816/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    65816
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MMU/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MMU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgs-Memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIgs Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HiRes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hi-Res Graphics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DoubleHiRes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Double Hi-Res
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DisplayNG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display (Next Gen)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DisplayPP/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display (Post-Processing)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../VideoScanner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Scanner
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PAL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PAL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../XRGB/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    XRGB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../C800-CFFF/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C800-CFFF
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runloop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run Loop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppCallbacks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    App Callbacks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PowerOnStates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Power-On States
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgsDiagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IIgs Diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Tracing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tracing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MockingboardBugAnalysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard Bug Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CPURefactor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPU Refactor Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../StateRefactor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    State Refactor Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UI Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Misc
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Misc
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UserInterface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ControlOverlay/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Control Overlay
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Clipboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clipboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SaveAndRestore/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Save & Restore State
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Debugger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DevelopLog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development Journal
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#purpose" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Purpose
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#modern-host-mappings-already-implemented" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Modern host mappings already implemented
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Modern host mappings already implemented">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#verification-already-performed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification already performed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#implementation-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Implementation plan
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Implementation plan">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#source-and-test-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Source and test boundaries
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#verification-through-phase-5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification through phase 5
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-dependencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase dependencies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-1-model-the-original-keyboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 1 — Model the original keyboard
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-2-connect-sdl-input-and-keyboard-state" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 2 — Connect SDL input and keyboard state
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-3-display-a-live-keyboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 3 — Display a live keyboard
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-4-type-with-the-mouse" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 4 — Type with the mouse
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-5-show-the-original-equivalent-of-physical-input" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 5 — Show the original equivalent of physical input
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#phase-6-validate-and-publish" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 6 — Validate and publish
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#window-and-appearance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Window and appearance
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Window and appearance">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#geometry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Geometry
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#live-legends" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Live legends
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mouse-and-modifier-behavior" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mouse and modifier behavior
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#component-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Component boundaries
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Component boundaries">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#input-through-sdl-user-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Input through SDL user events
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#feedback-through-the-message-bus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Feedback through the message bus
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#highlighting-physical-input" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Highlighting physical input
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#acceptance-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Acceptance tests
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#follow-up" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Follow-up
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Follow-up">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#window-management-todo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Window management TODO
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="iigs-on-screen-keyboard">IIgs on-screen keyboard<a class="headerlink" href="#iigs-on-screen-keyboard" title="Permanent link">&para;</a></h1>
+<p><strong>Status</strong> — Phases 1–5 are implemented. On a running IIgs, choose <strong>Settings → Keyboard → Show IIgs Keyboard</strong>. The separate window follows the guest language and shows active modifiers. Click a key to type, or hold it for guest-controlled repeat. Click a modifier once to latch it and again to cancel. Physical typing highlights the corresponding original IIgs keys.</p>
+<h2 id="purpose">Purpose<a class="headerlink" href="#purpose" title="Permanent link">&para;</a></h2>
+<p>Give users a clickable original IIgs keyboard for the language selected in the guest. A user with a US keyboard can explore other layouts. A user whose modern keyboard lacks a necessary symbol can enter it directly. The highlights show how a physical keystroke translates to the original keyboard.</p>
+<p>In text mode with the IIgs keyboard and display set to Spanish, the user can click Shift and see <strong>¿</strong> appear on the 2 key. Clicking that key types ¿. On a modern Spain ISO keyboard, pressing Shift+Equals types the same character. The OSK highlights the original Shift+2 combination. Neither operation changes the other input method's mapping.</p>
+<h2 id="modern-host-mappings-already-implemented">Modern host mappings already implemented<a class="headerlink" href="#modern-host-mappings-already-implemented" title="Permanent link">&para;</a></h2>
+<p>The IIgs Control Panel selects the keyboard language. KeyGLU uses the low nibble of configuration byte 1. GSSquared assumes a modern keyboard of that language even with a US host input source. It consults SDL only to distinguish variants within that language. The guest's text display character set is separately selected by <code>LANGSEL</code> at <code>$C02B</code>. A character can therefore look different on screen if the user selects a different display language.</p>
+<p><a href="../src/devices/adb/ADB_ASCII.hpp">ADB_ASCII.hpp</a> holds two sets of translations. Both operate on ADB positions and return seven-bit IIgs character bytes. The names of physical positions below follow US SDL scancodes.</p>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>IIgs keyboard</th>
+<th>Host typing today</th>
+<th>Original layout used for OSK</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>US</td>
+<td>US QWERTY</td>
+<td>US</td>
+</tr>
+<tr>
+<td>1</td>
+<td>UK</td>
+<td>UK PC, or Mac British when Shift+3 is £ and Shift+2 is @</td>
+<td>UK, with £ in the # display slot</td>
+</tr>
+<tr>
+<td>2</td>
+<td>French</td>
+<td>Existing manually tested AZERTY on all hosts</td>
+<td>French AZERTY, with the original key beside Space</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Danish</td>
+<td>Modern Danish, including æ, ø and å</td>
+<td>Danish decoder</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Spanish</td>
+<td>Spain ISO, Latin American if Equals gives ¿, Mac Spanish if Shift+1 gives ¡</td>
+<td>Shift+1 gives ¡, Shift+2 gives ¿</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Italian</td>
+<td>QWERTY, or QZERTY if the host Q and W positions give Q and Z</td>
+<td>QZERTY with M beside L</td>
+</tr>
+<tr>
+<td>6</td>
+<td>German</td>
+<td>QWERTZ with ü, ö and ä</td>
+<td>German</td>
+</tr>
+<tr>
+<td>7</td>
+<td>Swedish</td>
+<td>Modern Swedish with å, ö and ä</td>
+<td>Swedish</td>
+</tr>
+<tr>
+<td>8</td>
+<td>Dvorak</td>
+<td>US Dvorak</td>
+<td>Dvorak decoder</td>
+</tr>
+<tr>
+<td>9</td>
+<td>French Canadian</td>
+<td>Canadian French PC, or CSA when Backslash gives à</td>
+<td>Canadian, with the French display set</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Host typing.</strong> <a href="../src/devices/adb/ADB_Keyboard.hpp">ADB_Keyboard.hpp</a> converts physical SDL positions to ADB transitions. During auto-poll, <a href="../src/devices/adb/ADB_Micro.hpp">KeyGloo</a> uses <code>adb_ascii::typing_layout</code> to select the layout used for <code>$C000</code>. Software reading ADB directly sees physical transitions.</li>
+<li><strong>Original translation.</strong> Guest SendInfo <code>$11</code> uses <code>adb_ascii::map_key(lang, code, mods)</code>. Use this original translation for OSK auto-poll, legends and reverse lookup with the <a href="#geometry">French position adjustment</a>. Preserve the separate timing and semantics of SendInfo.</li>
+<li><strong>French compatibility.</strong> Keep language 2 independent of host variant detection. Preserve its manually verified number row, punctuation, ISO handling, Control combinations and shifted keypad behavior. French Canadian is a separate selection.</li>
+<li><strong>Limits.</strong> The IIgs character sets cannot represent every modern legend. The host tables cover plain and Shift positions, with substitutions for unsupported symbols. Accent keys do not compose. Some original characters are missing from modern positions. In the current Mac Spanish mapping, for example, the original tilde is unreachable. The OSK must make it accessible on the original key to the right of Space.</li>
+</ul>
+<p>See <a href="../KeyboardShortcuts/#apple-iigs-adb">Keyboard Shortcuts</a> for typing examples, sources and test commands. The <a href="../InternationalKeyboards.html">interactive comparison</a> compares modern host legends with current GSSquared typing output across 30 profiles. It is a snapshot, separate from the original keyboard geometry.</p>
+<h3 id="verification-already-performed">Verification already performed<a class="headerlink" href="#verification-already-performed" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Result and scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Original decoder</td>
+<td>ROM 01 and ROM 03 each matched 47 main typing positions × 2 states × 10 layouts, 1,880 comparisons total.</td>
+</tr>
+<tr>
+<td>French regression</td>
+<td>All 128 ADB codes × 8 Shift, Control and Caps combinations matched the translator from commit <code>47cfdbb8</code>. French PNGs matched the earlier captures byte for byte on both ROMs.</td>
+</tr>
+<tr>
+<td>Live modern typing</td>
+<td>The <a href="../clients/python/examples/test_iigs_layouts.py">debug client test</a> injected 12 physical positions plain and shifted for each layout on both ROMs. All 480 echoed latch bytes and corresponding rendered glyphs passed across 20 captures.</td>
+</tr>
+<tr>
+<td>Synthetic input</td>
+<td><a href="../tests/harnesses/adbtest/layouts.cpp">adb_layouts</a> checks scancode translation, modifiers, representative modern keys and variant selection.</td>
+</tr>
+</tbody>
+</table>
+<p>These baseline tests predate the OSK harness. The live test writes the guest configuration registers directly and uses synthetic SDL input. Physical international keyboards, all OS input variants and Control Panel navigation still need user testing.</p>
+<h2 id="implementation-plan">Implementation plan<a class="headerlink" href="#implementation-plan" title="Permanent link">&para;</a></h2>
+<p>Start <strong>each phase</strong> in the same standalone <a href="../tests/harnesses/osktest/main.cpp">osktest harness</a>. Build and exercise the phase there before wiring it into GSSquared. Keep automated checks from earlier phases running as the harness grows. Follow with the <a href="#acceptance-tests">acceptance tests</a> that require a running machine.</p>
+<h3 id="source-and-test-boundaries">Source and test boundaries<a class="headerlink" href="#source-and-test-boundaries" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Keep reusable UI code in <a href="../src/ui/osk/">src/ui/osk/</a> and link it through <code>gs2_osk</code>. Native ADB codes and translation stay in <a href="../src/devices/adb/">src/devices/adb/</a>. Share the same compiled code between the harness and the emulator.</li>
+<li>Keep the harness entry point, fixtures, test assertions and inspection controls in <code>tests/harnesses/osktest/</code>. Supply simulated state and record outputs at the integration boundaries. Do not duplicate layouts, hit testing, translation, rendering, repeat logic or ADB device behavior in the harness.</li>
+<li>Keep <code>--self-test</code> headless and registered with CTest. Interactive checks start in phase 3. The existing <code>adb_layouts</code> test owns the optional independent ROM decoder comparison. Neither headless test requires a running guest.</li>
+</ul>
+<p>From the repository root, with a configured desktop build, run the following commands.</p>
+<pre><code class="language-sh">cmake --build build --target osktest adb_layouts --parallel
+ctest --test-dir build -R '^(osktest|osk_window|adb_layouts)$' --output-on-failure
+./build/osktest --layout 4
+./build/osktest --window
+</code></pre>
+<p><code>--layout</code> takes the numeric ID in the <a href="#modern-host-mappings-already-implemented">mapping table</a>. It prints the original keyboard rows in plain, Shift and Caps Lock states. Use 2 for French or 4 for Spanish. The text output shows key order and legends. In <code>--window</code>, use F1–F10 for layouts 0–9 (F5 for Spanish) and hold Shift, Control, Command or Option to inspect the legends. Move over a key to see its legend in the title bar. Click keys to see native ADB transitions and latch bytes in the terminal. The harness uses the bundled Open Sans font.</p>
+<p><code>--self-test</code> runs the geometry and legend checks plus <a href="../tests/harnesses/osktest/input.cpp">SDL input tests</a> with the real EventDispatcher, ADB keyboard, KeyGloo and message bus. These tests skip loading controller ROM data. The separate <code>osk_window</code> CTest uses SDL dummy video and software rendering. Run <code>./build/osktest --window-test build/keyboard.bmp</code> for an automated native-window run with a Spanish Shift capture.</p>
+<h3 id="verification-through-phase-5">Verification through phase 5<a class="headerlink" href="#verification-through-phase-5" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The event tests cover the Spanish <code>$DD</code> pair, mixed-source reports, overlapping ownership, cancellation, repeat timing, Caps Lock, Control–Power, service requests, raw Talk and non-consuming snapshot reads. The French original key left of Space produces <code>&lt;</code> while the host grave key retains <code>@</code>.</li>
+<li>The <a href="../tests/harnesses/osktest/window.cpp">window harness</a> renders all ten layouts in four modifier states, resizes the window, checks every key region including both Return rectangles, tests pointer routing, then closes and reopens the window. The macOS native run used 1× output. The harness also checks the transform with simulated 2× coordinates.</li>
+<li>
+<p>Temporary startup instrumentation invoked the menu command in the macOS emulator. On ROM 03, all ten layouts passed guest latch and screen pixel comparisons with the keyboard open. On ROM 01, the guest echoed <code>$DD</code> for synthetic native Shift+2 and again for physical-path Shift+Equals after the OSK closed. The instrumentation has been removed. These runs used synthetic SDL input. Native menu interaction, physical international keyboards, actual high-DPI output, Windows and Linux remain manual checks.</p>
+</li>
+<li>
+<p>The <a href="../tests/harnesses/osktest/pointer.cpp">pointer harness</a> injects SDL mouse events at key centers and outside the window. It exercises both controller configurations, sticky modifier order, overlap with physical input, Caps Lock, repeat timing and suppression, interrupts, focus loss, application deactivation, a rejected release event and closing with Power held.</p>
+</li>
+<li>
+<p>On macOS, temporary instrumentation sent SDL mouse events through the running ROM 01 and ROM 03 emulators. Clicking Shift then holding 2 produced <code>$DD</code> on the initial press and repeat. Both screen glyphs matched ¿ in the Spanish character ROM. The keyboard IRQ cleared after the guest acknowledged the strobe. Clicking Control, Open Apple and Escape delivered the desktop manager bit (<code>$20</code>) at <code>$C026</code>. Control–Power held reset until mouse-up. Both ROMs followed a test warm-start vector with Control–Power and cleared it with Control–Open Apple–Power. They sampled Open Apple at roughly 198 and 362 ms after release at 2.8 MHz. ROM 03 also rebooted at 1 MHz, with its second read at about 405 ms. The test hooks have been removed. Manual pointer capture across desktop boundaries still needs verification.</p>
+</li>
+<li>
+<p>The physical-key tests cover letters, arrows, keypad identity, shared destinations, language and modifier changes during a press, raw bytes and unmatched input. On macOS, synthetic host events in ROM 01 and ROM 03 sessions verified independent Up Arrow and A releases, Spanish Shift+Equals, releasing Shift first, and modern Italian W. Temporary logging confirmed the highlights and zero OSK presses. The guest echoed the expected bytes.</p>
+</li>
+</ul>
+<h3 id="phase-dependencies">Phase dependencies<a class="headerlink" href="#phase-dependencies" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>Deliverable</th>
+<th>Depends on</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Original keyboard geometry, glyphs and translation tests</td>
+<td>Existing layout tables</td>
+</tr>
+<tr>
+<td>2</td>
+<td>Native key events and read-only keyboard state</td>
+<td>1</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Resizable window with live legends</td>
+<td>1 and the state snapshot from 2</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Clickable keyboard with repeat and sticky modifiers</td>
+<td>2 and 3</td>
+</tr>
+<tr>
+<td>5</td>
+<td>Physical key highlighting</td>
+<td>1–4</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Desktop validation and release documentation</td>
+<td>1–5</td>
+</tr>
+</tbody>
+</table>
+<p><strong>First interactive typing milestone.</strong> A US keyboard user can select Spanish in the IIgs, open the OSK, click Shift and then 2, and type ¿. Phase 5 adds the ability to see which original keys correspond to modern host input.</p>
+<h3 id="phase-1-model-the-original-keyboard">Phase 1 — Model the original keyboard<a class="headerlink" href="#phase-1-model-the-original-keyboard" title="Permanent link">&para;</a></h3>
+<p><strong>Harness first.</strong> Run <code>osktest --self-test</code> and inspect <code>--layout</code> output. Exercise every cap, both Return regions, the shared Shift code, gaps, key bounds and the printable repertoire for each keyboard. Use the same original-position lookup in the ROM tests.</p>
+<ul>
+<li>[x] Define <a href="#geometry">key geometry</a> in keyboard units, including both Space neighbors, both Shift caps, the L-shaped Return, Power and the keypad. Give each cap a stable visual ID and native ADB position.</li>
+<li>[x] Extract data-only definitions as needed. Implement a shared lookup from language, native position and modifiers to the original IIgs byte and Unicode legend. Keep the French position adjustment separate from the raw ADB code.</li>
+<li>[x] Check the printable positions, both Shift states and Caps Lock in <code>osktest</code>. Compare the original plain and Shift bytes against the decoder ROMs in <code>tests/harnesses/adbtest/layouts.cpp</code>.</li>
+</ul>
+<p><strong>Done when</strong> the tests run without a window, both ADB ROM comparisons pass, and the French &lt; and &gt; key, Spanish tilde and Italian QZERTY positions are covered. See acceptance tests 1 and 7.</p>
+<h3 id="phase-2-connect-sdl-input-and-keyboard-state">Phase 2 — Connect SDL input and keyboard state<a class="headerlink" href="#phase-2-connect-sdl-input-and-keyboard-state" title="Permanent link">&para;</a></h3>
+<p><strong>Harness first.</strong> Register the shared SDL event types in the harness. Push paired transitions through the real event adapter and record native codes, ownership and source metadata. Exercise mixed reports and snapshot reads with a test consumer. Then connect the emulator dispatcher and verify the real KeyGloo latch and direct Talk behavior.</p>
+<ul>
+<li>[x] Register the two <a href="#input-through-sdl-user-events">SDL user events</a> in <code>OnScreenKeyboardController::initialize()</code> and their device handlers in <code>keygloo.cpp</code>. Exercise them with synthetic events before building the window.</li>
+<li>[x] Carry the source of each transition through the ADB queue and register 0. Select original or modern translation at auto-poll. Track overlapping physical and virtual ownership and provide cleanup for cancelled input.</li>
+<li>[x] Publish the <a href="#feedback-through-the-message-bus">keyboard snapshot</a> with language, modifiers, held positions and physical press translations. Preserve existing IIe message consumers.</li>
+</ul>
+<p><strong>Done when</strong> an injected OSK Shift+2 and a physical Spain ISO Shift+Equals both deliver <code>$DD</code> at <code>$C000</code>. A mixed-source report preserves each translation, direct Talk returns native transitions, and reading the snapshot leaves the strobe untouched. See acceptance test 5.</p>
+<h3 id="phase-3-display-a-live-keyboard">Phase 3 — Display a live keyboard<a class="headerlink" href="#phase-3-display-a-live-keyboard" title="Permanent link">&para;</a></h3>
+<p><strong>Harness first.</strong> Run the production window in <code>osktest</code> with a selectable language and modifier fixture. Cycle all layouts, resize and inspect hit regions without booting a guest. Then connect the emulator menu, live snapshot and window routing.</p>
+<ul>
+<li>[x] Add the menu command and a single <code>OnScreenKeyboard</code> window under <code>src/ui/osk/</code>. Route events by window ID and isolate pointer activity from the emulated mouse.</li>
+<li>[x] Draw the platinum case, key shapes, Apple symbols and modern font. Use one transform for rendering and hit testing. Restore valid window bounds.</li>
+<li>[x] Read the snapshot on open and refresh <a href="#live-legends">legends</a> when the keyboard language, Shift or Caps Lock changes. Keep Control and Apple modifiers visible without changing printable labels.</li>
+</ul>
+<p><strong>Done when</strong> switching among all ten guest layouts updates the same open window, physical Shift changes the legends, and resizing or closing the window leaves the guest running. Check key hit regions at normal and high DPI. See acceptance tests 1 and 6.</p>
+<h3 id="phase-4-type-with-the-mouse">Phase 4 — Type with the mouse<a class="headerlink" href="#phase-4-type-with-the-mouse" title="Permanent link">&para;</a></h3>
+<p><strong>Harness first.</strong> Record the transitions generated by real pointer events. Check ordering, one down and one up for a long hold, drag-out, modifier latching and cancellation. Use a synthetic physical owner for overlapping presses. Then verify guest-paced repeat, interrupts and reset on the running IIgs.</p>
+<ul>
+<li>[x] Connect pointer down, capture, release and cancellation to the native events. Leave repeat timing to KeyGloo.</li>
+<li>[x] Implement <a href="#mouse-and-modifier-behavior">one-shot modifiers</a>, Caps Lock synchronization and Power. Release the character before releasing latched modifiers.</li>
+<li>[x] Handle drag-out, capture loss, failed event delivery, window close, reset and machine replacement. Preserve physically held keys when releasing OSK ownership.</li>
+</ul>
+<p><strong>Done when</strong> the Spanish milestone works on ROM 01 and ROM 03, holding a key respects the guest repeat settings, and Control–Open Apple–Escape works with the mouse alone. Check Control–Power and every cancellation path for stuck keys. See acceptance tests 2–4 and 6.</p>
+<h3 id="phase-5-show-the-original-equivalent-of-physical-input">Phase 5 — Show the original equivalent of physical input<a class="headerlink" href="#phase-5-show-the-original-equivalent-of-physical-input" title="Permanent link">&para;</a></h3>
+<p><strong>Harness first.</strong> Feed press and release snapshots through the real reverse lookup and renderer. Check Spanish Shift+Equals, Italian W, duplicate digits, modifier changes and overlapping presses. Verify highlighting produces no input events. Then repeat with a live physical input stream.</p>
+<ul>
+<li>[x] Build a reverse lookup from the phase 1 tables. Resolve duplicate characters by position, key group and geometry order. Invalidate it when the language changes.</li>
+<li>[x] Use the snapshot to <a href="#highlighting-physical-input">highlight physical presses</a>, distinguish suggested Shift from held Shift, and clear highlights by press identity.</li>
+<li>[x] Test duplicate keypad digits, overlapping presses, modifier changes mid-press, unmatched bytes and raw ADB input.</li>
+</ul>
+<p><strong>Done when</strong> modern Spanish Shift+Equals highlights original Shift+2, and modern Italian W highlights the original W at the US Z position. Neither indication sends a second keystroke or affects the next click. See acceptance tests 2 and 5.</p>
+<h3 id="phase-6-validate-and-publish">Phase 6 — Validate and publish<a class="headerlink" href="#phase-6-validate-and-publish" title="Permanent link">&para;</a></h3>
+<p><strong>Harness first.</strong> Run all headless scenarios plus interactive window checks on each available desktop target. Save failures as reproducible harness cases. Then run the emulator-specific suite on both ROMs, including focus routing, guest timing, menu commands and switching machines.</p>
+<ul>
+<li>[ ] Run the <a href="#acceptance-tests">full acceptance suite</a> on both IIgs ROMs. Keep the existing host-input tests and add OSK tests that start with pointer events and verify guest bytes. Check the rendered window separately from guest screenshots.</li>
+<li>[ ] Exercise the desktop menu, window geometry, focus, mouse isolation and teardown on macOS, Windows and Linux. Record which OS and keyboard combinations were tested physically and which used synthetic input.</li>
+<li>[ ] Update <a href="../KeyboardShortcuts/#apple-iigs-adb">Keyboard Shortcuts</a> with the menu path, sticky modifier behavior, a Spanish walkthrough and <a href="#follow-up">feedback instructions</a>. Refresh the comparison if host mappings changed.</li>
+</ul>
+<p><strong>Done when</strong> results for all seven acceptance scenarios are recorded, remaining platform limitations are documented, and users can reproduce and report a mapping discrepancy using the OSK.</p>
+<h2 id="window-and-appearance">Window and appearance<a class="headerlink" href="#window-and-appearance" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Offer a checkable <strong>Show IIgs Keyboard</strong> command while a IIgs is running. The command is in the existing <strong>Settings → Keyboard</strong> submenu on macOS, Windows and Linux. Open one resizable SDL window per running machine. Closing it leaves emulation running. Reopening reads the current guest state.</li>
+<li>Keep the emulator running and accepting physical keyboard input while the OSK has focus. Do not recapture the mouse when the user is operating the OSK. Route OSK pointer events by SDL window ID before main-window shortcuts, overlays or emulated mouse handlers can consume them. Check mouse polling as well as event delivery.</li>
+<li>Use a platinum case and keycaps, modest bevels, a clear pressed appearance, and a legible modern font covering all supported glyphs. Use the Command symbol ⌘, recognizable Apple modifier symbols and the triangular Power marking. Provide drawn symbols if the font lacks them. No photographic textures are required.</li>
+<li>Render one active legend per printable key. Keep key shapes and positions fixed when language or modifier state changes. Lock the window to the case aspect ratio (20.8 × 7.05 key units) during resize. Scale the entire board uniformly and use the same transform for hit testing at every window size and pixel density.</li>
+<li>Remember window bounds in <code>keyboard-window.txt</code> under the host preferences directory, clamped to an available display on reopening. Keep transient key state and window visibility out of saved machine state. A future photo atlas should be able to reuse the same geometry and input logic.</li>
+</ul>
+<h3 id="geometry">Geometry<a class="headerlink" href="#geometry" title="Permanent link">&para;</a></h3>
+<p>Use <a href="https://gsosconsortium.org/reader/IIgs_HW_Ref_2nd/chapter/B#international-keyboards">Apple IIgs Hardware Reference, Appendix B</a> for the physical layout. Check the printed captions and key legends in each scan because the HTML captions can be offset. Danish and Dvorak are decoder choices without separate diagrams in this appendix.</p>
+<p>Use one geometry description in key-width units. Each key has a visual ID, native ADB code, hit region, shape and legend role. Both halves of an L-shaped Return belong to one key. Both Shift caps operate the same emulated Shift modifier.</p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Physical order, using US key names</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Above the main block</td>
+<td>Power</td>
+</tr>
+<tr>
+<td>Top row</td>
+<td>Escape, 1 through 0, minus, equals, Delete</td>
+</tr>
+<tr>
+<td>Second row</td>
+<td>Tab, Q through P, brackets, upper part of Return</td>
+</tr>
+<tr>
+<td>Home row</td>
+<td>Control, A through L, semicolon, quote, lower part of Return</td>
+</tr>
+<tr>
+<td>Lower row</td>
+<td>Shift, Z through M, comma, period, slash, Shift</td>
+</tr>
+<tr>
+<td>Bottom row</td>
+<td>Caps Lock, Option, Command, grave position, Space, backslash position, Left, Right, Down, Up</td>
+</tr>
+<tr>
+<td>Numeric keypad</td>
+<td>Clear, equals, divide, multiply, digits, plus, minus, wide zero, decimal and tall Enter</td>
+</tr>
+</tbody>
+</table>
+<p>On the original keypad, Shift leaves digits and operators including minus unchanged. The decimal key switches between period and comma. Both KeyGLU ROMs use a direct keypad table with a special decimal entry (<code>$AE</code>). With default decimal settings, French through Swedish (IDs 2–7) start with comma, and the remaining layouts start with period. The OSK follows this behavior for both legends and input. Existing US and French host keypad shortcuts remain separate.</p>
+<p>The original keys flanking Space require special care. The French diagram shows &lt; and &gt; on the left key. Send the original <code>ADB_GRAVE</code> position for that key on the bus. For French OSK auto-poll, legend generation and reverse lookup only, translate that position through <code>ADB_ISO_102</code>, following the ROM comparison. Keep the extra French host grave @/# mapping out of the original geometry. Do not add a second modern ISO key to the drawing.</p>
+<h2 id="live-legends">Live legends<a class="headerlink" href="#live-legends" title="Permanent link">&para;</a></h2>
+<p>Use the original layout and the matching IIgs character set to decode seven-bit bytes into Unicode for the modern font. Use US for Dvorak and French for French Canadian. Share a single byte-to-glyph mapping between rendering and diagnostics. A raw ASCII cast would label Spanish ¿ as ] and German § as @.</p>
+<table>
+<thead>
+<tr>
+<th>State</th>
+<th>Display</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>No modifiers</td>
+<td>Lowercase letters and unshifted symbols</td>
+</tr>
+<tr>
+<td>Shift held or latched</td>
+<td>Shifted legends, including digits and punctuation</td>
+</tr>
+<tr>
+<td>Caps Lock</td>
+<td>Uppercase letters according to the original translator. Keep non-letter keys unshifted unless Shift is also active.</td>
+</tr>
+<tr>
+<td>Control</td>
+<td>Highlight Control. Keep readable legends using the current Shift and Caps state.</td>
+</tr>
+<tr>
+<td>Command / Open Apple or Option / Closed Apple</td>
+<td>Highlight the modifier without changing legends.</td>
+</tr>
+<tr>
+<td>Nonprinting keys</td>
+<td>Stable names or symbols, including Return, Delete, Tab, Escape and arrows</td>
+</tr>
+</tbody>
+</table>
+<p>Refresh on the next UI frame after a guest layout change, physical modifier transition or OSK action. Follow the keyboard language even when the actual display character set differs. Switching display language alone must not rearrange or relabel the keyboard.</p>
+<h2 id="mouse-and-modifier-behavior">Mouse and modifier behavior<a class="headerlink" href="#mouse-and-modifier-behavior" title="Permanent link">&para;</a></h2>
+<ol>
+<li>On primary mouse-down inside a key, capture the pointer, remember the pressed key and enqueue its native down transition immediately. Clicking a gap does nothing.</li>
+<li>While held, leave the key down. KeyGloo owns repeat delay, rate and repeat suppression. The UI must never synthesize repeated presses.</li>
+<li>On mouse-up, release the original key exactly once, even if the pointer has moved to another cap or outside the window. Dragging never types intervening keys. Release pointer capture.</li>
+<li>Shift, Control, Command and Option support one-shot latching for single-pointer use. The first click sends down and keeps the modifier logically down after mouse-up. A second click releases it. Multiple modifiers can be latched together.</li>
+<li>Release latched modifiers after the next OSK non-modifier <strong>key-up</strong>, in reverse order. Keep them active through auto-repeat. This ordering matters because Control–Open Apple–Escape is recognized on Escape release. Physical keyboard activity does not consume a pending OSK latch.</li>
+<li>Caps Lock sends a normal down/up pair. Reflect the emulator's actual lock state, which currently toggles on release. Never toggle it a second time in the UI.</li>
+<li>Power uses the normal ADB Power sequence. Control–Power must assert and release reset through the existing reset controller. Release Power immediately on mouse-up. For Control–Power with either Apple key, keep the latched modifiers down for another 500 ms of guest time. The ROM checks the Apple switches at <code>$C061</code> and <code>$C062</code> independently of the ADB modifier latch at <code>$C025</code>. Both switches include OSK input. Plain Control–Power releases Control immediately. Do not call reset directly from the window.</li>
+</ol>
+<p>Allow physical and virtual inputs together, including physical Shift with a clicked character. Track ownership for overlapping presses of the same key or modifier. Send a logical down for the first owner and a logical up after the last owner releases. Closing the OSK must never release a key still held physically.</p>
+<p>On lost capture, window close, application deactivation or machine teardown, release OSK-owned ordinary keys before modifiers and clear pending latches. Moving focus between the emulator and its keyboard is internal to the same application. Do not lose a physically held modifier during that transfer. Reset and machine replacement discard stale UI state and prevent queued events from reaching a new guest. A reset triggered by OSK Control–Power keeps that chord held until release or cancellation.</p>
+<h2 id="component-boundaries">Component boundaries<a class="headerlink" href="#component-boundaries" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Proposed component</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>src/ui/osk/OnScreenKeyboardController.hpp/.cpp</code></td>
+<td>Attach to the active computer, route SDL events, read keyboard state, time releases and reconcile input before teardown. Only the emulator links this controller.</td>
+</tr>
+<tr>
+<td><code>src/ui/osk/OnScreenKeyboard.hpp/.cpp</code></td>
+<td>SDL window and renderer, pointer capture, sticky modifiers, redraw and cleanup</td>
+</tr>
+<tr>
+<td><a href="../src/ui/osk/KeyboardGeometry.hpp">KeyboardGeometry.hpp</a> and <a href="../src/ui/osk/IIgsKeyboard.cpp">IIgsKeyboard.cpp</a></td>
+<td>Cap geometry, hit testing, native key IDs and UTF-8 legends</td>
+</tr>
+<tr>
+<td>IIgs layout helpers</td>
+<td>Original and modern translation, original position aliases, Unicode legends and reverse lookup. Keep these usable in tests without a window.</td>
+</tr>
+<tr>
+<td>Application event registration and routing</td>
+<td>Allocate generic OSK event types, route window events and isolate machine lifetimes.</td>
+</tr>
+<tr>
+<td><a href="../src/devices/adb/keygloo.cpp">keygloo.cpp</a> and ADB device code</td>
+<td>Receive native transitions through the existing event dispatcher, preserve their source, update the keyboard device and publish read-only state.</td>
+</tr>
+</tbody>
+</table>
+<p>Keep window, font and pointer code out of ADB. The OSK must not retain a <code>KeyGloo*</code>, call an ADB injection API, write <code>$C000</code> or use the paste buffer. Separate data-only key definitions from SDL device implementations if needed to avoid pulling emulator dependencies into the UI.</p>
+<h3 id="input-through-sdl-user-events">Input through SDL user events<a class="headerlink" href="#input-through-sdl-user-events" title="Permanent link">&para;</a></h3>
+<p>Register two consecutive event types once during application initialization, alongside the menu event registration in <a href="../src/gs2.cpp">gs2.cpp</a>. Check the result of <code>SDL_RegisterEvents(2)</code> before assigning either ID. If registration fails, disable the command and report the error.</p>
+<table>
+<thead>
+<tr>
+<th>SDL field</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>event.type</code></td>
+<td><code>keyboard_events::down</code> or <code>keyboard_events::up</code></td>
+</tr>
+<tr>
+<td><code>event.user.windowID</code></td>
+<td>Originating OSK window ID, used for routing and ownership</td>
+</tr>
+<tr>
+<td><code>event.user.code</code></td>
+<td>Unmodified native keycode, 0–127 for IIgs. Direction is carried by the event type.</td>
+</tr>
+<tr>
+<td><code>event.user.data1</code>, <code>data2</code></td>
+<td>Null. Events carry no borrowed object pointers.</td>
+</tr>
+</tbody>
+</table>
+<p>The OSK zero-initializes the event and calls <code>SDL_PushEvent</code>. Register handlers on <code>computer-&gt;dispatch</code> alongside physical key handlers. Validate the source window and current session. On close, finish pending releases before retiring the source. Handle a failed push without leaving a stuck key. A device-side cancellation path can reconcile remaining owned keys during cleanup.</p>
+<pre><code class="language-text">Physical SDL key → host scancode conversion ─┐
+                                             ├→ ADB keyboard queue → register 0
+OSK SDL user event → native ADB position ────┘                        │
+                                             ┌────────────────────────┴─────────────┐
+                                       direct ADB Talk                         auto-poll
+                                       raw transitions                              │
+                                                                    choose translation by source
+                                                                    host modern / OSK original
+                                                                                    │
+                                                                       KeyGloo latch and repeat
+</code></pre>
+<p><a href="../src/util/KeyboardEvents.hpp">KeyboardEvents.hpp</a> provides the same event adapter to the emulator and harness. Each queued transition records its source. Register 0 carries a separate <code>onscreen_mask</code> with one bit per transition. Direct Talk returns only the native bytes. Auto-poll processes the bytes in order, including modifier changes, and selects <code>adb_ascii::original_key</code> for OSK presses and <code>adb_ascii::typing_layout</code> for physical presses.</p>
+<h3 id="feedback-through-the-message-bus">Feedback through the message bus<a class="headerlink" href="#feedback-through-the-message-bus" title="Permanent link">&para;</a></h3>
+<p>Publish a read-only snapshot using the existing <a href="../src/mbus/MessageBus.hpp">message bus</a>. The existing <a href="../src/mbus/KeyboardMessage.hpp">KeyboardMessage</a> carries only <code>last_key_val</code>. The IIgs publishes a separate <a href="../src/mbus/KeyboardState.hpp">KeyboardStateMessage</a> at <code>MESSAGE_TYPE_KEYBOARD_STATE</code>, instance 0. The IIe message remains unchanged. The device owns the data and the UI reads a consistent copy while the machine exists.</p>
+<p>Include the keyboard language, effective modifier and Caps state, held native positions, source ownership, and the translated byte plus modifier state for each active physical press. Track releases by the original physical press identity. The last character alone cannot describe overlapping presses. A read must never consume a key, clear the strobe or change repeat timing.</p>
+<h3 id="highlighting-physical-input">Highlighting physical input<a class="headerlink" href="#highlighting-physical-input" title="Permanent link">&para;</a></h3>
+<p>The OSK returns <code>false</code> for physical key events regardless of window focus. <a href="../src/ui/osk/PhysicalHighlights.cpp">PhysicalHighlights</a> reads KeyGloo snapshots on refresh. The full held set determines the highlighted keys, so a release cannot clear another press on the same cap.</p>
+<p>For a printable physical press, find the original key and Shift state that would produce its translated byte under the same keyboard language. Build this lookup from the original translation tables for both Shift states. Compare seven-bit bytes before display conversion. Rebuild when the keyboard language changes.</p>
+<ul>
+<li>Prefer the same physical position when it produces the right byte. Otherwise prefer the same key group (main block or keypad), then a stable geometry order. Preserve keypad identity for duplicate digits.</li>
+<li>Show the matching original key and indicate any required Shift visually. Distinguish a suggested Shift from a real held or latched modifier. Never inject a modifier to show a correspondence or change what a click will type.</li>
+<li>If the original Shift state differs from the live one, show the produced glyph on the highlighted key as a temporary annotation. Keep the rest of the keyboard tied to actual modifier state.</li>
+<li>For modifiers, nonprinting keys, Control chords or raw ADB reads without character translation, highlight the native position. If a byte has no original equivalent, use a distinct physical-position indication.</li>
+<li>Release the highlight associated with that press even if the language or modifiers change first. Multiple presses mapping to one cap must keep it highlighted until the last release.</li>
+</ul>
+<h2 id="acceptance-tests">Acceptance tests<a class="headerlink" href="#acceptance-tests" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Layout coverage.</strong> Enumerate original printable positions in plain and Shift states for all ten languages. Compare the set of reachable OSK bytes with the ROM-backed original tables. Check the two Space neighbors, French &lt; and &gt;, Mac Spanish tilde, keypad decimal and Italian QZERTY explicitly. Test each printable hit region against its legend.</li>
+<li><strong>Spanish end to end.</strong> With Spanish keyboard and display, click Shift then 2. Verify ¿ on the key, byte <code>$5D</code> with strobe set (<code>$DD</code> at <code>$C000</code>), and ¿ on the text screen. Release 2 and verify Shift unlatches. With the modern Spain ISO mapping, physical Shift+Equals must highlight the same original combination.</li>
+<li><strong>Repeat and release.</strong> Hold a letter through the guest repeat delay. Observe guest-paced repeats and no further repeats after release. Repeat with repeat disabled, a latched Shift, release outside the window and close while held.</li>
+<li><strong>Modifiers and reset.</strong> Test Caps synchronization, both Shift caps, simultaneous physical and virtual Shift, cancelling a latch, Control–Open Apple–Escape and Control–Power. Verify Control–Power follows a valid warm-start vector and Control–Open Apple–Power clears it and reboots. Confirm no modifier or reset remains asserted after the delay or cancellation.</li>
+<li><strong>ADB delivery.</strong> Exercise auto-poll on and off, a mixed-source two-key report, direct Talk, SendInfo and power sequences. Verify no duplicate bytes, host shortcuts or spurious mouse motion or clicks.</li>
+<li><strong>Window lifecycle.</strong> Test resizing, high DPI, focus transfers, close/reopen, reset and switching machines. Verify no stale event reaches the next guest. Confirm menu availability and window behavior on macOS, Windows and Linux.</li>
+<li><strong>Regression.</strong> Keep <code>adb_layouts</code>, both decoder comparisons and the live host typing tests passing with the OSK open and closed. Test virtual clicks through window hit testing and SDL user event delivery, since the existing debug <code>KEYEVENT</code> command exercises the physical path.</li>
+</ol>
+<h2 id="follow-up">Follow-up<a class="headerlink" href="#follow-up" title="Permanent link">&para;</a></h2>
+<p><strong>Proposed Option legends.</strong> When Option is held or latched, preview the extended characters available with <a href="../KeyboardShortcuts/#accented-characters-in-gsos">GS/OS Standard translation</a>. Mark accent keys that require a second keystroke. The current OSK only highlights Option. Any preview should leave composition to GS/OS and account for users running in text mode or with Translation set to None.</p>
+<p>Collect reports with OS, host input source, physical keyboard geometry, IIgs keyboard and display choices, key combination, expected glyph and actual output. Ask which OSK key worked and include a screenshot when useful. Use this evidence to refine modern mappings independently of original keyboard coverage.</p>
+<p>Future work may add IIe or II Plus geometry and native key handling, a Hebrew IIe profile with a verified decoder and character ROM, a photographic keycap atlas, or debug-protocol support for OSK automation. The initial release targets desktop IIgs emulation.</p>
+<h3 id="window-management-todo">Window management TODO<a class="headerlink" href="#window-management-todo" title="Permanent link">&para;</a></h3>
+<p>Plan this as a separate refactor after the OSK changes are committed.</p>
+<ul>
+<li>[ ] Register primary and secondary video windows, the debugger and the OSK with a <code>WindowManager</code> through a lightweight <code>WindowInterface</code>. Each window keeps its renderer and refresh schedule.</li>
+<li>[ ] Route SDL events by window ID before the existing <code>EventDispatcher</code>. Let the OSK observe physical key events without consuming them.</li>
+<li>[ ] Centralize focus checks for pause and throttling. Let mouse-driven devices ask whether the pointer is over a video output.</li>
+<li>[ ] Move window commands and refresh calls out of <code>gs2.cpp</code> behind the manager.</li>
+<li>[ ] Test that closing the primary window starts the normal quit flow, closing an auxiliary window leaves emulation running, and auxiliary windows close before computer teardown.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "search.highlight", "search.suggest", "content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

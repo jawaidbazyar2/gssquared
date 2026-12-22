@@ -1025,6 +1025,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1193,6 +1249,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1257,6 +1341,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3486,7 +3626,7 @@
 <p><strong>Launch Config…</strong> picks a <code>.gs2</code>, a <code>.gs2pack</code>, or <code>… Settings.txt</code> and boots it immediately (System Select only). See <a href="../Select/">Selecting a System</a> and <a href="../Gs2Pack/">GS2 Packs</a>.</p>
 <p><strong>New Disk Image</strong> opens a save dialog and writes a blank image to the chosen path. It does not mount the file — use <strong>File → Drives</strong>, the Control Panel, or drag-and-drop afterwards. Floppy types copy a shipped <code>.woz</code> template; <strong>32M HD Unformatted</strong> creates a 32M file of zeros (<code>.hdv</code>), and <strong>32M HD Formatted ProDOS</strong> creates the same file with an empty ProDOS volume already on it. Available whether or not a machine is running. See <a href="../BlankFloppy/">Blank Disk Images</a>.</p>
 <p><strong>Drives</strong> is a dynamic per-drive list. Choose a drive to mount or unmount an image the same way as the Control Panel. See <a href="../Storage/">Storage</a>.</p>
-<p><strong>Mount Drivers</strong> is a checkable item that mounts or unmounts the built-in <code>/GS2.DRIVERS</code> volume on BazFast (write-protected). Grayed out when BazFast is not in the current machine. The installer on that disk has options to install <strong>Host FST</strong>, <strong>Marinetti</strong>, and <strong>Uthernet II</strong>. See <a href="../HostFST/">Host FST</a> and <a href="../Cards_UthernetII/">Uthernet II</a>.</p>
+<p><strong>Mount Drivers</strong> is a checkable item that mounts or unmounts the built-in <code>/GS2.DRIVERS</code> volume on BazFast (write-protected). Grayed out when BazFast is not in the current machine. The installer on that disk has options to install the <a href="../BazFastDriver/">BazFast driver</a>, <strong>Host FST</strong>, <strong>Marinetti</strong>, and <strong>Uthernet II</strong>. See <a href="../HostFST/">Host FST</a> and <a href="../Cards_UthernetII/">Uthernet II</a>.</p>
 <p><strong>Save to Collection</strong> rewrites the running <code>.gs2pack</code> and uploads that file to arQyv. It is available only while a Collection title that can be saved is running. The machine keeps running. See <a href="../Arqyv/">Arqyv Integration</a>.</p>
 <p><strong>Save Screenshot</strong> writes the current display (with borders) to a PNG on your Desktop, named like <code>GS2 Screenshot YYYY-MM-DD HH.MM.SS.png</code>. Shortcut: Shift+PrintScreen. Only one screenshot write can be in progress at a time.</p>
 <p><strong>Close Emulation</strong> powers off the virtual machine and returns to System Select. On Windows, Quit is grayed out while a machine is running — use Close Emulation first. On macOS and Linux, Quit is available in both states. Dirty floppy images prompt to save or discard unless you launched with <a href="../CommandLine/"><code>--no-quit-confirm</code></a>.</p>
@@ -3502,6 +3642,7 @@
 <ul>
 <li>Reset</li>
 <li>Restart</li>
+<li>Control Panel (Ctrl-Open Apple-Esc)</li>
 <li>Pause / Resume</li>
 <li>
 <hr />
@@ -3509,8 +3650,9 @@
 <li>Capture Mouse</li>
 </ul>
 <p>Reset issues a Ctrl-RESET to the Apple.
-Restart issues a Ctrl-OA-RESET to the Apple (also works on II+, even though a real II+ has no Open-Apple on the game port).
-Pause / Resume will pause the emulator, and then resume it.
+Restart issues a Ctrl-OA-RESET to the Apple (also works on II+, even though a real II+ has no Open-Apple on the game port).</p>
+<p>On the IIgs, <strong>Machine → Control Panel</strong> sends <strong>Control–Open Apple–Escape</strong> even if your computer intercepts that shortcut. <strong>F4</strong> opens GSSquared’s own <a href="../OSD/">Control Panel</a>.</p>
+<p>Pause / Resume will pause the emulator, and then resume it.
 Capture Mouse - see <a href="../Mouse/">Using a Mouse</a></p>
 <h3 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h3>
 <ul>
@@ -3542,10 +3684,12 @@ Capture Mouse - see <a href="../Mouse/">Using a Mouse</a></p>
 <li>Sawtooth</li>
 </ul>
 </li>
-<li>Apple Keys<ul>
+<li>Keyboard<ul>
 <li>Command = Open Apple</li>
 <li>Alt = Open Apple</li>
 <li>Left Option = Open Apple</li>
+<li>Delete as Backspace</li>
+<li>Show IIgs Keyboard</li>
 </ul>
 </li>
 <li>Debug<ul>
@@ -3561,7 +3705,7 @@ Capture Mouse - see <a href="../Mouse/">Using a Mouse</a></p>
 <p><strong>Joyport Controller Select</strong> emulates the physical Left / Center / Right switch on a Sirius Joyport. Center (default) lets software pick joystick 1 vs 2 with Annunciator 0. The submenu is available only in Joyport mode. See <a href="../Joysticks/">Joysticks</a>.</p>
 <p><strong>Disconnected When No Gamepad</strong> — when checked, paddle/button lines float as if no joystick were plugged in. When unchecked (default), an absent gamepad still reports a centered stick so software like Total Replay keeps joystick titles visible. See <a href="../Joysticks/">Joysticks</a>.</p>
 <p><strong>Mockingboard</strong> is available while a machine is running. <strong>Mono Helper</strong> decorrelates the right channel so certain Mockingboard sounds don't interfere with each other. <strong>Timbre</strong> chooses the "voice": <strong>Square</strong> is the default; the others (Soft Square, Warm Sine, Organ, Sawtooth) are "reimaginings" of Mockingboard sound. See <a href="../Cards_Mockingboard/">Mockingboard</a>.</p>
-<p><strong>Apple Keys</strong> chooses the host keys for Open Apple and Closed Apple. Available whether or not a machine is running. See <a href="../KeyboardShortcuts/">Using a Keyboard</a>.</p>
+<p><strong>Keyboard</strong> lets you choose the host keys for Open Apple and Closed Apple. These layouts are available even when no machine is running. <strong>Delete as Backspace</strong> is available only while emulating an Apple IIe model. It makes Backspace act like Left Arrow. On a IIgs, <strong>Show IIgs Keyboard</strong> opens a clickable keyboard that follows the language selected in the IIgs Control Panel. See <a href="../KeyboardShortcuts/">Using a Keyboard</a>.</p>
 <p><strong>Debug → CPU Trace</strong> enables or disables CPU instruction trace recording into the ring buffer (on by default). Toggling it here updates the live machine (if running) and saves the default in <code>system_settings.toml</code> (<code>debug.cpu_trace</code>). You can still toggle tracing temporarily inside the debugger window with <strong>T</strong>.</p>
 <p><strong>Debug → Write Trace File on Exit</strong> controls whether <code>gssquared-trace.bin</code> is written to your documents folder when closing emulation or exiting (off by default, stored in <code>system_settings.toml</code> as <code>debug.save_trace_on_exit</code>).</p>
 <p><strong>Sleep / Busy Wait</strong> — when checked, the emulator sleeps between frames instead of busy-waiting (lower host CPU). Same as the <a href="../CommandLine/"><code>-s</code></a> flag. When the emulator and debugger windows are both unfocused, GSSquared sleeps between frames anyway, so an idle window does not spin the host CPU.</p>
@@ -3577,6 +3721,12 @@ Capture Mouse - see <a href="../Mouse/">Using a Mouse</a></p>
 <li>Monochrome - Green</li>
 <li>Monochrome - Amber</li>
 <li>Monochrome - White</li>
+</ul>
+</li>
+<li>Adjust Picture…</li>
+<li>Card Monitor<ul>
+<li>Primary</li>
+<li>Separate</li>
 </ul>
 </li>
 <li>Scaling<ul>
@@ -3598,6 +3748,8 @@ Capture Mouse - see <a href="../Mouse/">Using a Mouse</a></p>
 <strong>HUD → Drives</strong> toggles the drive-activity strip at the bottom of the screen (on by default).<br />
 Both are useful when recording video and you want a clean picture. Preferences are remembered in app settings.</p>
 <p><strong>GS Composite</strong> (IIgs only) shows IIgs RGB through a composite encoder, like a real GS on an AppleColor composite monitor. <strong>F2</strong> skips it on II / //e. See <a href="../Displays/">Displays</a>.</p>
+<p><strong>Adjust Picture…</strong> changes size and position on every monitor and hue and saturation on composite monitors. GSSquared remembers the settings.</p>
+<p><strong>Card Monitor</strong> puts Videx or Video Overlay Card output in the main window (<strong>Primary</strong>) or a <a href="../Displays/#two-monitors">second window</a> (<strong>Separate</strong>).</p>
 <p><strong>Scaling → Smooth / Sharp</strong> is how Apple II dots are upscaled to the window (<strong>F5</strong> toggles). Smooth is a little more analog; Sharp is square pixels.</p>
 <p><strong>Second Sight Text</strong> (IIgs with a Second Sight card) renders Apple II 40/80-column text through the card’s VGA path. Grayed out if the current machine has no Second Sight. See <a href="../Cards_SecondSight/">Second Sight</a> and <a href="../Displays/">Displays</a>.<br />
 <strong>Shadow Mask</strong> applies a GPU CRT effect. Shortcut: <strong>F7</strong>. Available on macOS, Windows, and Linux. Same as the <a href="../CommandLine/"><code>-g</code></a> flag at boot.<br />
@@ -3616,8 +3768,10 @@ Both are useful when recording video and you want a clean picture. Preferences a
 <ul>
 <li>Check For Updates</li>
 <li>Online Documentation</li>
+<li>Find Apple II Software</li>
 <li>Donate</li>
 </ul>
+<p><strong>Find Apple II Software</strong> opens <a href="https://arqyv.net">arQyv</a> in your browser. See <a href="../Arqyv/">Playing a Collection title</a>.</p>
 <p><strong>Check For Updates</strong> opens the gssquared.net updates page for this version, build, and platform so you can download a newer package. <strong>Online Documentation</strong> opens the GSSquared user docs in your browser. <strong>Donate</strong> opens the project donation page. If a newer desktop release is available, System Select may also show <strong>Click to get new version</strong> under + New / Launch / Edit... — same HTML page.</p>
 
 

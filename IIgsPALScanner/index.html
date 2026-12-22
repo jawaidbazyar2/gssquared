@@ -890,6 +890,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1058,6 +1114,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1122,6 +1206,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3224,6 +3364,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#implementation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Implementation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#original-design-proposal" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Original design proposal
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#background" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3471,6 +3633,19 @@
 
 
 <h1 id="iigs-pal-video-scanner">IIgs PAL Video Scanner<a class="headerlink" href="#iigs-pal-video-scanner" title="Permanent link">&para;</a></h1>
+<h2 id="implementation">Implementation<a class="headerlink" href="#implementation" title="Permanent link">&para;</a></h2>
+<p><code>VideoScannerIIgs</code> shares a 312-line address table per video mode. At the
+<code>$1FF</code> rollover NTSC adds 50 lines to the <strong>lookup offset</strong>, not to the
+scan index. This keeps the beam position and delayed mode queue continuous.
+The extra PAL counter states <code>$C8</code>–<code>$F9</code> still drive the floating bus, but
+do not emit samples or HSYNCs into the fixed-size RGB and composite raster.
+The exact PAL border and sync phases have not been verified on hardware.</p>
+<p><code>$C02B</code> bit 4 selects PAL when set. The IIgs keeps its 14.31818 MHz clock.
+<code>NClockIIgs</code> updates the current deadline on an early write, or the next
+frame's deadline if the preset has already loaded. The speaker uses that
+frame's duration. <code>vsgtest</code> covers the transitions and counter readback.
+See <a href="https://apple2.gs/technotes/tn-iigs-039/">Apple IIgs Technical Note #39</a>.</p>
+<h2 id="original-design-proposal">Original design proposal<a class="headerlink" href="#original-design-proposal" title="Permanent link">&para;</a></h2>
 <p>Specification for adding 50 Hz (PAL) video timing to the IIgs video scanner,
 with runtime switching between NTSC and PAL under software control.</p>
 <p>Relates to TodoList item: <code>IIgs PAL timing mode</code>.</p>

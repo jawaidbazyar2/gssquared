@@ -999,6 +999,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#prodos-8-host-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ProDOS 8 host files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#host-fst" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1066,6 +1077,62 @@
     
   
     Blank Disk Images
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
   
 
     
@@ -1254,6 +1321,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1318,6 +1413,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3514,6 +3665,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#prodos-8-host-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ProDOS 8 host files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#host-fst" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3620,8 +3782,8 @@
 </tr>
 <tr>
 <td>.woz 2.1</td>
-<td>—</td>
-<td>Not supported yet</td>
+<td>140K, 800K</td>
+<td>Images containing flux tracks mount read-only, including their bitstream tracks. Bitstream-only images retain normal write support.</td>
 </tr>
 <tr>
 <td>.hdv, .img, .hda</td>
@@ -3688,7 +3850,8 @@
 <p>Open the Control Panel - F4 or the OSD Button.</p>
 <p>Click a disk drive that you want to mount a disk on. If a disk is already mounted there, clicking will unmount that disk.</p>
 <p>If the disk is a 5.25 and has been modified, you will be asked if you want to Save or Discard changes, or Cancel the unmount.</p>
-<p>Clicking on an unmounted drive, will present your system's file picker, and you can then select a disk image.</p>
+<p>Click an empty drive to open the file picker. GSSquared remembers the last image across drives. Your operating system determines whether the picker highlights that file.</p>
+<p>On macOS, Windows, and Linux, you can select several images at once for an empty BazFast icon. GSSquared mounts them in alphabetical order by filename, ignoring case. Each image gets its own SmartPort unit, and clicking the icon again ejects the whole group. Partition maps keep their internal order.</p>
 <p>If the disk image is not compatible with that drive, you will see an error at the top of the screen.</p>
 <p>Once done, Close the OSD (F4 again or the OSD Button).</p>
 <h3 id="menus">Menus<a class="headerlink" href="#menus" title="Permanent link">&para;</a></h3>
@@ -3698,7 +3861,7 @@
 <p>In the <a href="../Web/">browser build</a>, mounts use a file picker or drag-drop into an in-memory filesystem. They are <strong>not saved across a page reload</strong>.</p>
 <h3 id="mount-drivers">Mount Drivers<a class="headerlink" href="#mount-drivers" title="Permanent link">&para;</a></h3>
 <p><strong>File → Mount Drivers</strong> mounts GSSquared’s built-in drivers disk (<code>/GS2.DRIVERS</code>) onto an empty BazFast drive. Check the menu item to mount; uncheck it to unmount that same drive.</p>
-<p>The image is write-protected. Run the installer on that volume; it has options to install <strong>Host FST</strong>, <strong>Marinetti</strong>, and <strong>Uthernet II</strong>. See <a href="../HostFST/">Host FST</a> and <a href="../Cards_UthernetII/">Uthernet II</a>. The menu item is grayed out if the current machine has no BazFast card, or if emulation is not running. If all six BazFast icons already have media mounted, Mount Drivers does nothing until you free a drive.</p>
+<p>The image is write-protected. Run the installer on that volume; it has options to install <strong><a href="../BazFastDriver/">BazFast Driver</a></strong>, <strong>Host FST</strong>, <strong>Marinetti</strong>, and <strong>Uthernet II</strong>. See <a href="../HostFST/">Host FST</a> and <a href="../Cards_UthernetII/">Uthernet II</a>. The menu item is grayed out if the current machine has no BazFast card, or if emulation is not running. If all six BazFast icons already have media mounted, Mount Drivers does nothing until you free a drive.</p>
 <h2 id="controllers">Controllers<a class="headerlink" href="#controllers" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Disk II</strong> (<code>disk_ii</code>) — expansion card, typically slot 6, two 5.25″ drives. You can install more than one controller. See the 5.25″ notes below.</li>
@@ -3712,6 +3875,18 @@
 </ul>
 <p>You can mount any exactly 140K disk image to a 5.25" drive. Changes written to these drives are held in memory until you unmount them. At that time the system will ask if you want to save changes back to the original disk image file.</p>
 <p>Because .nib format loses information about which FF nybbles are 10-bit sync bytes and which are regular data bytes, it is not possible to safely/accurately convert .nib to .woz. We can load them, however, we cannot write them. So they are mounted readonly (write protected).</p>
+<p>Bare read-only NIB images also lack a physical track map. For compatibility
+with AppleWin, GSSquared reads the nearest whole track, choosing the lower
+track on an exact half-track tie. Quarter-track index <code>q</code> maps to
+<code>(q + 1) / 4</code> using integer division while the result is in 0–34.
+This convention applies only to bare NIB imports. Native WOZ maps, including
+empty positions, remain authoritative.</p>
+<p>In <a href="https://github.com/jawaidbazyar2/gssquared/issues/268">#268</a>, the F-15
+Strike Eagle NIB loader read the latch 2,636 times at 33.5 before failing
+on an empty position. Mapping 33.5 to track 33 let it continue to 34.
+The <a href="https://arqyv.net/titles/f-15-strike-eagle">Arqyv rev. 1 WOZ</a> leaves
+33.5 empty and its loader crosses that position without polling the latch.
+The two images exercise different boot sequences.</p>
 <ul>
 <li>3.5" Drives</li>
 </ul>
@@ -3720,9 +3895,13 @@
 <li>BazFast</li>
 </ul>
 <p>BazFast is a SmartPort hard drive device — mount 512-byte block images <strong>800K or larger</strong>. 140K images are refused (ProDOS treats that size as a Disk II); put those on a 5.25" drive. The same host file cannot be mounted twice.</p>
-<p>BazFast transfers data into the emulated machine using a kind of "Super DMA" that takes no processor cycles. It's about as fast as it can get.</p>
-<p>You can have up to 32 media mounted on BazFast. The upper limit on volume size under ProDOS 8 is 32M. The limit on GS/OS is 2 GiB.</p>
-<p>BazFast presents as six hard disk icons in the Control Panel. Each one of these icons can mount any number of images, up to the limit of 32 total across all six icons. This lets each device operate similarly to a single hard disk with partitions. Each "partition" or image gets a unique SmartPort unit number.</p>
+<p>BazFast transfers data into the emulated machine using a kind of "Super DMA" that takes no processor cycles. The optional GS/OS driver batches contiguous reads and writes into one card request. Install it with <strong>File → Mount Drivers</strong> and restart GS/OS.</p>
+<p>BazFast has six drive icons. Each mounted image or recognized partition gets its own SmartPort unit number, up to 32 units across the six icons. The maximum volume size is 32 MB under ProDOS 8 and 2 GiB under GS/OS.</p>
+<p>Choose <strong>F4 → Connections → BazFast 3 → SmartPort units</strong> and reboot the guest to rescan devices. The default is <strong>32</strong> on the IIgs and <strong>8</strong> elsewhere. Choosing a value <a href="../ConfigFiles/#bazfast-smartport-units">overrides the default for all machines</a>.</p>
+<ul>
+<li>Choose <strong>32</strong> for GS/OS to see units beyond the first eight.</li>
+<li>On macOS, choose <strong>8</strong> to leave room for a <code>/HOST</code> slot and drive on a stock IIgs running ProDOS 2.4.3. This keeps all images mounted but limits discovery to the first eight units.</li>
+</ul>
 <p>Unlike the other drive types that <em>replace</em> any existing image when mounting a new one, BazFast is additive - if you drag a new image over a device that has a mount, the new image is ADDED to the images there.</p>
 <p>Clicking on a BazFast drive that has images mounted, will unmount -all- the images under that icon.</p>
 <p>In addition to .hdv, .2mg, .po, .img, .hda, BazFast can mount a .pmap file. .pmap is a text file that contains a list of filenames of image files. For example:</p>
@@ -3737,6 +3916,9 @@ G_Games with Path Mods.hdv
 </code></pre>
 <p>If you mount this pmap on a BazFast device, all 7 images will be mounted at once, a big time-saver for those with complex setups, multi-disk collections like What Is the AppleIIgs or Golden Orchard.</p>
 <p>BazFast also understands <strong>Apple Partition Map</strong> (APM) images — the on-disk partition scheme used on many 1990s Macintosh / Apple IIgs CD-ROMs and some hard disks such as BlueSCSI images. Mounting an APM <code>.iso</code> (or an APM <code>.hdv</code> / <code>.img</code> / <code>.hda</code>) on a BazFast icon expands each <code>Apple_PRODOS</code> and <code>Apple_HFS</code> partition into its own SmartPort unit, the same way a <code>.pmap</code> expands a list of files. Driver, free-space, and partition-map entries are skipped. <code>.iso</code> images are always mounted write-protected. They are identified as CD-ROM on the host, but BazFast still reports SmartPort device type <code>$02</code> (hard disk) - and GS/OS shows the hard drive icon. This is a GS/OS-SmartPort limitation. A plain ISO 9660 disc with no APM is mounted as a single block device (GS/OS already has an ISO 9660 FST). An APM image that contains no ProDOS or HFS partitions is refused.</p>
+<h2 id="prodos-8-host-files">ProDOS 8 host files<a class="headerlink" href="#prodos-8-host-files" title="Permanent link">&para;</a></h2>
+<p><strong>macOS only.</strong> Windows and Linux support <a href="../HostFST/">GS/OS Host FST</a> on the IIgs. ProDOS 8 cannot access the shared folder on those platforms, even when launched from GS/OS.</p>
+<p>On macOS with an enhanced IIe or IIgs and BazFast 3 in slot 7, open <strong>F4 → Connections → Host Folder</strong>. Check the path and access mode before starting guest software. <strong>Read/Write</strong> lets programs change or delete host files. Choose <strong>Read Only</strong> to protect them. Boot a <a href="../ProdosHostFiles/#kernel-recognition">supported ProDOS 8 version</a> and type <code>CATALOG /HOST</code> in BASIC.SYSTEM. See <a href="../ProdosHostFiles/">ProDOS 8 host files</a> for examples.</p>
 <h2 id="host-fst">Host FST<a class="headerlink" href="#host-fst" title="Permanent link">&para;</a></h2>
 <p>Host FST shares a folder on your real computer with GS/OS as the <strong><code>:Host</code></strong> volume. Full setup (Mount Drivers, run the installer and choose <strong>Host FST</strong>, and the Control Panel Connections <strong>Host Folder</strong> section) is in <a href="../HostFST/">Host FST</a>.</p>
 <h2 id="write-protection">Write-protection<a class="headerlink" href="#write-protection" title="Permanent link">&para;</a></h2>

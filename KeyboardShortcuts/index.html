@@ -911,6 +911,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1079,6 +1135,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1143,6 +1227,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3349,7 +3489,7 @@
 </table>
 <p>F5 is a <strong>scaling</strong> preference (Smooth vs Sharp), not a switch between “accurate NTSC” and a legacy renderer. Composite / RGB / GS Composite / mono is <strong>F2</strong>. See <a href="../Displays/">Displays</a>.</p>
 <h1 id="apple-keys-modifier-keys">Apple Keys - Modifier Keys<a class="headerlink" href="#apple-keys-modifier-keys" title="Permanent link">&para;</a></h1>
-<p><strong>Settings → Apple Keys</strong> chooses which host keys are Open Apple and Closed Apple. The choice is stored in <code>system_settings.toml</code> as <code>keyboard.apple_keys</code> and is remembered across sessions. The default depends on the platform: Command = Open Apple on macOS, Alt = Open Apple on Windows and Linux, and Left Option = Open Apple in the browser.</p>
+<p><strong>Settings → Keyboard</strong> chooses which host keys are Open Apple and Closed Apple. The choice is stored in <code>system_settings.toml</code> as <code>keyboard.apple_keys</code> and is remembered across sessions. The default depends on the platform: Command = Open Apple on macOS, Alt = Open Apple on Windows and Linux, and Left Option = Open Apple in the browser.</p>
 <table>
 <thead>
 <tr>
@@ -3410,16 +3550,241 @@
 </table>
 <p><code>$00</code> is the only way to type a null on the II+. Software that asks for Control-@ (for example some game cheats and monitor tricks) will take either chord.</p>
 <h2 id="apple-iie">Apple IIe<a class="headerlink" href="#apple-iie" title="Permanent link">&para;</a></h2>
-<p>Control, Shift, Escape, Reset, all four arrows, Open-Apple, and Closed-Apple work. Backspace is mapped to <strong>0x7F Delete</strong> on the IIe keyboard. No REPT key; host autorepeat is used instead.</p>
+<p>Control, Shift, Escape, Reset, all four arrows, Open-Apple, and Closed-Apple work. The host keyboard handles autorepeat.</p>
+<p>Backspace sends Delete (<code>0x7F</code>) by default. Enable <strong>Settings → Keyboard → Delete as Backspace</strong> to send <code>0x08</code>, the same code as Left Arrow. GSSquared saves this choice in <code>system_settings.toml</code> as <code>keyboard.delete_as_backspace</code>.</p>
 <h2 id="apple-iigs-adb">Apple IIgs (ADB)<a class="headerlink" href="#apple-iigs-adb" title="Permanent link">&para;</a></h2>
-<p>IIgs input uses the ADB keyboard (and mouse). Layout is selected <strong>inside the guest</strong> (IIgs Control Panel / keyboard language), not from a GSSquared host menu.</p>
-<p><strong>French (AZERTY)</strong> is supported: when the IIgs is set to French, typing follows the French layout and character set expected by French GS/OS and apps.</p>
+<p>Choose <strong>Machine → Control Panel</strong> to send <strong>Control–Open Apple–Escape</strong> if your computer intercepts the shortcut. In the IIgs Control Panel, select the keyboard layout. GSSquared assumes a modern keyboard in the selected language, even if the host input source is US. It checks SDL for variants within that language. French retains its existing AZERTY mapping on every host. Choose the corresponding display character set separately to see national characters in text mode. For example, German Shift+3 produces byte <code>$40</code>, which appears as § with the German display and @ with the US display.</p>
+<table>
+<thead>
+<tr>
+<th>IIgs keyboard</th>
+<th>Display</th>
+<th>Try these physical positions on a US keyboard</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>US</td>
+<td>US</td>
+<td>Shift+3 gives #</td>
+</tr>
+<tr>
+<td>UK</td>
+<td>UK</td>
+<td>Shift+3 gives £</td>
+</tr>
+<tr>
+<td>French</td>
+<td>French</td>
+<td>Q gives A, 2 gives é</td>
+</tr>
+<tr>
+<td>Danish</td>
+<td>Danish</td>
+<td>Semicolon gives æ</td>
+</tr>
+<tr>
+<td>Spanish</td>
+<td>Spanish</td>
+<td>Semicolon gives ñ, Shift+Equals gives ¿</td>
+</tr>
+<tr>
+<td>Italian</td>
+<td>Italian</td>
+<td>W gives W, semicolon gives ò</td>
+</tr>
+<tr>
+<td>German</td>
+<td>German</td>
+<td>Y gives Z, left bracket gives ü</td>
+</tr>
+<tr>
+<td>Swedish</td>
+<td>Swedish</td>
+<td>Left bracket gives å</td>
+</tr>
+<tr>
+<td>Dvorak</td>
+<td>US</td>
+<td>S gives O</td>
+</tr>
+<tr>
+<td>French Canadian</td>
+<td>French</td>
+<td>Slash gives é</td>
+</tr>
+</tbody>
+</table>
+<p>Letter examples identify the key. Shift or Caps Lock selects uppercase. Some modern characters have no IIgs glyph. The emulator does not compose host dead keys. GS/OS handles its own Option sequences. The <a href="../InternationalKeyboards.html">interactive comparison</a> highlights substitutions. The emulator uses plain and Shift positions. AltGr and Option still participate in Apple key handling.</p>
+<p>Host typing uses the modern mapping when the keyboard microcontroller delivers a byte to <code>$C000</code>. Software reading ADB transitions directly still receives physical key positions. Guest SendInfo <code>$11</code> uses the <a href="https://gsosconsortium.org/reader/IIgs_HW_Ref_2nd/chapter/B#international-keyboards">original IIgs layouts</a>.</p>
+<h3 id="accented-characters-in-gsos">Accented characters in GS/OS<a class="headerlink" href="#accented-characters-in-gsos" title="Permanent link">&para;</a></h3>
+<p>If a character works in the shell but appears as punctuation in Teach or AppleWorks GS, open <strong>Apple menu → Control Panels → General</strong> on the System 6 desktop. Set <strong>Translation</strong> to <strong>Standard</strong>. Choosing <strong>None</strong> disables Option-key translation. The Monitor setting selects the character set for text mode. Desktop applications use their own fonts.</p>
+<p>Hold <strong>Option</strong> (Closed Apple) while pressing the accent key, release both keys, then type the letter. The first combination may display nothing until you type the letter. On the on-screen keyboard, click <strong>Option → N → N</strong> to type <strong>ñ</strong>. Option releases automatically after the first N.</p>
+<table>
+<thead>
+<tr>
+<th>Accent</th>
+<th>Press together</th>
+<th>Then type</th>
+<th>Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Acute</td>
+<td>Option+E</td>
+<td>e or a</td>
+<td>é or á</td>
+</tr>
+<tr>
+<td>Tilde</td>
+<td>Option+N</td>
+<td>n</td>
+<td>ñ</td>
+</tr>
+<tr>
+<td>Umlaut</td>
+<td>Option+U</td>
+<td>u or o</td>
+<td>ü or ö</td>
+</tr>
+<tr>
+<td>Circumflex</td>
+<td>Option+I</td>
+<td>e</td>
+<td>ê</td>
+</tr>
+<tr>
+<td>Grave</td>
+<td>Option+grave (`)</td>
+<td>a</td>
+<td>à</td>
+</tr>
+</tbody>
+</table>
+<p>If the on-screen sequence works but the physical keyboard does not, check which host key sends <strong>Closed Apple</strong> under <strong>Settings → Keyboard</strong>.</p>
+<h3 id="on-screen-keyboard">On-screen keyboard<a class="headerlink" href="#on-screen-keyboard" title="Permanent link">&para;</a></h3>
+<p>Choose <strong>Settings → Keyboard → Show IIgs Keyboard</strong> to open the original keyboard for the language selected in the IIgs. Click a key to type it. Hold the mouse button to repeat at the guest’s configured rate. Releasing the button anywhere releases the original key.</p>
+<p>Click Shift, Control, Command (Open Apple) or Option (Closed Apple) to latch it. Click it again to cancel, or click a character to use the modifier once. Multiple modifiers can be combined. For example, click Control, Command and Escape in sequence to request the IIgs Control Panel. Caps Lock stays on until toggled again.</p>
+<p>For a warm reset, click <strong>Control → Power</strong> (the triangle key). To reboot, click <strong>Control → Command (Open Apple) → Power</strong>. Release Power normally. The keyboard holds the modifiers for another half second of emulated time so the ROM can detect the chord.</p>
+<p>When you type on your physical keyboard, the corresponding original IIgs keys light up blue. A teal outline suggests Shift without pressing it. If the typed character differs from the current key legend, the smaller upper legend shows what clicking would type. An amber key indicates a physical position with no matching original character.</p>
+<p>In text mode with the IIgs keyboard and display set to Spanish, click Shift and then 2 to type <strong>¿</strong>. The <a href="../OnScreenKeyboard/">on-screen keyboard design and tests</a> cover the other layouts.</p>
+<h3 id="modern-host-positions">Modern host positions<a class="headerlink" href="#modern-host-positions" title="Permanent link">&para;</a></h3>
+<p>Open the <a href="../InternationalKeyboards.html">interactive keyboard comparison</a> locally in a browser. Select the host input source and search for a character to find both its modern position and the SDL scancode that produces it on the IIgs. The comparison uses the corresponding display character set, including French for French Canadian.</p>
+<p>Keep using <code>event.key.scancode</code> for ADB input. <a href="https://www.usb.org/sites/default/files/hut1_5.pdf">USB HID Usage Tables, page 0x07</a> and <a href="https://wiki.libsdl.org/SDL3/SDL_Scancode">SDL3 scancodes</a> identify positions using US names. The input source determines the host character. ADB software can read raw key transitions, so changing the scancode to match a printed character would also move keys in games and other software.</p>
+<table>
+<thead>
+<tr>
+<th>Position</th>
+<th>SDL scancode suffix and decimal value</th>
+<th>Injection guidance</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Below Escape, left of 1</td>
+<td><code>GRAVE</code> 53</td>
+<td>On ISO Macs, SDL already handles the Apple virtual key 10/50 swap.</td>
+</tr>
+<tr>
+<td>Beside Return</td>
+<td><code>BACKSLASH</code> 49</td>
+<td>Use 49 for normal tests. GSSquared accepts <code>NONUSHASH</code> 50 as an alias outside French.</td>
+</tr>
+<tr>
+<td>ISO key beside left Shift</td>
+<td><code>NONUSBACKSLASH</code> 100</td>
+<td>Test separately. Usually &lt; and &gt;. UK and Canadian layouts have their own mappings.</td>
+</tr>
+<tr>
+<td>Right of L</td>
+<td><code>SEMICOLON</code> 51</td>
+<td>Spanish ñ, German ö, Danish æ and French M all use this position.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Spanish example.</strong> These are the keys to inject for a specific character. Hold left Shift with a separate key-down event when indicated.</p>
+<table>
+<thead>
+<tr>
+<th>Glyph</th>
+<th>Spanish default (Spain ISO)</th>
+<th>Detected Mac Spanish</th>
+<th>Original IIgs hardware</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ñ / Ñ</td>
+<td><code>SEMICOLON</code> / Shift+same</td>
+<td>Same</td>
+<td>Same</td>
+</tr>
+<tr>
+<td>¡</td>
+<td><code>EQUALS</code> 46</td>
+<td>Shift+<code>1</code> 30</td>
+<td>Shift+<code>1</code> 30</td>
+</tr>
+<tr>
+<td>¿</td>
+<td>Shift+<code>EQUALS</code> 46</td>
+<td>Shift+<code>COMMA</code> 54</td>
+<td>Shift+<code>2</code> 31</td>
+</tr>
+<tr>
+<td>ç</td>
+<td><code>BACKSLASH</code> 49</td>
+<td><code>SLASH</code> 56</td>
+<td><code>SLASH</code> 56</td>
+</tr>
+<tr>
+<td>- / _</td>
+<td><code>SLASH</code> / Shift+same</td>
+<td><code>MINUS</code> / Shift+same</td>
+<td><code>MINUS</code> 45 / Shift+same</td>
+</tr>
+</tbody>
+</table>
+<p>The default works with Windows Spanish, Linux es and Mac Spanish-ISO. If SDL reports ¿ on unshifted Equals, GSSquared uses the Latin American positions (¿ plain and ¡ shifted). If SDL reports ¡ on Shift+1, it uses Mac Spanish.</p>
+<p><strong>Other variants</strong></p>
+<ul>
+<li>Italian defaults to modern QWERTY. If SDL reports Q and Z at the first two letter positions, GSSquared uses the Mac Italian QZERTY layout.</li>
+<li>French keeps the previously tested number row and punctuation, including § on 6 and ! on 8. PC French legends can differ. The French display renders the extra host @/# bytes as à/£. French Canadian is a separate layout, with a CSA variant when SDL reports à beside Return.</li>
+<li>UK Shift+2 produces a double quote by default. A host with @ on Shift+2 and £ on Shift+3 selects Mac British.</li>
+<li>For Danish and Swedish, the grave position provides @ and ~. German uses this position for ^. Use the extra ISO key beside left Shift for &lt; and &gt;.</li>
+</ul>
+<p><strong>How the comparison was made.</strong> Each profile compares the plain and Shift glyphs for the same 47 positions, excluding the ISO extra key, keypad and modifiers. Each state counts separately. Dead keys use their accent legends. Matching a legend does not verify composition. The comparison excludes Option, AltGr and custom remaps.</p>
+<ul>
+<li>For macOS 15.7.7, the audit enumerated installed input sources and queried <code>UCKeyTranslate</code> with keyboard type 41 (ISO) or 40 (ANSI for US and Dvorak), applying the <a href="../vendored/SDL/src/video/cocoa/SDL_cocoakeyboard.m">SDL Cocoa ISO correction</a> and <a href="../vendored/SDL/src/events/scancodes_darwin.h">Darwin scancode table</a>.</li>
+<li>For Windows, the audit joined the physical scan codes in <a href="https://kbdlayout.info/">Keyboard Layout Info</a> XML exports to <a href="../vendored/SDL/src/events/scancodes_windows.h">SDL's Windows table</a>. The profile names identify the DLLs, e.g. <a href="https://kbdlayout.info/KBDSP/">KBDSP</a> and <a href="https://kbdlayout.info/KBDIT/">KBDIT</a>.</li>
+<li>Linux samples use Microsoft's VS Code <a href="https://github.com/microsoft/vscode/blob/main/src/vs/workbench/services/keybinding/browser/keyboardLayouts/en.linux.ts">US</a>, <a href="https://github.com/microsoft/vscode/blob/main/src/vs/workbench/services/keybinding/browser/keyboardLayouts/fr.linux.ts">French</a>, <a href="https://github.com/microsoft/vscode/blob/main/src/vs/workbench/services/keybinding/browser/keyboardLayouts/es.linux.ts">Spanish</a> and <a href="https://github.com/microsoft/vscode/blob/main/src/vs/workbench/services/keybinding/browser/keyboardLayouts/de.linux.ts">German</a> layout data, mapped by <a href="https://www.w3.org/TR/uievents-code/">physical code</a>. Combining accents were normalized to spacing legends.</li>
+<li>Guest bytes come from <a href="../src/devices/adb/ADB_ASCII.hpp">ADB_ASCII.hpp</a> interpreted with the corresponding character ROM glyphs. The report is a snapshot. Recheck it if the mapping changes.</li>
+</ul>
+<h3 id="checking-layouts-without-international-hardware">Checking layouts without international hardware<a class="headerlink" href="#checking-layouts-without-international-hardware" title="Permanent link">&para;</a></h3>
+<p>Run the synthetic SDL scancode and modifier tests from the repository root after configuring CMake.</p>
+<pre><code class="language-sh">cmake --build build --target adb_layouts
+ctest --test-dir build -R adb_layouts --output-on-failure
+</code></pre>
+<p>If you have local IIgs KeyGLU ROMs, pass one or both files to compare the original SendInfo translations for all 47 typing positions and 16 printable keypad keys, plain and shifted, with their decoder tables.</p>
+<pre><code class="language-sh">build/adb_layouts build/resources/roms/cards/keyglu/rom01-adb-341s0345.bin build/resources/roms/cards/keyglu/rom03-adb-341s0632-2.bin
+</code></pre>
+<p>These checks start at SDL scancodes. For a host-specific discrepancy, record the OS, keyboard model, ANSI or ISO geometry, host input source, guest keyboard and display settings, scancode, modifiers, and expected and actual output. Pay particular attention to the keys beside left Shift and Return and the key above Tab.</p>
+<h3 id="live-iigs-keyboard-and-glyph-test">Live IIgs keyboard and glyph test<a class="headerlink" href="#live-iigs-keyboard-and-glyph-test" title="Permanent link">&para;</a></h3>
+<p>Use a fresh emulator session and a US host input source to exercise the default layouts. The C++ tests cover variant selection separately. <strong>The test replaces guest RAM and CPU registers and quits the emulator.</strong> It needs Python 3 with Pillow and the native 644×480 IIgs screenshot format. Launch the emulator, then run the Python command in a second terminal once the IIgs has started.</p>
+<pre><code class="language-sh">./build/GSSquared --debug /tmp/gs2-layouts.sock -p 5
+</code></pre>
+<pre><code class="language-sh">python3 clients/python/examples/test_iigs_layouts.py /tmp/gs2-layouts.sock build/keyboard-check/rom01 build/resources/roms/apple2gs/char.rom
+</code></pre>
+<p>For ROM 03 use <code>-p 6</code>, <code>build/keyboard-check/rom03</code>, and <code>build/resources/roms/apple2gs_rom3/char.rom</code>. Add <code>--layout 4</code> to the Python command for Spanish alone. The script moves its verified PNGs from the Desktop into the output directory. Use <code>--desktop PATH</code> if SDL saves screenshots elsewhere.</p>
+<p>A guest program selects the layout through KeyGLU command <code>$06</code> and the display through <code>$C02B</code>. It echoes each strobed <code>$C000</code> byte to text RAM and acknowledges <code>$C010</code>. The script sends SDL key events for 12 positions per layout, plain and shifted, checks the bytes, then triggers Shift+PrintScreen and compares the captured glyphs with the character ROM. This bypasses the Control Panel menus and the host keyboard driver.</p>
+<h3 id="iie-hebrew-follow-up">IIe Hebrew follow-up<a class="headerlink" href="#iie-hebrew-follow-up" title="Permanent link">&para;</a></h3>
+<p>The IIe has a separate keyboard and display path. Its current input handler accepts only 7-bit characters after SDL translation. A Hebrew layout needs a documented target IIe keyboard decoder and matching character ROM or a verified table from the intended Hebrew software.</p>
 <ol>
-<li>Boot an Apple IIgs (ROM 01 or ROM 03).</li>
-<li>In the guest IIgs Control Panel (or equivalent), set the keyboard / layout language to <strong>French</strong>.</li>
-<li>Type normally on your host keyboard; GSSquared applies the French ADB mapping.</li>
+<li>Record each key position, modifier state, resulting low seven bits of <code>$C000</code>, and displayed glyph on the target system. Include final letter forms, punctuation, and any language switch.</li>
+<li>Add an opt-in IIe profile that maps physical SDL positions to those bytes before the ASCII filter in <code>handle_keydown_iie</code>. Keep the current default and preserve reset, arrows, and Apple keys.</li>
+<li>Select the matching character ROM and test both latch bytes and rendered glyphs. Check whether the target software handles right-to-left text before changing cursor behavior.</li>
 </ol>
-<p>Full international keyboard coverage beyond French is planned and not complete yet.</p>
 
 
 

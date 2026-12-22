@@ -1,0 +1,4011 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>65816 Two-Level MMU Design Gap Analysis - GSSquared Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#65816-two-level-mmu-design-gap-analysis" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="GSSquared Documentation" class="md-header__button md-logo" aria-label="GSSquared Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            GSSquared Documentation
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              65816 Two-Level MMU Design Gap Analysis
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="green"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/jawaidbazyar2/gssquared" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jawaidbazyar2/gssquared
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../Documentation/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Overview
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../Roadmap/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Roadmap
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../AppleIIe/" class="md-tabs__link">
+          
+  
+  
+  Supported Systems
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../Cards_UthernetII/" class="md-tabs__link">
+          
+  
+  
+  Cards & Devices
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../CPUs/" class="md-tabs__link">
+          
+  
+  
+  Internals
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../UserInterface/" class="md-tabs__link">
+          
+  
+  
+  Misc
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../DevelopLog/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Development Journal
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="GSSquared Documentation" class="md-nav__button md-logo" aria-label="GSSquared Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    GSSquared Documentation
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/jawaidbazyar2/gssquared" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jawaidbazyar2/gssquared
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Documentation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Test Suites
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Menus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Menus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Select/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Selecting a System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CommandLine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command Line
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../OSD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    On Screen Display (OSD)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../KeyboardShortcuts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using a Keyboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Mouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using a Mouse
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Joysticks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Joysticks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Displays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Displays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage & Disks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BlankFloppy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Blank Disk Images
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HostFST/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Host FST
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SerialConnections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial & Parallel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Serial_Modem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial / Modem
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Play in the Browser
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ConfigEditor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Config Editor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ConfigFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing Config Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Gs2Pack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GS2 Packs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProtocolHandlers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    File Types & URLs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UsingTheDebugger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported Systems
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Supported Systems
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIc
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIgs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple III
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility (II/IIe/IIc)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CompatibilityGS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility (IIgs)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cards & Devices
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Cards & Devices
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_UthernetII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uthernet II
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_SuperSerial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Super Serial Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_AppleMouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Mouse III
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Parallel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parallel Interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_VOC/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Overlay Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_SecondSight/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Second Sight
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Mockingboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard (user)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Videx/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Videx VideoTerm
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_VIDHD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VIDHD
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Clock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clock cards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DiskII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Disk II
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SmartPort/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SmartPort
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../IWM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IWM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProDOS_Block/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS Block
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleMouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Mouse Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleMemoryExpansionCard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Memory Expansion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Mockingboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Ensoniq5503/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ensoniq ES5503
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MIDI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MIDI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Networking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Networking
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Parallel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parallel Port
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SCC8530_Serial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial (SCC8530)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Clock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clock Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Thunderclock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thunderclock
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../GSClockBatteryRAM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GS Clock & Battery RAM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../VideoTerm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Term
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EpsonMX80/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Epson MX-80
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Imagewriter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Imagewriter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PrinterEmulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Printer emulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ADB/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Joyport/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Joyport
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WDM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    WDM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Internals
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CPUs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPUs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../65816/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    65816
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MMU/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MMU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgs-Memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIgs Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HiRes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hi-Res Graphics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DoubleHiRes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Double Hi-Res
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DisplayNG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display (Next Gen)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DisplayPP/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display (Post-Processing)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../VideoScanner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Scanner
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PAL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PAL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../XRGB/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    XRGB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../C800-CFFF/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C800-CFFF
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runloop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run Loop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppCallbacks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    App Callbacks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PowerOnStates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Power-On States
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgsDiagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IIgs Diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Tracing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tracing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MockingboardBugAnalysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard Bug Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CPURefactor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPU Refactor Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../StateRefactor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    State Refactor Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UI Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Misc
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Misc
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UserInterface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ControlOverlay/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Control Overlay
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Clipboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clipboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SaveAndRestore/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Save & Restore State
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Debugger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DevelopLog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development Journal
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-core-cpu-isa-mmu-spec-gaps-both-contexts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Core CPU / ISA / MMU Spec Gaps (Both Contexts)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Core CPU / ISA / MMU Spec Gaps (Both Contexts)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#11-priv-shift-register-behavior-and-legacy-gsos-safety-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1 PRIV shift register behavior and legacy GS/OS safety — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#12-65816-abort-precision-partial-side-effects-and-double-faults-decided-wai-deferred" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.2 65816 /ABORT precision, partial side effects, and double faults — DECIDED (WAI deferred)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#13-emulation-mode-e-1-edge-cases-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.3 Emulation mode (E = 1) edge cases — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#14-wdm-encoding-conflicts-and-edge-cases-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.4 WDM encoding conflicts and edge cases — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#15-bus-cycle-classification-vpavdavpbmlb-tlb-lifecycle-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.5 Bus cycle classification (VPA/VDA/VPB/MLB) &amp; TLB lifecycle — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-gaps-for-context-1-apple-iigs-cpu-socket-accelerator-card" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Gaps for Context 1: Apple IIgs CPU-Socket Accelerator Card
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Gaps for Context 1: Apple IIgs CPU-Socket Accelerator Card">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-requires-a-custom-soft-core-asic-65816-cannot-use-a-physical-w65c816s-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 Requires a custom soft-core / ASIC 65816 (cannot use a physical W65C816S) — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-no-physical-address-map-partitioning-32-bit-pa-vs-24-bit-iigs-socket-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 No physical address map partitioning (32-bit PA vs 24-bit IIgs socket) — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-collision-with-motherboard-fpicya-mega-ii-partial-scope-cpu-isa-only-not-full-accelerator" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 Collision with motherboard FPI/CYA &amp; Mega II — PARTIAL (scope: CPU ISA only, not full accelerator)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#24-missing-cache-inhibit-device-memory-attribute-in-ptes-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.4 Missing cache-inhibit / device-memory attribute in PTEs — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#25-motherboard-dma-bus-arbitration-and-page-table-placement-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.5 Motherboard DMA, bus arbitration, and page-table placement — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#26-timing-warm-reset-external-abort-and-preemption-timer-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.6 Timing, Warm Reset, External /ABORT, and Preemption Timer — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-gaps-for-context-2-new-gs-compatible-computer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Gaps for Context 2: New GS-Compatible Computer
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. Gaps for Context 2: New GS-Compatible Computer">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#31-undefined-32-bit-physical-map-fpimega-ii-coexistence-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.1 Undefined 32-bit physical map &amp; FPI/Mega II coexistence — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#32-legacy-apple-iie-prodos-8-virtualization-e-1-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.2 Legacy Apple IIe / ProDOS 8 virtualization (E = 1) — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#33-split-l1_supl1_user-32-bit-pa-24-bit-va-kernel-ergonomics-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.3 Split L1_Sup/L1_User + 32-bit PA &gt; 24-bit VA kernel ergonomics — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#34-missing-pte-attributes-forward-compatibility-polarity-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.4 Missing PTE attributes &amp; forward-compatibility polarity — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#35-missing-system-level-exceptions-boundaries-decided" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3.5 Missing system-level exceptions &amp; boundaries — DECIDED
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-prioritized-checklist" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Prioritized Checklist
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-parked-tbd-not-blocking-the-isa-sketch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Parked / TBD (not blocking the ISA sketch)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="65816-two-level-mmu-design-gap-analysis">65816 Two-Level MMU Design Gap Analysis<a class="headerlink" href="#65816-two-level-mmu-design-gap-analysis" title="Permanent link">&para;</a></h1>
+<p>Gap analysis of <a href="../65816MMUInstructions/">65816MMUInstructions.md</a> and <a href="../TwoLevelPageTables/">TwoLevelPageTables.md</a> for two hardware contexts, plus a GSSquared software model:</p>
+<ol>
+<li><strong>CPU-socket accelerator card</strong> for a physical Apple IIgs</li>
+<li><strong>New GS-compatible computer</strong> built around this CPU + MMU architecture</li>
+<li><strong>GSSquared emulator:</strong> same ISA. No TLB, no cache, no prefetch. Walk every translated access. <code>NC</code>, TLB flush, and <code>TLBI</code> are no-ops. Recorded in <code>65816MMUInstructions.md</code>.</li>
+</ol>
+<hr />
+<h2 id="1-core-cpu-isa-mmu-spec-gaps-both-contexts">1. Core CPU / ISA / MMU Spec Gaps (Both Contexts)<a class="headerlink" href="#1-core-cpu-isa-mmu-spec-gaps-both-contexts" title="Permanent link">&para;</a></h2>
+<h3 id="11-priv-shift-register-behavior-and-legacy-gsos-safety-decided">1.1 <code>PRIV</code> shift register behavior and legacy GS/OS safety — <strong>DECIDED</strong><a class="headerlink" href="#11-priv-shift-register-behavior-and-legacy-gsos-safety-decided" title="Permanent link">&para;</a></h3>
+<p>In <code>65816MMUInstructions.md</code> (lines 14–37, 50), <code>PRIV</code> resets to <code>00000001</code>, shifts left inserting <code>1</code> on traps, and shifts right inserting <code>0</code> on <code>RTI</code> — even while <code>MMU_EN = 0</code>.</p>
+<ul>
+<li><strong>1.1.1 Synthetic <code>RTI</code> in legacy/stock software:</strong> <strong>Decision:</strong> <code>PRIV</code> has no effect until enhanced mode is explicitly enabled (new mode-enable instruction / <code>MMUE</code>). Before that, stock 65816 behavior applies (no <code>SSP</code> swap, no privilege drop).</li>
+<li><strong>1.1.2 Deep supervisor nesting (&gt;7 levels):</strong> <strong>Decision:</strong> Kernel responsibility not to overflow the 8-bit <code>PRIV</code> shift register (non-issue; document as a kernel contract).</li>
+<li><strong>1.1.3 <code>STPV</code> clearing bit 0 directly:</strong> <strong>Decision:</strong> Kernel responsibility not to write an invalid <code>PRIV</code> value (non-issue).</li>
+<li><strong>Follow-up (resolved in 1.4):</strong> Enhanced mode is distinct from <code>MMU_EN</code>. Standard mode is a cycle-accurate 65816. <code>PRIV</code> stays inert until enhanced mode is entered. See 1.4.1.</li>
+</ul>
+<h3 id="12-65816-abort-precision-partial-side-effects-and-double-faults-decided-wai-deferred">1.2 65816 <code>/ABORT</code> precision, partial side effects, and double faults — <strong>DECIDED</strong> (WAI deferred)<a class="headerlink" href="#12-65816-abort-precision-partial-side-effects-and-double-faults-decided-wai-deferred" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>1.2.1 Page-straddling &amp; RMW:</strong> <strong>Decision:</strong> Stock 65816 <code>/ABORT</code> (option B). Byte 1 may already have committed before byte 2 faults. Registers restore to instruction start; <code>RTI</code> retries the whole instruction. Restart of a straddling store to RAM is treated as idempotent; user mode is not expected to map side-effecting I/O.</li>
+<li><strong>1.2.2 <code>MVN</code> / <code>MVP</code>:</strong> <strong>Decision:</strong> Stock <code>/ABORT</code> restart of the whole instruction (<code>C</code>/<code>X</code>/<code>Y</code> restored to instruction start). <code>MVN</code>/<code>MVP</code> cannot span a bank (source and dest banks are operands; <code>X</code>/<code>Y</code> wrap inside those banks), so bank-crossing is a non-issue. A 4 KB page fault mid-move retries the entire copy.</li>
+<li><strong>1.2.3 Double fault during trap entry:</strong> <strong>Decision:</strong> Option A. Kernel bug: hardware halts (STP-like double-fault halt), rather than looping on <code>ABORT</code>. Kernel stack and vector pages in <code>L1_Sup</code> must always be valid and writable.</li>
+<li><strong>1.2.4 Exception priority &amp; user <code>WAI</code>:</strong> <strong>Decision (partial):</strong> User <code>WAI</code> is <strong>not</strong> a page-fault <code>ABORT</code>. Vector, <code>PC</code> (retry vs skip), and how the kernel distinguishes yield from other traps are <strong>deferred</strong>. Exception priority (<code>RESET</code> vs MMU <code>ABORT</code> vs external <code>/ABORT</code> vs <code>NMI</code> vs <code>IRQ</code>) still unspecified.</li>
+<li><strong>1.2.5 Fault address / cause:</strong> <strong>Decision:</strong> Faulting instruction <code>PC</code> is on the stacked <code>ABORT</code> frame (stock 65816). Remaining fault info (VA of the faulting byte, cause) goes in a register. <code>NMI</code> clobber of that register is a non-issue (nothing in a GS pulls <code>NMI</code>). Register layout TBD with the mnemonic set.</li>
+<li><strong>Follow-up:</strong> Vector-address wording in <code>65816MMUInstructions.md</code> line 185 (<code>$00FFE4</code> is specifically <code>COP</code>; should be the corresponding native vector in <code>$00FFE4–$00FFEE</code>).</li>
+</ul>
+<h3 id="13-emulation-mode-e-1-edge-cases-decided">1.3 Emulation mode (<code>E = 1</code>) edge cases — <strong>DECIDED</strong><a class="headerlink" href="#13-emulation-mode-e-1-edge-cases-decided" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>1.3.1 <code>MMUE</code> while <code>E = 1</code>:</strong> <strong>Decision:</strong> <code>MMUE</code> is a NOP in emulation mode (same length class). A kernel will not do this; hardware still refuses rather than enabling translation with an 8-bit stack / no <code>PBR</code> on trap frames.</li>
+<li><strong>1.3.2 <code>XCE</code> while <code>MMU_EN = 1</code>:</strong> <strong>Decision:</strong> An attempt to set <code>E = 1</code> under translation faults (<code>ABORT</code>). Native-only while the MMU is on, in both user and supervisor. <code>CLC; XCE</code> while already native (<code>E</code> stays 0) is not an attempt to set <code>E = 1</code>. IIe / ProDOS 8 under the MMU is out of scope; that needs <code>MMUD</code> (or never entering enhanced mode).</li>
+</ul>
+<h3 id="14-wdm-encoding-conflicts-and-edge-cases-decided">1.4 <code>WDM</code> encoding conflicts and edge cases — <strong>DECIDED</strong><a class="headerlink" href="#14-wdm-encoding-conflicts-and-edge-cases-decided" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>1.4.1 Length class and when it is live:</strong> <strong>Decision:</strong> No 5-byte <code>WDM</code>. Length classes are 2, 3, and 4 bytes. <code>$C0–$FF</code> implied (2 bytes), <code>$80–$BF</code> one extra (3 bytes), <code>$00–$7F</code> two extra (4 bytes). Two-byte at the high end so <code>$FF</code> (Host FST) is still 2 bytes in enhanced mode; do not assign <code>$FF</code> to an MMU mnemonic. Other emulators' <code>WDM</code> uses remain irrelevant.</li>
+<li><strong>Standard mode:</strong> cycle-accurate 65816, <code>WDM</code> always 2 bytes, as today. <code>PRIV</code> inert (1.1.1).</li>
+<li><strong>Enhanced mode:</strong> enhanced 65816 (length-class <code>WDM</code>, <code>PRIV</code>, MMU ops). Distinct from <code>MMU_EN</code>.</li>
+<li>Ops needed <strong>before</strong> <code>MMU_EN = 1</code> (<code>MMUE</code>, <code>L1SW</code>/<code>L1UW</code>, <code>TXUS</code>, <code>CPUID</code>, enter-enhanced) are 2-byte <code>WDM</code>s so they decode correctly in standard mode and with translation still off.</li>
+<li><strong>Follow-up:</strong> Mnemonic/signature for <em>entering enhanced mode</em> (must be a 2-byte <code>WDM</code> recognized in standard mode). Not <code>MMUE</code> (that only sets <code>MMU_EN</code>).</li>
+<li><strong>1.4.2 Wrong <code>M</code>/<code>X</code>:</strong> <strong>Decision:</strong> No width check, no NOP, no fault. The instruction executes with the live register state; garbage <code>L1</code>/<code>SSP</code> if <code>M</code> or <code>X</code> is 8-bit is the programmer's bug. Software contract remains “use with <code>M=0</code>, <code>X=0</code>.”</li>
+<li><strong>1.4.3 Feature/version discovery:</strong> <strong>Decision:</strong> <code>CPUID</code>, a 2-byte <code>WDM</code>. Discovery sequence: <code>LDA #0</code> / <code>CPUID</code> / test whether <code>A</code> changed. On a stock 65816, <code>WDM</code> is a NOP so <code>A</code> stays 0. Return value in <code>A</code> (version/feature bits) TBD.</li>
+</ul>
+<h3 id="15-bus-cycle-classification-vpavdavpbmlb-tlb-lifecycle-decided">1.5 Bus cycle classification (<code>VPA</code>/<code>VDA</code>/<code>VPB</code>/<code>MLB</code>) &amp; TLB lifecycle — <strong>DECIDED</strong><a class="headerlink" href="#15-bus-cycle-classification-vpavdavpbmlb-tlb-lifecycle-decided" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>1.5.1 Dummy / phantom cycles:</strong> <strong>Decision:</strong> In enhanced mode there are <strong>no phantom cycles</strong> (<code>VPA=0, VDA=0</code> internal ops with a stale address). No walk, no fault, no physical transaction from a dummy cycle, because those cycles are not issued. (Standard mode remains cycle-accurate 65816, including phantom cycles.)</li>
+<li><strong>1.5.2 TLB invalidation / size:</strong> <strong>Decision:</strong></li>
+<li><code>RESET</code>, enter-enhanced, <code>MMUD</code>, and <code>MMUE</code> flush the TLB.</li>
+<li>Superpage ↔ L2 size change without a flush: <strong>software contract</strong> (invalidate/flush before changing the type).</li>
+<li>Mid-instruction page count: <strong>hardware problem</strong>. TLB is expected to be at least 32 entries.</li>
+<li>Per-VA <code>TLBI</code>: <strong>Decision:</strong> add supervisor-only <code>TLBI</code> (2-byte <code>WDM</code>, implied; VA payload in <code>C</code>/<code>X</code> like the other MMU ops). Opcode/signature deferred with the rest of the <code>WDM</code> map. <code>L1SW</code>/<code>L1UW</code> still drop all rows for that table. Exact match rule (4 KB vs also the enclosing superpage; user-tagged vs current <code>PRIV</code>) TBD with the mnemonic sheet.</li>
+<li><strong>1.5.3 <code>U</code> and <code>G</code>:</strong> <strong>Decision: drop <code>U</code>.</strong> Privilege is which L1 is walked (user never walks <code>L1_Sup</code>). Walk checks are <code>V</code> then <code>W</code> only. PTE bit 28 is <strong>NC</strong> (2.4): <code>0</code> = cacheable, <code>1</code> = uncached. No privilege fault type. <code>G</code> is not a PTE bit; <code>L1UW</code> drops user-tagged TLB rows, kernel-private rows survive by table tag. Kernel contract: do not leave process-A aliases in <code>L1_Sup</code> across <code>L1UW</code> (flush or unmap the copy window, or do not map user pages into <code>L1_Sup</code>). Spec updates needed in <code>TwoLevelPageTables.md</code> (flag table, walk, TLB fill) and <code>65816MMUInstructions.md</code> (privilege-fault mentions).</li>
+<li><strong>1.5.4 PTE endianness &amp; torn writes:</strong> <strong>Decision:</strong> Little-endian (everything on the 65816 is). Kernel contract: set <code>V</code> last, clear <code>V</code> first, so a walker never observes a torn 32-bit PTE. Hardware does not special-case this.</li>
+<li><strong>1.5.5 Serialization:</strong> <strong>Decision:</strong> <code>MMUE</code>, <code>MMUD</code>, <code>L1SW</code>, <code>L1UW</code>, <code>STPV</code> drain prefetch; the next fetch uses the new mode/table. <code>L1SW</code> while already translating has the same “standing on a mapped identity/valid page” requirement as <code>MMUE</code>.</li>
+<li><strong>Fault CSRs:</strong> See 1.2.5 (<code>PC</code> on stack; VA/cause in a register).</li>
+</ul>
+<hr />
+<h2 id="2-gaps-for-context-1-apple-iigs-cpu-socket-accelerator-card">2. Gaps for Context 1: Apple IIgs CPU-Socket Accelerator Card<a class="headerlink" href="#2-gaps-for-context-1-apple-iigs-cpu-socket-accelerator-card" title="Permanent link">&para;</a></h2>
+<p>An accelerator card sits in the IIgs 40-pin 65C816 socket in front of the motherboard <strong>FPI/CYA</strong>, <strong>Mega II</strong>, <strong>ROM</strong>, and <strong>expansion slots</strong>.</p>
+<h3 id="21-requires-a-custom-soft-core-asic-65816-cannot-use-a-physical-w65c816s-decided">2.1 Requires a custom soft-core / ASIC 65816 (cannot use a physical W65C816S) — <strong>DECIDED</strong><a class="headerlink" href="#21-requires-a-custom-soft-core-asic-65816-cannot-use-a-physical-w65c816s-decided" title="Permanent link">&para;</a></h3>
+<p><strong>Decision:</strong> Accepted. This ISA cannot wrap a W65C816S; the accelerator is a soft 65816 (FPGA/ASIC) driving the 40-pin socket as bus master. Standard mode remains cycle-accurate 65816 toward the motherboard. Several FPGA 65816 IIgs accelerators already exist; this is the same class of product.</p>
+<h3 id="22-no-physical-address-map-partitioning-32-bit-pa-vs-24-bit-iigs-socket-decided">2.2 No physical address map partitioning (32-bit PA vs 24-bit IIgs socket) — <strong>DECIDED</strong><a class="headerlink" href="#22-no-physical-address-map-partitioning-32-bit-pa-vs-24-bit-iigs-socket-decided" title="Permanent link">&para;</a></h3>
+<p><strong>Decision:</strong> Out of ISA scope. Same as 2.1: an FPGA-core accelerator owns PA decode (onboard RAM vs socket vs MMIO), reset aliases, and RAM discovery. The CPU/MMU spec only produces 32-bit PAs; the card fabric maps them. Not an ISA gap.</p>
+<h3 id="23-collision-with-motherboard-fpicya-mega-ii-partial-scope-cpu-isa-only-not-full-accelerator">2.3 Collision with motherboard FPI/CYA &amp; Mega II — <strong>PARTIAL</strong> (scope: CPU ISA only, not full accelerator)<a class="headerlink" href="#23-collision-with-motherboard-fpicya-mega-ii-partial-scope-cpu-isa-only-not-full-accelerator" title="Permanent link">&para;</a></h3>
+<p>Section 2 describes FPGA accelerators that already have local fast RAM and optional own video. This work defines <strong>65816 enhancements only</strong>, not socket interface / shadow / display card behavior.</p>
+<ul>
+<li><strong>2.3.1 Vector pull / VBR:</strong> <strong>Decision:</strong> When <code>MMU_EN = 1</code>, native <code>COP</code>/<code>BRK</code>/<code>ABORT</code>/<code>NMI</code>/<code>IRQ</code> fetch from a <strong>32-bit physical</strong> vector base (<code>VBR</code>), not VA <code>$00FFE4</code>. Untranslated, so a trap cannot page-fault on the vector table itself (interrupt-then-fault). Table is the stock native <strong>12 bytes</strong>, <code>VBR+0</code> = <code>COP</code>:</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Offset</th>
+<th>Vector</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>+0</code></td>
+<td><code>COP</code></td>
+</tr>
+<tr>
+<td><code>+2</code></td>
+<td><code>BRK</code></td>
+</tr>
+<tr>
+<td><code>+4</code></td>
+<td><code>ABORT</code></td>
+</tr>
+<tr>
+<td><code>+6</code></td>
+<td><code>NMI</code></td>
+</tr>
+<tr>
+<td><code>+8</code></td>
+<td>reserved (<code>$FFEC</code>)</td>
+</tr>
+<tr>
+<td><code>+$A</code></td>
+<td><code>IRQ</code></td>
+</tr>
+</tbody>
+</table>
+<p>16-bit little-endian PCs as usual; <code>PBR ← 0</code> after the pull; handler fetch is then a normal translated VA. <code>RESET</code> still <code>$00FFFC</code> (MMU off on reset). 2-byte <code>WDM</code> <code>VBRW</code>/<code>VBRR</code>, payload <code>{X,C}</code> like <code>L1SW</code>. 16-byte aligned (<code>PA[3:0]=0</code>, RAZ/WI). Kernel sets <code>VBR</code> before <code>MMUE</code>. Standard mode / <code>MMU_EN = 0</code>: stock <code>$00FFE4</code>. FPI does not use <code>VPB</code> for ROM vectors.
+- <strong>2.3.2 Motherboard <code>$00</code>/<code>$01</code>/<code>$E0</code>/<code>$E1</code>:</strong> <strong>Decision:</strong> Out of ISA. FPGA cards have full local fast RAM. Writes through to those banks are for display (slow) and optional; many cards have their own buffers/scanners. Interface logic, not the 65816 enhancement.
+- <strong>2.3.3 4 KB page vs legacy I/O / slot layout:</strong> <strong>Unresolved — later.</strong> PTE 4 KB (and 64 KB superpage) cannot split <code>$C000–$C0FF</code> I/O from <code>$C100–$CFFF</code> slot ROM, or other sub-page legacy holes. Extra masking/decode for those regions is needed and is <strong>not</strong> specified yet. Note: in native mode direct page (<code>D</code>) and stack (<code>S</code>) can sit anywhere in bank 0, so ZP-at-<code>$0000</code> / stack-at-<code>$0100</code> sharing a page with text is not a native-kernel constraint.</p>
+<h3 id="24-missing-cache-inhibit-device-memory-attribute-in-ptes-decided">2.4 Missing cache-inhibit / device-memory attribute in PTEs — <strong>DECIDED</strong><a class="headerlink" href="#24-missing-cache-inhibit-device-memory-attribute-in-ptes-decided" title="Permanent link">&para;</a></h3>
+<p><strong>Decision:</strong> Both fabric and PTE.</p>
+<ul>
+<li><strong>Fabric:</strong> accesses to physical <code>$E0C000</code> and <code>$E1C000</code> (Mega II I/O pages) are <strong>always uncached</strong>, regardless of PTE. Side-effecting <code>$C0xx</code> must not depend on the OS setting a bit.</li>
+<li><strong>PTE:</strong> non-cache bit (use freed bit 28). Polarity <strong><code>0</code> = cacheable RAM, <code>1</code> = uncached/device</strong> (matches “write unused bits 0”). Covers framebuffers, DMA bounce, <code>mmap</code> of MMIO, mailboxes — same PA as ordinary RAM, or devices mapped at arbitrary VAs. Superpage and 4 KB leaf both carry it; on an L2 walk, uncached if <strong>either</strong> level is <code>1</code> (a whole bank can be forced device from L1). Walker copies the effective bit into the TLB attribute field.</li>
+</ul>
+<p>ISA rule is the PTE bit + the <code>$E0C000</code>/<code>$E1C000</code> hardwire. Extra fabric ranges are card-specific.</p>
+<h3 id="25-motherboard-dma-bus-arbitration-and-page-table-placement-decided">2.5 Motherboard DMA, bus arbitration, and page-table placement — <strong>DECIDED</strong><a class="headerlink" href="#25-motherboard-dma-bus-arbitration-and-page-table-placement-decided" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>2.5.1 Slot DMA:</strong> <strong>Decision:</strong> Product is <strong>legacy slot-DMA incompatible</strong> (same class as AppleSqueezer). No bounce-buffer ISA, no requirement to snoop <code>/DMA</code> into onboard RAM. Slot DMA cards that master motherboard RAM will not see accelerator memory.</li>
+<li><strong>2.5.2 Page tables / working RAM:</strong> <strong>Decision:</strong> Accelerator uses <strong>onboard card RAM for everything</strong>. Motherboard RAM is ignored (except whatever interface logic still does for optional display writes — 2.3.2). Walker and kernel treat local RAM as the physical store; not an ISA constraint beyond “PAs the CPU uses are on the card.”</li>
+</ul>
+<h3 id="26-timing-warm-reset-external-abort-and-preemption-timer-decided">2.6 Timing, Warm Reset, External <code>/ABORT</code>, and Preemption Timer — <strong>DECIDED</strong><a class="headerlink" href="#26-timing-warm-reset-external-abort-and-preemption-timer-decided" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>2.6.1 1 MHz / IWM:</strong> <strong>Decision:</strong> Interface logic, not ISA.</li>
+<li><strong>2.6.2 Warm reset (<code>/RES</code>):</strong> <strong>Decision:</strong> <code>MMU_EN = 0</code>, enhanced mode off, <code>PRIV</code> reset, TLB flush, identity fetch of <code>$00FFFC</code>. <code>VBR</code> is unused until the next <code>MMUE</code>.</li>
+<li><strong>2.6.3 External <code>/ABORT</code>:</strong> <strong>Decision:</strong> There will never be an external <code>/ABORT</code>. Fault cause need not distinguish pin vs walk.</li>
+<li><strong>2.6.4 Preemption timer:</strong> <strong>Decision:</strong> Not ISA. Initially IIgs motherboard VBL; later an FPGA timer on the card.</li>
+</ul>
+<hr />
+<h2 id="3-gaps-for-context-2-new-gs-compatible-computer">3. Gaps for Context 2: New GS-Compatible Computer<a class="headerlink" href="#3-gaps-for-context-2-new-gs-compatible-computer" title="Permanent link">&para;</a></h2>
+<p>In a standalone FPGA/ASIC GS-compatible machine built around this CPU+MMU, you control the whole memory fabric — which exposes a different set of architectural gaps.</p>
+<h3 id="31-undefined-32-bit-physical-map-fpimega-ii-coexistence-decided">3.1 Undefined 32-bit physical map &amp; FPI/Mega II coexistence — <strong>DECIDED</strong><a class="headerlink" href="#31-undefined-32-bit-physical-map-fpimega-ii-coexistence-decided" title="Permanent link">&para;</a></h3>
+<p><strong>Decision:</strong> Fabric/platform, not ISA (same as 2.2). The CPU produces 32-bit PAs; the machine map (legacy window vs flat RAM vs MMIO) is not part of the 65816 enhancement.</p>
+<h3 id="32-legacy-apple-iie-prodos-8-virtualization-e-1-decided">3.2 Legacy Apple IIe / ProDOS 8 virtualization (<code>E = 1</code>) — <strong>DECIDED</strong><a class="headerlink" href="#32-legacy-apple-iie-prodos-8-virtualization-e-1-decided" title="Permanent link">&para;</a></h3>
+<p><strong>Decision:</strong> Out of scope (1.3.2). <code>XCE</code> that would set <code>E = 1</code> under <code>MMU_EN = 1</code> faults. No sandboxed IIe/P8 under translation.</p>
+<h3 id="33-split-l1_supl1_user-32-bit-pa-24-bit-va-kernel-ergonomics-decided">3.3 Split <code>L1_Sup</code>/<code>L1_User</code> + 32-bit PA &gt; 24-bit VA kernel ergonomics — <strong>DECIDED</strong><a class="headerlink" href="#33-split-l1_supl1_user-32-bit-pa-24-bit-va-kernel-ergonomics-decided" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>3.3.1 copyin / sharing:</strong> <strong>Decision:</strong> No load-as-user <code>WDM</code>. Kernel maps a window in <code>L1_Sup</code> when it must touch user memory (<code>TLBI</code> to drop the window). Usual microkernel path: <strong>shared pages between two user processes</strong> (same PA in two <code>L1_User</code> tables); kernel is not on the copy path.</li>
+<li><strong>3.3.2 <code>COP</code>/<code>BRK</code> signature:</strong> <strong>Decision:</strong> Hardware <strong>latches</strong> the signature byte (<code>$nn</code>) into a supervisor-readable register on <code>COP</code>/<code>BRK</code>. Kernel does not fetch <code>(user PBR:PC-1)</code> from <code>L1_User</code>. Read via 2-byte <code>WDM</code> (opcode later).</li>
+<li><strong>3.3.3 High physical memory:</strong> <strong>Decision:</strong> 24-bit VA / 32-bit PA is the architecture. Kernel uses windows + <code>TLBI</code>; no extra ISA.</li>
+</ul>
+<h3 id="34-missing-pte-attributes-forward-compatibility-polarity-decided">3.4 Missing PTE attributes &amp; forward-compatibility polarity — <strong>DECIDED</strong><a class="headerlink" href="#34-missing-pte-attributes-forward-compatibility-polarity-decided" title="Permanent link">&para;</a></h3>
+<p>Cache-inhibit: <strong>see 2.4</strong> (PTE bit 28, <code>0</code> = cacheable, <code>1</code> = uncached; fabric also forces <code>$E0C000</code> / <code>$E1C000</code>). Write-through / write-combining deferred.</p>
+<ul>
+<li><strong>3.4.1 Execute:</strong> <strong>Decision:</strong> <strong><code>NX</code></strong> = PTE bit 27. <code>0</code> = fetch allowed, <code>1</code> = instruction fetch faults. User and supervisor. L2 walk: NX if either level is <code>1</code>. Fetch only (<code>VPA</code>); data ignores <code>NX</code>.</li>
+<li><strong>3.4.2 Accessed / Dirty:</strong> <strong>Decision:</strong> v1 is <strong>RAM-resident only</strong> (no swap / file pager). Hardware does <strong>not</strong> implement <code>A</code>/<code>D</code> (no PTE writeback). Bits reserved in the unused payload / TLB attr field, write <code>0</code>, not architecturally exposed. When a pager exists, <strong>software</strong> <code>A</code>/<code>D</code>: <code>W=0</code> and fault-on-first-write for dirty; <code>V=0</code> (or equivalent) faults for accessed. Kernel bookkeeping, then <code>W=1</code> / <code>V=1</code> + <code>TLBI</code>.</li>
+<li>
+<p><strong>3.4.3 Remainder:</strong> <strong>Decision:</strong> other unused payload bits write-<code>0</code>, ignored.
+<code>TwoLevelPageTables.md</code> reserves 8 attribute bits in the TLB (<code>TLB[7:0]</code>) and leaves <code>PTE[27:20]</code> as <code>0</code> in leaf PTEs, deferring <code>X</code>, cacheable/device, <code>A</code>, and <code>D</code>:</p>
+</li>
+<li>
+<p><strong>Cacheability / ordering is mandatory for hardware:</strong> A fast new computer with SDRAM/DDR + L1 cache + MMIO peripherals + DMA needs per-page cache/device attributes (at least <em>Cacheable RAM</em> vs <em>Uncached Device/MMIO</em>, plus ideally <em>Write-Through / Write-Combining</em> for framebuffers) — and cache maintenance instructions (or hardware DMA coherency) if DMA isn't snooped.</p>
+</li>
+<li><strong>Set the <code>0</code>-polarity contract now:</strong> Since current software writes <code>0</code> to <code>PTE[27:20]</code>, future leaf attributes placed there will only be backwards-compatible if <code>0</code> is the safe default (e.g., <code>0 = cacheable, 1 = uncacheable/device</code>; <code>0 = executable, 1 = NX</code>). Decide and freeze that convention early.</li>
+<li><strong>Clarify <code>A</code>/<code>D</code> bit strategy:</strong> <code>TwoLevelPageTables.md</code> (line 194) implies hardware writeback of <code>A</code>/<code>D</code> into PTEs on eviction, which adds significant FPGA complexity (read-modify-write page-table updates and race conditions with software PTE edits). Software-emulated <code>A</code>/<code>D</code> (via <code>V=0</code> / <code>W=0</code> faults) is far simpler in hardware and worth choosing explicitly.</li>
+</ul>
+<h3 id="35-missing-system-level-exceptions-boundaries-decided">3.5 Missing system-level exceptions &amp; boundaries — <strong>DECIDED</strong><a class="headerlink" href="#35-missing-system-level-exceptions-boundaries-decided" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>3.5.1 Unmapped PA:</strong> <strong>Decision:</strong> <code>ABORT</code> (same path as not-present/protection), including during a page-table walk. Cause register distinguishes empty PA vs PTE permission as needed (layout TBD with other fault bits).</li>
+<li><strong>3.5.2 Trap-entry registers:</strong> <strong>Decision:</strong> Stock 65816. <code>D</code>, <code>DBR</code>, <code>M</code>, <code>X</code> (and the rest) stay as the interrupted context. Handler stores them into the process control block and restores them before <code>RTI</code> to user. Not special-cased in hardware.</li>
+<li><strong>3.5.3 SMP:</strong> <strong>Decision:</strong> <strong>Single-core.</strong> No CAS/LL-SC, no barriers, no TLB shootdown in this ISA.</li>
+</ul>
+<hr />
+<h2 id="4-prioritized-checklist">4. Prioritized Checklist<a class="headerlink" href="#4-prioritized-checklist" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Priority</th>
+<th>Item</th>
+<th>Scope</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>P0</strong></td>
+<td><strong>1.1</strong> <code>PRIV</code> inert until enhanced mode (distinct from <code>MMU_EN</code>); nesting &amp; <code>STPV</code> are kernel contract</td>
+<td>Both</td>
+<td>Decided</td>
+</tr>
+<tr>
+<td><strong>P0</strong></td>
+<td><strong>1.2</strong> Stock <code>/ABORT</code> restart; <code>MVN</code>/<code>MVP</code> whole-instruction retry; double-fault halt; fault <code>PC</code> on stack + cause/VA in a register. User <code>WAI</code> not page-fault (<code>PC</code>/vector deferred). Exception priority still open.</td>
+<td>Both</td>
+<td>Decided (WAI deferred)</td>
+</tr>
+<tr>
+<td><strong>P0</strong></td>
+<td><strong>1.5</strong> Enhanced mode: no phantom cycles. TLB flush on <code>RESET</code>/enhanced/<code>MMUD</code>/<code>MMUE</code>. Size-change = software contract. TLB ≥ 32 entries. Drop <code>U</code>. <code>TLBI</code> added (opcode deferred). PTE little-endian, <code>V</code> last/first kernel contract. Prefetch drain.</td>
+<td>Both</td>
+<td>Decided</td>
+</tr>
+<tr>
+<td><strong>P0</strong></td>
+<td><strong>2.4</strong> Fabric uncached <code>PA $E0C000</code> and <code>$E1C000</code>. PTE bit 28: <code>0</code>=cacheable, <code>1</code>=uncached; OR of L1 and L2.</td>
+<td>Both</td>
+<td>Decided</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td><strong>2.5</strong> Slot DMA incompatible (AppleSqueezer-class). All RAM/page tables onboard; motherboard RAM ignored.</td>
+<td>Accel</td>
+<td>Decided</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td><strong>2.6</strong> Reset: <code>MMU_EN=0</code>, enhanced off, <code>PRIV</code> reset, TLB flush, <code>$00FFFC</code>. No external <code>/ABORT</code>. Timer is motherboard VBL then FPGA, not ISA. 1 MHz is interface.</td>
+<td>Accel</td>
+<td>Decided</td>
+</tr>
+<tr>
+<td><strong>P0</strong></td>
+<td><strong>2.1</strong> Soft 65816 FPGA/ASIC in the IIgs CPU socket; not a W65C816S wrap.</td>
+<td>Accel</td>
+<td>Decided</td>
+</tr>
+<tr>
+<td><strong>P0</strong></td>
+<td><strong>2.2</strong> PA decode, socket vs onboard RAM, discovery: FPGA/card fabric, not ISA.</td>
+<td>Accel</td>
+<td>Decided (out of ISA)</td>
+</tr>
+<tr>
+<td><strong>P0</strong></td>
+<td><strong>2.3</strong> <code>VBR</code> = 32-bit PA, 12-byte native table, untranslated when <code>MMU_EN=1</code>. FPI does not use <code>VPB</code>. Shadow/display is interface logic. Legacy sub-page I/O/slot masking later. Native <code>D</code>/<code>S</code> anywhere in bank 0.</td>
+<td>Accel</td>
+<td>Partial</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td><strong>1.4</strong> No 5-byte <code>WDM</code> (<code>$C0–$FF</code> = 2 bytes, <code>$80–$BF</code> = 3, <code>$00–$7F</code> = 4). <code>$FF</code> stays 2-byte (Host FST). Standard = stock 65816; enhanced ≠ <code>MMU_EN</code>. Pre-<code>MMUE</code> ops are 2-byte. Wrong <code>M</code>/<code>X</code> is programmer error. <code>CPUID</code> is 2-byte (<code>LDA #0</code> / <code>CPUID</code> / <code>A</code> changed). Enter-enhanced mnemonic TBD.</td>
+<td>Both</td>
+<td>Decided</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td><strong>3.1</strong> PA map / FPI coexistence: fabric, not ISA.</td>
+<td>New computer</td>
+<td>Decided (out of ISA)</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td><strong>3.2</strong> <code>E=1</code> under MMU out of scope (1.3.2).</td>
+<td>New computer</td>
+<td>Decided</td>
+</tr>
+<tr>
+<td><strong>P1</strong></td>
+<td><strong>3.3</strong> Window in <code>L1_Sup</code> + <code>TLBI</code>; usual IPC is user–user shared pages. Latch <code>COP</code>/<code>BRK</code> <code>$nn</code> in a register. 24-bit VA / 32-bit PA is the model.</td>
+<td>Both</td>
+<td>Decided</td>
+</tr>
+<tr>
+<td><strong>P2</strong></td>
+<td><strong>1.3</strong> <code>MMUE</code> NOP if <code>E=1</code>; <code>XCE</code> that would set <code>E=1</code> under MMU faults. IIe/P8 under MMU out of scope.</td>
+<td>Both</td>
+<td>Decided</td>
+</tr>
+<tr>
+<td><strong>P2</strong></td>
+<td><strong>3.4</strong> <code>NX</code> = bit 27. <code>A</code>/<code>D</code> reserved, not implemented; software fault-on-first-write later. Unused bits write-0.</td>
+<td>Both</td>
+<td>Decided</td>
+</tr>
+<tr>
+<td><strong>P2</strong></td>
+<td><strong>3.5</strong> Empty PA → <code>ABORT</code>. Trap saves <code>D</code>/<code>DBR</code>/<code>M</code>/<code>X</code> in process context (stock 65816). Single-core.</td>
+<td>Both</td>
+<td>Decided</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="5-parked-tbd-not-blocking-the-isa-sketch">5. Parked / TBD (not blocking the ISA sketch)<a class="headerlink" href="#5-parked-tbd-not-blocking-the-isa-sketch" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Enter-enhanced mnemonic</td>
+<td>Named <code>ENHN</code> in the spec (signature still later)</td>
+</tr>
+<tr>
+<td><code>WDM</code> signatures</td>
+<td>All mnemonics including <code>CPUID</code>, <code>TLBI</code>, <code>VBRW</code>/<code>VBRR</code>, <code>COPSIG</code></td>
+</tr>
+<tr>
+<td><code>CPUID</code> payload in <code>A</code></td>
+<td>Discovery is <code>LDA #0</code> / <code>CPUID</code> / <code>A</code> changed (1.4.3)</td>
+</tr>
+<tr>
+<td><code>TLBI</code> match rule</td>
+<td>4 KB vs superpage; which table's tag (1.5.2)</td>
+</tr>
+<tr>
+<td>User <code>WAI</code> vector / <code>PC</code></td>
+<td>Not page-fault <code>ABORT</code>; yield path deferred (1.2.4)</td>
+</tr>
+<tr>
+<td>Exception priority</td>
+<td><code>RESET</code> vs MMU <code>ABORT</code> vs <code>NMI</code> vs <code>IRQ</code> (1.2.4)</td>
+</tr>
+<tr>
+<td>Fault register layout</td>
+<td>VA + cause (1.2.5); empty-PA vs <code>V</code>/<code>W</code>/<code>NX</code> (3.5.1)</td>
+</tr>
+<tr>
+<td>2.3.3 Legacy sub-page mask</td>
+<td><code>$C000</code> I/O vs slot ROM etc.; later</td>
+</tr>
+<tr>
+<td>Spec file edits</td>
+<td>Applied in <code>65816MMUInstructions.md</code> and <code>TwoLevelPageTables.md</code></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "search.highlight", "search.suggest", "content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

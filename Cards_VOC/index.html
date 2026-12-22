@@ -896,6 +896,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1064,6 +1120,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1128,6 +1212,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -1654,6 +1794,17 @@
     <span class="md-ellipsis">
       
         Enable 640×400 interlace
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#overlay-camera-mega-ii-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Overlay (camera + Mega II key)
       
     </span>
   </a>
@@ -3393,6 +3544,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#overlay-camera-mega-ii-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Overlay (camera + Mega II key)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#further-reading" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3425,7 +3587,7 @@
 
 <h1 id="video-overlay-card-voc">Video Overlay Card (VOC)<a class="headerlink" href="#video-overlay-card-voc" title="Permanent link">&para;</a></h1>
 <p>The Apple IIgs Video Overlay Card sits in <strong>slot 3</strong> and can display <strong>640×400 SHR</strong> by interlacing the two 32K Super Hi-Res buffers in banks <code>$E0</code> and <code>$E1</code>.</p>
-<p>GSSquared implements that interlace mode as a <strong>progressive 60 Hz</strong> composite (both fields every frame), matching KEGS. Overlay / genlock / dissolve registers are stored but not rendered. The card has <strong>no slot ROM</strong> — <code>$C300</code>–<code>$C3FF</code> stays the built-in IIgs 80-column firmware. Control is only via device-select <code>$C0B0</code>–<code>$C0BF</code>.</p>
+<p>GSSquared implements that interlace mode as a <strong>progressive 60 Hz</strong> composite (both fields every frame), matching KEGS. Overlay (case C) composites the host camera under Mega II video with guest chroma-key. The card has <strong>no slot ROM</strong> — <code>$C300</code>–<code>$C3FF</code> stays the built-in IIgs 80-column firmware. Control is only via device-select <code>$C0B0</code>–<code>$C0BF</code>.</p>
 <p>Second Sight also uses slot 3; pick one or the other in the config.</p>
 <h2 id="how-to-enable-it">How to enable it<a class="headerlink" href="#how-to-enable-it" title="Permanent link">&para;</a></h2>
 <h3 id="in-the-config-editor">In the config editor<a class="headerlink" href="#in-the-config-editor" title="Permanent link">&para;</a></h3>
@@ -3447,7 +3609,39 @@ C0B1:39       ; SHRSource=11, GG Bus enabled
 C0B5:80       ; InterlaceEnable
 </code></pre>
 <p>Even lines come from <code>$E12000</code> (aux); odd lines from <code>$E02000</code> (main). Each bank has its own scan-line control bytes and palettes. Disable interlace (clear <code>$C0B5</code> bit 7, or leave <code>$C0B1</code> 5:4 other than <code>11</code>) to return to normal IIgs video.</p>
+<p>640×400 remains <strong>exclusive</strong> on the VOC picture: it does not mix camera overlay.</p>
+<p><strong>Display → Card Monitor</strong> (same menu as Videx):</p>
+<ul>
+<li><strong>Primary:</strong> VOC picture is the Apple window. 640×400 replaces Mega II; camera overlay keys Mega II over the camera in that window.</li>
+<li><strong>Separate:</strong> extra window is the VOC monitor (640×400, or camera + keyed GS video, or pass-through graphics). The Apple window stays the regular IIgs picture. See <a href="../Displays/#two-monitors">Two monitors</a> to copy either picture.</li>
+</ul>
 <p>Detection reads at <code>$C0B7</code>, <code>$C0B8</code>, and <code>$C0BD</code> return <code>$00</code> so Uthernet / Second Sight probes do not see those cards.</p>
+<h2 id="overlay-camera-mega-ii-key">Overlay (camera + Mega II key)<a class="headerlink" href="#overlay-camera-mega-ii-key" title="Permanent link">&para;</a></h2>
+<p>On desktop, open <strong>F4 → Connections → Video Overlay Card</strong> and click the current input. Choose a camera or capture device to switch immediately. <strong>Automatic</strong> uses the first camera reported by SDL. <strong>Off</strong> closes the camera and leaves the card’s 640×400 mode available. Press Escape to cancel the picker.</p>
+<p>Choosing a camera alone leaves the Apple picture unchanged. Run IIgs software such as Apple VideoMix and enable video mixing to see the camera behind the graphics.</p>
+<p>GSSquared remembers this choice in the host settings. If a selected device is missing, the panel shows <strong>Unavailable</strong> and waits for it to return. Cameras with identical names are numbered in the order SDL reports them. Check the selection if that order changes. The panel also reports permission and open failures.</p>
+<p>When the VOC is installed, genlock is enabled (<code>$C0B5</code> <code>GenLockDisable</code> = 0), 640×400 interlace is off, and a host camera is open and permitted, GSSquared uses compositor <strong>case C</strong> (<a href="../VOC_SPEC/">VOC_SPEC.md</a> §5.5):</p>
+<ol>
+<li><strong>Base:</strong> selected SDL3 camera, native spec closest to <strong>640×480</strong> at 60 Hz or 59.94 Hz (<code>60000/1001</code>). Web/emscripten has no camera.</li>
+<li><strong>Overlay:</strong> Mega II (normal IIgs video) keyed over that picture.</li>
+</ol>
+<p><code>$C0B0</code> bit 3 (<code>VideoDetected</code>) means the camera is present and permitted; bit 4 (<code>GenLocked</code>) means a frame was received recently. The 14M clock is <strong>not</strong> slaved to the camera. The selected camera stays open while the VOC is installed. Frames are acquired only when genlock is on, 640×400 is off, and some dissolve would show video (key on with <code>KeyDissolve</code> &gt; 0, or <code>NonKeyDissolve</code> &gt; 0).</p>
+<p>The mix is a GPU fragment shader: key at Apple texel size, then scale that RGBA with the normal FUZZ/PIXELART blit over the camera. There is no CPU readback path; without an SDL GPU renderer there is no per-pixel key — only opaque Apple or skip-Apple.</p>
+<p>Chroma-key uses <code>$C0B3</code>–<code>$C0B5</code>:</p>
+<ul>
+<li><code>$C0B5</code> bit 6 set turns keying on. KEGS labels this bit the other way; VideoMix and Tool 33 behavior show set = enabled (<a href="../VOC_SPEC/">VOC_SPEC.md</a> <code>$C0B5</code> note).</li>
+<li>RGB444 from <code>$C0B4</code> (green/blue nibbles) and <code>$C0B5[3:0]</code> (red).</li>
+<li>Each Apple SHR pixel (RGB, before any composite monitor emulation) matches if each channel is within a small tolerance of the key nibble.</li>
+<li>Keyed pixels use <code>KeyDissolve</code>; others use <code>NonKeyDissolve</code> (<code>0</code> = 100% graphics, <code>7</code> = 100% video).</li>
+<li>Key off: every pixel uses <code>NonKeyDissolve</code>.</li>
+</ul>
+<p>Hardware reset is <code>$C0B3=$07</code> (Key = video, Non-Key = graphics) with key on, i.e. punch-through black. GSSquared cold-starts <code>$C0B3</code> at <code>$00</code> so both dissolves are 100% graphics and camera frames are first acquired when guest software writes a non-zero dissolve. Enhanced dissolve, hue/sat, and analog YUV key are not implemented.</p>
+<p>macOS asks for camera permission (<code>NSCameraUsageDescription</code>). Denied permission or an unplugged camera does not stall the emulator; overlay simply does not run.</p>
+<p>Guest software that exercises overlay:</p>
+<ul>
+<li><code>Apple II Video Overlay Card Test 1.0.po</code></li>
+<li><code>Apple Videomix 683-5102-C.po</code></li>
+</ul>
 <h2 id="further-reading">Further reading<a class="headerlink" href="#further-reading" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Hardware/register spec: <a href="../VOC_SPEC/">VOC_SPEC.md</a></li>

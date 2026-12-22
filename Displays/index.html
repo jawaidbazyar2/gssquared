@@ -965,6 +965,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#two-monitors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two monitors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#pal-timing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1038,6 +1049,62 @@
     
   
     Blank Disk Images
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
   
 
     
@@ -1226,6 +1293,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1290,6 +1385,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3480,6 +3631,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#two-monitors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Two monitors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#pal-timing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3536,9 +3698,8 @@
 <p>You can use Composite, RGB, and Monochrome with any computer type. <strong>GS Composite</strong> is IIgs-only: it takes the IIgs RGB picture and encodes it as composite, the way a real GS looks on an AppleColor composite monitor. <strong>F2</strong> skips it on II / //e.</p>
 <p>In the Control Panel, there are buttons to change the display engine — NTSC, RGB, and Monochrome — and buttons to change the Monochrome color (green, amber, white). <strong>GS Composite</strong> is on <strong>Display → Monitor</strong> (and <strong>F2</strong> on a IIgs). The hover color buttons do not include it yet.</p>
 <p>Display engine can be selected by menu, from the Control Panel, from the hover Display picker (Composite / RGB / mono), or by pressing <strong>F2</strong> to cycle through the engines.</p>
-<p>NTSC and GS Composite have additional controls for Hue (Color) and Saturation, just like real composite monitors.</p>
-<p>Hue is adjusted with the keypad Plus and Minus Keys, while holding SHIFT.
-Saturation is adjusted with the keypad Plus and Minus Keys, while holding OPTION / WINDOWS.</p>
+<p>NTSC and GS Composite have additional controls for Hue (Color) and Saturation, just like real composite monitors. Horizontal and vertical size and position are also adjustable, on every display engine.</p>
+<p>Open <strong>Display → Adjust Picture…</strong> (also on the hover <strong>Display</strong> flyout). Sliders sit on plates over the bezel: Hue and Saturation (Composite / GS Composite only), H/V position and size, <strong>Reset</strong>, and <strong>Close</strong>. Close, Escape, or choosing Adjust Picture again dismisses the overlay. Settings are remembered in app settings.</p>
 <p>Reducing Saturation to 0.5 results in colors that are a little more subdued, similar to some other emulators and certain CRT monitors.
 Reducing Saturation to 0 results in a grayscale (not monochrome) display.</p>
 <p>Composite and monochrome decoding run on the GPU when one is available (macOS Metal, Windows D3D12, Linux Vulkan). The browser build and machines without that GPU path use the CPU decoder.</p>
@@ -3576,10 +3737,19 @@ Reducing Saturation to 0 results in a grayscale (not monochrome) display.</p>
 <p>GS2 Supports windowed (default) and full-screen modes.</p>
 <p>Use full-screen mode to make your classic Apple II games the full size of your modern monitor.</p>
 <p><strong>F3</strong> toggles between Full-Screen and Windowed modes.</p>
+<h2 id="two-monitors">Two monitors<a class="headerlink" href="#two-monitors" title="Permanent link">&para;</a></h2>
+<p>On desktop, choose <strong>Display → Card Monitor → Separate</strong> to keep the Apple display in the main window and see a slot card's video output alongside it.</p>
+<ul>
+<li>With a <a href="../Cards_Videx/">Videx VideoTerm</a>, the second window shows 80-column text.</li>
+<li>With a <a href="../Cards_VOC/">Video Overlay Card</a>, the second window shows the card’s output, including any live video mix. The main window shows the normal IIgs screen.</li>
+</ul>
+<p>Click the window you want to copy, then choose <strong>Edit → Copy Screen</strong> or press <strong>PrintScreen</strong>. Choose <strong>Display → Card Monitor → Primary</strong> to return to one window.</p>
 <h2 id="pal-timing">PAL timing<a class="headerlink" href="#pal-timing" title="Permanent link">&para;</a></h2>
+<p>On the IIgs, software can switch between 50 Hz (PAL) and 60 Hz (NTSC) by softswitch. This does not require using <code>clock</code> in the IIgs configuration .gs2 file.</p>
 <p>II / II+ / IIe configs can use European <strong>PAL</strong> video timing (50 Hz) instead of NTSC. Shipped examples include a PAL //e <code>.gs2</code> in <code>Documents/GSSquared/</code>. In a hand-written config, set <code>clock = "pal"</code> (not valid on IIgs). See <a href="../ConfigFiles/">Writing Config Files Manually</a>.</p>
+<p>On the <strong>IIgs</strong>, software selects 50 Hz by setting bit 4 of <code>$C02B</code> (LANGSEL), and 60 Hz by clearing it. The 14.31818 MHz clock stays the same. The 50 Hz setting adds 50 lines of vertical blanking (3,250 video cycles) without resizing the picture. The actual rates are about 50.32 and 59.92 Hz.</p>
 <h2 id="video-fidelity-notes">Video fidelity notes<a class="headerlink" href="#video-fidelity-notes" title="Permanent link">&para;</a></h2>
-<p>GSSquared runs the CPU in frame-sized chunks, then draws video. Titles that depend on <strong>cycle-accurate mode switches</strong> still work for the usual cases; the <a href="../UsingTheDebugger/">debugger</a> Video pane can show a cycle-accurate beam view if you need to inspect timing.</p>
+<p>The video scanner records display changes during CPU execution. To inspect mid-scanline mode switches while stepping, enable <a href="../UsingTheDebugger/#main-window-display-while-stepping">Scanner in the debugger’s Trace toolbar</a>.</p>
 <p><strong>Floating-bus</strong> reads (video data appearing on unmapped reads) are implemented so demoscene titles that sample the bus can run. That is an emulator fidelity choice, not a Display menu item.</p>
 
 

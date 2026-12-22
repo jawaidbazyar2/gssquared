@@ -890,6 +890,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1058,6 +1114,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1122,6 +1206,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3757,10 +3897,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#27-appsmbtest" class="md-nav__link">
+  <a href="#27-testsharnessesmbtest" class="md-nav__link">
     <span class="md-ellipsis">
       
-        2.7 apps/mbtest
+        2.7 tests/harnesses/mbtest
       
     </span>
   </a>
@@ -4087,7 +4227,7 @@ public:
 <ul>
 <li>Drop <code>NClockII* clock</code>, <code>set_clock</code>, and the past-check.</li>
 <li><code>processEvents(uint64_t now)</code> stays; the rail passes <code>now_</code>.</li>
-<li>Public surface can remain for <code>apps/mbtest</code> until that app takes a <code>VidRail&amp;</code>.</li>
+<li>Public surface can remain for <code>tests/harnesses/mbtest</code> until that app takes a <code>VidRail&amp;</code>.</li>
 <li>Devices in <code>src/</code> do not include EventTimer after the migration.</li>
 </ul>
 <h3 id="nclock-additions">NClock additions<a class="headerlink" href="#nclock-additions" title="Permanent link">&para;</a></h3>
@@ -4315,7 +4455,7 @@ c14m-&gt;schedule_after(clock-&gt;get_c14m_per_second(), thunderclock_1hz, timer
 <td>5.25 → <code>CpuRail</code>, 3.5 → <code>C14mRail</code></td>
 </tr>
 <tr>
-<td><code>apps/mbtest</code></td>
+<td><code>tests/harnesses/mbtest</code></td>
 <td>stack <code>EventTimer</code> + <code>NClock</code></td>
 <td><code>VidRail</code> on a test clock, or keep EventTimer until last</td>
 </tr>
@@ -4327,8 +4467,8 @@ c14m-&gt;schedule_after(clock-&gt;get_c14m_per_second(), thunderclock_1hz, timer
 <p>Debug HUD lines that print the three counters keep using the wrappers.</p>
 <h2 id="tests-and-apps">Tests and apps<a class="headerlink" href="#tests-and-apps" title="Permanent link">&para;</a></h2>
 <ul>
-<li><code>apps/mbtest</code> constructs <code>EventTimer</code> on the stack. After N6522 takes <code>VidRail&amp;</code>, the test clock’s <code>vid</code> member is enough.</li>
-<li><code>apps/cycletest</code> / <code>cputest</code> / <code>cpu816test</code> only increment and read <code>get_cycles()</code>. No rail work.</li>
+<li><code>tests/harnesses/mbtest</code> constructs <code>EventTimer</code> on the stack. After N6522 takes <code>VidRail&amp;</code>, the test clock’s <code>vid</code> member is enough.</li>
+<li><code>tests/harnesses/cycletest</code> / <code>cputest</code> / <code>cpu816test</code> only increment and read <code>get_cycles()</code>. No rail work.</li>
 <li>Any test that called <code>scheduleEvent</code> on a bare EventTimer with a fake clock must use a rail so the past-check domain is defined.</li>
 </ul>
 <h2 id="future-event-horizon-out-of-scope">Future: event horizon (out of scope)<a class="headerlink" href="#future-event-horizon-out-of-scope" title="Permanent link">&para;</a></h2>
@@ -4356,7 +4496,7 @@ c14m-&gt;schedule_after(clock-&gt;get_c14m_per_second(), thunderclock_1hz, timer
 <li>Mockingboard / N6522 (video)</li>
 <li>Standalone Disk II 5.25 (CPU)</li>
 <li>IWM constructor split: 5.25 → <code>cpu</code>, 3.5 → <code>c14m</code>. This is the one that changes behavior if 5.25 settle was misfiring on the 14M heap. Test seek / boot / format separately from the 3.5 motor timeout.</li>
-<li><code>apps/mbtest</code> last</li>
+<li><code>tests/harnesses/mbtest</code> last</li>
 <li>Delete <code>computer_t</code>’s three <code>EventTimer*</code> only when nothing in <code>src/</code> takes an <code>EventTimer*</code> from computer.</li>
 </ol>
 <p>No compatibility typedef from <code>EventTimer*</code> to a rail.</p>
@@ -4511,9 +4651,9 @@ c14m-&gt;schedule_after(clock-&gt;get_c14m_per_second(), thunderclock_1hz, timer
 <li>IIe IWM is not a thing; do not skip slot Disk II (2.5) when judging IIe 5.25.</li>
 </ol>
 <p>A new hang at 1 MHz is a real regression. A change only at fast IWM 5.25 may be the intended units fix — compare to slot Disk II at the same speed.</p>
-<h4 id="27-appsmbtest">2.7 <code>apps/mbtest</code><a class="headerlink" href="#27-appsmbtest" title="Permanent link">&para;</a></h4>
+<h4 id="27-testsharnessesmbtest">2.7 <code>tests/harnesses/mbtest</code><a class="headerlink" href="#27-testsharnessesmbtest" title="Permanent link">&para;</a></h4>
 <ol>
-<li>Build and run <code>mbtest</code> (<code>apps/mbtest</code>). It must complete without asserting or looping.</li>
+<li>Build and run <code>mbtest</code> (<code>tests/harnesses/mbtest</code>). It must complete without asserting or looping.</li>
 <li>If it is a cycle-script vs the 6522, T1/T2 fire at the recorded video-cycle marks, not CPU marks.</li>
 </ol>
 <h4 id="28-delete-computer_t-eventtimer-pointers">2.8 Delete <code>computer_t</code> EventTimer pointers<a class="headerlink" href="#28-delete-computer_t-eventtimer-pointers" title="Permanent link">&para;</a></h4>

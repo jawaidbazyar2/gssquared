@@ -12,7 +12,7 @@
         <link rel="prev" href="../ConfigEditor/">
       
       
-        <link rel="next" href="../Gs2Pack/">
+        <link rel="next" href="../Arqyv/">
       
       
         
@@ -901,6 +901,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1256,6 +1312,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#bazfast-smartport-units" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BazFast SmartPort units
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1454,6 +1521,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1518,6 +1613,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3775,6 +3926,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#bazfast-smartport-units" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BazFast SmartPort units
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -4354,6 +4516,9 @@ slot = 7
 drive = 2
 image = &quot;volumes/Games.po&quot;
 </code></pre>
+<h3 id="bazfast-smartport-units">BazFast SmartPort units<a class="headerlink" href="#bazfast-smartport-units" title="Permanent link">&para;</a></h3>
+<p>On machines with BazFast 3, open <strong>F4 → Connections → BazFast 3 → SmartPort units</strong>. The default is <strong>32</strong> on the IIgs and <strong>8</strong> on other machines. After changing the count, reboot the guest to rescan devices. Both GS/OS and ProDOS 8 see this count. With 8 selected, GS/OS discovers only the first eight BazFast units. On macOS, the stock IIgs running ProDOS 2.4.3 then has room for <a href="../ProdosHostFiles/"><code>/HOST</code></a> at slot 3, drive 1.</p>
+<p>The six mount positions stay the same. One mount can supply multiple units through a partitioned image or a <code>.pmap</code> file. Changing the advertised count leaves mounted media and existing guest mappings intact. Changing the selector saves one override for all machines in <code>system_settings.toml</code> under <code>[bazfast]</code> as <code>units_override = 32</code> or <code>units_override = 8</code>. To restore platform defaults, quit GSSquared and remove that key.</p>
 <hr />
 <h2 id="serial-parallel-ports-connections">Serial / parallel ports — <code>[[connections]]</code><a class="headerlink" href="#serial-parallel-ports-connections" title="Permanent link">&para;</a></h2>
 <p>Optional. Describes what is “plugged into” each serial or parallel port — file capture, clipboard, a virtual modem, a Net Printer, or a real host UART. Full UI walkthrough: <a href="../SerialConnections/">Serial &amp; Parallel Connections</a>. Net Printer: <a href="../NetPrinter/">NetPrinter.md</a>.</p>
@@ -4761,7 +4926,7 @@ video.mode MONO
 <h2 id="further-reading">Further reading<a class="headerlink" href="#further-reading" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong><a href="../SystemConfigTOML/">SystemConfigTOML.md</a></strong> — full schema, validation rules, connection port registry, load/save behavior, and design notes.</li>
-<li><strong>Fixture examples in the repo</strong> — <code>apps/systemconfigtest/fixtures/*.gs2</code> and <code>* Settings.txt</code> are real files GS2’s tests load successfully; useful as copy-paste starting points.</li>
+<li><strong>Fixture examples in the repo</strong> — <code>tests/harnesses/systemconfigtest/fixtures/*.gs2</code> and <code>* Settings.txt</code> are real files GS2’s tests load successfully; useful as copy-paste starting points.</li>
 </ul>
 
 

@@ -1654,6 +1654,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1822,6 +1878,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1886,6 +1970,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -5902,7 +6042,7 @@
 <td>IIgs running</td>
 <td><code>:Host</code> path changes</td>
 <td>manual</td>
-<td>Pencil on connections row; not on web</td>
+<td><a href="../HostFST/">F4 → Connections → Host Folder</a></td>
 </tr>
 <tr>
 <td><code>workflow.osd.slot-view</code></td>
@@ -6149,12 +6289,12 @@
 </tr>
 <tr>
 <td><code>storage.format.woz21</code></td>
-<td>WOZ 2.1 images</td>
-<td>Planned</td>
+<td>WOZ 2.1 flux playback</td>
+<td>Complete</td>
 <td>all</td>
-<td>—</td>
-<td>—</td>
-<td>—</td>
+<td>Mixed or all-flux WOZ</td>
+<td>Read-only playback</td>
+<td>both</td>
 <td><a href="../Storage/">Storage.md</a></td>
 </tr>
 </tbody>
@@ -6191,6 +6331,13 @@
 <td>140K</td>
 <td><code>storage.format.nib</code></td>
 <td>No safe write path</td>
+</tr>
+<tr>
+<td><code>.woz</code> 2.1 with flux</td>
+<td>RO</td>
+<td>140K/800K</td>
+<td><code>storage.format.woz21</code></td>
+<td>Entire image write-protected</td>
 </tr>
 <tr>
 <td><code>.woz</code> 1.0/2.0</td>
@@ -6824,13 +6971,13 @@
 <tbody>
 <tr>
 <td><code>device.bazfast.multi-drive</code></td>
-<td>Up to six SmartPort units</td>
+<td>Six mount icons, 8 or 32 advertised SmartPort units</td>
 <td>Complete</td>
 <td>all</td>
 <td>Card</td>
-<td>CP shows 6 icons</td>
+<td>F4 → Connections → BazFast 3</td>
 <td>manual</td>
-<td></td>
+<td><a href="../Storage/">Storage</a></td>
 </tr>
 <tr>
 <td><code>device.bazfast.block-images</code></td>
@@ -7257,6 +7404,16 @@
 <td>manual</td>
 <td><a href="../Cards_VOC/">Cards_VOC.md</a></td>
 </tr>
+<tr>
+<td><code>device.voc.input</code></td>
+<td>Choose a live overlay input or turn it off</td>
+<td>Complete</td>
+<td>desktop</td>
+<td>IIgs slot 3</td>
+<td>F4 → Connections → Video Overlay Card</td>
+<td><code>vocinputtest</code> for picker, manual for live video</td>
+<td><a href="../Cards_VOC/">Cards_VOC.md</a></td>
+</tr>
 </tbody>
 </table>
 <h3 id="second-sight-second_sight">Second Sight (<code>second_sight</code>)<a class="headerlink" href="#second-sight-second_sight" title="Permanent link">&para;</a></h3>
@@ -7358,7 +7515,17 @@
 <td>IIgs running</td>
 <td>Finder shows <code>:Host</code></td>
 <td>manual</td>
-<td>Pencil on Control Panel connections row; default: Documents</td>
+<td>Click the path, default <code>Documents/GS2HostFiles</code></td>
+</tr>
+<tr>
+<td><code>device.hostfst.prodos8</code></td>
+<td>ProDOS 8 host folder</td>
+<td>Complete</td>
+<td>macOS</td>
+<td>Enhanced IIe or IIgs, BazFast 3 in slot 7, supported kernel</td>
+<td><code>CATALOG /HOST</code></td>
+<td>both</td>
+<td><a href="../ProdosHostFiles/">ProDOS 8 host files</a></td>
 </tr>
 <tr>
 <td><code>device.hostfst.windows-ads</code></td>
@@ -7780,11 +7947,6 @@
 <td>IWM 3.5″</td>
 <td>Complete in catalog</td>
 <td>Documentation.md still lists “3.5 Pending” — reconcile when convenient</td>
-</tr>
-<tr>
-<td>WOZ 2.1</td>
-<td>Planned</td>
-<td>Documentation.md ❌</td>
 </tr>
 <tr>
 <td>5.25 half/quarter track</td>

@@ -9,6 +9,10 @@
       
       
       
+        <link rel="prev" href="../UsingTheDebugger/">
+      
+      
+        <link rel="next" href="../DebugProtocol/">
       
       
         
@@ -19,7 +23,7 @@
     
     
       
-        <title>gs2debug — Python API for agents - GSSquared Documentation</title>
+        <title>Python Client - GSSquared Documentation</title>
       
     
     
@@ -104,7 +108,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              gs2debug — Python API for agents
+              Python Client
             
           </span>
         </div>
@@ -253,10 +257,12 @@
   
   
   
+    
+  
   
     
     
-      <li class="md-tabs__item">
+      <li class="md-tabs__item md-tabs__item--active">
         <a href=".." class="md-tabs__link">
           
   
@@ -471,26 +477,31 @@
       
   
   
+    
   
   
+  
     
     
     
     
+      
+        
+        
       
       
         
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
         
           
-          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
             
   
   
@@ -508,7 +519,7 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
           <label class="md-nav__title" for="__nav_3">
             <span class="md-nav__icon md-icon"></span>
             
@@ -890,6 +901,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1058,6 +1125,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1122,6 +1217,297 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setup
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#api-what-to-call" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        API (what to call)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#constants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Constants
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#recipes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recipes
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Recipes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#check-platform" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Check platform
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#peek-poke-text-row" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Peek / poke text row
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#live-registers-pattern-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Live registers / pattern search
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#guest-screenshot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Guest screenshot
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#text-screen-snapshot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Text screen snapshot
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#mount-unmount-media" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mount / unmount media
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#machine-reset" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Machine reset
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#type-basic-arbitrary-text" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Type BASIC / arbitrary text
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#applesoft-graphics-dont-confuse-modes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Applesoft graphics (don’t confuse modes)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#gotchas" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Gotchas
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#example-scripts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Example scripts
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Example scripts">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#breakpoints-iie-enhanced-and-iigs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Breakpoints (IIe Enhanced and IIgs)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3302,6 +3688,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#guest-screenshot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Guest screenshot
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#text-screen-snapshot" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3534,6 +3931,10 @@ with Client() as c:
 <td>Pattern search; optional wildcard mask</td>
 </tr>
 <tr>
+<td><code>video_png()</code> → <code>bytes</code></td>
+<td>Last rendered primary guest frame as a PNG</td>
+</tr>
+<tr>
 <td><code>video_text(page=CURRENT, mode=CURRENT)</code> → <code>VideoText</code></td>
 <td>Linearized text page; <code>.page</code>/<code>.mode</code> resolved; <code>.as_lines()</code></td>
 </tr>
@@ -3542,8 +3943,12 @@ with Client() as c:
 <td>Mount media (0-based <code>unit</code>); prefer absolute <code>path</code>; returns <code>MEDIA_*</code></td>
 </tr>
 <tr>
-<td><code>unmount(slot, unit)</code> → <code>int</code></td>
-<td>Unmount discard; returns <code>MEDIA_*</code></td>
+<td><code>unmount(slot, unit, *, save=False)</code> → <code>int</code></td>
+<td>Discard by default. Use <code>save=True</code> to write a floppy before ejecting. Save failure leaves it mounted. Returns <code>MEDIA_*</code>.</td>
+</tr>
+<tr>
+<td><code>disk_save(slot, unit)</code> → <code>int</code></td>
+<td>Write a floppy back in place and keep it mounted. Returns <code>MEDIA_*</code>.</td>
 </tr>
 <tr>
 <td><code>state_get(device_id)</code> → <code>bytes</code></td>
@@ -3551,7 +3956,11 @@ with Client() as c:
 </tr>
 <tr>
 <td><code>bp_set(...)</code> → <code>id</code></td>
-<td>Create EXEC/DATA/IO breakpoint (see DebugProtocol.md)</td>
+<td>Create an execution, data, I/O or raster breakpoint (see <a href="../DebugProtocol/">Debug Protocol</a>)</td>
+</tr>
+<tr>
+<td><code>bp_raster(v, h=0)</code> → <code>id</code></td>
+<td>Stop after the instruction that crosses line <code>v</code> at horizontal position <code>h</code> (0–64). Use <code>v=None</code> for every line. Lines include blanking (0–261 NTSC, 0–311 PAL).</td>
 </tr>
 <tr>
 <td><code>bp_clear(id)</code> / <code>bp_clear_all()</code> / <code>bp_enable(id, enabled)</code> / <code>bp_list()</code></td>
@@ -3588,6 +3997,14 @@ with Client() as c:
 <tr>
 <td><code>tap_key(scancode, mod=0, hold_s=0.02)</code></td>
 <td>Down, optional hold, then up</td>
+</tr>
+<tr>
+<td><code>mouse_event(kind, x, y, button=1, *, space=MOUSE_SPACE_WINDOW)</code></td>
+<td>One SDL mouse event (<code>0</code> move, <code>1</code> down, <code>2</code> up). <code>space=MOUSE_SPACE_EM</code>: IIgs Event Manager pixels</td>
+</tr>
+<tr>
+<td><code>mouse_move</code> / <code>mouse_down</code> / <code>mouse_up</code></td>
+<td>Same, by kind; pass <code>space=</code></td>
 </tr>
 <tr>
 <td><code>type_text(text, delay_s=0.05, hold_s=0.02)</code></td>
@@ -3659,6 +4076,10 @@ with Client() as c:
 <td><code>0</code>…<code>5</code> — same as <code>-p</code> / <code>StatusInfo.platform_id</code></td>
 </tr>
 <tr>
+<td><code>MOUSE_SPACE_WINDOW</code> / <code>MOUSE_SPACE_EM</code></td>
+<td><code>0</code> / <code>1</code> — <code>mouse_event(..., space=)</code></td>
+</tr>
+<tr>
 <td><code>SCANCODE_LCTRL</code>, <code>SCANCODE_F12</code>, <code>SCANCODE_RETURN</code>, …</td>
 <td>SDL3 scancodes (see <code>keys.py</code>)</td>
 </tr>
@@ -3703,6 +4124,12 @@ hits = c.find_mem(MEM_MAIN, 0x0000, 0x1000, sig)
 assert 0x300 in hits
 # Wildcard: match GS2???? with mask clearing last 4 bytes
 hits = c.find_mem(MEM_MAIN, 0x0000, 0x1000, b&quot;GS2XXXX&quot;, mask=b&quot;\xff\xff\xff\x00\x00\x00\x00&quot;)
+</code></pre>
+<h3 id="guest-screenshot">Guest screenshot<a class="headerlink" href="#guest-screenshot" title="Permanent link">&para;</a></h3>
+<p>Wait for the guest to draw the desired screen before capturing it. This
+works in graphics and text modes and uses the primary Apple display.</p>
+<pre><code class="language-python">from pathlib import Path
+Path(&quot;result.png&quot;).write_bytes(c.video_png())
 </code></pre>
 <h3 id="text-screen-snapshot">Text screen snapshot<a class="headerlink" href="#text-screen-snapshot" title="Permanent link">&para;</a></h3>
 <pre><code class="language-python">from gs2debug import VIDEO_MODE_TEXT40, VIDEO_MODE_TEXT80
@@ -3845,6 +4272,10 @@ EOF
 <tr>
 <td><code>examples/test_media_mount.py</code></td>
 <td><code>MOUNT</code> / <code>UNMOUNT</code> Disk II slot 6 unit 0 (IIe Enhanced <code>-p 3</code>)</td>
+</tr>
+<tr>
+<td><code>examples/test_mouse_event.py</code></td>
+<td>Checks <code>MOUSEEVENT</code> bounds. Use <code>--desktop</code> for window and Event Manager motion on a 640-column desktop or <code>--gallery</code> for mixed-mode tracking after clicking the right arrow in HyperCard's Color.Gallery.</td>
 </tr>
 </tbody>
 </table>

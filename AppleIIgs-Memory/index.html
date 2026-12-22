@@ -896,6 +896,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1064,6 +1120,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1128,6 +1212,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -4206,11 +4346,9 @@ But both even and odd banks, which doesn't seem right. And it -only- considers t
 /<em> only do banks 3 - num_banks by 2, shadowing into e1 </em>/
 At least this only does the odd banks. But clearly is a hack for one piece of software.</p>
 <h3 id="3-0-slot-7-4-disk-motor-on-detect">3-0: Slot 7-4 disk motor-on detect<a class="headerlink" href="#3-0-slot-7-4-disk-motor-on-detect" title="Permanent link">&para;</a></h3>
-<p>The motor on detect watches for reads/writes to C0x8 and C0x9. If the bit here is on, and the corresponding slot is marked as "enabled" (by tracking the C0x8 and C0x9 addresses), </p>
-<p>So, we can regsister those addresses (double register) and modify the system speed accordingly. system speed selected needs to be AND gated:</p>
-<p>speed = !cpuspeed &amp; !slot7enable &amp; !slot6enable
-speed=0 is 1.0, speed=1 is "fast" (whatever that is right now)</p>
-<p>The CYA (Speed) reg is cleared to zeros on reset or power up</p>
+<p>The FPI watches reads and writes to the motor switches before passing the access to the Mega II. Bits 0–3 of $C036 mask the four slot latches. Each $C0x9 access sets a latch and $C0x8 clears it, with x = C, D, E, F for slots 4–7 respectively. Reset clears all four latches.</p>
+<p>The CPU runs slow when bit 7 is clear or any enabled latch is set. Changing the mask immediately reevaluates the latched state. Reading $C036 returns the programmed value. For example, with $C036 = $84, access to $C0E9 selects slow execution until $C0E8, including when $C031 selects a 3.5-inch drive. The IWM can keep /ENBL asserted after $C0E8 while the processor resumes fast execution.</p>
+<p>See <a href="https://downloads.reactivemicro.com/Apple%20II%20Items/Documentation/Manuals/IIgs/IIgs%20Hardware%20Reference.pdf#page=24">Apple IIgs Hardware Reference, Table 2-2</a>.</p>
 <h2 id="c029-newvideo-register">$C029 - newvideo register<a class="headerlink" href="#c029-newvideo-register" title="Permanent link">&para;</a></h2>
 <h3 id="7-disable-video">7: Disable Video<a class="headerlink" href="#7-disable-video" title="Permanent link">&para;</a></h3>
 <p>when 0, all existing Apple II video modes are supported.
@@ -4319,7 +4457,7 @@ either LC bank, exactly as it does in <code>$E0</code>. Together with the LC ban
 image and write protection, that is the full "LC arrangement must still be
 respected" requirement noted above. GSSquared returned <code>CC CC 6F 6F 4C CC</code> before
 this was implemented in <code>bank_e1_read</code> / <code>bank_e1_write</code>; see tests 41-46 in
-<code>apps/iigsmmutest/tests.hpp</code>.</p>
+<code>tests/harnesses/iigsmmutest/tests.hpp</code>.</p>
 <p>Still unmeasured: whether the FPI serves that ROM read as a fast cycle. Our <code>$E1</code>
 handlers keep <code>CYCLE_TYPE_SYNC</code> for it, unlike banks <code>$00</code>/<code>$01</code> where
 <code>bank_shadow_read</code> switches to <code>CYCLE_TYPE_FAST_ROM</code>.</p>
@@ -4337,7 +4475,7 @@ address+bank pattern and compares them back in the same order, so bank <code>$E1
 written first and <code>$E0</code>'s stale-aux writes clobbered it before the compare:
 <code>04E1E000</code> before the <code>$E1</code> LC decode above was implemented, <code>04E1D000</code> after, since
 that moved which address collides first. Regression test 47 in
-<code>apps/iigsmmutest/tests.hpp</code>.</p>
+<code>tests/harnesses/iigsmmutest/tests.hpp</code>.</p>
 <p>Note the diagnostic inhibits all shadowing (<code>$C035 = $7F</code>) while it runs, so its own
 <code>LDA $C08B</code> with DB=0 reads bank <code>$00</code> RAM rather than the softswitch - the LC
 arrangement it tests with is whichever one test 03 left behind.</p>

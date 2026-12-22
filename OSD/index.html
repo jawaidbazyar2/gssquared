@@ -810,10 +810,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#connections-serial-parallel-host-folder" class="md-nav__link">
+  <a href="#connections" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Connections: Serial / Parallel / Host Folder
+        Connections
       
     </span>
   </a>
@@ -1042,6 +1042,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1210,6 +1266,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1274,6 +1358,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3421,10 +3561,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#connections-serial-parallel-host-folder" class="md-nav__link">
+  <a href="#connections" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Connections: Serial / Parallel / Host Folder
+        Connections
       
     </span>
   </a>
@@ -3507,13 +3647,19 @@
 <h3 id="slots">Slots<a class="headerlink" href="#slots" title="Permanent link">&para;</a></h3>
 <p>Displays what virtual cards are present in slots.</p>
 <p>If you are seeing the Control Panel from the System Select screen, it's because you asked to create or edit a System Config, and you will be able to change what is in the slots. Otherwise, it is display-only.</p>
-<h3 id="connections-serial-parallel-host-folder">Connections: Serial / Parallel / Host Folder<a class="headerlink" href="#connections-serial-parallel-host-folder" title="Permanent link">&para;</a></h3>
-<p>A row of cards for each serial or parallel port on the machine (IIgs built-in SCC, Super Serial, Parallel, etc.). Click a port card to attach <strong>None</strong>, <strong>File</strong>, <strong>Printer</strong>, <strong>Clipboard</strong>, <strong>Modem</strong>, <strong>Net Printer</strong>, or a listed host serial port. <strong>Net Printer</strong> shows the current host:port under the button. See <a href="../SerialConnections/">Serial &amp; Parallel Connections</a>.</p>
-<p>On Apple IIgs systems, a <strong>Host Folder</strong> card sits in the same section. Click the pencil to choose which real-computer directory is shared through Host FST (volume <code>:Host</code>). If you never pick a folder, GSSquared shares your <strong>Documents</strong> folder. Not available in the <a href="../Web/">browser build</a>. See <a href="../HostFST/">Host FST</a>.</p>
+<h3 id="connections">Connections<a class="headerlink" href="#connections" title="Permanent link">&para;</a></h3>
+<p>Press <strong>F4</strong> and look under <strong>Connections</strong>. The controls depend on the machine and installed cards. If the list extends past the bottom of the panel, move the pointer over it and scroll with the mouse wheel.</p>
+<ul>
+<li><strong>Serial and parallel ports</strong> — Click a port to choose an attachment. See <a href="../SerialConnections/">Serial &amp; Parallel Connections</a> for the options on each port.</li>
+<li><strong>Video Overlay Card</strong> — On desktop, click the input to choose a camera or capture device. <strong>Automatic</strong> uses the first camera in the list. <strong>Off</strong> closes the camera. GSSquared remembers the selection. See <a href="../Cards_VOC/">Video Overlay Card</a> for permission and device status.</li>
+<li><strong>Host Folder</strong> — On desktop, click the path to choose the folder shared with <a href="../HostFST/">GS/OS</a> or, on macOS, <a href="../ProdosHostFiles/">ProDOS 8</a>. On Windows and Linux, only the IIgs shows this card and only GS/OS has an access selector. Each selector defaults to <strong>Read/Write</strong>, so guest programs can change or delete real files. Choose <strong>Read Only</strong> or <strong>Off</strong> to prevent changes.</li>
+<li><strong>BazFast 3</strong> — Choose <strong>8</strong> or <strong>32</strong> <a href="../ConfigFiles/#bazfast-smartport-units">SmartPort units</a>, then reboot the guest to rescan devices.</li>
+</ul>
 <h3 id="disk-drives-storage">Disk Drives / Storage<a class="headerlink" href="#disk-drives-storage" title="Permanent link">&para;</a></h3>
 <p>Drive icons show slot, drive, and the mounted filename (if any).</p>
 <ul>
 <li>Click an <strong>empty</strong> drive to open a file picker and mount an image.</li>
+<li>On desktop, select multiple images for an empty BazFast icon to mount them in filename order. Click the icon again to eject the group.</li>
 <li>Click a <strong>mounted</strong> floppy to unmount. If the image has buffered writes, you are asked to Save, Discard, or Cancel.</li>
 <li>Drag a disk image onto the window: the Control Panel opens so you can drop the file on the drive you want.</li>
 </ul>

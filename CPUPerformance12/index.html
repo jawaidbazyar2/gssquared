@@ -1,0 +1,3855 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>CPUPerformance12 - GSSquared Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#1-tight-batch-inner-loop-vs-per-instruction-double-virtual-dispatch" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="GSSquared Documentation" class="md-header__button md-logo" aria-label="GSSquared Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            GSSquared Documentation
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              CPUPerformance12
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="green"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/jawaidbazyar2/gssquared" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jawaidbazyar2/gssquared
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../Documentation/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Overview
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../Roadmap/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Roadmap
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../AppleIIe/" class="md-tabs__link">
+          
+  
+  
+  Supported Systems
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../Cards_UthernetII/" class="md-tabs__link">
+          
+  
+  
+  Cards & Devices
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../CPUs/" class="md-tabs__link">
+          
+  
+  
+  Internals
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../UserInterface/" class="md-tabs__link">
+          
+  
+  
+  Misc
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../DevelopLog/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Development Journal
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="GSSquared Documentation" class="md-nav__button md-logo" aria-label="GSSquared Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    GSSquared Documentation
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/jawaidbazyar2/gssquared" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jawaidbazyar2/gssquared
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Documentation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Test Suites
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Menus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Menus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Select/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Selecting a System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CommandLine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command Line
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../OSD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    On Screen Display (OSD)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../KeyboardShortcuts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using a Keyboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Mouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using a Mouse
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Joysticks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Joysticks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Displays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Displays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage & Disks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BlankFloppy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Blank Disk Images
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HostFST/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Host FST
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SerialConnections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial & Parallel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Serial_Modem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial / Modem
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Play in the Browser
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ConfigEditor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Config Editor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ConfigFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing Config Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Gs2Pack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GS2 Packs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProtocolHandlers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    File Types & URLs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UsingTheDebugger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported Systems
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Supported Systems
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIc
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIgs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple III
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility (II/IIe/IIc)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CompatibilityGS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility (IIgs)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cards & Devices
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Cards & Devices
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_UthernetII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uthernet II
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_SuperSerial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Super Serial Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_AppleMouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Mouse III
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Parallel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parallel Interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_VOC/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Overlay Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_SecondSight/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Second Sight
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Mockingboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard (user)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Videx/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Videx VideoTerm
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_VIDHD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VIDHD
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Clock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clock cards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DiskII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Disk II
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SmartPort/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SmartPort
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../IWM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IWM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProDOS_Block/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS Block
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleMouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Mouse Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleMemoryExpansionCard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Memory Expansion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Mockingboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Ensoniq5503/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ensoniq ES5503
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MIDI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MIDI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Networking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Networking
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Parallel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parallel Port
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SCC8530_Serial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial (SCC8530)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Clock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clock Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Thunderclock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thunderclock
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../GSClockBatteryRAM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GS Clock & Battery RAM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../VideoTerm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Term
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EpsonMX80/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Epson MX-80
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Imagewriter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Imagewriter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PrinterEmulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Printer emulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ADB/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Joyport/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Joyport
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WDM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    WDM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Internals
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CPUs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPUs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../65816/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    65816
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MMU/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MMU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgs-Memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIgs Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HiRes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hi-Res Graphics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DoubleHiRes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Double Hi-Res
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DisplayNG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display (Next Gen)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DisplayPP/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display (Post-Processing)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../VideoScanner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Scanner
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PAL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PAL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../XRGB/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    XRGB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../C800-CFFF/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C800-CFFF
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runloop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run Loop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppCallbacks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    App Callbacks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PowerOnStates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Power-On States
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgsDiagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IIgs Diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Tracing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tracing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MockingboardBugAnalysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard Bug Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CPURefactor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPU Refactor Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../StateRefactor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    State Refactor Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UI Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Misc
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Misc
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UserInterface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ControlOverlay/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Control Overlay
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Clipboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clipboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SaveAndRestore/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Save & Restore State
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Debugger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DevelopLog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development Journal
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-tight-batch-inner-loop-vs-per-instruction-double-virtual-dispatch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Tight Batch Inner Loop vs. Per-Instruction Double Virtual Dispatch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-batched-1624-bit-data-accesses-vs-byte-by-byte-bus_readbus_write" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Batched 16/24-bit Data Accesses vs. Byte-by-Byte bus_read/bus_write
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-per-cycle-virtual-incr_cycles-irq_pipe-vs-scalar-cycle-counter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Per-Cycle Virtual incr_cycles() + irq_pipe vs. Scalar Cycle Counter
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-slot-fixed-order-caches-with-1-bit-mru-replacement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2-Slot Fixed-Order Caches with 1-Bit MRU Replacement
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mmu-contract-scan-outward-range-discovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MMU Contract &amp; Scan-Outward Range Discovery
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#separate-read-and-write-epochs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Separate Read and Write Epochs
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#write-cache-requirements" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Write Cache Requirements
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Write Cache Requirements">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-stays-a-miss" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What stays a miss
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#iigs-resolve_write_page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        IIgs resolve_write_page
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+  <h1>CPUPerformance12</h1>
+
+<p>Here is a comparison strictly focused on the <strong>65816 CPU simulation core</strong> — KEGS (<code>engine.h</code>, <code>engine_c.c</code>, <code>defs_instr.h</code>, <code>instable.h</code>, <code>sim65816.c</code>) vs. GSSquared (<code>src/cpus/base_6502.cpp</code>, <code>src/cpus/cpu_65816.cpp</code>, <code>src/cpus/cpu_traits.hpp</code>, <code>src/cpu.hpp</code>) — ordered roughly by performance impact.</p>
+<hr />
+<h3 id="1-tight-batch-inner-loop-vs-per-instruction-double-virtual-dispatch">1. Tight Batch Inner Loop vs. Per-Instruction Double Virtual Dispatch<a class="headerlink" href="#1-tight-batch-inner-loop-vs-per-instruction-double-virtual-dispatch" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>KEGS</strong> runs a tight <code>while (dfcyc &lt;= g_dcycles_end)</code> loop inside <code>enter_engine_acc8</code> / <code>enter_engine_acc16</code> (<code>engine.h:51-68</code>), executing hundreds or thousands of 65816 instructions before ever returning. Mode dispatch (<code>enter_engine</code>, <code>engine_c.c:934-961</code>) only happens on loop entry or when an instruction actually flips the <code>M</code> flag (<code>UPDATE_PSR</code> triggers <code>FINISH(RET_PSR, 0)</code> at <code>engine_c.c:109-111</code>).</li>
+<li><strong>GSSquared</strong> executes <strong>one instruction per call</strong>, paying <strong>two virtual calls</strong> on every instruction (<code>cpu-&gt;cpun-&gt;execute_next(cpu)</code> → <code>CPU65816::execute_next</code> → <code>current_core-&gt;execute_next(cpu)</code>), plus an unconditional <code>update_current_core_if_needed(cpu)</code> check of <code>E</code>, <code>_M</code>, and <code>_X</code> before every instruction:</li>
+</ul>
+<p>```70:74:src/cpus/cpu_65816.cpp
+    int execute_next(cpu_state* cpu) override {
+        // Check for mode changes (REP/SEP instructions, CLC/XCE)
+        update_current_core_if_needed(cpu); // these should be done inside the cores in REP/SEP/XCE somehow rather than impact every instruction.
+        return current_core-&gt;execute_next(cpu);
+    }</p>
+<pre><code>
+---
+
+### 2. Host Register Residency vs. Memory-Resident `cpu_state *` + Aliasing
+
+* **KEGS** snapshots all architectural state (`kpc`, `acc`, `xreg`, `yreg`, `stack`, `dbank`, `direct`, `psr`, `zero`, `neg7`, `dfcyc`) into local scalar variables at the top of `enter_engine_*` (`engine.h:33-47`) and writes them back once on loop exit (`engine.h:70-84`). The host compiler keeps these in CPU registers across instructions.
+* **GSSquared** reads and writes `cpu-&gt;pc`, `cpu-&gt;a`, `cpu-&gt;x`, `cpu-&gt;y`, `cpu-&gt;sp`, `cpu-&gt;p`, etc. directly through `cpu_state *cpu` (`src/cpu.hpp:59-190`). Because every bus cycle invokes virtual functions (`cpu-&gt;mmu-&gt;read`/`write` and `this-&gt;clock-&gt;incr_cycles()`), the compiler must assume `cpu` may alias and repeatedly spill/reload `cpu_state` fields to memory within a single instruction.
+
+---
+
+### 3. Single Fast-Path Opcode+Operand Fetch vs. Byte-by-Byte Virtual `fetch_pc()`
+
+* **KEGS** (`FETCH_OPCODE`, `engine_c.c:845-874`) does **one** flat lookup into `page_info_rd_wr[kpc &gt;&gt; 8]` to get a raw `byte *ptr`, reads `opcode = *ptr`, and sets `arg_ptr = ptr`. For the ~99% non-I/O, non-page-tail case (`(addr &amp; 0xff) &lt;= 0xfc`), `GET_1BYTE_ARG` / `GET_2BYTE_ARG` / `GET_3BYTE_ARG` (`engine_c.c:81-83`) read operands directly from `arg_ptr[1..3]` with zero extra lookups or calls, and `kpc` is updated once (`INC_KPC_2/3/4`).
+* **GSSquared** fetches every byte individually through `fetch_pc`:
+
+```399:404:src/cpus/base_6502.cpp
+inline uint8_t fetch_pc(cpu_state *cpu) {
+    uint8_t b = cpu-&gt;mmu-&gt;read(_PC(cpu));
+    incr_cycles(cpu);
+    cpu-&gt;pc++;
+    return b;
+}
+</code></pre>
+<p>A 4-byte instruction (e.g. <code>LDA long</code>) performs <strong>4 virtual <code>mmu-&gt;read()</code> calls, 4 virtual <code>incr_cycles()</code> calls, and 4 <code>cpu-&gt;pc++</code> memory RMWs</strong> just to fetch the opcode and operand bytes.</p>
+<hr />
+<h3 id="4-batched-1624-bit-data-accesses-vs-byte-by-byte-bus_readbus_write">4. Batched 16/24-bit Data Accesses vs. Byte-by-Byte <code>bus_read</code>/<code>bus_write</code><a class="headerlink" href="#4-batched-1624-bit-data-accesses-vs-byte-by-byte-bus_readbus_write" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>KEGS</strong> has native <code>GET_MEMORY16</code>, <code>SET_MEMORY16</code>, <code>GET_MEMORY24</code>, <code>SET_MEMORY24</code>, <code>PUSH16</code>, <code>PULL16</code>, <code>PUSH24</code>, and <code>PULL24</code> fast paths (<code>engine_c.c:133-163, 197-329</code>). When not hitting I/O or a page boundary, a 16-bit or 24-bit transfer does <strong>one</strong> page lookup, reads/writes <code>ptr[0..2]</code> directly, and adds 2 or 3 cycles in one operation (<code>CYCLES_PLUS_2</code> / <code>CYCLES_PLUS_3</code>).</li>
+<li><strong>GSSquared</strong> performs every 16-bit or 24-bit data/stack/pointer access one byte at a time via <code>bus_read</code> / <code>bus_write</code> (<code>src/cpus/base_6502.cpp:122-130, 410-447</code>), multiplying virtual <code>mmu</code> and <code>clock</code> calls by 2×–3× in 16-bit native mode.</li>
+</ul>
+<hr />
+<h3 id="5-per-cycle-virtual-incr_cycles-irq_pipe-vs-scalar-cycle-counter">5. Per-Cycle Virtual <code>incr_cycles()</code> + <code>irq_pipe</code> vs. Scalar Cycle Counter<a class="headerlink" href="#5-per-cycle-virtual-incr_cycles-irq_pipe-vs-scalar-cycle-counter" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>KEGS</strong> accounts for cycles with a single register addition (<code>dfcyc += dplus_1</code>, <code>engine_c.c:69-75</code>). It does <strong>not</strong> shift an IRQ pipeline every cycle; external IRQ assertion terminates the inner loop via <code>g_dcycles_end = 0</code> (<code>engine_recalc_events</code>), and clearing <code>I</code> checks <code>g_irq_pending</code> inside <code>UPDATE_PSR</code>.</li>
+<li><strong>GSSquared</strong> runs <code>incr_cycles(cpu)</code> on <strong>every single bus cycle</strong> (opcode, operand bytes, data bytes, phantom cycles, internal cycles):</li>
+</ul>
+<p>```66:75:src/cpus/base_6502.cpp
+    inline void incr_cycles(cpu_state *cpu) { 
+        // this has the loss down to 13emhz.
+        cpu-&gt;irq_pipe = (cpu-&gt;irq_pipe &lt;&lt; 1) | ((!cpu-&gt;I &amp; cpu-&gt;irq_asserted)); // T2: Test IRQ and I penultimate
+        ...
+        this-&gt;clock-&gt;incr_cycles(); 
+    }</p>
+<pre><code>
+Every bus cycle pays a memory RMW on `cpu-&gt;irq_pipe` (reading bitfield `cpu-&gt;I` and `cpu-&gt;irq_asserted`) plus a virtual call into `NClock::slow_incr_cycles()`.
+
+---
+
+### 6. Lazy N/Z Flags in Registers vs. Eager Bitfield Packing in Memory
+
+* **KEGS** holds `zero` and `neg7` in separate register variables (`engine.h:42-43`). Updating N and Z after ALU/load/inc/dec ops is just 1–2 register moves/shifts with no comparisons or bitfield masking (`defs_instr.h:338-344`):
+  ```c
+  #define SET_NEG_ZERO16(val)  zero = val; neg7 = (val) &gt;&gt; 8;
+  #define SET_NEG_ZERO8(val)   zero = val; neg7 = val;
+  ```
+  Branches test `zero` / `neg7 &amp; 0x80` directly, and `psr` is only materialized when needed (`PHP`, `BRK`, `COP`, `IRQ`, loop exit).
+* **GSSquared** stores processor flags as 1-bit C++ bitfields inside a union (`src/cpu.hpp:167-188`) and eagerly computes and packs `Z` and `N` into `cpu-&gt;p` in memory on every flag-setting instruction (`src/cpus/base_6502.cpp:1280-1287`).
+
+---
+
+### 7. Zero-Cost Disabled Tracing vs. `TraceEnabled` Always Compiled Into the 65816 Cores
+
+* **KEGS** compiles `engine.h` twice with `LOG_PC_MACRO` / `LOG_DATA_MACRO` defined as **empty** (`enter_engine_acc8`, `enter_engine_acc16`) and twice with logging enabled (`_log` variants, `engine_c.c:877-931`), so normal execution has zero trace code or branches.
+* **GSSquared** has a `TraceTraits` template parameter, **but `CPU65816` instantiates all 5 cores with the default `TraceEnabled`** (`src/cpus/cpu_65816.cpp:61-65`, `src/cpus/base_6502.cpp:60`). As a result, even when `cpu-&gt;trace == false`, every instruction executes:
+  * Unconditional writes to `cpu-&gt;trace_entry` (`tb-&gt;flags = 0`, `tb-&gt;opcode = opcode`, plus `operand`, `eaddr`, `data`, `f_write`, `f_op_sz`, `f_data_sz` inside every addressing-mode helper), and
+  * Two `if (cpu-&gt;trace)` branches per instruction (`src/cpus/base_6502.cpp:2164, 4696`).
+
+---
+
+### 8. Per-Instruction Control-State Polling vs. Event-Driven Loop Exit
+
+* **GSSquared** tests 5 separate `cpu_state` flags in memory at the start of every single instruction before fetching the opcode (`src/cpus/base_6502.cpp:2151-2250`): `clock_stopped`, `reset_asserted`, `_reset_pending`, `irq_pipe &amp; 0x02`, and `rdy`.
+* **KEGS** checks **none** of these inside the instruction loop; `WAI`, `STP`, breakpoints, halts, and IRQs break out of `while (dfcyc &lt;= g_dcycles_end)` via `FINISH(...)` or `g_dcycles_end = 0`, leaving a single comparison per instruction.
+
+---
+
+### 9. Bus-Accurate Phantom Cycles vs. Cycle-Only Accounting
+
+* **GSSquared** executes actual `phantom_read` / `phantom_write` bus calls (each doing a virtual `mmu-&gt;read`/`write` + `incr_cycles`) and `phantom_read_ign` (virtual `incr_cycles`) on indexed page crossings, writes, RMW modify cycles, stack ops, etc. (`src/cpus/base_6502.cpp:144-170, 563-574, 657-699`).
+* **KEGS** only emits a real dummy memory access where hardware side-effects require it (e.g., 8-bit index page cross/write, RMW modify cycle) and otherwise just executes `CYCLES_PLUS_1` (`defs_instr.h:174-178, 281-285`).
+
+---
+
+### 10. Code Specialization vs. I-Cache Footprint (Tradeoff)
+
+* **GSSquared** specializes on all 5 `(E, M, X)` combinations (`E_8_8`, `N_8_8`, `N_8_16`, `N_16_8`, `N_16_16` in `src/cpus/cpu_65816.cpp:61-65`), eliminating runtime branches on `E` and `X` inside instructions.
+* **KEGS** only specializes on `M` (`acc8` / `acc16`) and tests `psr &amp; 0x10` (`X`) and `psr &amp; 0x100` (`E`) at runtime.
+* In isolation, GSSquared's 5-core specialization saves branches on index-register ops, **but** instantiating the ~2,500-line `execute_next` switch 5 times (with `TraceEnabled` stores baked in) creates a ~2.5× larger instruction footprint. In IIgs code that frequently toggles `M`/`X` via `SEP`/`REP`, bouncing across 5 large switch tables adds I-cache and BTB pressure on top of the dispatch overhead above.
+
+---
+
+### Summary Table
+
+| Area | KEGS (`engine_c.c` / `engine.h`) | GSSquared (`base_6502.cpp` / `cpu_65816.cpp`) |
+|---|---|---|
+| Execution loop | Batch `while (dfcyc &lt;= g_dcycles_end)` | 1 insn/call, 2 virtual calls + mode check every insn |
+| CPU registers | Local scalars (host registers) | `cpu_state *` in memory, spilled across virtual calls |
+| Instruction fetch | 1 page lookup → `arg_ptr[0..3]` | 1–4 virtual `mmu-&gt;read()` + `incr_cycles()` calls |
+| 16/24-bit mem ops | Single lookup + 2/3-byte direct R/W | 2–3 separate virtual `bus_read`/`bus_write` calls |
+| Cycle &amp; IRQ step | `dfcyc += dplus_1`, async loop break | Virtual `clock-&gt;incr_cycles()` + `irq_pipe` RMW per bus cycle |
+| N/Z flags | Lazy register vars (`zero`, `neg7`) | Eager 1-bit bitfield RMW in `cpu-&gt;p` |
+| Trace / debug | Compiled out (`LOG_*` empty macros) | `TraceEnabled` compiled into all 5 cores unconditionally |
+| Control checks | Handled outside inner loop | 5 flag checks + 2 `cpu-&gt;trace` checks every insn |
+| Specialization | 2 cores (`M=0/1`), smaller I-cache | 5 cores (`E/M/X`), fewer X/E branches, larger I-cache |
+
+---
+
+## Instruction &amp; Data Contiguous Range Cache Design
+
+Superseding the initial 1-slot 256-byte `fetch_pc` page cache (`get_fetch_page` + `read_map_epoch`), instruction fetch (`fetch_pc`) and data accesses (`bus_read` / `bus_write`) share a unified **2-slot variable-size contiguous range cache** design without giving up 8-bit bus cycle accuracy or maintaining a large flat page table.
+
+### Constraints &amp; Non-Goals
+
+* **Preserve 8-bit bus cycle granularity**: Do **not** coalesce 16-bit or 24-bit memory ops into single host loads/stores. The 65816 has an 8-bit data bus; each byte transfer must execute on its own cycle with its own cycle stamp and `incr_cycles()` step.
+* **No flat 64K-entry IIgs page table**: Materializing/rebuilding a 65,536-entry 256-byte table on map switches is too expensive for workloads that toggle memory soft switches frequently (8-bit code, interrupt handlers, ROM entry/exit).
+* **No duplicated region logic in MMUs**: Range discovery must derive directly from each MMU's authoritative page mapping / single-page resolver so cached ranges cannot diverge from `read()` / `write()`.
+
+### Range Representation &amp; Hot-Path Check
+
+Each cache slot holds a contiguous guest-to-host extent aligned to 256-byte multiples (at least 256 bytes, arbitrary length — no power-of-2 restriction):
+
+```cpp
+struct MemRange {
+    uint8_t *ptr;   // host pointer corresponding to guest address `base` (const for reads)
+    uint32_t base;  // guest start address (256-byte aligned)
+    uint32_t len;   // byte length (multiple of 256); 0 means empty/invalid
+};
+</code></pre>
+<p>Hit test for a single slot:</p>
+<pre><code class="language-cpp">uint32_t off = addr - slot.base;
+if (__builtin_expect(off &lt; slot.len, 1)) {
+    return slot.ptr[off];
+}
+</code></pre>
+<p>Compared to the fixed 256-byte page cache (<code>(addr &gt;&gt; 8) == page</code>, <code>ptr[addr &amp; 0xFF]</code>):
+* Avoids the shift and mask on the hit path (<code>sub</code> + unsigned <code>cmp</code> + indexed load/store).
+* Eliminates the <code>$Cxxx</code> I/O check on hits because cached ranges never include I/O pages.
+* Naturally spans whole regions — 512B ALTZP, 1K text, 8K hires, 12K ROM, 48K flat RAM (<code>$0000-$BFFF</code>), 64K banks, or multi-MB contiguous unshadowed IIgs RAM (<code>$02..ram_banks-1</code>).
+* Eliminates <code>fetch_pc</code> misses on 256-byte page crossings and branches/calls within the same contiguous region.
+* Absorbs moving 65816 <code>D</code> (Direct Page) and <code>S</code> (Stack) anywhere inside bank <code>$00</code>'s <code>$0000-$BFFF</code> read range without needing separate <code>bus_read_*</code> call-site variants.</p>
+<h3 id="2-slot-fixed-order-caches-with-1-bit-mru-replacement">2-Slot Fixed-Order Caches with 1-Bit MRU Replacement<a class="headerlink" href="#2-slot-fixed-order-caches-with-1-bit-mru-replacement" title="Permanent link">&para;</a></h3>
+<p>Instruction fetch, data reads, and data writes each maintain their own dedicated <strong>2-slot</strong> cache in <code>ExecCtx</code> (kept separate so data traffic never evicts instruction ranges and vice versa):</p>
+<ul>
+<li>Instruction cache (<code>fetch_pc</code>): <code>icache0</code>, <code>icache1</code>, <code>icache_epoch</code>, <code>icache_mru</code> (1 bit: <code>0</code> or <code>1</code>)</li>
+<li>Data read cache (<code>bus_read</code>): <code>dread0</code>, <code>dread1</code>, <code>dread_epoch</code>, <code>dread_mru</code> (1 bit: <code>0</code> or <code>1</code>)</li>
+<li>Data write cache (<code>bus_write</code>): <code>dwrite0</code>, <code>dwrite1</code>, <code>dwrite_epoch</code>, <code>dwrite_mru</code> (1 bit: <code>0</code> or <code>1</code>)</li>
+</ul>
+<p>Two slots eliminate ping-ponging across dual-region workloads:
+* <strong>Instruction fetch (<code>icache</code>)</strong>: IIe RAM code (<code>$0000-$BFFF</code>) calling Monitor/Applesoft/LC routines (<code>$D000-$FFFF</code>), IIgs bank <code>$00</code> stubs calling bank <code>$02-$7F</code> code, or bank <code>$00</code> code calling LC RAM routines.
+* <strong>Data reads (<code>dread</code>)</strong>: IIgs bank <code>$00</code> DP/Stack vs. banks <code>$02-$7F</code> heap/buffers, or IIe ZP/Stack vs. aux/ROM tables.
+* <strong>Data writes (<code>dwrite</code>)</strong>: IIgs bank <code>$00</code> writes split around shadowed video (<code>$0400-$07FF</code> / <code>$2000-$5FFF</code>), or bank <code>$00</code> Stack/DP vs. banks <code>$02-$7F</code> buffers.</p>
+<p><strong>Lookup &amp; replacement rules (identical across <code>icache</code>, <code>dread</code>, and <code>dwrite</code>; check slot <code>0</code> then slot <code>1</code> in fixed order):</strong></p>
+<ol>
+<li><strong>Epoch check</strong> (once for both slots, gated by <code>FetchCacheTraits::check_epoch</code>):</li>
+<li>If <code>mmu-&gt;get_read_map_epoch() == cached_epoch</code> (for <code>icache</code> / <code>dread</code>) or <code>mmu-&gt;get_write_map_epoch() == dwrite_epoch</code> (for <code>dwrite</code>):<ul>
+<li>Test <code>off = a - slot0.base; if (off &lt; slot0.len)</code> → <code>mru = 0</code>, access <code>slot0.ptr[off]</code>.</li>
+<li>Else test <code>off = a - slot1.base; if (off &lt; slot1.len)</code> → <code>mru = 1</code>, access <code>slot1.ptr[off]</code>.</li>
+</ul>
+</li>
+<li>Testing <code>slot0</code> then <code>slot1</code> in fixed order (without dynamic <code>slot[mru]</code> indexing or struct swapping on hit) lets the compiler keep both slots as plain scalar registers and avoids copying structs on strictly alternating dual-region traffic.</li>
+<li><strong>Miss / stale-epoch refill (cold out-of-line helper)</strong>:</li>
+<li>On stale epoch, invalidate both slots (<code>slot0.len = 0; slot1.len = 0; mru = 1;</code> so the refill lands in <code>slot0</code>) and sync <code>cached_epoch</code> to the current MMU epoch.</li>
+<li>Call <code>mmu-&gt;get_read_range(a)</code> (for <code>icache</code> and <code>dread</code>) or <code>mmu-&gt;get_write_range(a)</code> (for <code>dwrite</code>).</li>
+<li>If a cacheable range is returned (<code>r.len &gt; 0</code>):<ul>
+<li>Evict <code>victim = mru ^ 1</code>, write <code>r</code> into <code>slot[victim]</code>, set <code>mru = victim</code>, and perform the byte access directly through <code>r.ptr[a - r.base]</code>.</li>
+</ul>
+</li>
+<li>If uncacheable (<code>r.len == 0</code>):<ul>
+<li>Leave valid slots and <code>mru</code> untouched (an I/O touch, ROM-space <code>fetch_pc</code> in <code>$F0-$FF</code>, or shadowed video store does not evict warm RAM ranges).</li>
+<li>Fall back to <code>mmu-&gt;read(a)</code> / <code>mmu-&gt;write(a, data)</code> (using the existing <code>$Cxxx</code> fast-cycle commit / event-change path when <code>(a &amp; 0xF000u) == 0xC000u</code>; for <code>fetch_pc</code> this also handles <code>fast_cycles_rem</code> commit/re-begin just like <code>fetch_pc_slow</code>).</li>
+</ul>
+</li>
+<li><strong>WDM / MMU swap invalidation</strong>:</li>
+<li>Whenever <code>icache</code> is invalidated (e.g., <code>WDM</code> handler), invalidate all six slots (<code>icache0/1</code>, <code>dread0/1</code>, <code>dwrite0/1</code> → <code>len = 0</code>).</li>
+</ol>
+<h3 id="mmu-contract-scan-outward-range-discovery">MMU Contract &amp; Scan-Outward Range Discovery<a class="headerlink" href="#mmu-contract-scan-outward-range-discovery" title="Permanent link">&para;</a></h3>
+<p>Replace <code>MMU::get_fetch_page(uint32_t)</code> with unified virtual range methods on <code>MMU</code>:</p>
+<ul>
+<li><code>virtual MemRange get_read_range(uint32_t address)</code> (used by both <code>fetch_pc</code> and <code>bus_read</code>)</li>
+<li><code>virtual MemRange get_write_range(uint32_t address)</code> (used by <code>bus_write</code>)</li>
+</ul>
+<p><strong>Eligibility rules:</strong></p>
+<ul>
+<li><strong>Reads (<code>icache</code> &amp; <code>dread</code>)</strong>: same semantics as the prior <code>get_fetch_page</code> — every byte in the returned range has no read side effects and uses default cycle timing.</li>
+<li><code>MMU_II</code> / <code>MMU_IIe2</code>: excludes <code>$C000-$CFFF</code> (I/O and slot <code>$C1-$CF</code> C800 side effects).</li>
+<li><code>MMU_IIgs</code>: excludes <code>$F00000-$FFFFFF</code> (<code>CYCLE_TYPE_FAST_ROM</code>), banks <code>$E0/$E1</code> (Mega II <code>CYCLE_TYPE_SYNC</code>), unpopulated banks, and when IOLC is shadowed: <code>$C0-$CF</code> (I/O + <code>SYNC</code>) and <code>$D0-$FF</code> when LC read is ROM (<code>CYCLE_TYPE_FAST_ROM</code>).</li>
+<li><strong>Writes (<code>dwrite</code>)</strong>: every byte in the returned range is one plain store to writable RAM. No <code>write_h</code>, no <code>shadow_h</code>, no IIgs video shadow copy, and no cycle-type change. See <a href="#write-cache-requirements">Write Cache Requirements</a>.</li>
+<li><code>MMU</code> / <code>MMU_II</code> / <code>MMU_IIe2</code>: requires <code>write_p[page] != nullptr &amp;&amp; write_h[page].write == nullptr &amp;&amp; shadow_h[page].write == nullptr</code> (and not <code>$Cxxx</code> on <code>MMU_II</code> / <code>MMU_IIe</code>).</li>
+<li><code>MMU_IIgs</code>: excludes <code>$F00000-$FFFFFF</code>, <code>$E0/$E1</code>, unpopulated banks. On shadowed banks (<code>write_p</code> null, <code>write_h</code> = <code>bank_shadow_write</code>), exclude <code>$C0-$CF</code> while IOLC is shadowed, <code>$D0-$FF</code> while LC write is disabled, and any page where <code>shadow_is_enabled(eff)</code> is true (Text1, Text2 on ROM03, HGR1/2, SHR, odd-bank AUXHGR). Flat <code>write_p</code> banks do not consult <code>shadow_is_enabled</code>.</li>
+</ul>
+<p><strong>Deriving ranges without duplicated region logic (cold miss path only):</strong></p>
+<ul>
+<li><strong><code>MMU</code> / <code>MMU_II</code> / <code>MMU_IIe2</code></strong> (256-byte <code>read_p[]</code> / <code>write_p[]</code>):</li>
+<li>Check eligibility of <code>page = addr &gt;&gt; 8</code>. If ineligible, return <code>{nullptr, 0, 0}</code> immediately.</li>
+<li>Scan <code>lo</code> downward and <code>hi</code> upward across pages while each neighbor is eligible and host-pointer contiguous (<code>ptr[q] == p0 + (q - page) * 256</code>).</li>
+<li>Automatically discovers all contiguous runs from the live page table with zero soft-switch awareness.</li>
+<li><strong><code>MMU_IIgs</code></strong>:</li>
+<li><strong>Unshadowed banks</strong> (<code>bank &lt; 0xF0</code> and <code>read_p[bank] != nullptr</code> / writable with null <code>write_h</code> &amp; <code>shadow_h</code>): scan adjacent banks <code>&lt; 0xF0</code> while bank pointers are contiguous (<code>p[b] == p0 + (b - bank) * 65536</code>), returning the entire contiguous fast-RAM pool in one range.</li>
+<li><strong>Shadowed banks</strong> (<code>bank &lt; ram_banks</code>, <code>bank != 0xE0</code>, <code>bank != 0xE1</code>): use a single authoritative per-page helper (<code>resolve_read_page(bank, page)</code> / <code>resolve_write_page(bank, page)</code>), verify the target page first (returning <code>{nullptr, 0, 0}</code> immediately with zero scan if ineligible), then scan <code>lo</code>/<code>hi</code> within the 256 pages of that bank while <code>resolve(bank, q) == p0 + (q - page) * 256</code>.</li>
+</ul>
+<h3 id="separate-read-and-write-epochs">Separate Read and Write Epochs<a class="headerlink" href="#separate-read-and-write-epochs" title="Permanent link">&para;</a></h3>
+<p>Maintain independent monotonic generation counters on <code>MMU</code>:</p>
+<ul>
+<li><code>read_map_epoch</code> (existing): guards <code>icache</code> and <code>dread</code>.</li>
+<li><code>write_map_epoch</code> (new, with <code>get_write_map_epoch()</code> / <code>invalidate_write_cache()</code>): guards <code>dwrite</code>.</li>
+<li>Base <code>MMU</code>: increment in <code>map_page_both</code>, <code>map_page_read_only</code> (it clears <code>write_p</code>), <code>map_page_write</code>, <code>set_page_write_h</code>, <code>set_page_shadow</code>, <code>set_page_table_entry</code>. <code>map_page_read</code> leaves the write epoch alone.</li>
+<li><code>MMU_IIgs</code>: increment on the <code>MMU_IIgs</code> object when <code>aux_write_flags</code> changes inside <code>megaii_compose_map</code>, on <strong>any</strong> bit change in <code>reg_shadow</code> (reads only depend on <code>SHADOW_INH_IOLC</code>), on <code>SPEED_SHADOW_ALL</code> / <code>set_ram_shadow_banks</code>, in <code>set_lc_bank1</code>, in <code>set_lc_write_enable</code>, and on <code>reset</code>.</li>
+<li>Mega II <code>map_page_write</code> bumps that object's epoch only. Bank <code>$00</code>/<code>$01</code> CPU stores resolve through <code>aux_write_flags</code> and <code>bank_shadow_write</code>, so a bump on the Mega II page table does not invalidate the CPU's <code>dwrite</code> slots.</li>
+</ul>
+<p>Keeping epochs separate ensures <code>RAMWRT</code> or video shadow-register changes do not invalidate <code>icache</code> or <code>dread</code> ranges. <code>megaii_compose_map</code> already invalidates the read cache only when <code>aux_read_flags</code> changes, then stores <code>aux_write_flags</code> unconditionally. A <code>RAMWRT</code>-only flip, or an <code>80STORE</code> / <code>PAGE2</code> change that moves text or hires writes, has to bump the write epoch on that same path.</p>
+<p><code>set_lc_write_enable</code> bumps nothing today. <code>$C08x</code> is uncacheable, and the write epoch has to move inside that handler before the next instruction stores to <code>$D000</code>.</p>
+<h3 id="write-cache-requirements">Write Cache Requirements<a class="headerlink" href="#write-cache-requirements" title="Permanent link">&para;</a></h3>
+<p>A <code>dwrite</code> hit is one <code>uint8_t</code> store at the host address <code>write()</code> would have used, followed by the same <code>incr_cycles</code> a slow store takes. The slots live next to the read slots in <code>cpu_state::ReadCaches</code> (<code>uint8_t *ptr</code>, not <code>const uint8_t *</code>). The hit test is inline in <code>bus_write</code>, matching <code>bus_read_raw</code> / <code>range_cache_miss</code>: slot 0 in the inline path, slot-1 promote, epoch clear, and refill in a cold <code>GS2_PRESERVE_MOST</code> helper. <code>bus_write_raw</code> is <code>GS2_NOINLINE</code> for every store today; leaving the hit test inside that function makes the cache invisible.</p>
+<p>The slot check runs before <code>(addr &amp; 0xF000) == 0xC000</code>. A flat fast-RAM range legally contains <code>$02C000</code>, and that store is RAM. Bank <code>$00</code> <code>$C000</code> misses, then the existing commit / event-changed path runs. An uncacheable miss (<code>len == 0</code>) leaves warm slots in place, so a text-page store or a soft switch does not evict the stack range. A 16-bit store stays two <code>bus_write</code>s. <code>$03FF</code>/<code>$0400</code> is a hit and then a miss when <code>$0400</code> is shadowed.</p>
+<p><code>get_write_range</code> is not <code>get_read_range</code> with a non-const pointer. The host address is the write destination. An <code>INC</code> with <code>RAMRD</code> and <code>RAMWRT</code> aimed at different banks reads one pointer and writes the other.</p>
+<table>
+<thead>
+<tr>
+<th>Guest access</th>
+<th>Read lands in</th>
+<th>Write lands in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>RAMRD</code> ≠ <code>RAMWRT</code>, or <code>80STORE</code> / <code>PAGE2</code> / <code>HIRES</code> splitting text and hires</td>
+<td><code>aux_read_flags</code> / <code>read_p</code></td>
+<td><code>aux_write_flags</code> / <code>write_p</code></td>
+</tr>
+<tr>
+<td>Language card, write enable off</td>
+<td>ROM or LC RAM, from read enable</td>
+<td>nowhere (<code>write_p == nullptr</code>)</td>
+</tr>
+<tr>
+<td>Language card bank 2, <code>$D000–$DFFF</code></td>
+<td>the <code>$D000</code> image</td>
+<td>the image parked at <code>$C000</code> (<code>address - 0x1000</code>)</td>
+</tr>
+<tr>
+<td>IIgs shadowed text / hires / SHR</td>
+<td>one fast-RAM byte</td>
+<td>fast RAM, plus Mega II, plus <code>CYCLE_TYPE_SYNC</code></td>
+</tr>
+</tbody>
+</table>
+<p>Both caches hold pointers into the same RAM, not copies of bytes. A store through the write pointer is visible to the next fetch when that fetch maps at the same host address, so a RAM store does not flush <code>icache</code> or <code>dread</code>. Neither pointer is <code>restrict</code>. Flush the read caches only when the store is a soft switch that already bumps <code>read_map_epoch</code>. <code>invalidate_read_caches()</code> (<code>WDM</code>, <code>set_mmu</code>) clears the write slots too.</p>
+<h4 id="what-stays-a-miss">What stays a miss<a class="headerlink" href="#what-stays-a-miss" title="Permanent link">&para;</a></h4>
+<p><code>write()</code> does more than a store on the pages below. Caching them drops a side effect or a cycle-type request. The miss path calls <code>mmu-&gt;write</code> and keeps today's fast-cycle behavior.</p>
+<ul>
+<li><strong>Video shadow is two stores.</strong> On a shadowed IIgs bank, <code>bank_shadow_write</code> stores to fast RAM and, when <code>shadow_is_enabled</code> is true on the address after <code>calc_aux_write</code>, also calls <code>megaiiWrite</code>. <code>VideoScannerIIgs</code> reads Mega II RAM, so skipping the copy leaves the screen stale while a later CPU read of bank <code>$00</code> still sees the byte. <code>megaiiWrite</code> forces <code>CYCLE_TYPE_SYNC</code>. <code>shadow_h</code> on the base <code>MMU</code> is the same shape (a second write after the direct store). Checking <code>shadow_h</code> alone misses the IIgs case: production shadowing lives inside <code>bank_shadow_write</code>, and <code>write_h</code> is set for the whole bank.</li>
+<li><strong>Cycle type stays on the slow path.</strong> A cached read calls <code>note_cached_read()</code>, which latches <code>FAST_ROM</code> for the ludicrous batch. A fast-RAM store does not request a cycle type. A write hit does not call <code>note_cached_read</code> and does not clear a latch the fetch already set. <code>$F00000+</code> is a no-op store that still sets <code>FAST_ROM</code> in <code>MMU_IIgs::write</code>. <code>$E0</code> / <code>$E1</code> always set <code>SYNC</code>. <code>$E1</code> with the bank latch on is a raw pointer only after that <code>SYNC</code>, the linear/SHR remap, and the language-card write check.</li>
+<li><strong>Language-card write enable off is a no-op with no cycle-type request.</strong> The read resolver may hand back LC ROM in ludicrous mode. The write resolver returns empty. There is no negative "discard this store" cache: ROM space and write-protected LC RAM are both empty ranges, and only the real <code>write()</code> knows which one sets <code>FAST_ROM</code>.</li>
+<li><strong><code>$Cxxx</code> on <code>MMU_II</code> / <code>MMU_IIe</code>.</strong> <code>$C0xx</code> handlers rewrite the map and move clock events. A write to <code>$C100–$C7FF</code> or <code>$CFFF</code> also runs the <code>$C8xx</code> slot map, including pages that otherwise have a <code>write_p</code>.</li>
+</ul>
+<h4 id="iigs-resolve_write_page">IIgs <code>resolve_write_page</code><a class="headerlink" href="#iigs-resolve_write_page" title="Permanent link">&para;</a></h4>
+<p>Banks <code>$00</code> and <code>$01</code> (and every bank while <code>SPEED_SHADOW_ALL</code> is set) have <code>write_p == nullptr</code> and <code>write_h == bank_shadow_write</code>. A <code>write_p</code> scan returns empty for all of bank <code>$00</code>, including zero page and the stack. The shadowed-bank path uses a per-page helper, parallel to <code>resolve_shadow_read_page</code>, then scans outward while the host pointers stay contiguous.</p>
+<p><code>resolve_write_page</code> follows <code>bank_shadow_write</code>:</p>
+<ul>
+<li>Apply <code>calc_aux_write</code> before the host pointer and before <code>shadow_is_enabled</code>.</li>
+<li>Language-card gating uses <code>is_lc_write_enable()</code>. Bank 2 subtracts <code>0x1000</code> from <code>$D0–$DF</code> only while writes are enabled, so the <code>$D000</code> range stops at <code>$DFFF</code> and does not join <code>$E000</code>.</li>
+<li>Drop <code>$C0–$CF</code> only while IOLC shadow is on. With IOLC inhibited those pages are ordinary RAM and belong in the range.</li>
+<li>Drop every page <code>shadow_is_enabled</code> accepts after aux resolution. With text and hires shadow on, bank <code>$00</code> breaks into runs such as <code>$0000–$03FF</code>, <code>$0800–$1FFF</code>, and <code>$6000–$BFFF</code>.</li>
+<li>Write enable off yields <code>nullptr</code> for <code>$D0–$FF</code>. It does not yield a ROM pointer.</li>
+</ul>
+<p>Banks with a non-null <code>write_p</code> and a null <code>write_h</code> (banks <code>$02+</code> while <code>SPEED_SHADOW_ALL</code> is off) take the flat scan and do not call <code>shadow_is_enabled</code>. Those stores do not shadow today; excluding <code>$0400</code> there would refuse a plain RAM range. <code>$E0</code>, <code>$E1</code>, unpopulated banks, and <code>$F0–$FF</code> stay empty. A page with both <code>write_h</code> and <code>write_p</code> set is empty: <code>write()</code> calls the handler instead of the pointer.</p>
+<p>Clearing a shadow inhibit bit (shadow turns on) makes a previously cached range too long: <code>$0400</code> would still hit and skip the Mega II copy. That is why every <code>reg_shadow</code> bit bumps the write epoch. Setting the inhibit bit (shadow turns off) leaves the old, shorter range correct until the next miss refills it.</p>
+<h3 id="verification">Verification<a class="headerlink" href="#verification" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>get_read_range()</code> against <code>read()</code>, as <code>tests/harnesses/iigsmmutest</code> does now.</li>
+<li><code>get_write_range()</code> against <code>write()</code>, with a different oracle than <code>read()</code>:</li>
+<li>Cacheable address: a direct store to <code>ptr[addr - base]</code> and <code>mmu-&gt;write</code> change the same single byte, leave Mega II unchanged, and leave the cycle type alone.</li>
+<li>Shadowed text / hires / SHR address: the range is empty, and <code>write()</code> updates both fast RAM and Mega II.</li>
+<li><code>RAMWRT</code> only, and a text or hires bit in <code>$C035</code>: the read epoch stays put, the write epoch changes, and the write pointer moves.</li>
+<li>Language-card bank 2: the <code>$D000</code> write pointer is the <code>$C000</code> image. Write enable off: empty range, including when the read range is live ROM.</li>
+<li>Stale-epoch rejection across aux, LC write enable, LC bank, <code>SHADOW</code>, and <code>SPEED_SHADOW_ALL</code>.</li>
+<li>Benchmark via <code>tests/performance/cpuperftest</code> (and real IIgs/IIe workloads) to confirm net gain and monitor register pressure across all three 2-slot caches (<code>icache</code>, <code>dread</code>, <code>dwrite</code>) on both ARM64 and x86-64. The write-cache win is zero page, stack, and non-video bank <code>$00</code> / <code>$02+</code> RAM. Shadowed text and hires stay on <code>mmu-&gt;write</code>.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "search.highlight", "search.suggest", "content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

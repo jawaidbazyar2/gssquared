@@ -890,6 +890,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1058,6 +1114,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1122,6 +1206,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3485,13 +3625,41 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#55-video-input-mixing-stub-future-work" class="md-nav__link">
+  <a href="#55-video-input-mixing" class="md-nav__link">
     <span class="md-ellipsis">
       
-        5.5 Video Input Mixing (Stub — Future Work)
+        5.5 Video Input Mixing
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="5.5 Video Input Mixing">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#gssquared-camera-not-hardware-genlock" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GSSquared: camera (not hardware genlock)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gssquared-chroma-key-shader" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GSSquared: chroma-key shader
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
         
@@ -3599,6 +3767,17 @@
     <span class="md-ellipsis">
       
         10. References
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-todo-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Todo List
       
     </span>
   </a>
@@ -4087,7 +4266,7 @@ within <code>$C0B0</code>–<code>$C0BF</code> are undocumented in KEGS.</p>
 </tr>
 </tbody>
 </table>
-<p><strong>Reset:</strong> <code>$07</code>. <strong>Register-defined</strong> — stored, not rendered.</p>
+<p><strong>Reset (hardware / KEGS):</strong> <code>$07</code>. <strong>GSSquared:</strong> <code>$00</code> (both dissolves 100% graphics) so the host camera stays idle until guest software writes a non-zero dissolve. VideoMix / Tool 33 still program <code>$07</code> when they want punch-through.</p>
 <h3 id="c0b4-key-color-green-blue"><code>$C0B4</code> — Key Color (Green / Blue)<a class="headerlink" href="#c0b4-key-color-green-blue" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -4135,8 +4314,8 @@ within <code>$C0B0</code>–<code>$C0BF</code> are undocumented in KEGS.</p>
 </tr>
 <tr>
 <td>6</td>
-<td>KeyColorDisable</td>
-<td>0 = key color enabled</td>
+<td>KeyColorEnable</td>
+<td>1 = key color enabled (see note)</td>
 </tr>
 <tr>
 <td>7</td>
@@ -4146,6 +4325,13 @@ within <code>$C0B0</code>–<code>$C0BF</code> are undocumented in KEGS.</p>
 </tbody>
 </table>
 <p><strong>Reset:</strong> <code>$40</code>.</p>
+<p><strong>Bit 6 polarity (observed, contradicts KEGS):</strong> KEGS comments call bit 6
+<code>KeyColorDisable</code> with 0 = enabled. Apple's software says otherwise. Tool 33
+writes <code>$4F</code> to <code>$C0B5</code> at GS/OS startup, and the VideoMix NDA never calls
+<code>VDKeyControl</code>, yet VideoMix's Key slider works on hardware. VideoMix's white
+pick leaves <code>$C0B3=$07 $C0B4=$FF $C0B5=$4F</code>. The reset trio <code>$C0B3=$07</code>,
+<code>$C0B4=$00</code>, <code>$C0B5=$40</code> is the owner's-guide default: key black, Key = video,
+Non-Key = graphics. GSSquared treats bit 6 set as key enabled.</p>
 <h3 id="c0b6-hue-saturation-adjust"><code>$C0B6</code> — Hue / Saturation Adjust<a class="headerlink" href="#c0b6-hue-saturation-adjust" title="Permanent link">&para;</a></h3>
 <p><strong>Register-defined</strong> — write sequences trigger adjustment:</p>
 <table>
@@ -4334,19 +4520,154 @@ $C0B5 ← $80    ; InterlaceEnable (bit 7)
 <p>30 Hz field alternation is <strong>not implemented by design</strong>.</p>
 <p>Resolution: 640×400 (2 bits/pixel) or 320×400 (4 bits/pixel) per standard SHR
 scan-byte format.</p>
-<h3 id="55-video-input-mixing-stub-future-work">5.5 Video Input Mixing (Stub — Future Work)<a class="headerlink" href="#55-video-input-mixing-stub-future-work" title="Permanent link">&para;</a></h3>
-<p><strong>Register-defined</strong> — registers stored; compositing not rendered.</p>
-<p>Intended overlay pipeline for future implementation:</p>
+<h3 id="55-video-input-mixing">5.5 Video Input Mixing<a class="headerlink" href="#55-video-input-mixing" title="Permanent link">&para;</a></h3>
+<p><strong>KEGS:</strong> Register-defined — registers stored; compositing not rendered.</p>
+<p><strong>GSSquared:</strong> compositor case C — host camera as <strong>base</strong>, Mega II as
+<strong>overlay</strong>, guest chroma-key + dissolve in a GPU fragment shader. 640×400
+interlace remains exclusive case A and does not use this path.</p>
+<p>Hardware overlay pipeline (real VOC):</p>
 <ol>
 <li>External NTSC/RGB input digitized; <code>$C0B0</code> bits 3–4 report VideoDetected /
    GenLocked.</li>
-<li>Genlock controlled by <code>$C0B5</code> bit 5 (<code>GenLockDisable</code>).</li>
+<li>Genlock (<code>$C0B5</code> bit 5, <code>GenLockDisable</code>) <strong>slaves the VOC output’s H/V</strong>
+   to the incoming signal. Overlay then punches Apple graphics through that
+   picture.</li>
 <li>Key color (<code>$C0B4</code>/<code>$C0B5</code>) marks transparent pixels.</li>
 <li>KeyDissolve / NonKeyDissolve (<code>$C0B3</code>) blend graphics and live video.</li>
 <li><code>$C0B5</code> bit 4 (OutExtBlank) selects graphics vs external blanking.</li>
 <li><strong>Optional loopback</strong> (<strong>Inferred</strong>): VOC output fed back as input to build
    a sprite/overlay layer.</li>
 </ol>
+<p>Typical education use: live camera / tape / laserdisc as the picture, Apple
+text or graphics on top.</p>
+<h4 id="gssquared-camera-not-hardware-genlock">GSSquared: camera (not hardware genlock)<a class="headerlink" href="#gssquared-camera-not-hardware-genlock" title="Permanent link">&para;</a></h4>
+<p>Do <strong>not</strong> slave the 14M clock to the camera. GSSquared stays at Apple NTSC
+frame rate (~59.9227 Hz, <code>16688154</code> ns/frame). The camera is sampled once per
+Apple frame.</p>
+<p><strong>Host capture</strong> is SDL3 camera (<code>SDL_OpenCamera</code> / <code>SDL_AcquireCameraFrame</code> /
+<code>SDL_ReleaseCameraFrame</code>). HDMI grabbers show up as cameras. A <code>.mp4</code> is a
+decoder, not this API. First device, native spec closest to <strong>640×480</strong> at
+60 Hz or 59.94 Hz (<code>60000/1001</code>). No picker. Web/emscripten has no camera.</p>
+<p><code>SDL_CameraSpec</code> lets software <strong>request</strong> a rate as
+<code>framerate_numerator</code> / <code>framerate_denominator</code>. <code>SDL_OpenCamera</code> picks the
+<strong>closest hardware mode</strong>. SDL will not drop or duplicate frames to hit the
+request; <code>SDL_GetCameraFormat</code> is the actual rate. <code>SDL_AcquireCameraFrame</code> is
+non-blocking. Common menus: 30/1, 60/1, 60000/1001 (59.94). Almost nothing
+offers 59.9226. HDMI capture follows the <em>source</em>, not the spec.</p>
+<p><strong>59.9227 vs source rate is a queue, not a clock:</strong></p>
+<table>
+<thead>
+<tr>
+<th>Source</th>
+<th>vs Apple frame</th>
+<th>Policy</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>60.00</td>
+<td>~0.13% fast (one extra frame ~every 13 s)</td>
+<td>Drain to latest; drop extras</td>
+</tr>
+<tr>
+<td>59.94</td>
+<td>~0.03% fast</td>
+<td>Same, rarer</td>
+</tr>
+<tr>
+<td>30</td>
+<td>half rate</td>
+<td>Hold last frame for two Apple frames</td>
+</tr>
+</tbody>
+</table>
+<p>Each <code>compose_output</code>, acquire until empty, keep the newest surface, blit as
+base. If nothing new, reuse last. Do not stall the emu waiting for the camera.
+<code>$C0B0</code> VideoDetected / GenLocked mean “device open and permitted” / “got a
+frame recently,” not true H/V lock.</p>
+<p>The camera stays open while the VOC is installed. Frames are acquired only
+when genlock is on, 640×400 is off, and some dissolve would show video (key
+on with <code>KeyDissolve</code> &gt; 0, or <code>NonKeyDissolve</code> &gt; 0). Cold-start <code>$C0B3=$00</code>
+so both dissolves are 100% graphics until guest software writes a mix.
+macOS camera permission applies (<code>NSCameraUsageDescription</code>); denied
+permission or unplug does not stall — overlay simply does not run.</p>
+<p><strong>Compositor:</strong> Mega II exclusive yields unless 640×400 is on. Camera <code>base</code>
+into the bordered content hole; Mega II <code>overlay</code>. Overlay-active forces the
+RGB color engine so the key sees VGC DAC palette values, not NTSC/GS-composite
+decode.</p>
+<h4 id="gssquared-chroma-key-shader">GSSquared: chroma-key shader<a class="headerlink" href="#gssquared-chroma-key-shader" title="Permanent link">&para;</a></h4>
+<p>Keying is <strong>shader-only</strong>. No CPU <code>RenderReadPixels</code> path, no classic-renderer
+fallback. Without an SDL GPU renderer (Metal / D3D12 / Vulkan) the overlay
+does not mix: opaque Apple or skip-Apple only. A second CPU implementation
+would be unused on every shippable host and doubles the mix logic.</p>
+<p><strong>Pass:</strong> not a CRT-style post. Camera is already the opaque dest (possibly
+into <code>scene_target</code> if the CRT shader is on). Bind a VOC <code>GpuFragmentPass</code>
+for the Mega II overlay blit, then unbind. One sampler: the Apple texture
+being drawn. Camera is not sampled. CRT still runs later on the whole scene.</p>
+<p><strong>Fragment job:</strong> RGB unchanged; rewrite alpha; <code>SDL_BLENDMODE_BLEND</code>
+(<code>src * a + dest * (1 - a)</code>).</p>
+<table>
+<thead>
+<tr>
+<th>Condition</th>
+<th>Dissolve</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>$C0B5</code> bit 6 set and pixel matches key</td>
+<td><code>KeyDissolve</code> (<code>$C0B3[2:0]</code>)</td>
+</tr>
+<tr>
+<td>else</td>
+<td><code>NonKeyDissolve</code> (<code>$C0B3[6:4]</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>Match is RGB444 from <code>$C0B4</code> (green/blue nibbles) and <code>$C0B5[3:0]</code> (red).
+Palette RGB is <code>n &lt;&lt; 4 | n</code> (<code>n * 17</code>). A pixel matches if each 8-bit
+channel is within <strong>20</strong> of that reconstructed key. Alpha is
+<code>a = ((7 - d) * 255) / 7</code> (<code>0</code> = opaque graphics, <code>7</code> = full video).</p>
+<p><strong>Sampling:</strong> key at Apple texel size (1:1 TARGET, nearest). Then blit that
+RGBA with the normal dest scale (<code>LINEAR</code> / FUZZ or <code>PIXELART</code>). Linear on
+the keyed pass itself would filter 640 dither into mid-grays that miss the
+key. Scaling after the compare keeps punch-through and the FUZZ look.</p>
+<p><strong>Uniforms</strong> (16-byte padded cbuffer, same SDL GPU layout as CRT/NTSC):</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>key_rgb</code></td>
+<td><code>(nibble * 17) / 255</code></td>
+</tr>
+<tr>
+<td><code>slop</code></td>
+<td><code>20 / 255</code></td>
+</tr>
+<tr>
+<td><code>key_alpha</code> / <code>nonkey_alpha</code></td>
+<td>precomputed <code>((7-d)*255/7)/255</code></td>
+</tr>
+<tr>
+<td><code>key_on</code></td>
+<td>0 or 1</td>
+</tr>
+</tbody>
+</table>
+<p><strong>C++ shortcuts (no shader):</strong> key off and NonKey = 0 → ordinary opaque blit;
+key off and NonKey = 7 → skip Apple (100% video); key on and both dissolves
+0 → opaque blit.</p>
+<p><strong>Assets:</strong> <code>assets/shaders/voc.frag.hlsl</code> (TEXCOORD0/TEXCOORD1, cbuffer
+space3, texture space2). Commit <code>voc.frag.metal</code> from
+<code>scripts/compile_shaders_macos.sh voc</code>; <code>voc.frag.dxil</code> / <code>.spv</code> from
+Windows <code>scripts/compile_crt_shader.sh all voc</code>.</p>
+<p><strong>Out of scope:</strong> enhanced dissolve, analog YUV key, hue/sat, two-texture
+mix (camera is already dest).</p>
 <h3 id="56-dual-monitor-mode">5.6 Dual-Monitor Mode<a class="headerlink" href="#56-dual-monitor-mode" title="Permanent link">&para;</a></h3>
 <p><strong>Inferred:</strong></p>
 <ul>
@@ -4356,6 +4677,13 @@ scan-byte format.</p>
 </ul>
 <p><strong>Implemented in KEGS:</strong> Single emulator window; no dual physical monitor
 support.</p>
+<p><strong>GSSquared:</strong> Display → Card Monitor. <strong>Primary</strong> is the KEGS-style single
+window (VOC exclusive/overlay on the Apple window). <strong>Separate</strong> opens an extra
+window as the VOC monitor: 640×400 exclusive, or camera base + Mega II overlay,
+or opaque Mega II pass-through. The Apple window keeps Mega II (<code>overlay_active</code>
+is cleared while composing primary). Extra outputs cannot sample another
+window's SDL textures; <code>render_frame</code> copies into that output's upload texture
+and runs its own VOC chroma-key shader.</p>
 <hr />
 <h2 id="6-initialization-and-detection">6. Initialization and Detection<a class="headerlink" href="#6-initialization-and-detection" title="Permanent link">&para;</a></h2>
 <h3 id="61-interlace-mode-init">6.1 Interlace Mode Init<a class="headerlink" href="#61-interlace-mode-init" title="Permanent link">&para;</a></h3>
@@ -4385,8 +4713,8 @@ c0b5:80       ; InterlaceEnable
 </tr>
 <tr>
 <td><code>$C0B3</code></td>
-<td><code>$07</code></td>
-<td></td>
+<td><code>$07</code> hardware / <code>$00</code> GSSquared</td>
+<td>Hardware punch-through; GSSquared idle until guest mixes</td>
 </tr>
 <tr>
 <td><code>$C0B4</code></td>
@@ -4534,6 +4862,11 @@ or Second Sight signatures.</p>
 <li>Apple IIgs Technical Note #70 (Fast Graphics Hints) — VOC video timing independence</li>
 <li>Apple II Video Overlay Card product description (discontinued Apple hardware)</li>
 <li>KEGS <code>doc/README.kegs.txt</code>, <code>doc/CHANGES.txt</code></li>
+</ul>
+<h2 id="11-todo-list">11. Todo List<a class="headerlink" href="#11-todo-list" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Build the shader on windows and linux</li>
+<li>Need UI for selecting the video source to overlay/mix</li>
 </ul>
 
 

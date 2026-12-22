@@ -1,0 +1,4993 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+        <link rel="prev" href="../BazFastDriver/">
+      
+      
+        <link rel="next" href="../HostFST/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>ProDOS 8 Host Files - GSSquared Documentation</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#prodos-8-host-files" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="GSSquared Documentation" class="md-header__button md-logo" aria-label="GSSquared Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            GSSquared Documentation
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              ProDOS 8 Host Files
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="green"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/jawaidbazyar2/gssquared" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jawaidbazyar2/gssquared
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../Documentation/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Overview
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../Roadmap/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Roadmap
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+  User Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../AppleIIe/" class="md-tabs__link">
+          
+  
+  
+  Supported Systems
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../Cards_UthernetII/" class="md-tabs__link">
+          
+  
+  
+  Cards & Devices
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../CPUs/" class="md-tabs__link">
+          
+  
+  
+  Internals
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../UserInterface/" class="md-tabs__link">
+          
+  
+  
+  Misc
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../DevelopLog/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Development Journal
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="GSSquared Documentation" class="md-nav__button md-logo" aria-label="GSSquared Documentation" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    GSSquared Documentation
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/jawaidbazyar2/gssquared" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    jawaidbazyar2/gssquared
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Documentation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    User Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting Started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Features/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Test Suites
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Menus/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Menus
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Select/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Selecting a System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CommandLine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command Line
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../OSD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    On Screen Display (OSD)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../KeyboardShortcuts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using a Keyboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Mouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using a Mouse
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Joysticks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Joysticks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Displays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Displays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage & Disks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BlankFloppy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Blank Disk Images
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#build-and-launch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build and launch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#user-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        User contract
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="User contract">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#scope-and-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scope and limits
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration-and-ownership" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration and ownership
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration and ownership">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#live-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Live changes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#code-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Code boundaries
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#future-worker-integration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Future worker integration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bazfast-3-firmware-and-io" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BazFast 3 firmware and I/O
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="BazFast 3 firmware and I/O">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#register-allocation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Register allocation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#slot-rom-layout-and-native-calls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Slot ROM layout and native calls
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#kernel-recognition" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Kernel recognition
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Kernel recognition">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#bazfast-device-count" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BazFast device count
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#automatic-installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Automatic installation
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Automatic installation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#iigs-memory-mapping" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        IIgs memory mapping
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#firmware-maintenance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Firmware maintenance
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mli-dispatch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MLI dispatch
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="MLI dispatch">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#phase-5a-volume-identity-and-enumeration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 5A — volume identity and enumeration
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#paths-and-prefixes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Paths and prefixes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#file-operations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        File operations
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="File operations">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#references-and-file-levels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References and file levels
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#directory-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Directory files
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#space-reported-by-catalog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Space reported by CATALOG
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#host-data-and-metadata" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Host data and metadata
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#host-safety-and-failures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Host safety and failures
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification-and-rollout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification and rollout
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Verification and rollout">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#results-through-phase-6b" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results through Phase 6B
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproducing-the-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproducing the checks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#manual-checks-for-live-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Manual checks for live changes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#acceptance-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Acceptance plan
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bazfast-regression-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BazFast regression tests
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remaining-compatibility-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remaining compatibility questions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#implementation-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Implementation references
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HostFST/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Host FST
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SerialConnections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial & Parallel
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Serial_Modem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial / Modem
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Play in the Browser
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ConfigEditor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Config Editor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ConfigFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing Config Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Gs2Pack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GS2 Packs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProtocolHandlers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    File Types & URLs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UsingTheDebugger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported Systems
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Supported Systems
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIe/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIc/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIc
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIgs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple III
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility (II/IIe/IIc)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CompatibilityGS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compatibility (IIgs)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cards & Devices
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Cards & Devices
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_UthernetII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Uthernet II
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_SuperSerial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Super Serial Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_AppleMouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Mouse III
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Parallel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parallel Interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_VOC/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Overlay Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_SecondSight/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Second Sight
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Mockingboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard (user)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Videx/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Videx VideoTerm
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_VIDHD/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VIDHD
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Cards_Clock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clock cards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DiskII/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Disk II
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SmartPort/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SmartPort
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../IWM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IWM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProDOS_Block/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS Block
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleMouse/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Mouse Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleMemoryExpansionCard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple Memory Expansion
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Mockingboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Ensoniq5503/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ensoniq ES5503
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MIDI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MIDI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Networking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Networking
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Parallel/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parallel Port
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SCC8530_Serial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serial (SCC8530)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Clock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clock Card
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Thunderclock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thunderclock
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../GSClockBatteryRAM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GS Clock & Battery RAM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../VideoTerm/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Term
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EpsonMX80/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Epson MX-80
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Imagewriter/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Imagewriter
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PrinterEmulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Printer emulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ADB/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ADB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Joyport/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Joyport
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WDM/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    WDM
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Internals
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CPUs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPUs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../65816/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    65816
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MMU/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MMU
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgs-Memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apple IIgs Memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HiRes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hi-Res Graphics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DoubleHiRes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Double Hi-Res
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DisplayNG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display (Next Gen)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DisplayPP/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Display (Post-Processing)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../VideoScanner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Video Scanner
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PAL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PAL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../XRGB/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    XRGB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../C800-CFFF/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C800-CFFF
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runloop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run Loop
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppCallbacks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    App Callbacks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PowerOnStates/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Power-On States
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AppleIIgsDiagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    IIgs Diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Tracing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tracing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MockingboardBugAnalysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mockingboard Bug Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CPURefactor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPU Refactor Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../StateRefactor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    State Refactor Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    UI Notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Misc
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Misc
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UserInterface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User Interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ControlOverlay/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Control Overlay
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Clipboard/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clipboard
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SaveAndRestore/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Save & Restore State
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Debugger/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DevelopLog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development Journal
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#build-and-launch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build and launch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#user-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        User contract
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="User contract">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#scope-and-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scope and limits
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#configuration-and-ownership" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Configuration and ownership
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Configuration and ownership">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#live-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Live changes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#code-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Code boundaries
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#future-worker-integration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Future worker integration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bazfast-3-firmware-and-io" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BazFast 3 firmware and I/O
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="BazFast 3 firmware and I/O">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#register-allocation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Register allocation
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#slot-rom-layout-and-native-calls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Slot ROM layout and native calls
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#kernel-recognition" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Kernel recognition
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Kernel recognition">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#bazfast-device-count" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BazFast device count
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#automatic-installation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Automatic installation
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Automatic installation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#iigs-memory-mapping" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        IIgs memory mapping
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#firmware-maintenance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Firmware maintenance
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mli-dispatch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MLI dispatch
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="MLI dispatch">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#phase-5a-volume-identity-and-enumeration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Phase 5A — volume identity and enumeration
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#paths-and-prefixes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Paths and prefixes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#file-operations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        File operations
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="File operations">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#references-and-file-levels" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        References and file levels
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#directory-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Directory files
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#space-reported-by-catalog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Space reported by CATALOG
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#host-data-and-metadata" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Host data and metadata
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#host-safety-and-failures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Host safety and failures
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification-and-rollout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification and rollout
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Verification and rollout">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#results-through-phase-6b" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Results through Phase 6B
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reproducing-the-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproducing the checks
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#manual-checks-for-live-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Manual checks for live changes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#acceptance-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Acceptance plan
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bazfast-regression-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BazFast regression tests
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remaining-compatibility-questions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remaining compatibility questions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#implementation-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Implementation references
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="prodos-8-host-files">ProDOS 8 host files<a class="headerlink" href="#prodos-8-host-files" title="Permanent link">&para;</a></h1>
+<p><strong>ProDOS 8 <code>/HOST</code> is available only on macOS in this release.</strong> On Windows and Linux, <code>CATALOG /HOST</code> cannot access the shared folder, whether you boot ProDOS 8 directly or launch BASIC.SYSTEM from GS/OS. On the IIgs, you can use <a href="../HostFST/">GS/OS Host FST</a> to copy files to a ProDOS disk image before starting BASIC.SYSTEM.</p>
+<p>On macOS, open <strong>F4 → Connections → Host Folder</strong> on an enhanced IIe or IIgs. Click the pathname to choose the shared directory. GS/OS and ProDOS 8 have independent access settings. Both default to <strong>Read/Write</strong>, so guest software can change or delete real files in the selected directory.</p>
+<table>
+<thead>
+<tr>
+<th>Guest</th>
+<th>Current requirements</th>
+<th>Guest volume</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ProDOS 8</td>
+<td>Enhanced IIe or IIgs (ROM 01 or 03), BazFast 3 in slot 7, visible slot ROM and a <a href="#kernel-recognition">recognized kernel</a></td>
+<td><code>/HOST</code></td>
+</tr>
+<tr>
+<td>GS/OS</td>
+<td>IIgs with the guest <a href="../HostFST/">Host FST</a> installed</td>
+<td><code>:Host</code></td>
+</tr>
+</tbody>
+</table>
+<p>On macOS, the panel shows both preferences on either machine. On Windows and Linux, the IIgs panel shows only the GS/OS selector and the enhanced IIe has no Host Folder card. Selecting a mode does not add missing hardware or install guest software. With the IIgs default of 32 BazFast units, ProDOS 2.4.3 fills all 14 device entries on both stock IIgs configurations. Use <code>CATALOG /HOST</code> in BASIC.SYSTEM. The adapter leaves every native unit in place, so a slot/drive picker may omit the share. See <a href="#verification-and-rollout">verification and rollout</a> for the tested combinations and remaining checks.</p>
+<p>For a logical slot and drive, select <strong>8</strong> under <a href="../ConfigFiles/#bazfast-smartport-units">F4 → Connections → BazFast 3 → SmartPort units</a> and reboot. This frees S3D1 for <code>/HOST</code> on the stock IIgs with ProDOS 2.4.3. Access remains file-level. Choose <strong>32</strong> to let GS/OS discover units beyond eight.</p>
+<h3 id="build-and-launch">Build and launch<a class="headerlink" href="#build-and-launch" title="Permanent link">&para;</a></h3>
+<p>On macOS, <a href="../CMakeLists.txt">CMake</a> builds the C++ adapter into <code>gs2_devices_hostfst</code>. The <a href="../assets/roms/cards/pdblock3/pdblock3.rom">BazFast 3 ROM</a> includes the ProDOS 8 wrapper. Building GSSquared requires neither Merlin32 nor the firmware source tree.</p>
+<p>At launch the adapter uses the saved ProDOS 8 access setting. Changes accepted in F4 take effect immediately and persist across launches.</p>
+<h2 id="user-contract">User contract<a class="headerlink" href="#user-contract" title="Permanent link">&para;</a></h2>
+<p>With the ProDOS 8 requirements above met and access enabled, boot an ordinary ProDOS disk and use the configured Host Folder as <code>/HOST</code>. No additional card, boot-disk changes or guest software installation are required. A write-protected boot disk works. In BASIC.SYSTEM, try this on a writable share with no existing <code>WORK</code> directory.</p>
+<pre><code class="language-basic">CATALOG /HOST
+CREATE /HOST/WORK,TDIR
+PREFIX /HOST/WORK
+10 PRINT &quot;HELLO FROM PRODOS&quot;
+SAVE HELLO
+CATALOG
+</code></pre>
+<p>The host now contains <code>WORK/HELLO</code> with an Applesoft program in its data fork. After a cold boot, use <code>LOAD /HOST/WORK/HELLO</code> and <code>RUN</code>. The corresponding GS/OS pathname is <code>:Host:WORK:HELLO</code>. Finder may need a refreshed directory view.</p>
+<p>The design follows AppleShare's file-level model. Intercept calls to the ProDOS Machine Language Interface (MLI), translate requests for the shared folder and leave native volumes under ProDOS control. An explicit <code>RENAME</code> becomes a host rename. A failed directory read can never imply a deletion.</p>
+<h3 id="scope-and-limits">Scope and limits<a class="headerlink" href="#scope-and-limits" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The enhanced IIe tests cover 1.1.1, 1.9, 2.0.3, 2.4.2 and 2.4.3. The IIgs tests cover standalone 2.4.3 on ROM 01 and ROM 03. Other standalone versions on the IIgs still need qualification.</li>
+<li>Provide one local volume. AppleTalk protocols, AppleShare login, network printing, Workstation Card firmware and network boot are outside scope. Leave network call <code>$42</code> alone.</li>
+<li>BazFast 3 provides the firmware and I/O registers. ProDOS can list <code>/HOST</code> under a logical slot and drive. The share consumes no BazFast block device or SmartPort unit. It has no boot blocks, allocation bitmap, disk image or background mirror. Disk copiers, formatters, direct driver calls and software requiring physical directory pointers cannot operate on the share. Existing disk devices retain their normal behavior.</li>
+<li>The IIgs GS/OS FST installation and WDM <code>$FF</code> contract remain unchanged. P8 operates independently of that installation. GS/OS host access remains independent of BazFast. Browser builds remain out of scope.</li>
+</ul>
+<h2 id="configuration-and-ownership">Configuration and ownership<a class="headerlink" href="#configuration-and-ownership" title="Permanent link">&para;</a></h2>
+<p>The <a href="../src/ui/SerialPortsOSD.cpp">Connections panel</a> uses the OSD speed selector’s <code>FaceButton</code> widget. Each OS has one row of three connected segments with a green outline and underline on the selected mode. The entire pathname row highlights on hover. If the text is cropped, a heads-up message shows the full path. The cursor stays unchanged. Clicking anywhere on the row opens the native folder picker. Canceling leaves the selection unchanged.</p>
+<p><a href="../src/util/SystemSettings.cpp">SystemSettings</a> stores one application-wide directory and two modes in <code>system_settings.toml</code>. The following values represent the defaults.</p>
+<pre><code class="language-toml">[host_fst]
+dir = &quot;&quot;
+gsos = &quot;rw&quot;
+prodos8 = &quot;rw&quot;
+</code></pre>
+<p>An empty <code>dir</code> resolves to <code>~/Documents/GS2HostFiles</code> on macOS. Create that directory as needed and keep machine configurations in the separate <code>~/Documents/GSSquared</code> directory. If preparation fails, leave access unavailable. Never fall back to sharing all of Documents. Preserve explicit paths, including those from older installations. A missing mode defaults to <code>rw</code>. An unrecognized mode selects Off.</p>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Behavior for the selected OS</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Off</strong></td>
+<td>Keep the folder selection. Leave P8 interception dormant or report the GS/OS volume offline, as appropriate. Deny file access even if a guest issues a direct FST request.</td>
+</tr>
+<tr>
+<td><strong>Read only</strong></td>
+<td>Allow catalogs, metadata queries and reads. Report write protection and reject mutations, including changes to resource forks and metadata.</td>
+</tr>
+<tr>
+<td><strong>Read/write</strong></td>
+<td>Allow changes within host permissions and guest file access rules. Explain that changes affect real files.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="live-changes">Live changes<a class="headerlink" href="#live-changes" title="Permanent link">&para;</a></h3>
+<p><a href="../src/ui/OSD.cpp">The OSD</a> sends picker results to the main thread. <a href="../src/devices/hostfst/hostfst.cpp">The host service</a> checks open references between guest operations, after any synchronous GS/OS worker call has finished. Check the current state when the picker returns because the guest may have opened a file while the dialog was visible.</p>
+<table>
+<thead>
+<tr>
+<th>Request</th>
+<th>Busy condition</th>
+<th>Effect on success</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Select the same mode or equivalent folder</td>
+<td>None</td>
+<td>Leave the session untouched.</td>
+</tr>
+<tr>
+<td>Off → Read Only or Read/Write</td>
+<td>None</td>
+<td>Validate the folder and enable the selected adapter. P8 waits for a safe installation point.</td>
+</tr>
+<tr>
+<td>Read Only → Read/Write</td>
+<td>None</td>
+<td>Allow new writable opens. Existing readers keep their original rights.</td>
+</tr>
+<tr>
+<td>Read/Write → Read Only</td>
+<td>The selected OS has a writable host reference</td>
+<td>Keep existing readers and directory snapshots open. Reject future mutations.</td>
+</tr>
+<tr>
+<td>Either enabled mode → Off</td>
+<td>The selected OS has an open host file or directory</td>
+<td>Detach the P8 hook or take the GS/OS volume offline. Preserve the selected folder.</td>
+</tr>
+<tr>
+<td>Select a different folder</td>
+<td>Either OS has an open host file or directory</td>
+<td>Validate the new directory, switch the shared root, clear the P8 host prefix and remount the enabled GS/OS service. Preserve both modes.</td>
+</tr>
+</tbody>
+</table>
+<p>A mode change checks only the affected OS. Native disk files and a host prefix alone never block a change. ProDOS <code>OPEN</code> has no requested access field. A regular file opened writable counts as a writer even before the first <code>WRITE</code>. A latched P8 stack pointer awaiting dispatch or a pending native continuation also blocks detachment or a folder switch until the call finishes.</p>
+<p>On refusal, show a heads-up message identifying the conflict, preserve the current selection and references, and leave the saved settings unchanged. The user can retry after closing the affected files. Never queue a refused change or force-close those files. Successful changes require no guest reboot. The guest may need to reopen a directory to see its new contents.</p>
+<p><strong>GS/OS enforcement.</strong> The <a href="../src/devices/hostfst/host_common.c">shared dispatch guard</a> returns <code>networkError</code> (<code>$88</code>) for ordinary requests while offline. In Read Only it rejects create, destroy, rename, metadata and backup-bit changes, write, set EOF, format and erase with <code>drvrWrtProt</code> (<code>$2B</code>). Explicit write opens return <code>invalidAccess</code> (<code>$4E</code>). An open that permits read-only fallback receives a reader. File information masks write, rename and destroy access. GS/OS access rules are independent of the pinned P8 root and P8 file references.</p>
+<h3 id="code-boundaries">Code boundaries<a class="headerlink" href="#code-boundaries" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../src/devices/pdblock3/pdblock3.cpp">BazFast 3</a></td>
+<td>Initialize the adapter after installing the controller ROM. Continue to handle native disk commands.</td>
+</tr>
+<tr>
+<td><a href="../src/devices/hostfst/hostfst.cpp">Host device</a></td>
+<td>Resolve the configured folder for both operating systems. Own the GS/OS worker and remount logic.</td>
+</tr>
+<tr>
+<td><a href="../src/devices/hostfst/hostfst_engine.cpp">Engine adapter</a></td>
+<td>Bind the GS/OS engine to CPU and memory state.</td>
+</tr>
+<tr>
+<td><a href="../src/devices/hostfst/host_common.h">Common helpers</a></td>
+<td>Share type inference, FinderInfo encoding and decoding, ProDOS date conversion and text translation.</td>
+</tr>
+<tr>
+<td><a href="../src/devices/hostfst/p8/p8host.cpp">P8 adapter</a> and <a href="#firmware-maintenance">firmware</a></td>
+<td>Install the MLI hook, handle the slot registers, validate guest buffers, route calls and manage prefixes and open references.</td>
+</tr>
+<tr>
+<td><a href="../src/devices/hostfst/p8/p8unit.hpp">P8 unit</a></td>
+<td>Allocate and maintain the PFI-style logical device in ProDOS.</td>
+</tr>
+<tr>
+<td><a href="../src/devices/hostfst/p8/p8files.hpp">P8 files</a> and <a href="../src/devices/hostfst/p8/p8write.hpp">writes</a></td>
+<td>Resolve paths relative to open directory descriptors, encode directory streams and apply native filesystem changes.</td>
+</tr>
+<tr>
+<td><a href="../src/devices/hostfst/host_fst.c">GS/OS handler</a> and <a href="../src/devices/hostfst/win32_host_fst.c">Windows handler</a></td>
+<td>Keep GS/OS call classes, parameter blocks, forks and open-file state private to the FST.</td>
+</tr>
+</tbody>
+</table>
+<p>P8 I/O runs synchronously on the emulator thread. The adapter owns its root descriptor and open files. The GS/OS worker depends on the GS/OS engine bindings. P8 uses the shared date decoder on MLI values directly, leaving memory reads to each adapter. A TXT file with auxiliary type zero now uses the same <code>TEXTpdos</code> FinderInfo signature as GS/OS.</p>
+<h3 id="future-worker-integration">Future worker integration<a class="headerlink" href="#future-worker-integration" title="Permanent link">&para;</a></h3>
+<p>The current GS/OS backend has global <code>host_root</code>, configuration, engine bindings and a temporary allocation pool. Serialize both adapters through the same service. Give the service sole responsibility for startup and teardown, or use explicit per-session contexts. A GS/OS shutdown during the switch to P8 must not invalidate a live P8 root. Enforce the requesting adapter’s access mode at dispatch and in shared host operations. A single global read-only flag cannot represent both modes. Never retain temporary pool pointers across calls.</p>
+<p>Capture guest input on the emulator thread. Submit bounded requests to the worker, wait synchronously as the existing FST does, then commit results on the emulator thread. The worker must not run guest code or wait for a native MLI continuation. Release all temporary storage on success, error and pass-through.</p>
+<h2 id="bazfast-3-firmware-and-io">BazFast 3 firmware and I/O<a class="headerlink" href="#bazfast-3-firmware-and-io" title="Permanent link">&para;</a></h2>
+<p>Redirect the ProDOS jump at <code>$BF00</code> to a 65C02 wrapper in BazFast 3's existing slot ROM. The wrapper communicates through ordinary slot I/O. BazFast reads the guest stack, inline command and parameter list through the MMU. This retains the before/after structure of <a href="https://github.com/ksherlock/host-fst/blob/HEAD/atinit.aii">Sherlock’s ATINIT</a> while replacing its WDM calls and disk-based installer.</p>
+<p><a href="../src/cpus/base_6502.cpp">The CPU batch loop</a> keeps registers local while executing instructions. The controller must never read or modify live PC, SP, A or flags through <code>cpu_state</code>. Firmware supplies the stack pointer and native result explicitly and handles all control flow. No CPU changes, instruction-fetch traps, return breakpoints, forced single-stepping or 65C02 WDM extensions are required. A synchronous I/O write completes its work before the wrapper reads the answer, even within one batch.</p>
+<h3 id="register-allocation">Register allocation<a class="headerlink" href="#register-allocation" title="Permanent link">&para;</a></h3>
+<p>For slot s (1–7), the I/O base is <code>$C080 + s × $10</code>. The <a href="../src/devices/pdblock3/pdblock3.hpp">existing controller map</a> uses offsets <code>$0–$5</code> for command reset, byte submission, execution, error and two status bytes. Preserve <code>$6–$7</code> for the defined SmartPort command addresses. The current adapter uses offsets <code>$8–$F</code> in slot 7. Slot 5 addresses illustrate future relocation. Supporting other slots requires deriving both register addresses and firmware operands from the actual slot.</p>
+<table>
+<thead>
+<tr>
+<th>Offset</th>
+<th>Slot 5 / Slot 7</th>
+<th>Register</th>
+<th>Direction and meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>$8</code></td>
+<td><code>$C0D8 / $C0F8</code></td>
+<td><code>HOST_SP</code></td>
+<td>Write the 8-bit stack pointer at wrapper entry, before any wrapper pushes.</td>
+</tr>
+<tr>
+<td><code>$9</code></td>
+<td><code>$C0D9 / $C0F9</code></td>
+<td><code>HOST_HEAD</code></td>
+<td>Write to dispatch one validated MLI frame using the latched SP.</td>
+</tr>
+<tr>
+<td><code>$A</code></td>
+<td><code>$C0DA / $C0FA</code></td>
+<td><code>HOST_TAIL</code></td>
+<td>Write native A on return from a combined call. Merge only the matching pending request.</td>
+</tr>
+<tr>
+<td><code>$B</code></td>
+<td><code>$C0DB / $C0FB</code></td>
+<td><code>HOST_RESULT</code></td>
+<td>Read the final P8 result byte for a handled or completed call.</td>
+</tr>
+<tr>
+<td><code>$C</code></td>
+<td><code>$C0DC / $C0FC</code></td>
+<td><code>HOST_ACTION</code></td>
+<td>Read <code>$00</code> for native pass-through, <code>$01</code> for handled or <code>$02</code> for native call with completion.</td>
+</tr>
+<tr>
+<td><code>$D</code></td>
+<td><code>$C0DD / $C0FD</code></td>
+<td><code>HOST_MLI_LO</code></td>
+<td>Read the saved native dispatcher address, low byte.</td>
+</tr>
+<tr>
+<td><code>$E</code></td>
+<td><code>$C0DE / $C0FE</code></td>
+<td><code>HOST_MLI_HI</code></td>
+<td>Read the saved native dispatcher address, high byte.</td>
+</tr>
+<tr>
+<td><code>$F</code></td>
+<td><code>$C0DF / $C0FF</code></td>
+<td><code>HOST_CONFIG</code></td>
+<td>Read interface version in bits 7–4 (initially 1), installed flag in bit 2 and P8 mode in bits 1–0 (0 off, 1 read only, 2 read/write). Reserve bit 3.</td>
+</tr>
+</tbody>
+</table>
+<p>Reads have no side effects. Only writes to command registers can initiate work. Require a fresh SP for each head, consume it once and reject stale or out-of-order commands. An unmatched tail cannot trigger an operation. Reset clears pending state. Enforce activation, memory checks, root containment and permissions even for direct register writes. Keep state separate from BazFast's block command buffer, error and status bytes. Native ProDOS can issue disk commands between head and tail.</p>
+<h3 id="slot-rom-layout-and-native-calls">Slot ROM layout and native calls<a class="headerlink" href="#slot-rom-layout-and-native-calls" title="Permanent link">&para;</a></h3>
+<p>BazFast calls <code>init_p8_host</code> with its slot and ROM. The adapter checks the wrapper entry and native call sites in the loaded ROM. With an older or incompatible ROM it leaves the ProDOS vector alone. Only the in-memory copy for this controller changes. The native <code>JMP</code> and <code>JSR</code> operands are patched to the kernel’s original entry at installation. For a combined call, the adapter places the command and parameter pointer at <code>$C79C–$C79E</code> immediately after the <code>JSR</code>. ProDOS reads those bytes as inline parameters and returns to the wrapper’s tail. No resident guest RAM is allocated.</p>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Firmware sequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Entry</td>
+<td>Save caller state, derive the original SP accounting for all pushes, write <code>HOST_SP</code>, trigger <code>HOST_HEAD</code> and read <code>HOST_ACTION</code>. Protect the handoff against interrupts without leaving interrupts masked across a native call.</td>
+</tr>
+<tr>
+<td>Native</td>
+<td>Restore entry state and jump directly to the saved dispatcher with the caller's original frame.</td>
+</tr>
+<tr>
+<td>Handled</td>
+<td>Advance the caller's stacked return address by three, retrieve <code>HOST_RESULT</code>, restore registers, set result flags and execute <code>RTS</code>.</td>
+</tr>
+<tr>
+<td>Combined</td>
+<td>Advance the caller's return address by three once. Restore native entry state and issue the slot-page <code>JSR</code> with the three inline bytes. Preserve native status and registers on return, write native A to <code>HOST_TAIL</code>, then return the merged result via <code>RTS</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Verify that native A and carry agree for every combined call before relying on A alone. Protect the pending inline bytes and completion state from nested calls. If a second call cannot be safely accommodated, return the appropriate busy error without overwriting the outer frame. Never dispatch through the patched <code>$BF00</code> recursively.</p>
+<h2 id="kernel-recognition">Kernel recognition<a class="headerlink" href="#kernel-recognition" title="Permanent link">&para;</a></h2>
+<p>The installer checks the running global page. The values below came from booting each kernel with its own BASIC.SYSTEM on the enhanced IIe. The byte at <code>$BFFF</code> alone cannot identify a release.</p>
+<table>
+<thead>
+<tr>
+<th>ProDOS</th>
+<th><code>$BFFF</code></th>
+<th>Original <code>$BF00</code> jump</th>
+<th>Final <code>$BF03</code> jump</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.1.1</td>
+<td><code>$01</code></td>
+<td><code>$BFB7</code></td>
+<td><code>$FCE5</code></td>
+</tr>
+<tr>
+<td>1.9</td>
+<td><code>$08</code></td>
+<td><code>$BF4B</code></td>
+<td><code>$FCEC</code></td>
+</tr>
+<tr>
+<td>2.0.3</td>
+<td><code>$23</code></td>
+<td><code>$BF4B</code></td>
+<td><code>$FCC8</code></td>
+</tr>
+<tr>
+<td>2.4.2</td>
+<td><code>$24</code></td>
+<td><code>$BFB7</code></td>
+<td><code>$FC9E</code></td>
+</tr>
+<tr>
+<td>2.4.3</td>
+<td><code>$24</code></td>
+<td><code>$BFB7</code></td>
+<td><code>$FC9C</code></td>
+</tr>
+</tbody>
+</table>
+<p>The <a href="../src/devices/hostfst/p8/p8host.cpp">installer</a> checks both jumps and the dispatcher instructions at <code>$BFB7</code>. On 1.9 and 2.0.3 it also verifies <code>PHP / SEI / JMP $BFB7</code> at <code>$BF4B</code>. Both the pass-through JMP and the combined-call JSR in the private ROM use the saved native entry. Reset restores that target only while the wrapper owns the vector.</p>
+<p>The frame callback and slot visibility handler wait for a populated device table, visible slot ROM and the observed idle value <code>$55</code> at <code>$BF9B</code>. BASIC.SYSTEM can clear the prefix, so a zero at <code>$BF9A</code> is valid. Unknown signatures, including third-party MLI replacements, leave the native vector alone. Other 2.4 releases remain unverified.</p>
+<h3 id="bazfast-device-count">BazFast device count<a class="headerlink" href="#bazfast-device-count" title="Permanent link">&para;</a></h3>
+<p>BazFast defaults to 32 units on the IIgs and 8 on other machines. Changing the selector saves a single override across machines. BazFast returns the same unit count for standard and extended SmartPort STATUS calls to unit zero. GS/OS queries the standard interface during discovery before issuing extended status calls. The setting is independent of host access and the running OS. It changes the next count response without rewriting a running guest’s device table or ejecting media. Direct I/O still uses the controller’s full capacity.</p>
+<h2 id="automatic-installation">Automatic installation<a class="headerlink" href="#automatic-installation" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Observe the guest.</strong> With an open P8 root, check the global page at frame boundaries. Retry when writes to <code>$C006</code> or the IIgs state register <code>$C068</code> expose external slot ROM. This handles applications waiting inside internal ROM between frames. The boot device can be a floppy. Installation requires no SmartPort discovery transaction.</li>
+<li><strong>Check readiness.</strong> Require main RAM at <code>$BF00</code>, the adapter’s visible page at <code>$C700</code>, a valid nonempty native device list, idle MLI and a <a href="#kernel-recognition">recognized dispatcher</a>. Leave unknown vectors untouched and retry at later opportunities. Enabling access at the BASIC prompt can leave the native vector in place until the guest next exposes the slot ROM.</li>
+<li><strong>Install once.</strong> Save the original entry, specialize both native call operands, attempt to register a logical unit and replace the operand at <code>$BF01–$BF02</code> with <code>$C774</code>. A full device list still permits pathname access. The first all-unit <code>ON_LINE</code> can reveal a conflicting native <code>/HOST</code>.</li>
+<li><strong>Track ownership.</strong> While <code>$BF00</code> still jumps to the wrapper, leave the installation in place. If another loader takes over, discard stale handles and saved state without writing the old vector, prefix or device list into its global page. Resume detection for the new kernel.</li>
+<li><strong>Retire safely.</strong> On reset or an accepted Off request, restore the saved target and remove the owned unit only if the wrapper still owns the vector. Reset clears pending state and retires handles. Switching Off releases the root. Switching back on opens the root and resumes detection.</li>
+</ol>
+<h3 id="iigs-memory-mapping">IIgs memory mapping<a class="headerlink" href="#iigs-memory-mapping" title="Permanent link">&para;</a></h3>
+<p>The IIgs FPI controls which fast RAM the CPU sees. Use physical bank zero for the ProDOS global page, stack, parameter lists and data. Require main memory for both reads and writes on every page touched by a request and require I/O and language card shadowing. The Mega II supplies the slot ROM and controller registers. Its internal ROM switch follows the FPI.</p>
+<p>When the adapter writes guest data directly, mirror the changed bytes into Mega II RAM wherever the current shadow register enables it. Check each 1 KiB region separately. This includes directory reads, file buffer preloads, transfer counts and other output parameters. Leave unrelated display bytes intact. The wrapper continues to use 8-bit instructions in the ProDOS 8 environment. Host-only calls preserve the hidden accumulator byte. A combined call retains native MLI behavior.</p>
+<h3 id="firmware-maintenance">Firmware maintenance<a class="headerlink" href="#firmware-maintenance" title="Permanent link">&para;</a></h3>
+<p>The wrapper lives in <code>~/src/gs2_firmware/pdblock3/pd_block3_firmware.a65</code>. To publish a firmware change, run <code>make</code> in that directory. Its Makefile invokes Merlin32 and copies the 2 KiB image into <code>assets/roms/cards/pdblock3/pdblock3.rom</code>. Rebuild GSSquared to refresh its resources. Include the updated ROM in the GSSquared commit.</p>
+<p>The first page assembles at <code>$C800</code> and also maps at <code>$Cn00</code>. The 58-byte wrapper occupies <code>$Cn74–$CnAD</code>. Keep the native operands at <code>$Cn94</code> and <code>$Cn9A</code> and the inline parameters at <code>$Cn9C</code> synchronized with the <a href="../src/devices/hostfst/p8/p8host.cpp">adapter</a>. Preserve <code>sp_entry = pd_entry + 3</code>, the identification bytes at <code>$CnFB–$CnFF</code> and the driver origin at <code>$C900</code>.</p>
+<p>For arbitrary slots, relocate all slot-dependent operands, choose one eligible controller when several are present and verify operation when another card selects its expansion ROM.</p>
+<h2 id="mli-dispatch">MLI dispatch<a class="headerlink" href="#mli-dispatch" title="Permanent link">&para;</a></h2>
+<p>A conventional call is <code>JSR $BF00</code> followed by one command byte and a little-endian parameter-list pointer. The list begins with a parameter count. For a stacked JSR return address R, the command is at R+1, the pointer at R+2 and the continuation at R+4.</p>
+<table>
+<thead>
+<tr>
+<th>Decision</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Native</td>
+<td>Execute the original entry with its original stack, inline parameters, registers and flags. Do not advance the PC or preempt native error handling.</td>
+</tr>
+<tr>
+<td>Host</td>
+<td>Validate the full call, perform the operation, write permitted outputs, consume the two-byte return address exactly once and resume at R+4.</td>
+</tr>
+<tr>
+<td>Combined</td>
+<td>Save a continuation, let ProDOS execute the original call once, then merge results before the caller executes its next instruction.</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Use mapped guest memory access with no speculative I/O reads. Validate the command, list, Pascal strings, return frame, buffer lengths, writable ranges, page protection and address wrapping before host side effects. Snapshot aliased inputs. Validate only what is needed to decide ownership before pass-through.</li>
+<li>On host success return A = 0, carry clear, zero set. On error return the P8 error byte in A, carry set, zero clear. Preserve X, Y, the caller's interrupt state and unrelated CPU state, including the IIgs accumulator high byte. Match native traces for remaining flags, stack wrap and visible MLI globals. Update last-device information only for appropriate successful calls.</li>
+<li>The adapter keeps one pending continuation per instance. Nested dispatch while it is occupied returns <code>$50</code>. A tail without a pending request has no effect. Further qualification should cover interrupts, stack wrap and changes to memory mapping during a native call.</li>
+<li>Unrecognized calls, interrupts, time requests and ordinary disk activity pass through. Calls bypassing the MLI entry are outside the guarantee.</li>
+</ul>
+<h3 id="phase-5a-volume-identity-and-enumeration">Phase 5A — volume identity and enumeration<a class="headerlink" href="#phase-5a-volume-identity-and-enumeration" title="Permanent link">&para;</a></h3>
+<p>Follow the ProDOS Filing Interface (PFI) in Apple's GS/OS 6.0.1 source, under <code>GS.OS/Drivers/ATRam/PFI</code>. The relevant routines are <code>PUN_ROM</code> in <code>PFI_cmdsubs5.aii</code>, <code>hooks4</code> in <code>PFI_cmds2.aii</code>, <code>MOUNT5</code> in <code>PFI_cmds.aii</code>, <code>PDOS_DEVICE</code> in <code>PFI_cmdsubs3.aii</code>, and <code>L_DSP11A</code> and <code>OL_ALL</code> in <code>PFI_cmdsubs1.aii</code>. The adapter implements the normal ProDOS device-list mode for one share. AppleTalk session calls remain outside scope.</p>
+<ul>
+<li>Read <code>DEVCNT</code> at <code>$BF31</code> as the last index, with <code>$FF</code> indicating no devices. The 14 entries at <code>$BF32–$BF3F</code> are <code>DEVLST</code>. Compare only the high nibble to determine occupancy. An empty drive still owns its unit. Try <code>$70 $F0 $60 $E0 $50 $D0 $40 $C0 $30 $20 $A0 $10 $90</code> in order. Reserve slot 3 drive 2 for /RAM and skip slot zero.</li>
+<li>Append the first free unit ORed with <code>$04</code>. Increment <code>DEVCNT</code> and leave the vectors at <code>$BF10–$BF2F</code> unchanged. Store the unadorned assigned unit in <code>DEVNUM</code> at <code>$BF30</code> on successful host calls. If every unit is occupied, retain file access by pathname and omit the device entry and ON_LINE record. Recheck the assignment if an application changes the device list. Only remove the owned entry on teardown.</li>
+<li>A specific <code>ON_LINE</code> masks off the low nibble and returns a zero-padded 16-byte record containing the unit ORed with the name length, followed by <code>HOST</code>. The length and the device-list characteristic both happen to be four. Other specific units pass through.</li>
+<li>Before all-unit <code>ON_LINE</code>, remove the host entry so native ProDOS cannot probe an unassigned vector. Run native enumeration once and restore registration on return, including error returns. On success put the network record first, preserving the native records in their original order, including error responses and the terminator. Never write beyond 256 bytes.</li>
+<li>If all-unit enumeration discovers a native <code>/HOST</code>, leave the native volume in control of the name and omit host registration until a later enumeration clears the conflict. Existing open references retain their original ownership. The adapter relies on application enumeration to discover name collisions. Automatic detection at boot and media change remains a qualification item.</li>
+<li><code>READ_BLOCK</code> and <code>WRITE_BLOCK</code> against the assigned unit return <code>$88</code> (network error), without touching the buffer or host files. Unit zero returns <code>$28</code>. Other units pass through. Reading a directory as a stream remains supported. Utilities that require physical directory blocks cannot catalog or copy this way.</li>
+</ul>
+<h3 id="paths-and-prefixes">Paths and prefixes<a class="headerlink" href="#paths-and-prefixes" title="Permanent link">&para;</a></h3>
+<p>Compare the entire first component case-insensitively. <code>/HOST</code> and <code>/host/</code> select the root. <code>/HOST2</code> is unrelated. Route relative names to the share only while a host prefix is active. Always honor an explicit native volume. Preserve the distinction between no prefix and a root prefix.</p>
+<ul>
+<li>Validate P8 Pascal paths against the target release's limits, including the expanded prefix. Use a 64-byte pathname limit and reserve room for a trailing slash on prefixes. Components are 1–15 ASCII characters starting with a letter, followed by letters, digits or periods. Reject empty interior components, traversal, embedded NULs and host separators. Normalize case for lookup and preserve representable case for display.</li>
+<li><code>SET_PREFIX</code> on a host directory validates it before committing. <code>GET_PREFIX</code> returns the canonical absolute prefix with trailing slash. A native or empty prefix change runs through ProDOS. Discard the host prefix only on success. Failed changes leave the previous prefix usable.</li>
+<li>Keep native prefix storage intact. Verify the active indicator at <code>$BF9A</code> and alternate prefix handling at <code>$BF97</code> against each release. Never put a fabricated pointer into native prefix storage. Restore only state still owned by the adapter. Test native absolute paths while a host prefix is active.</li>
+<li>Resolve both operands of <code>RENAME</code> independently. Pass two native names through, reject mixed volumes, and enforce P8 rename restrictions within the share. No implicit copy/delete. Protect the root, active prefix and open objects from destructive changes.</li>
+</ul>
+<h2 id="file-operations">File operations<a class="headerlink" href="#file-operations" title="Permanent link">&para;</a></h2>
+<p>Counts below exclude the count byte. Use P8 layouts, little-endian fields and 24-bit marks and EOF. Compare layout and error behavior with native P8 for each supported version.</p>
+<table>
+<thead>
+<tr>
+<th>Call</th>
+<th style="text-align: right;">Count</th>
+<th>Required behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>$C0 CREATE</code></td>
+<td style="text-align: right;">7</td>
+<td>Create a new ordinary file or subdirectory exclusively. Apply requested supported metadata. Never truncate an existing name.</td>
+</tr>
+<tr>
+<td><code>$C1 DESTROY</code></td>
+<td style="text-align: right;">1</td>
+<td>Remove exactly the requested file or empty directory after access and busy checks. Never recursively delete.</td>
+</tr>
+<tr>
+<td><code>$C2 RENAME</code></td>
+<td style="text-align: right;">2</td>
+<td>Rename within the allowed directory without replacing an existing target. Handle case-only changes safely or reject them.</td>
+</tr>
+<tr>
+<td><code>$C3 SET_FILE_INFO</code></td>
+<td style="text-align: right;">7</td>
+<td>Update supported access, type, auxiliary type and modification fields. Respect backup-bit rules. Preserve unrelated metadata.</td>
+</tr>
+<tr>
+<td><code>$C4 GET_FILE_INFO</code></td>
+<td style="text-align: right;">10</td>
+<td>Return access, type, auxiliary type, storage type, blocks used, modification and creation dates/times consistent with directory entries.</td>
+</tr>
+<tr>
+<td><code>$C5 ON_LINE</code></td>
+<td style="text-align: right;">2</td>
+<td>Enumerate as described above.</td>
+</tr>
+<tr>
+<td><code>$C6 SET_PREFIX</code>, <code>$C7 GET_PREFIX</code></td>
+<td style="text-align: right;">1</td>
+<td>Maintain the active host or native prefix.</td>
+</tr>
+<tr>
+<td><code>$C8 OPEN</code></td>
+<td style="text-align: right;">3</td>
+<td>Validate the supplied 1 KiB I/O buffer, access and sharing. Allocate a reference only after opening the file or constructing a directory snapshot. Start at mark zero.</td>
+</tr>
+<tr>
+<td><code>$C9 NEWLINE</code></td>
+<td style="text-align: right;">3</td>
+<td>Store mask and match byte per reference. A zero mask disables matching.</td>
+</tr>
+<tr>
+<td><code>$CA READ</code></td>
+<td style="text-align: right;">4</td>
+<td>Copy at most the requested count. Include the matching newline byte. Return the actual count and advance by that amount only. A nonzero read starting at EOF returns <code>$4C</code> with zero transferred. A short final read with data succeeds.</td>
+</tr>
+<tr>
+<td><code>$CB WRITE</code></td>
+<td style="text-align: right;">4</td>
+<td>Write at the current mark, retaining untouched bytes. Extend EOF as needed. Report actual progress even on partial failure. Never silently wrap a 24-bit offset.</td>
+</tr>
+<tr>
+<td><code>$CC CLOSE</code>, <code>$CD FLUSH</code></td>
+<td style="text-align: right;">1</td>
+<td>Close or flush one reference. Reference zero applies file-level rules to both host and native files. Report delayed errors.</td>
+</tr>
+<tr>
+<td><code>$CE SET_MARK</code>, <code>$CF GET_MARK</code></td>
+<td style="text-align: right;">2</td>
+<td>Seek within zero through EOF inclusive or report the current position. A failed seek leaves the mark unchanged.</td>
+</tr>
+<tr>
+<td><code>$D0 SET_EOF</code>, <code>$D1 GET_EOF</code></td>
+<td style="text-align: right;">2</td>
+<td>Resize or report length. Zero-fill growth and clamp a mark beyond a shortened EOF. Reject directory mutation.</td>
+</tr>
+<tr>
+<td><code>$D2 SET_BUF</code>, <code>$D3 GET_BUF</code></td>
+<td style="text-align: right;">2</td>
+<td>Validate and change or return the guest I/O buffer address. Do not expose a host pointer.</td>
+</tr>
+<tr>
+<td><code>$80 READ_BLOCK</code>, <code>$81 WRITE_BLOCK</code></td>
+<td style="text-align: right;">3</td>
+<td>Return <code>$88</code> for the host unit.</td>
+</tr>
+<tr>
+<td><code>$65 QUIT</code></td>
+<td style="text-align: right;">Native</td>
+<td>Flush and retire P8 resources on a valid exit before transferring control. Let ProDOS handle the exit. The call may never return.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="references-and-file-levels">References and file levels<a class="headerlink" href="#references-and-file-levels" title="Permanent link">&para;</a></h3>
+<p>The adapter reserves eight host references in <code>$40–$47</code>, following the GSPlus convention. Qualify the range against native and installed network providers before claiming it. A closed reference in the reserved range returns <code>$43</code>. A native reference always goes to ProDOS, regardless of prefix. Reject a second incompatible open of the same host object, including aliases.</p>
+<p>Each entry holds host identity and handle or directory snapshot, effective permissions, guest I/O buffer address, file level, mark, translation mode, newline mask and match byte. Check alignment, protected pages and overlap with other allocated buffers for <code>OPEN</code> and <code>SET_BUF</code>. Verify interactions with native buffer allocation in both open orders. Do not overwrite native file control blocks.</p>
+<p>Capture LEVEL at open. For <code>CLOSE 0</code> and <code>FLUSH 0</code>, process entries whose opening level is greater than or equal to the current level. Run the native call once as well. Attempt all eligible host entries even after an error. Preserve a native error first, otherwise return the first host error. Do not drop a pending flush error on close.</p>
+<p><strong>Porting detail.</strong> The GSPlus source inspected uses <code>$BFD8</code> for LEVEL. The <a href="https://github.com/markpmlim/ProDOS8/blob/master/MLI.SRC/GLOBALS.S">P8 global layout</a> and <a href="https://mirrors.apple2.org.za/ftp.apple.asimov.net/unsorted/Prodos%20Inside%20And%20Out-2745%20--%20Dennis%20Doms%20and%20Tom%20Weishaar%20--%20%28%20WeLib.org%20%29.pdf#page=197">ProDOS Inside and Out</a> place it at <code>$BF94</code>. Test with deliberately different values in the two locations.</p>
+<h3 id="directory-files">Directory files<a class="headerlink" href="#directory-files" title="Permanent link">&para;</a></h3>
+<p>P8 applications commonly use <code>OPEN</code> and <code>READ</code> to catalog a directory. Build a read-only byte stream at open. Keep it stable through partial reads and seeks. Reopening takes a fresh snapshot. No changes to that stream can propagate back to the host.</p>
+<ol>
+<li>Use the same component and collision rules for enumeration and path lookup. The POSIX adapter scans open directory descriptors with <code>fdopendir</code> so each path component stays anchored to the selected root. Omit hidden metadata, unsupported host objects and unrepresentable names. Never truncate or invent aliases. If names collide under P8 case folding, omit the ambiguous group, reject direct access and report the collision in diagnostics.</li>
+<li>Sort by folded name and collect metadata for visible entries. Surface enumeration failures as errors. Never present a failed scan as an empty directory. Bound both entry count and encoded size before allocation.</li>
+<li>Encode zero-initialized 512-byte blocks. Each starts with four bytes for links followed by thirteen 39-byte entries. The first entry of block zero is a volume header (storage nibble <code>$F</code>) or subdirectory header (<code>$E</code>). Use the final path component for a subdirectory name. Set entry length <code>$27</code>, entries per block <code>$0D</code>, and the visible child count. Encode one block even for an empty directory. For N children the stream length is <code>512 × ceil((N + 1) / 13)</code>.</li>
+<li>Encode names, case bits where supported, access, file and auxiliary types, storage type, block count, 24-bit EOF and dates. Use directory type <code>$0F</code> and subdirectory entry storage nibble <code>$D</code>. For ordinary files derive seedling, sapling or tree presentation from logical length. Count logical data and index blocks consistently. Do not expose host inode numbers or disk geometry.</li>
+<li>Begin with zero physical pointers and links as in Sherlock's directory stream. Verify multi-block listings with actual clients. Directory EOF, mark and reads are byte-based. Reject writes and resizing. Never enable raw reads to satisfy a utility that follows physical pointers.</li>
+</ol>
+<h3 id="space-reported-by-catalog">Space reported by CATALOG<a class="headerlink" href="#space-reported-by-catalog" title="Permanent link">&para;</a></h3>
+<p>For the root, <code>GET_FILE_INFO</code> returns total blocks in the auxiliary field and used blocks in the blocks-used field. BASIC.SYSTEM displays the difference as free space. These are logical 512-byte counts.</p>
+<ul>
+<li>Normally, used space includes the root directory stream and its immediate visible entries. The adapter counts at least one block per file and adds index blocks for sapling and tree files. It does not walk every descendant on a catalog request.</li>
+<li>Read Only reports total equal to used. A display of 12 used and 0 free can therefore indicate read-only access.</li>
+<li>Read/Write adds the space available to the host user from <code>fstatvfs</code>, converted to 512-byte blocks. Total is capped at 65,535. If usage already fills that counter and host space remains, the adapter reduces the displayed usage to leave up to 32,768 blocks free. The display limit does not constrain the folder’s actual size.</li>
+<li>When the native device table is full, BASIC.SYSTEM can query the last native unit for space after listing the host directory. The stock IIgs 2.4.3 test showed the 280-block boot floppy’s figures. Treat that footer as unreliable in this configuration. The values returned by a direct <code>GET_FILE_INFO</code> on <code>/HOST</code> still use the host calculation.</li>
+</ul>
+<h3 id="host-data-and-metadata">Host data and metadata<a class="headerlink" href="#host-data-and-metadata" title="Permanent link">&para;</a></h3>
+<ul>
+<li>P8 accesses the data fork only. Preserve existing resource forks, Finder information and metadata streams on data writes, EOF changes and rename. An explicit permitted file deletion removes its associated metadata. Follow <a href="../HostFST_AD/">Host FST metadata conventions</a> on each platform. Reject an unsupported metadata update instead of promising persistence.</li>
+<li>Use the same type inference, date conversion and eligible text modes as Host FST. Binary data passes unchanged. Keep transformations byte-for-byte so marks, EOF and transfer counts remain meaningful. Apply newline matching to translated guest bytes. Write from a copy and never mutate guest source buffers. Test CR/LF and Merlin conversions separately.</li>
+<li>The maximum representable file length is <code>$FFFFFF</code> bytes. Exclude larger data forks from catalogs, reject direct access with a range error and never truncate them for display. Validate arithmetic before seeks, allocation or I/O. The volume has no artificial 32 MiB image limit.</li>
+<li>Host changes appear on a new lookup or directory open. An existing open handle remains bound to its original object. Detect replacement, disappearance or conflicting modification before further destructive operations. Refuse stale writes and require reopen. Concurrent editing is unsupported. Identity checks reduce conflicts but cannot guarantee atomic exclusion from other host programs.</li>
+</ul>
+<h2 id="host-safety-and-failures">Host safety and failures<a class="headerlink" href="#host-safety-and-failures" title="Permanent link">&para;</a></h2>
+<p>The selected folder is the access boundary. Resolve from an anchored root using platform operations that prevent link traversal and path substitution. Reject symlinks, junctions, reparse points, device names, alternate-stream syntax and special files in guest paths. Reject mutation of multiply linked regular files when isolation cannot be guaranteed. Never concatenate unchecked guest input with a host path. Check containment and access for both sides of a rename. Backend-owned metadata streams are private.</p>
+<p>Read-only mode blocks every mutation, including metadata updates, truncation and creation. Enforce host permissions and P8 access bits independently. Never elevate privileges or change permissions to make a failed operation succeed.</p>
+<p>Open existing files without truncation. Only an explicit permitted operation may shorten or remove a file. Use exclusive creation and no-replace rename. If creation fails during metadata initialization, clean up only the object created by that request after verifying identity. Never erase an existing object as error recovery. Flush pending data on request and surface write, flush and close errors. A partial write may change the accepted range. Do not promise rollback or atomic multi-call saves.</p>
+<table>
+<thead>
+<tr>
+<th>Condition</th>
+<th>P8 result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Invalid parameter count or buffer</td>
+<td><code>$04</code> or <code>$56</code></td>
+</tr>
+<tr>
+<td>Host I/O failure without a more specific mapping</td>
+<td><code>$27</code></td>
+</tr>
+<tr>
+<td>Malformed path</td>
+<td><code>$40</code></td>
+</tr>
+<tr>
+<td>No free reference or invalid reference</td>
+<td><code>$42</code> or <code>$43</code></td>
+</tr>
+<tr>
+<td>Missing parent, volume or leaf</td>
+<td><code>$44</code>, <code>$45</code> or <code>$46</code></td>
+</tr>
+<tr>
+<td>Existing target or ambiguous name</td>
+<td><code>$47</code></td>
+</tr>
+<tr>
+<td>Disk full or quota exhausted</td>
+<td><code>$48</code></td>
+</tr>
+<tr>
+<td>Unsupported storage type</td>
+<td><code>$4B</code></td>
+</tr>
+<tr>
+<td>EOF or position outside range</td>
+<td><code>$4C</code> or <code>$4D</code></td>
+</tr>
+<tr>
+<td>Access denied or busy file</td>
+<td><code>$4E</code> or <code>$50</code></td>
+</tr>
+<tr>
+<td>Block I/O on the host network unit</td>
+<td><code>$88</code></td>
+</tr>
+</tbody>
+</table>
+<p>Use host error helpers as a starting point. Translate to P8 codes explicitly and verify operation-specific distinctions against native traces, including write protection and cross-volume rename. Never discard the high byte of a GS/OS error and assume the remainder is valid. Initialize transfer counts on error when the output field is valid. Never report a failed mutation as success.</p>
+<h2 id="verification-and-rollout">Verification and rollout<a class="headerlink" href="#verification-and-rollout" title="Permanent link">&para;</a></h2>
+<h3 id="results-through-phase-6b">Results through Phase 6B<a class="headerlink" href="#results-through-phase-6b" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Verified on macOS</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Build</td>
+<td>The macOS Release build includes the adapter. The shipped ROM matches the external firmware build byte for byte.</td>
+</tr>
+<tr>
+<td>Five <a href="#kernel-recognition">kernel profiles</a></td>
+<td>Each passed BASIC.SYSTEM catalog and nested reads, save and run after cold boot, read-only and writable MLI tests, mixed native and host calls, PFI enumeration, and rejection of busy or altered global pages. The original 1.1.1 User’s Disk also reached its startup menu with the share available.</td>
+</tr>
+<tr>
+<td><a href="../tests/system/p8hosttest/README.md#bazfast-selector">BazFast selector</a></td>
+<td>On the enhanced IIe and both IIgs ROMs, standard and extended STATUS followed the F4 selection. At 8 units, ProDOS 2.4.3 returned <code>/HOST</code> at S3D1 through <code>ON_LINE</code> and showed host space in BASIC.SYSTEM. Restoring the default and rebooting restored the original device list. With ten mounted BazFast volumes, ORCA <code>SHOW UNITS</code> listed eight at the smaller setting and all ten at the default.</td>
+</tr>
+<tr>
+<td>IIgs standalone</td>
+<td>ROM 01 and ROM 03 passed the stock 2.4.3 Bitsy Bye launch, BASIC.SYSTEM catalog and nested reads, hidden accumulator and shadow RAM checks. Both saved, cold booted, loaded and ran a program on a 2.4.3 BASIC boot volume. ROM 01 also passed the P8 F4 permission checks and standalone 2.0.3 BASIC reads.</td>
+</tr>
+<tr>
+<td><a href="../tests/system/p8hosttest/README.md#gsos-round-trip">GS/OS round trip</a></td>
+<td>On ROM 01 and ROM 03, a test System:Start launched System:P8 2.0.3 and BASIC.SYSTEM 1.5. After a fresh prompt, both cataloged /HOST, loaded a text file and saved an Applesoft program. BYE returned to GS/OS with the wrapper gone. Host FST found both files. This test bypasses Finder.</td>
+</tr>
+<tr>
+<td>Applications</td>
+<td>FILER 1.0.1 from the 1.1.1 User’s Disk copied files both ways under the 2.4.3 kernel. AppleWorks 4.3 saved a document. Copy II Plus 8.4 listed the logical device but could not catalog or copy through physical directory blocks.</td>
+</tr>
+<tr>
+<td>Failure cases</td>
+<td>The <a href="../tests/system/p8hosttest/README.md#failure-tests">failure suite</a> exercised quotas, unexpected disk-full errors, short writes, flush and close errors, root replacement, case collisions, reset and invalid guest inputs.</td>
+</tr>
+<tr>
+<td>Live access</td>
+<td><a href="../tests/system/p8hosttest/live.py">F4 tests</a> exercised independent mode changes, refusals, preserved references, write protection and reactivation on the IIe and IIgs. The IIgs test invoked the WDM handler directly. Finder caching remains unverified.</td>
+</tr>
+<tr>
+<td>Shared folder</td>
+<td>Tests simulated the native picker returning a different directory on each machine. An open reference blocked the switch. Closing it allowed the change. P8 then read the new directory’s contents. The native picker interaction itself remains a manual check.</td>
+</tr>
+<tr>
+<td>Defaults and persistence</td>
+<td>Verified creation of <code>Documents/GS2HostFiles</code> separately from the machine directory, startup with saved GS/OS Read Only and P8 Off, and enabling P8 from BASIC without rebooting.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="reproducing-the-checks">Reproducing the checks<a class="headerlink" href="#reproducing-the-checks" title="Permanent link">&para;</a></h3>
+<p>Use the <a href="../tests/system/p8hosttest/README.md">regression CLI</a> with disposable host folders and temporary disk copies. The <code>--kernel</code> option copies the input before CiderPress2 builds a BASIC boot volume from its <code>PRODOS</code> and <code>BASIC.SYSTEM</code>. Run these commands from the repository root with <code>disk</code> pointing to a 2.4.3 source image.</p>
+<pre><code class="language-sh">python3 -B tests/system/p8hosttest &quot;$disk&quot; --platform 5
+python3 -B tests/system/p8hosttest &quot;$disk&quot; --platform 6
+python3 -B tests/system/p8hosttest &quot;$disk&quot; --kernel 2.4.3 --live p8
+python3 -B tests/system/p8hosttest &quot;$disk&quot; --kernel 2.4.3 --live gsos
+</code></pre>
+<p>Use <code>--kernel</code> with the matching version for each source disk. Run the default MLI suite and repeat with <code>--writable</code>, <code>--basic</code> and <code>--basic --writable</code> separately. End scripted <a href="../gs2debug/">debug sessions</a> with <code>c.quit()</code>. Keep originals unchanged.</p>
+<h3 id="manual-checks-for-live-changes">Manual checks for live changes<a class="headerlink" href="#manual-checks-for-live-changes" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Open a host file for writing. Select Read Only, then Off for that OS. Each request should produce a message and leave the previous selection intact. Confirm that the open reference still works and the other OS’s mode can change.</li>
+<li>Close the file and switch to Read Only. Open a reader, switch to Read/Write and confirm that the existing reference still rejects writes. Switch back to Read Only with the reader open. Close and reopen the file to obtain new permissions.</li>
+<li>With a file or directory open, choose a different folder. Verify that the old path and reference survive. Close the reference and select the new folder again. Reopen the catalog to confirm the new contents. Check both settings and the shared path after restarting.</li>
+<li>Start with ProDOS 8 Off. Enable it at the BASIC prompt and issue <code>CATALOG /HOST</code>. Check the catalog after slot ROM becomes visible. Repeat on GS/OS with Finder and record whether it refreshes automatically.</li>
+</ol>
+<h3 id="acceptance-plan">Acceptance plan<a class="headerlink" href="#acceptance-plan" title="Permanent link">&para;</a></h3>
+<p>The following matrix includes future qualification work. The results above identify the checks completed for this milestone.</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Acceptance tests</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. Trace and pass-through</td>
+<td>Boot write-protected media, trace activation and exit, compare PC, stack, flags, globals and native results with the feature off. Exercise non-P8 code at the same address, existing ATINIT, interrupts, resets and native MLI errors. Verify no boot-image changes.</td>
+</tr>
+<tr>
+<td>2. Read-only volume</td>
+<td>Test specific and all-unit enumeration, full lists, error records, media insertion, duplicate HOST, prefix switching and failed prefix changes. Catalog directories with 0, 12, 13, 25 and 26 children. Read across block boundaries, seek, match newlines and load a program. Confirm every mutation fails without host changes.</td>
+</tr>
+<tr>
+<td>3. Writable volume</td>
+<td>Run the BASIC.SYSTEM example, copy in both directions, compare binary bytes and metadata after reboot, test random writes, EOF growth and shrink, rename, busy and nonempty directory deletion. Verify that editing one file never changes siblings.</td>
+</tr>
+<tr>
+<td>4. Mixed ownership</td>
+<td>Interleave native and host opens, exhaust references, reuse closed numbers, vary LEVEL, issue close/flush-all and check protected buffers. Change the prefix with both kinds of file open. Confirm host block calls fail and disk block calls still work.</td>
+</tr>
+<tr>
+<td>5. Failure injection</td>
+<td>Simulate short writes, disk full, permission loss, failed flush/close, root removal, external replacement and interrupted remount. Check carry, A, transfer count, mark, surviving host bytes and handles. Exercise malformed guest pointers, case collisions and links using disposable sentinel files outside the share.</td>
+</tr>
+<tr>
+<td>6. Platform qualification</td>
+<td>Select folder A once on the IIgs and verify both OSes see its contents. Select folder B on the enhanced IIe, restart and verify both OSes now see B. Exercise all nine mode combinations across OS transitions and restarts. Verify independent access, denied GS/OS fork writes, downgrades with open handles, unchanged folder selection and migration from legacy settings. Repeat on macOS, Linux and Windows NTFS. Test enhanced IIe and both IIgs ROMs, standalone P8 and GS/OS → P8 → GS/OS. Verify fork preservation and FST remounts. Measure disabled and enabled CPU overhead. Publish only tested combinations.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="bazfast-regression-tests">BazFast regression tests<a class="headerlink" href="#bazfast-regression-tests" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Exercise slots 5 and 7, multiple controllers, absent hardware, hidden slot firmware and access off. Check computed register addresses and verify exactly one owner. Confirm the GS/OS FST still works without BazFast.</li>
+<li>Compare single-instruction and normal batched execution for all three paths. Include stack wrap, interrupts, unexpected register writes, nested entry, stale tails and a changed vector. Check that only the intended request can modify host data.</li>
+<li>Verify boot and SmartPort signatures, disk status, reads and writes before and after activation. Exercise native disk I/O between head and tail, including a call that selects another card's expansion ROM. Confirm command buffers and results remain independent.</li>
+<li>Test mode changes, reset and removal while a completion is pending. Verify vector restoration, no repeated installation and no changes to boot media.</li>
+</ul>
+<p>Provide a visible reason when a configured share cannot activate.</p>
+<h3 id="remaining-compatibility-questions">Remaining compatibility questions<a class="headerlink" href="#remaining-compatibility-questions" title="Permanent link">&para;</a></h3>
+<ul>
+<li>How does Finder refresh a volume after Off, reactivation or a folder change?</li>
+<li>Which reference ranges work with BASIC.SYSTEM, launchers and existing network extensions? Can any third-party MLI patch be supported without double dispatch?</li>
+<li>Which prefix indicators, native buffer reservations and directory header fields do real clients inspect directly? Capture fixtures before finalizing the compatibility rules.</li>
+<li>Which platform-specific metadata writes can round-trip reliably? Document unsupported combinations alongside the existing Host FST limitations.</li>
+</ul>
+<h3 id="implementation-references">Implementation references<a class="headerlink" href="#implementation-references" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Kelvin Sherlock's <a href="https://github.com/ksherlock/host-fst">host-fst</a> and <a href="https://github.com/ksherlock/gsplus/blob/master/src/host_mli.c">GSPlus host_mli.c</a> supply the guest stub, routing patterns and directory encoder. Preserve attribution and license notices for adapted code.</li>
+<li>The <a href="https://github.com/markpmlim/ProDOS8/tree/master/MLI.SRC">ProDOS 8 v2.03 disassembly</a> provides loader, device search, prefix, close and global-page behavior for that release.</li>
+<li><a href="../HostFST/">Host FST</a>, <a href="../HostFST_AD/">metadata design</a> and <a href="../WDM/">WDM usage</a> describe the existing GSSquared integration.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.sections", "navigation.top", "search.highlight", "search.suggest", "content.code.copy"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

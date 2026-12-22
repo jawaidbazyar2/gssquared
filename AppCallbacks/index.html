@@ -896,6 +896,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1064,6 +1120,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1128,6 +1212,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -4233,8 +4373,8 @@ problem. Instead of the application owning the main loop, SDL owns it and calls
 back into the application at appropriate times. On macOS, SDL can integrate with
 the native run loop so that iteration callbacks continue to fire even during
 modal operations like resize and menu tracking.</p>
-<p>The <code>apps/adbtest</code> project already uses this paradigm successfully, including a
-macOS <code>MenuTrackingHelper</code> (<code>apps/adbtest/menu.mm</code>) that fires <code>SDL_AppIterate</code>
+<p>The <code>tests/harnesses/adbtest</code> project already uses this paradigm successfully, including a
+macOS <code>MenuTrackingHelper</code> (<code>tests/harnesses/adbtest/menu.mm</code>) that fires <code>SDL_AppIterate</code>
 via an <code>NSTimer</code> during menu tracking.</p>
 <hr />
 <h2 id="current-architecture">Current Architecture<a class="headerlink" href="#current-architecture" title="Permanent link">&para;</a></h2>
@@ -4595,7 +4735,7 @@ instead, each <code>SDL_AppIterate</code> call renders one frame and checks
 <h3 id="5-menu-tracking-on-macos">5. Menu Tracking on macOS<a class="headerlink" href="#5-menu-tracking-on-macos" title="Permanent link">&para;</a></h3>
 <p><strong>Challenge:</strong> When a macOS menu is pulled down, the Cocoa run loop enters
 a modal tracking mode that blocks SDL's normal event pump.</p>
-<p><strong>Solution:</strong> This is already solved in <code>apps/adbtest/menu.mm</code> with
+<p><strong>Solution:</strong> This is already solved in <code>tests/harnesses/adbtest/menu.mm</code> with
 <code>MenuTrackingHelper</code>. The helper registers for <code>NSMenuDidBeginTrackingNotification</code>
 and fires an <code>NSTimer</code> at 60 Hz that calls <code>SDL_AppIterate</code> directly during menu
 tracking. The same pattern applies directly to the main app. The existing
@@ -4693,7 +4833,7 @@ to detect when a selection is made.</p>
 <ol>
 <li>
 <p>Extend <code>src/platform-specific/macos/menu.mm</code> with the <code>MenuTrackingHelper</code>
-   class from <code>apps/adbtest/menu.mm</code>.</p>
+   class from <code>tests/harnesses/adbtest/menu.mm</code>.</p>
 </li>
 <li>
 <p>Add <code>setMenuTrackingCallback(SDL_AppIterate, appstate)</code> in <code>SDL_AppInit</code>.</p>
@@ -4773,7 +4913,7 @@ functions are just invoked from <code>SDL_AppIterate</code> instead of from with
 </ul>
 <hr />
 <h2 id="relationship-to-existing-code">Relationship to Existing Code<a class="headerlink" href="#relationship-to-existing-code" title="Permanent link">&para;</a></h2>
-<p>The <code>apps/adbtest</code> project serves as a working proof-of-concept. It already:</p>
+<p>The <code>tests/harnesses/adbtest</code> project serves as a working proof-of-concept. It already:</p>
 <ul>
 <li>Uses <code>SDL_MAIN_USE_CALLBACKS</code> with all four callback functions</li>
 <li>Has the <code>MenuTrackingHelper</code> NSTimer pattern for menu tracking</li>

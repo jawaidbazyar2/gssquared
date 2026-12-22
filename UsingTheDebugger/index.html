@@ -12,7 +12,7 @@
         <link rel="prev" href="../ProtocolHandlers/">
       
       
-        <link rel="next" href="../AppleIIe/">
+        <link rel="next" href="../gs2debug/">
       
       
         
@@ -901,6 +901,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1049,6 +1105,34 @@
     
   
     Writing Config Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
   
 
     
@@ -1230,10 +1314,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#main-window-display-while-stepping-beam-vs-static" class="md-nav__link">
+  <a href="#main-window-display-while-stepping" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Main-window display while stepping (Beam vs Static)
+        Main-window display while stepping
       
     </span>
   </a>
@@ -1520,6 +1604,62 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -3659,10 +3799,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#main-window-display-while-stepping-beam-vs-static" class="md-nav__link">
+  <a href="#main-window-display-while-stepping" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Main-window display while stepping (Beam vs Static)
+        Main-window display while stepping
       
     </span>
   </a>
@@ -4050,36 +4190,17 @@
 <td>Continue — resume full-speed execution</td>
 </tr>
 <tr>
-<td><strong>Beam / Static</strong></td>
-<td>Toggle main-window display while stepping (see below)</td>
+<td><strong>Scanner</strong></td>
+<td>Toggle the main window between a static snapshot and the partially scanned frame</td>
 </tr>
 </tbody>
 </table>
-<h3 id="main-window-display-while-stepping-beam-vs-static">Main-window display while stepping (Beam vs Static)<a class="headerlink" href="#main-window-display-while-stepping-beam-vs-static" title="Permanent link">&para;</a></h3>
-<p>When the CPU is in single-step mode, the <strong>main emulator window</strong> (not the debugger Video pane) has two display modes, selected with the <strong>Beam</strong> / <strong>Static</strong> button in the Trace toolbar:</p>
-<table>
-<thead>
-<tr>
-<th>Mode</th>
-<th>Button label</th>
-<th>Main window behavior</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>Static</strong> (default)</td>
-<td><code>Static</code></td>
-<td>After each step, advance the video scanner through a full frame and redraw — best for everyday program debugging</td>
-</tr>
-<tr>
-<td><strong>Beam</strong></td>
-<td><code>Beam</code></td>
-<td>Show the <strong>partial</strong> cycle-accurate frame built up so far; draw a red <strong>crosshair</strong> at the emulated beam position (H/V)</td>
-</tr>
-</tbody>
-</table>
-<p>Use <strong>Beam</strong> when debugging cycle-timed graphics: demos that flip soft switches mid-scanline, floating-bus reads, or other code where you need to see <em>where</em> the emulated electron beam is relative to the picture. Use <strong>Static</strong> when you just want to see the current screen contents after each instruction.</p>
-<p>The active mode also appears in the Trace status line (<code>Display: Beam</code> or <code>Display: Static</code>).</p>
+<h3 id="main-window-display-while-stepping">Main-window display while stepping<a class="headerlink" href="#main-window-display-while-stepping" title="Permanent link">&para;</a></h3>
+<p>With <strong>Scanner</strong> off (the default), the main window shows a snapshot of video memory using the current display soft switches. Use this view to see a screen write immediately. Flashing text continues to blink while the CPU is stopped.</p>
+<p>Click <strong>Scanner</strong> in the Trace toolbar to see what the video hardware has read so far. The button lights up when selected. At vertical sync, the completed frame dims to half brightness. Each new scan replaces dim pixels with fresh ones. A write behind the scanner becomes visible on its next pass. Flashing text follows emulated frames in this view.</p>
+<p>White markers with black outlines show the next scanner position. The top and bottom markers span one video cycle. The left and right markers identify the scanline. During offscreen blanking, each marker stays at the nearest visible edge. The markers follow scanner timing, so monitor phase shifts can displace the displayed pixels relative to them.</p>
+<p>Switching views or repainting a stopped machine leaves guest timing and interrupt flags unchanged. If you switch between RGB and composite partway through a scan, the current decoder finishes the frame. The new decoder takes over at the next emulated vertical sync.</p>
+<p>For IIgs Super Hi-Res, choose RGB or an RGB-backed IIgs monitor mode. The legacy composite decoder cannot display SHR and the Scanner button is dimmed in that combination.</p>
 <h3 id="keyboard-shortcuts-debugger-window-focused">Keyboard shortcuts (debugger window focused)<a class="headerlink" href="#keyboard-shortcuts-debugger-window-focused" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -4229,6 +4350,21 @@
 <td>I/O breakpoint ($C0xx region) - Matches I/O from any bank</td>
 </tr>
 <tr>
+<td><code>bpr V</code></td>
+<td><code>bpr 100</code></td>
+<td>Start of scanline 100</td>
+</tr>
+<tr>
+<td><code>bpr V H</code></td>
+<td><code>bpr 100 35</code></td>
+<td>Horizontal cycle 35 on scanline 100</td>
+</tr>
+<tr>
+<td><code>bpr * H</code></td>
+<td><code>bpr * 35</code></td>
+<td>Horizontal cycle 35 on every scanline</td>
+</tr>
+<tr>
 <td><code>nobp</code></td>
 <td><code>nobp 3</code></td>
 <td>Remove breakpoint by id</td>
@@ -4240,6 +4376,7 @@
 </tr>
 </tbody>
 </table>
+<p>Raster coordinates use <strong>decimal</strong> scanner positions including blanking. V ranges from 0 to 261 (NTSC) or 311 (PAL). H ranges from 0 to 64. The CPU finishes the instruction that crosses the target. The monitor shows both the trigger and stop positions, which can differ by several cycles. Continue waits for the next crossing.</p>
 <h3 id="disassembly">Disassembly<a class="headerlink" href="#disassembly" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
@@ -4503,7 +4640,7 @@ al C010 .Loop
 <tr>
 <td><strong>Main emulator window</strong></td>
 <td>Behind the debugger</td>
-<td>Cycle-accurate <strong>VideoScanner</strong> — use <strong>Beam / Static</strong> (Trace toolbar) while stepping</td>
+<td>Use <strong>Scanner</strong> in the Trace toolbar to inspect the partially scanned frame</td>
 </tr>
 <tr>
 <td><strong>Debugger Video pane</strong></td>
@@ -4512,7 +4649,7 @@ al C010 .Loop
 </tr>
 </tbody>
 </table>
-<p>For everyday software debugging, use the <strong>Video pane</strong> or <strong>Static</strong> main-window mode. For cycle-timed graphics, switch the main window to <strong>Beam</strong> and step at <strong>1 MHz</strong> — a red crosshair marks the scanner position on the guest picture.</p>
+<p>Use the <strong>Video pane</strong> to compare memory pages. Enable <strong>Scanner</strong> to see when a mid-scanline soft switch takes effect.</p>
 <p><strong>Speed setting matters.</strong> Use fixed clock rates (especially 1 MHz), not Ludicrous Speed, when debugging raster effects.</p>
 <p><strong>Beam counters</strong> — enable the Watch pane <strong><code>display</code></strong> panel (<code>debug "display"</code>) for H/V position, soft switches, and VBL/HBL flags.</p>
 <hr />
@@ -4561,7 +4698,7 @@ al C010 .Loop
 <li><strong>Performance</strong> — Opening the debugger window or enabling breakpoints adds per-instruction checking during full-speed run. Tracing every instruction also has a cost; turn tracing off (<strong>T</strong>) if you only need breakpoints.</li>
 <li><strong>Step over / step out</strong> — Only work while already in single-step mode (after <strong>Space</strong> or a breakpoint stop).</li>
 <li><strong>Forward disassembly</strong> — Shown only in single-step mode; does not follow branches.</li>
-<li><strong>Video pane</strong> — Thumbnails decode guest RAM in place (instant memory snapshot). For cycle-timed effects, use <strong>Beam</strong> mode on the main window; see <a href="#main-window-display-while-stepping-beam-vs-static">Beam vs Static</a>.</li>
+<li><strong>Video pane</strong> — Thumbnails decode guest RAM in place (instant memory snapshot). For cycle-timed effects, see <a href="#main-window-display-while-stepping">Main-window display while stepping</a>.</li>
 <li><strong>Audio</strong> — Stepping mutes audio output for that frame; Mockingboard-heavy titles may behave differently with the debugger open.</li>
 </ul>
 

@@ -890,6 +890,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1058,6 +1114,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1122,6 +1206,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3235,10 +3375,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#what-gs2-does-today" class="md-nav__link">
+  <a href="#before-flux-support" class="md-nav__link">
     <span class="md-ellipsis">
       
-        What GS2 does today
+        Before flux support
       
     </span>
   </a>
@@ -3253,6 +3393,23 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Why a flux track cannot be played as a bitstream">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#flux-clock" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Flux clock
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -3393,7 +3550,8 @@
 
 
 <h1 id="woz-21-flux-tracks">WOZ 2.1 flux tracks<a class="headerlink" href="#woz-21-flux-tracks" title="Permanent link">&para;</a></h1>
-<p>Analysis and implementation plan for playing WOZ 2.1 flux-stream tracks in GSSquared.</p>
+<p>GSSquared plays WOZ 2.1 flux tracks through the shared Disk II and IWM drive code. Images with flux tracks are read-only. Run <code>ctest --test-dir build -R wozflux</code> for synthetic loader and drive tests, or <code>build/wozutil info -v disk.woz</code> to inspect a capture.</p>
+<p>The original design follows. The implementation walks backward from the head to collect the last 32 samples, then consumes them in chronological order. This bounds catch-up work even for unusual gaps. It rejects zero-length revolutions.</p>
 <p>Spec: <a href="https://applesaucefdc.com/woz/reference2/">WOZ Disk Image Reference 2.1</a> (John K. Morris, 16 June 2021).</p>
 <p>This supersedes the sketch at the bottom of <a href="../Woz/">Woz.md</a> (“FLUX Tracks”). That note proposed expanding each track to one bit per 125 ns. The player below keeps the run-length bytes and turns them into the same bit-cell stream the Disk II and IWM sequencers already consume.</p>
 <h2 id="what-21-adds">What 2.1 adds<a class="headerlink" href="#what-21-adds" title="Permanent link">&para;</a></h2>
@@ -3437,7 +3595,7 @@
 <p>Bitstream tracks and flux tracks share one TRKS index space and may be mixed in one file. A given index is one or the other: if any FLUX-map entry points at it, that payload is flux.</p>
 <p><code>Largest Flux Track</code> is the block count (512-byte blocks) of the biggest flux track, for sizing a buffer. <code>Optimal Bit Timing</code> is unchanged: nominal cell size in 125 ns ticks. 32 is a 5.25″ cell (4 µs). 16 is a 3.5″ cell (2 µs).</p>
 <p>The WRIT chunk is instructions for a device that writes a WOZ back to a real floppy. Playback does not read it.</p>
-<h2 id="what-gs2-does-today">What GS2 does today<a class="headerlink" href="#what-gs2-does-today" title="Permanent link">&para;</a></h2>
+<h2 id="before-flux-support">Before flux support<a class="headerlink" href="#before-flux-support" title="Permanent link">&para;</a></h2>
 <p>The container layer already knows the version-3 fields and the chunk id, and then stops.</p>
 <ul>
 <li><code>woz_info_t</code> has <code>flux_block</code> and <code>largest_flux_track</code>. <code>Woz::parse_info</code> fills them when INFO version is ≥ 3. <code>Woz::dump_info</code> prints them.</li>
@@ -3465,14 +3623,15 @@
 <p>The disks that need 2.1 are ones whose protection measures the time between transitions more finely than a 4 µs (or 2 µs) cell. The spec calls out on the order of a dozen such titles. Two reductions lose that measurement.</p>
 <p><strong>Quantizing each gap onto the nominal cell grid.</strong> A 32-tick gap and a 36-tick gap both fall in one cell and both become a single 1 bit. The bit stream matches. The arrival time does not. 4 ticks is 0.5 µs. Across an 8-bit nibble that is 4 µs, about 4 CPU cycles, which is enough to move a <code>LDA $C0EC,X</code> / <code>BPL</code> poll loop by one iteration.</p>
 <p><strong>Expanding the track to one bit per 125 ns and still clocking the sequencer once per nominal cell.</strong> The extra samples never reach the CPU. The sequencer only updates when <code>fast_forward</code> reports a cell, and that report is what a polling loop observes.</p>
-<p>The CPU-visible behavior is the pair <code>(how many cells elapsed, what bit each cell carried)</code>. Flux changes both. A 36-tick gap is still one 1-bit, and that cell lasts 36 ticks instead of 32. A 64-tick gap is the two cells <code>1, 0</code> (a transition, then a cell with none). A 96-tick gap is <code>1, 0, 0</code>.</p>
+<p>The CPU-visible behavior is the pair <code>(how many cells elapsed, what bit each cell carried)</code>. Flux changes both. A 36-tick gap is still one 1-bit, and that cell lasts 36 ticks instead of 32. A 64-tick gap ends with a transition and emits <code>0, 1</code>. A 96-tick gap emits <code>0, 0, 1</code>.</p>
 <p>GS2 already has the right place to apply that pair. Both controllers ask the drive for a cell count and a bit per cell. The flux work belongs in the drive’s clock, not in a second sequencer.</p>
-<p>Time base, matching the existing “4 cycles = 32 ticks” bitstream clock:</p>
+<h3 id="flux-clock">Flux clock<a class="headerlink" href="#flux-clock" title="Permanent link">&para;</a></h3>
 <ul>
 <li>1 tick = 125 ns.</li>
-<li>1 CPU cycle (5.25″) or 1 video cycle (3.5″) = 8 ticks.</li>
+<li>Convert elapsed CPU cycles (5.25″) or video cycles (3.5″) to ticks using the machine’s base video cycle rate. Carry the fractional remainder across polls and revolutions. This preserves the existing 5.25″ acceleration behavior.</li>
 <li>Nominal cell = <code>info.optimal_bit_timing</code> ticks (fallback 32 for 5.25″ and 16 for 3.5″ if the field is 0).</li>
 </ul>
+<p>The distinction matters on the WOZ 2.1 ProDOS User’s Disk. On track 4, physical sector 8, the decoder holds the AA of D5 AA AD for 63 ticks. The bootloader polls every eight cycles at $09FB. Assuming exactly 1 MHz advances 64 ticks per poll and can miss AA on successive revolutions. At the NTSC base rate of 1,020,484 cycles per second, a poll advances 62 or 63 ticks. The unmodified disk boots with this conversion.</p>
 <p>Do not also scale flux time by <code>optimal_bit_timing</code>. That field is the decoder’s nominal cell. The spindle speed is already the sum of the gaps. Applying it again would double-count the Border Zone-style bit-timing adjustment, which bitstream tracks still need.</p>
 <h2 id="playback-design">Playback design<a class="headerlink" href="#playback-design" title="Permanent link">&para;</a></h2>
 <h3 id="in-memory">In memory<a class="headerlink" href="#in-memory" title="Permanent link">&para;</a></h3>
@@ -3518,7 +3677,7 @@ bool    has_flux;        // INFO v3 and both flux fields non-zero, and the chunk
 <pre><code class="language-text">cells = max(1, (G + N/2) / N)    // 32 → 1, 36 → 1, 48 → 2, 64 → 2, 96 → 3
 </code></pre>
 <p>The transition that ends the gap is a 1. The earlier cells of that gap are 0s. Place the <code>cells</code> sample times across the gap so the last one lands on the transition (spread the remainder one tick at a time across the earlier samples). Sample values: <code>cells - 1</code> zeros, then a 1.</p>
-<p>Examples at <code>N = 32</code>:</p>
+<p>Examples at <code>N = 32</code> with a synthetic 1 MHz test clock:</p>
 <table>
 <thead>
 <tr>
@@ -3563,7 +3722,7 @@ bool    has_flux;        // INFO v3 and both flux fields non-zero, and the chunk
 </table>
 <p><code>fast_forward</code>, when the current track is flux and the spindle is on:</p>
 <ol>
-<li>Advance <code>head_tick</code> by <code>elapsed_cycles * 8</code>, modulo <code>rev_ticks</code>.</li>
+<li>Divide <code>elapsed_cycles * 8,000,000 + remainder</code> by <code>get_vid_cycles_per_second()</code>. Save the remainder and advance <code>head_tick</code> by the quotient modulo <code>rev_ticks</code>.</li>
 <li>Emit every sample whose time is in <code>(read_tick, head_tick]</code>, wrapping at <code>rev_ticks</code> when the interval crosses the index hole.</li>
 <li>If more than 32 samples are pending, snap <code>read_tick</code> to 32 nominal cells behind <code>head_tick</code> and decode only that warmup, the same cap as the bitstream path. The lightweight sequencer’s useful state is shorter than 32 cells; decoding a full 200 ms revolution on one register access would hitch.</li>
 <li>Return the number of queued samples.</li>
@@ -3646,10 +3805,10 @@ bool    has_flux;        // INFO v3 and both flux fields non-zero, and the chunk
 <li><code>fast_forward</code> and <code>read_pulse</code> branch on kind. Bitstream behavior stays in the current functions.</li>
 <li><code>tick_no_write</code> and <code>write_pulse</code> on a flux track advance one flux cell and do not modify bytes.</li>
 <li><code>Floppy525_woz::mount</code> computes <code>max_tracks</code> from the union of both maps.</li>
-<li><code>Floppy35_woz</code> uses the same player. Its nominal cell is <code>optimal_bit_timing</code> (16 at the 3.5″ default). Its clock is already video cycles, and those cycles are 8 ticks each under the same 2 µs cell. The MC3470 window is a Disk II behavior; 3.5″ flux images, if any show up, go through that same window until a 3.5″ title shows it is wrong.</li>
+<li><code>Floppy35_woz</code> uses the same player. Its nominal cell is <code>optimal_bit_timing</code> (16 at the 3.5″ default). Its clock already counts video cycles. The MC3470 window is a Disk II behavior; 3.5″ flux images, if any show up, go through that same window until a 3.5″ title shows it is wrong.</li>
 <li>Debug lines (<code>Floppy525_woz::debug</code>, <code>Floppy35_woz::debug</code>) report kind, <code>rev_ticks</code>, and tick position when the current track is flux.</li>
 </ul>
-<p><code>head_advance_per_cycle</code> remains the bitstream formula. The flux clock is <code>elapsed * 8</code> ticks and ignores that hook.</p>
+<p><code>head_advance_per_cycle</code> remains the bitstream formula. The flux clock uses the base rate above and ignores that hook.</p>
 <h2 id="implementation-order">Implementation order<a class="headerlink" href="#implementation-order" title="Permanent link">&para;</a></h2>
 <ol>
 <li><strong>Container.</strong> Flux map, kind flag, chunk read via <code>flux_block</code>, correct byte count, prefix decode, load failure when the chunk is inconsistent, dump output. <code>wozutil info -v</code> on a real 2.1 file shows flux slots and a plausible revolution (5.25″ near 1.6e6 ticks). Bitstream WOZ 1.0 and 2.0 files still load and save.</li>
@@ -3658,8 +3817,8 @@ bool    has_flux;        // INFO v3 and both flux fields non-zero, and the chunk
 <li><strong>Docs and status.</strong> After playback works, update <code>Docs/Storage.md</code>, <code>Docs/Features.md</code> (<code>storage.format.woz21</code>), and <code>Docs/TodoList.md</code>.</li>
 </ol>
 <h2 id="tests">Tests<a class="headerlink" href="#tests" title="Permanent link">&para;</a></h2>
-<p>No WOZ unit harness exists. A small driver next to <code>wozutil</code> (or a test mode of it) can cover the decoder without booting a machine.</p>
-<p>Decoder, nominal cell 32:</p>
+<p>The <a href="../apps/wozutil/flux_test.cpp">drive test</a> uses synthetic images and a controllable clock. The real-image checks below require an emulator and disk images.</p>
+<p>Decoder, nominal cell 32 and synthetic 1 MHz clock:</p>
 <ul>
 <li><code>32</code> repeated → bits <code>1,1,1,...</code> and 4 cycles each.</li>
 <li><code>36</code> repeated → bits <code>1,1,1,...</code> and 4.5 cycles each.</li>

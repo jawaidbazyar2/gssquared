@@ -890,6 +890,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1058,6 +1114,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1122,6 +1206,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3246,15 +3386,15 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#three-readings-of-bits-270" class="md-nav__link">
+  <a href="#three-readings-of-bits-260" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Three readings of bits 27:0
+        Three readings of bits 26:0
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Three readings of bits 27:0">
+    <nav class="md-nav" aria-label="Three readings of bits 26:0">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -3413,8 +3553,8 @@
 <p>24-bit virtual address, 32-bit physical address, for a 65816 with a page-table MMU.</p>
 <p>A 65816 virtual address is 24 bits (16 MB per address space). This MMU translates it to a 32-bit physical address (4 GB). Many 16 MB address spaces can sit in physical RAM at once, and peripherals can be mapped anywhere in the 4 GB.</p>
 <p>Translation is two levels. A 64 KB superpage may end at level 1, one superpage per 65816 bank. Otherwise the level-1 entry points at a 16-entry level-2 table of 4 KB pages.</p>
-<p>Every entry is the same 32-bit word. Bits 31:28 are the flags, in the same positions at both levels, so one permission check serves a superpage and a 4 KB page. Bits 27:0 are the payload. Each use stores a right-aligned frame number there, and the frame is shifted left by the granule: 6 for a level-2 table, 16 for a superpage, 12 for a 4 KB page.</p>
-<p>An earlier single-level layout (one 16 KB flat table, flags in the low bits) is <a href="../MemoryProtection/">MemoryProtection.md</a>. This document does not change that one.</p>
+<p>Every entry is the same 32-bit word, <strong>little-endian</strong>. Bits 31:27 are the flags, in the same positions at both levels. Bits 26:0 are the payload. Each use stores a right-aligned frame number there, and the frame is shifted left by the granule: 6 for a level-2 table, 16 for a superpage, 12 for a 4 KB page.</p>
+<p>Privilege, <code>WDM</code> mnemonics, <code>L1_User</code> / <code>L1_Sup</code>, <code>VBR</code>, and <code>SSP</code> are <a href="../65816MMUInstructions/">65816MMUInstructions.md</a>. An earlier single-level layout (one 16 KB flat table, flags in the low bits) is <a href="../MemoryProtection/">MemoryProtection.md</a>. This document does not change that one. Design record: <a href="../MMUReport/">MMUReport.md</a>.</p>
 <h2 id="address-spaces">Address spaces<a class="headerlink" href="#address-spaces" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3447,7 +3587,7 @@
 </tr>
 </tbody>
 </table>
-<p><code>VA[23:16]</code> is the bank. It indexes level 1. There is no address-space id. The MMU holds one level-1 base; the OS writes that base on a context switch. The TLB caches finished translations only. Changing the base drops every entry whose global bit is clear.</p>
+<p><code>VA[23:16]</code> is the bank. It indexes level 1. There is no address-space id. Two level-1 bases: <code>L1_Sup</code> while supervisor, <code>L1_User</code> while user (<a href="../65816MMUInstructions/">65816MMUInstructions.md</a>). Privilege is <strong>which table is walked</strong>, not a PTE user bit. A context switch writes <code>L1_User</code>. The TLB caches finished translations only and tags which table filled them. Changing a base drops every entry from that table.</p>
 <h2 id="the-pte-word">The PTE word<a class="headerlink" href="#the-pte-word" title="Permanent link">&para;</a></h2>
 <p>Bit 31 is the most significant bit of the 32-bit entry. The flags do not move.</p>
 <table>
@@ -3462,7 +3602,7 @@
 <tr>
 <td>31</td>
 <td><code>V</code></td>
-<td>1 = present. 0 = not-present fault.</td>
+<td>1 = present. 0 = not-present <code>ABORT</code>.</td>
 </tr>
 <tr>
 <td>30</td>
@@ -3472,25 +3612,32 @@
 <tr>
 <td>29</td>
 <td><code>W</code></td>
-<td>1 = writes allowed. 0 = a write takes a protection fault.</td>
+<td>1 = writes allowed. 0 = a write takes a protection <code>ABORT</code>.</td>
 </tr>
 <tr>
 <td>28</td>
-<td><code>U</code></td>
-<td>1 = reachable from user mode. 0 = supervisor only; a user access takes a privilege fault.</td>
+<td><code>NC</code></td>
+<td>1 = uncached / device. 0 = cacheable RAM.</td>
+</tr>
+<tr>
+<td>27</td>
+<td><code>NX</code></td>
+<td>1 = instruction fetch <code>ABORT</code>. 0 = fetch allowed. Data reads/writes ignore <code>NX</code>.</td>
 </tr>
 </tbody>
 </table>
-<p><code>U</code> is the user bit. Set means user mode may touch the page. Clear means supervisor only.</p>
-<h2 id="three-readings-of-bits-270">Three readings of bits 27:0<a class="headerlink" href="#three-readings-of-bits-270" title="Permanent link">&para;</a></h2>
+<p>There is no <code>U</code> bit. User mode never walks <code>L1_Sup</code>.</p>
+<p><code>NC</code> and <code>NX</code> at level 1 apply to the whole 64 KB bank, including when <code>S = 0</code> (pointer). The level-2 leaf can only <strong>raise</strong> them (see walk). Polarity <code>0</code> is the safe default (cacheable, executable).</p>
+<p>Accessed and dirty are <strong>not implemented</strong>. Those bits stay in the unused payload / TLB attr field, write 0, not architecturally exposed. A later pager uses software <code>A</code>/<code>D</code>: <code>W=0</code> fault-on-first-write for dirty, <code>V=0</code> faults for accessed, then <code>TLBI</code>.</p>
+<h2 id="three-readings-of-bits-260">Three readings of bits 26:0<a class="headerlink" href="#three-readings-of-bits-260" title="Permanent link">&para;</a></h2>
 <p>Bit 31 is at the left. A column is the same PTE bit in every row.</p>
 <pre><code class="language-text">               31 30 29 28 27 26 25 24 23 22 21 20 19 18 17 16 15 14 13 12 11 10  9  8  7  6  5  4  3  2  1  0
-L2 pointer    [V][0][W][U][ 0  ][                              L2FN = PA[31:6]                               ]
-64 KB super   [V][1][W][U][              zeros               ][               PSFN = PA[31:16]               ]
-4 KB page     [V][0][W][U][        zeros         ][                     PPFN = PA[31:12]                     ]
+L2 pointer    [V][0][W][NC][NX][0][                          L2FN = PA[31:6]                                 ]
+64 KB super   [V][1][W][NC][NX][            zeros            ][               PSFN = PA[31:16]               ]
+4 KB page     [V][0][W][NC][NX][      zeros      ][                     PPFN = PA[31:12]                     ]
 </code></pre>
 <p>The <code>S</code> column is the required value: 0 for a pointer, 1 for a superpage, 0 on a level-2 entry (ignored).</p>
-<p>A frame number is an integer in the low bits of the payload. Its width is <code>32 - log2(granule)</code>. The bits between that field and bit 28 are not read.</p>
+<p>A frame number is an integer in the low bits of the payload. Its width is <code>32 - log2(granule)</code> counting from bit 0. Unused bits between the frame and <code>NX</code> are not read; write 0.</p>
 <table>
 <thead>
 <tr>
@@ -3527,7 +3674,7 @@ L2 pointer    [V][0][W][U][ 0  ][                              L2FN = PA[31:6]  
 </table>
 <h3 id="level-1-pointer-s-0">Level-1 pointer (<code>S = 0</code>)<a class="headerlink" href="#level-1-pointer-s-0" title="Permanent link">&para;</a></h3>
 <p>A level-2 table is 16 entries by 4 bytes, so it is 64 bytes and lives on a 64-byte boundary. <code>PA[5:0]</code> of the table base is 0 and is not stored.</p>
-<p><code>PTE[25:0]</code> is the 26-bit table frame (L2FN), equal to <code>PA[31:6]</code>. The walker appends six zeros. The table may sit anywhere in the 4 GB. <code>PTE[27:26]</code> is what remains of the 28-bit payload; write 0. The walker does not read it.</p>
+<p><code>PTE[25:0]</code> is the 26-bit table frame (L2FN), equal to <code>PA[31:6]</code>. The walker appends six zeros. The table may sit anywhere in the 4 GB. <code>PTE[26]</code> is unused; write 0. <code>PTE[27]</code> is <code>NX</code>.</p>
 <pre><code class="language-text">entry_pa = {PTE[25:0], VA[15:12], 2'b0}
 </code></pre>
 <p>That is the same value as <code>(PTE[25:0] &lt;&lt; 6) + (VA[15:12] &lt;&lt; 2)</code>. The add cannot carry, because the six appended bits are 0 and the index occupies only bits 5:2.</p>
@@ -3535,12 +3682,12 @@ L2 pointer    [V][0][W][U][ 0  ][                              L2FN = PA[31:6]  
 L2 entry addr [                               PTE[25:0] &lt;&lt; 6                               ][VA[15:12] ][ 0  ]
 </code></pre>
 <h3 id="level-1-superpage-s-1">Level-1 superpage (<code>S = 1</code>)<a class="headerlink" href="#level-1-superpage-s-1" title="Permanent link">&para;</a></h3>
-<p><code>PTE[15:0]</code> is the 16-bit superpage frame number (PSFN). It becomes <code>PA[31:16]</code>. <code>PTE[27:16]</code> is not read; write 0. There are 2^16 such frames, covering the 4 GB.</p>
+<p><code>PTE[15:0]</code> is the 16-bit superpage frame number (PSFN). It becomes <code>PA[31:16]</code>. <code>PTE[26:16]</code> is not read; write 0. There are 2^16 such frames, covering the 4 GB.</p>
 <pre><code class="language-text">PA[31:16] = PTE[15:0]
 PA[15:0]  = VA[15:0]
 </code></pre>
 <h3 id="level-2-page">Level-2 page<a class="headerlink" href="#level-2-page" title="Permanent link">&para;</a></h3>
-<p><code>PTE[19:0]</code> is the 20-bit page frame number (PPFN). It becomes <code>PA[31:12]</code>. <code>PTE[27:20]</code> is not read; write 0. <code>PTE[30]</code> is not read; write 0. There are 2^20 such frames, covering the 4 GB.</p>
+<p><code>PTE[19:0]</code> is the 20-bit page frame number (PPFN). It becomes <code>PA[31:12]</code>. <code>PTE[26:20]</code> is not read; write 0. <code>PTE[30]</code> is not read; write 0. There are 2^20 such frames, covering the 4 GB.</p>
 <pre><code class="language-text">PA[31:12] = PTE[19:0]
 PA[11:0]  = VA[11:0]
 </code></pre>
@@ -3595,6 +3742,8 @@ superpage PA  [               PTE[15:0] &lt;&lt; 16                ][           
 <pre><code class="language-text">PA_super = (PTE[15:0] &lt;&lt; 16) | VA[15:0]
 PA_4k    = (PTE[19:0] &lt;&lt; 12) | VA[11:0]
 </code></pre>
+<p>An access to a PA with no backing (hole in the 4 GB map), including a walk that addresses an empty L2, is <code>ABORT</code>.</p>
+<p>Physical <code>$E0C000</code> and <code>$E1C000</code> (Mega II I/O pages) are <strong>always uncached</strong> in the fabric, regardless of <code>NC</code>. Extra uncached PA ranges are platform-specific.</p>
 <h2 id="tables-in-memory">Tables in memory<a class="headerlink" href="#tables-in-memory" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3612,7 +3761,7 @@ PA_4k    = (PTE[19:0] &lt;&lt; 12) | VA[11:0]
 <td>256</td>
 <td><code>VA[23:16]</code></td>
 <td>1024</td>
-<td><code>L1_Base</code>, a 32-bit physical address of entry 0. Place it on a 1024-byte boundary.</td>
+<td><code>L1_User</code> or <code>L1_Sup</code>, a 32-bit physical address of entry 0. Place it on a 1024-byte boundary.</td>
 </tr>
 <tr>
 <td>Level 2</td>
@@ -3623,73 +3772,88 @@ PA_4k    = (PTE[19:0] &lt;&lt; 12) | VA[11:0]
 </tr>
 </tbody>
 </table>
-<pre><code class="language-text">L1_entry_pa = L1_Base + (VA[23:16] &lt;&lt; 2)
+<pre><code class="language-text">L1_Base     = PRIV[0] ? L1_Sup : L1_User
+L1_entry_pa = L1_Base + (VA[23:16] &lt;&lt; 2)
 </code></pre>
-<p>On a 1024-byte boundary the index occupies <code>PA[9:2]</code> and <code>PA[1:0]</code> is 0, with no carry into <code>PA[10]</code>. <code>L1_Base</code> is a register, not a PTE field, so it keeps a full 32-bit byte address. The level-1 table may sit anywhere in the 4 GB.</p>
+<p>On a 1024-byte boundary the index occupies <code>PA[9:2]</code> and <code>PA[1:0]</code> is 0, with no carry into <code>PA[10]</code>. The base is a register, not a PTE field, so it keeps a full 32-bit byte address. The level-1 table may sit anywhere in the 4 GB. With the MMU off, there is no walk; see <a href="../65816MMUInstructions/">65816MMUInstructions.md</a>.</p>
 <p>One address space, if every bank is a superpage, costs the 1024-byte level-1 table. If every bank is split into 4 KB pages, it costs 1024 + 256 × 64 = 17408 bytes (17 KB).</p>
+<p>PTEs are little-endian 32-bit words. <strong>Kernel contract:</strong> set <code>V</code> last, clear <code>V</code> first, so a walker never observes a torn entry. Hardware does not special-case this.</p>
 <h2 id="walk">Walk<a class="headerlink" href="#walk" title="Permanent link">&para;</a></h2>
-<p>The same three tests run on a level-1 entry and, when the walk continues, on the level-2 entry. <code>write</code> is the cycle's access type. <code>user</code> is the CPU mode.</p>
-<pre><code class="language-text">L1 = load32(L1_Base + (VA[23:16] &lt;&lt; 2))
+<p>The same tests run on a level-1 entry and, when the walk continues, on the level-2 entry. <code>write</code> is the cycle's access type. <code>fetch</code> is an instruction fetch (<code>VPA</code>). <code>L1_Base</code> is <code>L1_Sup</code> or <code>L1_User</code> as above.</p>
+<p>In enhanced mode the CPU issues no phantom cycles (<code>VPA=0, VDA=0</code>); the walker only sees real accesses.</p>
+<pre><code class="language-text">L1 = load32(L1_Base + (VA[23:16] &lt;&lt; 2))   ; empty PA → ABORT
 
 if L1[31] == 0:                 not-present fault
 if write and L1[29] == 0:       protection fault
-if user  and L1[28] == 0:       privilege fault
+if fetch and L1[27] == 1:       NX fault
 
 if L1[30] == 1:
     PA = (L1[15:0] &lt;&lt; 16) | VA[15:0]
+    NC = L1[28]
+    NX = L1[27]
     done
 
-L2 = load32({L1[25:0], VA[15:12], 2'b0})
+L2 = load32({L1[25:0], VA[15:12], 2'b0})  ; empty PA → ABORT
 
 if L2[31] == 0:                 not-present fault
 if write and L2[29] == 0:       protection fault
-if user  and L2[28] == 0:       privilege fault
+if fetch and L2[27] == 1:       NX fault
 
 PA = (L2[19:0] &lt;&lt; 12) | VA[11:0]
+NC = L1[28] | L2[28]
+NX = L1[27] | L2[27]
 </code></pre>
-<p>Level-1 <code>V</code>, <code>W</code>, and <code>U</code> apply to the whole 64 KB bank, including when <code>S = 0</code> and the entry is only a table pointer. A pointer with <code>W = 0</code> makes the bank read-only. A pointer with <code>U = 0</code> makes it supervisor only. The level-2 entry can only narrow further. The level-2 entry is not fetched if the level-1 check already faulted.</p>
-<p>Check order is present, then write, then privilege. A write to a not-present entry is a not-present fault. A user write to a present read-only entry is a protection fault, including when <code>U</code> is also 0.</p>
+<p>Level-1 <code>V</code>, <code>W</code>, <code>NC</code>, and <code>NX</code> apply to the whole 64 KB bank, including when <code>S = 0</code> and the entry is only a table pointer. A pointer with <code>W = 0</code> makes the bank read-only. A pointer with <code>NC = 1</code> or <code>NX = 1</code> forces uncached or no-execute for every page in that bank. The level-2 entry can only narrow further (<code>W</code> AND; <code>NC</code>/<code>NX</code> OR). The level-2 entry is not fetched if the level-1 check already faulted.</p>
+<p>Check order is present, then write, then <code>NX</code> (on fetch). A write to a not-present entry is a not-present fault.</p>
 <p>A walk that finishes installs one TLB entry. A level-2 pointer is not installed. The hit path below reproduces the physical address this walk would have produced.</p>
 <h2 id="tlb">TLB<a class="headerlink" href="#tlb" title="Permanent link">&para;</a></h2>
-<p>The TLB is a cache of leaves: a 64 KB superpage or a 4 KB page. The CPU does not read or write it. The walker fills it after the checks above. Entries are 32 bits, the same width as a memory PTE, with a different packing. <code>PA[31]</code> sits in bit 31 for both page sizes, so a hit is a concatenation and a 4-bit select. The shift from the right-aligned memory frame happens once, at fill.</p>
-<p>The tag is not part of this word. It holds a valid bit and <code>VA[23:12]</code>. A 64 KB entry matches <code>VA[23:16]</code> only. A 4 KB entry matches <code>VA[23:12]</code>.</p>
+<p>The GSSquared emulator does not implement this section. It walks every access; <code>NC</code> is ignored; flush and <code>TLBI</code> are no-ops. See <a href="../65816MMUInstructions/">65816MMUInstructions.md</a> (GSSquared emulator). The layout below is for hardware.</p>
+<p>The TLB is a cache of leaves: a 64 KB superpage or a 4 KB page. The CPU does not read or write it. The walker fills it after the checks above. At least <strong>32</strong> entries. Entries are 32 bits, the same width as a memory PTE, with a different packing. <code>PA[31]</code> sits in bit 31 for both page sizes, so a hit is a concatenation and a 4-bit select. The shift from the right-aligned memory frame happens once, at fill.</p>
+<p>The tag is not part of this word. It holds a valid bit, <code>VA[23:12]</code>, and which base filled the entry (<code>L1_User</code> vs <code>L1_Sup</code>). A 64 KB entry matches <code>VA[23:16]</code> only. A 4 KB entry matches <code>VA[23:12]</code>. A hit also matches <code>PRIV[0]</code>.</p>
 <pre><code class="language-text">               31 30 29 28 27 26 25 24 23 22 21 20 19 18 17 16 15 14 13 12 11 10  9  8  7  6  5  4  3  2  1  0
-64 KB entry   [                  PA[31:16]                   ][ from VA  ][1][W][U][G][       8 flags        ]
-4 KB entry    [                        PA[31:12]                         ][0][W][U][G][       8 flags        ]
+64 KB entry   [                  PA[31:16]                   ][ from VA  ][1][W][NC][NX][     8 flags        ]
+4 KB entry    [                        PA[31:12]                         ][0][W][NC][NX][     8 flags        ]
 </code></pre>
 <p>Bit 11 is <code>SZ</code>, shown as the required value: 1 for 64 KB, 0 for 4 KB. On a 64 KB entry, bits 15:12 are stored as 0 and are not used. The hit path takes those physical bits from the virtual address.</p>
 <pre><code class="language-text">PA[31:16] = TLB[31:16]
 PA[15:12] = SZ ? VA[15:12] : TLB[15:12]
 PA[11:0]  = VA[11:0]
 </code></pre>
-<p><code>SZ</code> is 1 for 64 KB and 0 for 4 KB. <code>W</code> and <code>U</code> are the effective permissions. For a superpage they are the level-1 bits. For a 4 KB page they are the level-1 bits AND the level-2 bits, so a pointer still gates the whole bank. <code>G</code> is set when the effective <code>U</code> is 0. Supervisor entries survive an <code>L1_Base</code> change. User entries are dropped.</p>
-<p>Bits 7:0 are eight attribute flags. The walker writes 0 today. They are the room a leaf has and a level-2 pointer does not. Execute, cacheable, accessed, and dirty land here once a leaf PTE defines them. Accessed and dirty have to be written back into that PTE, or they vanish when the entry is evicted.</p>
+<p><code>W</code> is the effective write permission (AND of the two levels). <code>NC</code> and <code>NX</code> are the effective attributes (OR of the two levels). There is no <code>G</code> bit; kernel leaves survive <code>L1UW</code> because they are tagged supervisor.</p>
+<p>Bits 7:0 are eight attribute flags. The walker writes 0. Reserved for a later <code>A</code>/<code>D</code> (not implemented).</p>
+<p><code>RESET</code>, <code>ENHN</code>, <code>MMUE</code>, and <code>MMUD</code> flush the TLB. <code>L1UW</code> drops user-tagged rows; <code>L1SW</code> drops supervisor-tagged rows. <code>TLBI</code> drops one VA (match rule TBD). Changing a 64 KB superpage to an L2 pointer (or the reverse) without a flush is a <strong>software contract</strong> (invalidate first).</p>
 <h3 id="fill">Fill<a class="headerlink" href="#fill" title="Permanent link">&para;</a></h3>
 <pre><code class="language-text">if L1[30] == 1:                          // superpage
     TLB[31:16] = L1[15:0]
     TLB[15:12] = 0
     TLB.SZ     = 1
     TLB.W      = L1[29]
-    TLB.U      = L1[28]
+    TLB.NC     = L1[28]
+    TLB.NX     = L1[27]
 else:                                    // pointer, then level-2 leaf
     TLB[31:12] = L2[19:0]
     TLB.SZ     = 0
     TLB.W      = L1[29] &amp; L2[29]
-    TLB.U      = L1[28] &amp; L2[28]
+    TLB.NC     = L1[28] | L2[28]
+    TLB.NX     = L1[27] | L2[27]
 
-TLB.G    = ~TLB.U
 TLB[7:0] = 0
+tag.T    = PRIV[0]               // 1 = filled from L1_Sup
 </code></pre>
 <p><code>TLB[31:12] = L2[19:0]</code> is the left shift: memory bits 19:0 move to TLB bits 31:12. <code>TLB[31:16] = L1[15:0]</code> moves memory bits 15:0 to TLB bits 31:16.</p>
+<p>On a TLB hit, a write with <code>W=0</code> is a protection <code>ABORT</code>; a fetch with <code>NX=1</code> is an <code>NX</code> <code>ABORT</code>. Fabric still forces uncached at <code>$E0C000</code> / <code>$E1C000</code> even if <code>NC=0</code>.</p>
 <h2 id="software-contract">Software contract<a class="headerlink" href="#software-contract" title="Permanent link">&para;</a></h2>
 <ul>
-<li>Write unused payload bits as 0. On a pointer that is <code>PTE[27:26]</code>. On a superpage that is <code>PTE[27:16]</code>. On a 4 KB page that is <code>PTE[27:20]</code> and <code>PTE[30]</code>. The walker does not read them.</li>
+<li>Write unused payload bits as 0. On a pointer that is <code>PTE[26]</code>. On a superpage that is <code>PTE[26:16]</code>. On a 4 KB page that is <code>PTE[26:20]</code> and <code>PTE[30]</code>. The walker does not read them.</li>
 <li>Allocate each level-2 table as 64 bytes at <code>L2FN &lt;&lt; 6</code>. The walker supplies the six low zeros.</li>
 <li>Place each level-1 table on a 1024-byte boundary.</li>
 <li>Build both levels with one entry layout. The flag positions do not change.</li>
+<li>Set <code>V</code> last, clear <code>V</code> first (little-endian 32-bit stores).</li>
+<li>Flush or <code>TLBI</code> before changing a leaf from superpage to L2 (or the reverse).</li>
+<li>Do not leave process-A aliases in <code>L1_Sup</code> across <code>L1UW</code>.</li>
 </ul>
 <h2 id="not-in-this-word">Not in this word<a class="headerlink" href="#not-in-this-word" title="Permanent link">&para;</a></h2>
-<p>No execute bit, no cache attribute, no accessed bit, no dirty bit, no process id. The TLB has eight attribute bits waiting for the first four of those, and it derives global from <code>U</code> rather than storing a global bit in the PTE. The flat entry in <a href="../MemoryProtection/">MemoryProtection.md</a> carries its own execute, cache, and process-id flags. This layout does not.</p>
+<p>No accessed bit, no dirty bit, no process id, no user bit, no hardware <code>A</code>/<code>D</code> writeback. <code>NC</code> and <code>NX</code> are in the flag field. The flat entry in <a href="../MemoryProtection/">MemoryProtection.md</a> carries its own execute, cache, and process-id flags. This layout does not match that one.</p>
 
 
 

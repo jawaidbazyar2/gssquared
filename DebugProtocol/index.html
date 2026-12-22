@@ -9,6 +9,10 @@
       
       
       
+        <link rel="prev" href="../gs2debug/">
+      
+      
+        <link rel="next" href="../AppleIIe/">
       
       
         
@@ -19,7 +23,7 @@
     
     
       
-        <title>External Debug Protocol (Framing v1) - GSSquared Documentation</title>
+        <title>Debug Protocol - GSSquared Documentation</title>
       
     
     
@@ -104,7 +108,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              External Debug Protocol (Framing v1)
+              Debug Protocol
             
           </span>
         </div>
@@ -253,10 +257,12 @@
   
   
   
+    
+  
   
     
     
-      <li class="md-tabs__item">
+      <li class="md-tabs__item md-tabs__item--active">
         <a href=".." class="md-tabs__link">
           
   
@@ -471,26 +477,31 @@
       
   
   
+    
   
   
+  
     
     
     
     
+      
+        
+        
       
       
         
       
     
     
-    <li class="md-nav__item md-nav__item--nested">
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
         
           
-          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
             
   
   
@@ -508,7 +519,7 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
           <label class="md-nav__title" for="__nav_3">
             <span class="md-nav__icon md-icon"></span>
             
@@ -890,6 +901,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../HostFST/" class="md-nav__link">
         
   
@@ -1058,6 +1125,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1130,6 +1225,780 @@
   
 
       </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#goals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Goals
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#non-goals-v1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Non-goals (v1)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#frame-layout" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Frame layout
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#type-word" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Type word
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Type word">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#main-command-numbers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Main command numbers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#flag-bits-high-byte" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Flag bits (high byte)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sequence-id" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sequence ID
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#payload-rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Payload rules
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#transport-and-session" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Transport and session
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#threading-model-hard-requirement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Threading model (hard requirement)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#initial-command-set" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Initial command set
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Initial command set">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#type-ids-meta-main-0" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Type IDs (meta, main == 0)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#type-ids-implemented-non-meta" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Type IDs (implemented non-meta)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#protocol-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Protocol version
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hello-main-0-sub-1-0x00000001" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HELLO — main 0, sub 1 (0x00000001)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ping-main-0-sub-2-0x00000002" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PING — main 0, sub 2 (0x00000002)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#quit-main-0-sub-5-0x00000005" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        QUIT — main 0, sub 5 (0x00000005)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#error-main-0-sub-3-server-client-only" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ERROR — main 0, sub 3 (server → client only)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#event-main-0-sub-4-server-client-only" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EVENT — main 0, sub 4 (server → client only)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#execution-control-main-1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Execution control (main == 1)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Execution control (main == 1)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#get_status-main-1-sub-1-0x00000101" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET_STATUS — main 1, sub 1 (0x00000101)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#reset-main-1-sub-2-0x00000102" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RESET — main 1, sub 2 (0x00000102)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#pause-main-1-sub-3-0x00000103" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PAUSE — main 1, sub 3 (0x00000103)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#continue-main-1-sub-4-0x00000104" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CONTINUE — main 1, sub 4 (0x00000104)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#step_into-main-1-sub-5-0x00000105" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        STEP_INTO — main 1, sub 5 (0x00000105)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cpu-trace-main-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CPU / trace (main == 2)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="CPU / trace (main == 2)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#get_trace-main-2-sub-1-0x00000201" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET_TRACE — main 2, sub 1 (0x00000201)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#get_regs-main-2-sub-2-0x00000202" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GET_REGS — main 2, sub 2 (0x00000202)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#set_regs-main-2-sub-3-0x00000203" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        SET_REGS — main 2, sub 3 (0x00000203)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#memory-main-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory (main == 3)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Memory (main == 3)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#readmem-main-3-sub-1-0x00000301" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        READMEM — main 3, sub 1 (0x00000301)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#writemem-main-3-sub-2-0x00000302" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        WRITEMEM — main 3, sub 2 (0x00000302)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#findmem-main-3-sub-3-0x00000303" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        FINDMEM — main 3, sub 3 (0x00000303)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#loadmem-main-3-sub-4-0x00000304" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        LOADMEM — main 3, sub 4 (0x00000304)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#input-main-5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Input (main == 5)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Input (main == 5)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#keyevent-main-5-sub-1-0x00000501" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        KEYEVENT — main 5, sub 1 (0x00000501)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#paste_text-main-5-sub-2-0x00000502" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PASTE_TEXT — main 5, sub 2 (0x00000502)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#mouseevent-main-5-sub-3-0x00000503" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MOUSEEVENT — main 5, sub 3 (0x00000503)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#devices-main-6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Devices (main == 6)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Devices (main == 6)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#state_get-main-6-sub-1-0x00000601" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        STATE_GET — main 6, sub 1 (0x00000601)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="STATE_GET — main 6, sub 1 (0x00000601)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ensoniq-state_get-blob-v1-784-bytes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Ensoniq STATE_GET blob (v1) — 784 bytes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#disk-ii-state_get-blob-v1-60-bytes-device_id_disk_ii-9" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Disk II STATE_GET blob (v1) — 60 bytes (DEVICE_ID_DISK_II = 9)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#apple-mouse-iii-state_get-blob-v1-32-bytes-device_id_mouse-17" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Apple Mouse III STATE_GET blob (v1) — 32 bytes (DEVICE_ID_MOUSE = 17)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#state_set-main-6-sub-2-0x00000602" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        STATE_SET — main 6, sub 2 (0x00000602)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="STATE_SET — main 6, sub 2 (0x00000602)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#applemouse-iii-state_set-blob-v1-8-bytes-after-device_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AppleMouse III STATE_SET blob (v1) — 8 bytes (after device_id)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#video-main-7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Video (main == 7)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Video (main == 7)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#video_text-main-7-sub-1-0x00000701" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        VIDEO_TEXT — main 7, sub 1 (0x00000701)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#video_png-main-7-sub-2-0x00000702" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        VIDEO_PNG — main 7, sub 2 (0x00000702)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#storage-main-8" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Storage (main == 8)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Storage (main == 8)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#media-status-codes-mount-unmount-disk_save-reply" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Media status codes (MOUNT / UNMOUNT / DISK_SAVE reply)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#mount-main-8-sub-1-0x00000801" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MOUNT — main 8, sub 1 (0x00000801)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#unmount-main-8-sub-2-0x00000802" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        UNMOUNT — main 8, sub 2 (0x00000802)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#disk_save-main-8-sub-3-0x00000803" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DISK_SAVE — main 8, sub 3 (0x00000803)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#example-exchange" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Example exchange
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#future-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Future commands
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
     </li>
   
 
@@ -3656,6 +4525,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#mouseevent-main-5-sub-3-0x00000503" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MOUSEEVENT — main 5, sub 3 (0x00000503)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3779,6 +4659,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#video_png-main-7-sub-2-0x00000702" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        VIDEO_PNG — main 7, sub 2 (0x00000702)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3797,10 +4688,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#media-status-codes-mount-unmount-reply" class="md-nav__link">
+  <a href="#media-status-codes-mount-unmount-disk_save-reply" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Media status codes (MOUNT / UNMOUNT reply)
+        Media status codes (MOUNT / UNMOUNT / DISK_SAVE reply)
       
     </span>
   </a>
@@ -3823,6 +4714,17 @@
     <span class="md-ellipsis">
       
         UNMOUNT — main 8, sub 2 (0x00000802)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#disk_save-main-8-sub-3-0x00000803" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DISK_SAVE — main 8, sub 3 (0x00000803)
       
     </span>
   </a>
@@ -3897,7 +4799,7 @@
 <li>TCP listen/connect (frame is ready; transport comes later).</li>
 <li>Required request pipelining (header supports it; implementation may allow only one outstanding request).</li>
 <li>MCP, GDB RSP, or an embedded script runtime.</li>
-<li>Full debug command set — session meta plus GET_STATUS / RESET / PAUSE / CONTINUE / STEP_INTO / GET_TRACE / GET_REGS / SET_REGS / READMEM / WRITEMEM / FINDMEM / LOADMEM / BP_* / KEYEVENT / PASTE_TEXT / STATE_GET / STATE_SET / VIDEO_TEXT / MOUNT / UNMOUNT / QUIT below.</li>
+<li>Full debug command set — session meta plus GET_STATUS / RESET / PAUSE / CONTINUE / STEP_INTO / GET_TRACE / GET_REGS / SET_REGS / READMEM / WRITEMEM / FINDMEM / LOADMEM / BP_* / KEYEVENT / MOUSEEVENT / PASTE_TEXT / STATE_GET / STATE_SET / VIDEO_TEXT / VIDEO_PNG / MOUNT / UNMOUNT / DISK_SAVE / QUIT below.</li>
 </ul>
 <hr />
 <h2 id="frame-layout">Frame layout<a class="headerlink" href="#frame-layout" title="Permanent link">&para;</a></h2>
@@ -4316,6 +5218,14 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 <td>empty</td>
 </tr>
 <tr>
+<td><code>MOUSEEVENT</code></td>
+<td>5</td>
+<td>3</td>
+<td><code>0x00000503</code></td>
+<td>protocol (<code>SDL_PushEvent</code>); Event Manager space maps on main</td>
+<td>empty</td>
+</tr>
+<tr>
 <td><code>STATE_GET</code></td>
 <td>6</td>
 <td>1</td>
@@ -4340,6 +5250,14 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 <td>20-byte header + linearized chars</td>
 </tr>
 <tr>
+<td><code>VIDEO_PNG</code></td>
+<td>7</td>
+<td>2</td>
+<td><code>0x00000702</code></td>
+<td>main</td>
+<td>PNG bytes</td>
+</tr>
+<tr>
 <td><code>MOUNT</code></td>
 <td>8</td>
 <td>1</td>
@@ -4352,6 +5270,14 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 <td>8</td>
 <td>2</td>
 <td><code>0x00000802</code></td>
+<td>main</td>
+<td>4 bytes: <code>status</code></td>
+</tr>
+<tr>
+<td><code>DISK_SAVE</code></td>
+<td>8</td>
+<td>3</td>
+<td><code>0x00000803</code></td>
 <td>main</td>
 <td>4 bytes: <code>status</code></td>
 </tr>
@@ -4606,7 +5532,7 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 </tbody>
 </table>
 <p><strong>Success reply</strong> (same <code>type=STEP_INTO</code>, echoed <code>seq</code>): empty payload. The request only arms the step; it does <strong>not</strong> wait for completion.</p>
-<p><strong>On completion</strong> (after the instruction batch finishes on the main thread): unsolicited <code>EVENT</code> <code>EVT_STOPPED</code> with <code>reason = STOP_STEP</code> and the post-instruction <code>system_trace_entry_t</code> snapshot (same 72-byte layout as breakpoint stops). Also emits <code>EVT_RUN_STATE</code> when entering <code>EXEC_STEP_INTO</code> from another mode.</p>
+<p><strong>On completion</strong> (after the instruction batch finishes on the main thread): unsolicited <code>EVENT</code> <code>EVT_STOPPED</code> with <code>reason = STOP_STEP</code> and the post-instruction <code>system_trace_entry_t</code> snapshot (same layout as breakpoint stops). Also emits <code>EVT_RUN_STATE</code> when entering <code>EXEC_STEP_INTO</code> from another mode.</p>
 <p><strong>Bounds:</strong> handshake required; payload exactly 4 bytes; <code>count == 0</code> → <code>E_BAD_LENGTH</code> / <code>STEP_INTO count must be &gt;= 1</code>; no machine → <code>E_INTERNAL</code> / <code>no machine</code>.</p>
 <p>Breakpoint checks are <strong>not</strong> performed while executing the step batch (same as UI step-into).</p>
 <h3 id="cpu-trace-main-2">CPU / trace (<code>main == 2</code>)<a class="headerlink" href="#cpu-trace-main-2" title="Permanent link">&para;</a></h3>
@@ -5215,6 +6141,58 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 <li>Allowed while running or paused (paused: buffer fills; drain waits until the guest polls / frames resume).</li>
 </ul>
 <p>UTF-8 multibyte is out of scope (same as UI paste). Typically ASCII.</p>
+<h4 id="mouseevent-main-5-sub-3-0x00000503"><code>MOUSEEVENT</code> — main 5, sub 3 (<code>0x00000503</code>)<a class="headerlink" href="#mouseevent-main-5-sub-3-0x00000503" title="Permanent link">&para;</a></h4>
+<p>Inject one SDL mouse event (<code>SDL_PushEvent</code>), as <code>KEYEVENT</code> does for keys. <code>space</code> selects the coordinate system.</p>
+<ul>
+<li><code>space = 0</code> (<strong>window</strong>, default): <code>(x, y)</code> are SDL <strong>window</strong> coordinates, as a real mouse reports them. Handled on the protocol thread.</li>
+<li><code>space = 1</code> (<strong>Event Manager</strong>): <code>(x, y)</code> are IIgs Event Manager / SHR pixels — <code>0..639</code> × <code>0..199</code> in 640-column mode, <code>0..319</code> × <code>0..199</code> in 320-column mode (QuickDraw MasterSCB bit 7, falling back to standard full-screen mouse bounds and then the line-0 SCB, same as KeyGloo). The main thread inverts <code>host_to_a2</code> through the guest content rect and <code>SDL_RenderCoordinatesToWindow</code>, then injects the resulting window event. IIgs only.</li>
+</ul>
+<p>On a IIgs with the Event Manager running (GS/OS desktop), KeyGloo's mouse sync then walks the guest cursor to that screen point over the next frames, so clients should wait for the guest's cursor position before pressing a button.</p>
+<p><strong>Request payload</strong> (16 or 20 bytes):</p>
+<table>
+<thead>
+<tr>
+<th>Offset</th>
+<th>Size</th>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>4</td>
+<td><code>kind</code></td>
+<td><code>0</code> = motion, <code>1</code> = button down, <code>2</code> = button up.</td>
+</tr>
+<tr>
+<td>4</td>
+<td>4</td>
+<td><code>x</code></td>
+<td><code>float32</code> — window x, or Event Manager x when <code>space = 1</code>.</td>
+</tr>
+<tr>
+<td>8</td>
+<td>4</td>
+<td><code>y</code></td>
+<td><code>float32</code> — window y, or Event Manager y when <code>space = 1</code>.</td>
+</tr>
+<tr>
+<td>12</td>
+<td>4</td>
+<td><code>button</code></td>
+<td>SDL button number (<code>1</code> = left) for kinds 1 and 2; ignored for motion.</td>
+</tr>
+<tr>
+<td>16</td>
+<td>4</td>
+<td><code>space</code></td>
+<td>Optional. Omitted (16-byte payload) or <code>0</code> = window; <code>1</code> = Event Manager.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Success reply:</strong> empty. Motion also carries <code>xrel</code>/<code>yrel</code> relative to the previous injected <strong>window</strong> position.</p>
+<p><strong>Bounds:</strong> handshake required; payload 16 or 20 bytes; <code>kind</code> &gt; 2, a button outside 1..5, <code>space</code> &gt; 1, or Event Manager <code>(x, y)</code> outside the live 320/640 × 200 range → <code>E_BAD_LENGTH</code>; Event Manager space on a non-IIgs machine, a failed map, or <code>SDL_PushEvent</code> failure → <code>E_INTERNAL</code>.</p>
 <h3 id="devices-main-6">Devices (<code>main == 6</code>)<a class="headerlink" href="#devices-main-6" title="Permanent link">&para;</a></h3>
 <p>Generic device ops. Devices register in-process handlers via <code>computer_t::register_device_debug(device_id, …)</code>; the protocol server routes by <code>device_id</code> and does not interpret device blobs.</p>
 <h4 id="state_get-main-6-sub-1-0x00000601"><code>STATE_GET</code> — main 6, sub 1 (<code>0x00000601</code>)<a class="headerlink" href="#state_get-main-6-sub-1-0x00000601" title="Permanent link">&para;</a></h4>
@@ -5735,11 +6713,21 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 </table>
 <p><strong>Physical RAM:</strong> II/IIe family uses CPU MMU physical buffer (<code>MAIN_RAW</code>); IIgs uses Mega II (<code>MEGAII_RAW</code>). TEXT80 requires aux at <code>+0x10000</code>. Does not use bus <code>MAIN</code> reads (avoids <code>80STORE</code> remapping).</p>
 <p><strong>Bounds:</strong> handshake required; payload exactly 8 bytes; bad page → <code>E_BAD_LENGTH</code>; reserved mode → <code>E_BAD_LENGTH</code> / <code>unsupported video mode</code>; TEXT80 without aux → <code>E_INTERNAL</code> / <code>TEXT80 not available</code>; no display → <code>E_INTERNAL</code> / <code>no machine</code>.</p>
+<h4 id="video_png-main-7-sub-2-0x00000702"><code>VIDEO_PNG</code> — main 7, sub 2 (<code>0x00000702</code>)<a class="headerlink" href="#video_png-main-7-sub-2-0x00000702" title="Permanent link">&para;</a></h4>
+<p>Send an empty payload after HELLO. The reply payload is one PNG file with
+no extra header. It captures the last rendered primary guest texture,
+including scanline duplication when enabled. Focus, desktop contents,
+window decorations and host overlays are excluded. This reads the guest
+blit before final display effects such as the shadow mask. The request
+does not advance a paused guest or wait for pending video changes.</p>
+<p>A nonempty request returns <code>E_BAD_LENGTH</code>. An unavailable frame, failed
+encoding or PNG exceeding the 1 MiB payload limit returns <code>E_INTERNAL</code>.
+The server accepts no filename. The client decides where to save the bytes.</p>
 <h3 id="storage-main-8">Storage (<code>main == 8</code>)<a class="headerlink" href="#storage-main-8" title="Permanent link">&para;</a></h3>
 <p>Commands call the unified <code>Mounts</code> layer (same as CLI <code>-dsXdY=</code> and the OSD). They run on the <strong>main emulation thread</strong>.</p>
 <p><strong>Unit numbering:</strong> protocol <code>unit</code> is <strong>0-based</strong> (<code>storage_key_t.drive</code>). Disk II / IWM 5.25 / 3.5: <code>0</code>–<code>1</code>. BazFast: <code>0</code>–<code>5</code>. CLI/TOML use <strong>1-based</strong> drives (<code>-ds6d1=</code> → protocol slot <code>6</code>, unit <code>0</code>).</p>
-<h4 id="media-status-codes-mount-unmount-reply">Media status codes (MOUNT / UNMOUNT reply)<a class="headerlink" href="#media-status-codes-mount-unmount-reply" title="Permanent link">&para;</a></h4>
-<p>Logical results are returned as a 4-byte <code>status</code> on the MOUNT/UNMOUNT reply (not as <code>ERROR</code>). Framing/payload problems still use <code>ERROR</code>.</p>
+<h4 id="media-status-codes-mount-unmount-disk_save-reply">Media status codes (MOUNT / UNMOUNT / DISK_SAVE reply)<a class="headerlink" href="#media-status-codes-mount-unmount-disk_save-reply" title="Permanent link">&para;</a></h4>
+<p>Logical results are returned as a 4-byte <code>status</code> on the media reply (not as <code>ERROR</code>). Framing/payload problems still use <code>ERROR</code>.</p>
 <table>
 <thead>
 <tr>
@@ -5773,6 +6761,11 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 <td><code>4</code></td>
 <td><code>MEDIA_BAD_PATH</code></td>
 <td>Empty path on MOUNT</td>
+</tr>
+<tr>
+<td><code>5</code></td>
+<td><code>MEDIA_SAVE_FAILED</code></td>
+<td>Empty drive, protected media, unsupported device or writeback failure</td>
 </tr>
 </tbody>
 </table>
@@ -5809,9 +6802,20 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 <p>Already-mounted behavior matches CLI/UI (floppy replaces without writeback; BazFast may attach under the key).</p>
 <p><strong>Bounds:</strong> handshake; payload <code>&lt; 8</code> → <code>E_BAD_LENGTH</code>; <code>unit &gt; 5</code> → <code>E_BAD_LENGTH</code>; <code>N &gt; 4096</code> → <code>E_BAD_LENGTH</code>; no <code>mounts</code> → <code>E_INTERNAL</code>.</p>
 <h4 id="unmount-main-8-sub-2-0x00000802"><code>UNMOUNT</code> — main 8, sub 2 (<code>0x00000802</code>)<a class="headerlink" href="#unmount-main-8-sub-2-0x00000802" title="Permanent link">&para;</a></h4>
-<p><strong>Request:</strong> exactly 8 bytes — <code>slot</code>, <code>unit</code> (0-based). Always <strong>discard</strong> dirty (no save prompt).</p>
-<p><strong>Success reply:</strong> 4 bytes <code>status</code>.</p>
-<p><strong>Bounds:</strong> handshake; payload not 8 bytes / <code>unit &gt; 5</code> → <code>E_BAD_LENGTH</code>; no <code>mounts</code> → <code>E_INTERNAL</code>.</p>
+<p>Send two little-endian u32 values (<code>slot</code>, zero-based <code>unit</code>) for the
+original discard operation. A third u32 <code>save</code> may be supplied. Zero
+discards changes and one saves the mounted floppy before ejecting.
+Save failure leaves the disk mounted. Never retry a rejected save request
+as a legacy discard. Older servers reject the 12-byte request.</p>
+<h4 id="disk_save-main-8-sub-3-0x00000803"><code>DISK_SAVE</code> — main 8, sub 3 (<code>0x00000803</code>)<a class="headerlink" href="#disk_save-main-8-sub-3-0x00000803" title="Permanent link">&para;</a></h4>
+<p>Send two little-endian u32 values (<code>slot</code>, zero-based <code>unit</code>) to write the
+mounted floppy back to its original file and leave it mounted. Both save
+operations skip writes for clean writable floppies. Use disposable images
+for testing. Writes are in place and a host I/O error can leave a partial
+file. Block devices and protected disks are unsupported.</p>
+<p>Both commands require HELLO and return a four-byte media status. Invalid
+lengths, units above 5, save values above 1 and save slots above 65535
+produce <code>E_BAD_LENGTH</code>. Missing mount infrastructure produces <code>E_INTERNAL</code>.</p>
 <hr />
 <h2 id="example-exchange">Example exchange<a class="headerlink" href="#example-exchange" title="Permanent link">&para;</a></h2>
 <p>Client connects, then:</p>
@@ -5888,6 +6892,12 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 <td>Same as <code>DATA</code> (post)</td>
 <td>Soft-switch / I/O space: offset in range <strong>and</strong> bank ∈ <code>{0x00, 0x01, 0xE0, 0xE1}</code> (see I/O kind). Not “every bank’s <code>$C0xx</code>.”</td>
 </tr>
+<tr>
+<td><code>RASTER</code></td>
+<td><code>4</code></td>
+<td>After the instruction</td>
+<td>Video scanner crossed the selected line and horizontal slot</td>
+</tr>
 </tbody>
 </table>
 <p>Optional later kinds (out of scope until needed): IRQ/NMI entry, tracepoints that do not stop.</p>
@@ -5911,7 +6921,7 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 <tr>
 <td><code>kind</code></td>
 <td><code>uint8</code></td>
-<td><code>1=EXEC</code>, <code>2=DATA</code>, <code>3=IO</code>.</td>
+<td><code>1=EXEC</code>, <code>2=DATA</code>, <code>3=IO</code>, <code>4=RASTER</code>.</td>
 </tr>
 <tr>
 <td><code>flags</code></td>
@@ -5926,7 +6936,7 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 <tr>
 <td><code>address</code></td>
 <td><code>uint32</code></td>
-<td>Base address. <code>EXEC</code>: full PC. <code>DATA</code>: domain address. <code>IO</code>: offset base in <code>$C000</code>–<code>$C0FF</code> (e.g. <code>0xC000</code> or <code>0x00C000</code>; bank bits in <code>address</code> are ignored — bank filter is fixed).</td>
+<td>Base address or packed raster position. <code>EXEC</code>: full PC. <code>DATA</code>: domain address. <code>IO</code>: offset base in <code>$C000</code>–<code>$C0FF</code> (e.g. <code>0xC000</code> or <code>0x00C000</code>; bank bits in <code>address</code> are ignored — bank filter is fixed).</td>
 </tr>
 <tr>
 <td><code>length</code></td>
@@ -5941,7 +6951,7 @@ TYPE_MASK  = 0x00FFFFFF   /* main + sub; flags cleared */
 <tr>
 <td><code>access</code></td>
 <td><code>uint8</code></td>
-<td><code>DATA</code> / <code>IO</code>: <code>1=R</code>, <code>2=W</code>, <code>3=RW</code>. Ignored for <code>EXEC</code>.</td>
+<td><code>DATA</code> / <code>IO</code>: <code>1=R</code>, <code>2=W</code>, <code>3=RW</code>. Zero for <code>EXEC</code> and <code>RASTER</code>.</td>
 </tr>
 <tr>
 <td><code>data_value</code></td>
@@ -6126,6 +7136,37 @@ hit         = (masked_base &lt;= masked_A) &amp;&amp; (masked_A &lt; masked_base
 </tbody>
 </table>
 <p><strong>Why not “just truncate to 16 bits always”?</strong> That is what the built-in debugger does today, and it is wrong for <code>EXEC</code> on IIgs (bank matters for code). Mask defaults to full-width; clients opt into ignore-bank only when they mean it.</p>
+<h3 id="raster-kind-bp_kind_raster">Raster kind (<code>BP_KIND_RASTER</code>)<a class="headerlink" href="#raster-kind-bp_kind_raster" title="Permanent link">&para;</a></h3>
+<p>Use <code>BP_SET</code> with <code>kind=4</code>, <code>access=0</code>, <code>domain=0</code>, <code>length=1</code> and <code>address = (V &lt;&lt; 16) | H</code>. Both coordinates are zero-based scanner indices, including blanking. H counts video cycles from 0 through 64. V runs from 0 through 261 in NTSC or 311 in PAL. Use V = <code>0xFFFF</code> to match H on every line. These indices differ from the encoded hardware counter values.</p>
+<table>
+<thead>
+<tr>
+<th>Target</th>
+<th>Packed <code>address</code></th>
+<th>Python client</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Start of line 100</td>
+<td><code>0x00640000</code></td>
+<td><code>c.bp_raster(100)</code></td>
+</tr>
+<tr>
+<td>Line 100, slot 35</td>
+<td><code>0x00640023</code></td>
+<td><code>c.bp_raster(100, 35)</code></td>
+</tr>
+<tr>
+<td>Slot 35 on every line</td>
+<td><code>0xFFFF0023</code></td>
+<td><code>c.bp_raster(None, 35)</code></td>
+</tr>
+</tbody>
+</table>
+<p>The server checks the active frame length at creation. Invalid coordinates, nonzero access or domain, length other than 1, and <code>BP_FLAG_DATA_MATCH</code> return <code>E_BAD_LENGTH</code>. The server ignores <code>addr_mask</code>, <code>data_value</code> and <code>data_mask</code>. Enable, temporary, ignore count and hit count work as for other breakpoints. A PAL-only line stays dormant in NTSC mode.</p>
+<p>The scanner must enter the target during an instruction. The interval excludes the starting position and includes the ending position, including across frame wrap. Resuming while still at the target waits for the next crossing. Execution stops after the instruction completes.</p>
+<p>For <code>STOP_BP_RASTER</code>, decode both <code>eaddr</code> (crossed position, with the actual line even for a wildcard) and <code>value</code> (position at stop) as <code>V = field &gt;&gt; 16</code> and <code>H = field &amp; 0xFFFF</code>. The event PC and trace identify the instruction that crossed the target. The trace retains its own memory access fields.</p>
 <h3 id="io-kind-bp_kind_io">I/O kind (<code>BP_KIND_IO</code>)<a class="headerlink" href="#io-kind-bp_kind_io" title="Permanent link">&para;</a></h3>
 <p>Apple II / IIgs soft-switches live at offsets <code>$C000</code>–<code>$C0FF</code> and are mirrored in a <strong>small</strong> set of banks, not in all 256 banks.</p>
 <p><strong>Bank whitelist (fixed in the protocol):</strong> <code>0x00</code>, <code>0x01</code>, <code>0xE0</code>, <code>0xE1</code>.</p>
@@ -6378,8 +7419,12 @@ else:
 <td><code>3</code></td>
 </tr>
 <tr>
+<td><code>BP_KIND_RASTER</code></td>
+<td><code>4</code></td>
+</tr>
+<tr>
 <td><code>BP_ACCESS_NONE</code></td>
-<td><code>0</code> (EXEC)</td>
+<td><code>0</code> (EXEC and RASTER)</td>
 </tr>
 <tr>
 <td><code>BP_ACCESS_R</code></td>
@@ -6431,7 +7476,7 @@ else:
 <td>0</td>
 <td>1</td>
 <td><code>kind</code></td>
-<td><code>BP_KIND_EXEC</code>, <code>BP_KIND_DATA</code>, or <code>BP_KIND_IO</code></td>
+<td><code>BP_KIND_EXEC</code>, <code>BP_KIND_DATA</code>, <code>BP_KIND_IO</code>, or <code>BP_KIND_RASTER</code></td>
 </tr>
 <tr>
 <td>1</td>
@@ -6443,7 +7488,7 @@ else:
 <td>2</td>
 <td>1</td>
 <td><code>access</code></td>
-<td><code>DATA</code> / <code>IO</code>: <code>R</code>/<code>W</code>/<code>RW</code>; <code>EXEC</code>: <code>0</code></td>
+<td><code>DATA</code> / <code>IO</code>: <code>R</code>/<code>W</code>/<code>RW</code>; <code>EXEC</code> / <code>RASTER</code>: <code>0</code></td>
 </tr>
 <tr>
 <td>3</td>
@@ -6461,19 +7506,19 @@ else:
 <td>8</td>
 <td>4</td>
 <td><code>address</code></td>
-<td>Base (full PC, domain address, or I/O offset)</td>
+<td>Full PC, domain address, I/O offset, or packed raster position</td>
 </tr>
 <tr>
 <td>12</td>
 <td>4</td>
 <td><code>length</code></td>
-<td>Byte span; <code>≥ 1</code> (<code>IO</code>: within <code>$C000</code>–<code>$C0FF</code>)</td>
+<td><code>1</code> for raster, otherwise byte span ≥ 1 (<code>IO</code>: within <code>$C000</code>–<code>$C0FF</code>)</td>
 </tr>
 <tr>
 <td>16</td>
 <td>4</td>
 <td><code>addr_mask</code></td>
-<td>Default <code>0xFFFFFFFF</code>; <strong>ignored for <code>IO</code></strong></td>
+<td>Default <code>0xFFFFFFFF</code>; <strong>ignored for <code>IO</code> and <code>RASTER</code></strong></td>
 </tr>
 <tr>
 <td>20</td>
@@ -6600,7 +7645,7 @@ else:
 </tbody>
 </table>
 <h4 id="evt_stopped-event_id-1"><code>EVT_STOPPED</code> (<code>event_id = 1</code>)<a class="headerlink" href="#evt_stopped-event_id-1" title="Permanent link">&para;</a></h4>
-<p><strong><code>data</code> layout:</strong> <strong>32</strong>-byte header + <strong>40</strong>-byte CPU snapshot (<code>system_trace_entry_t</code> wire image) = <strong>72</strong> bytes total.</p>
+<p><strong><code>data</code> layout:</strong> <strong>32</strong>-byte header + <strong>40</strong>-byte CPU snapshot (<code>system_trace_entry_t</code> wire image) + <strong>12</strong> bytes of stop timing = <strong>84</strong> bytes total.</p>
 <table>
 <thead>
 <tr>
@@ -6633,13 +7678,13 @@ else:
 <td>12</td>
 <td>4</td>
 <td><code>eaddr</code></td>
-<td>Unmasked effective address for <code>DATA</code>; unused for pure <code>EXEC</code> — do not use <code>0</code> as N/A sentinel; use <code>reason</code>/<code>kind</code></td>
+<td>Crossed position for <code>RASTER</code>, unmasked effective address for <code>DATA</code>; unused for pure <code>EXEC</code> — do not use <code>0</code> as N/A sentinel; use <code>reason</code>/<code>kind</code></td>
 </tr>
 <tr>
 <td>16</td>
 <td>4</td>
 <td><code>value</code></td>
-<td>Observed <strong>byte</strong> for <code>DATA</code> when available (low 8 bits); else <code>0</code></td>
+<td>Stopped position for <code>RASTER</code>, observed <strong>byte</strong> for <code>DATA</code> when available (low 8 bits); else <code>0</code></td>
 </tr>
 <tr>
 <td>20</td>
@@ -6651,7 +7696,7 @@ else:
 <td>21</td>
 <td>1</td>
 <td><code>kind</code></td>
-<td><code>EXEC</code>/<code>DATA</code>/<code>IO</code>/<code>0</code></td>
+<td><code>EXEC</code>/<code>DATA</code>/<code>IO</code>/<code>RASTER</code>/<code>0</code></td>
 </tr>
 <tr>
 <td>22</td>
@@ -6677,8 +7722,28 @@ else:
 <td><code>trace</code></td>
 <td>CPU / instruction snapshot (see below)</td>
 </tr>
+<tr>
+<td>72</td>
+<td>2</td>
+<td><code>h</code></td>
+<td>Scanner horizontal cycle (0–64) at stop</td>
+</tr>
+<tr>
+<td>74</td>
+<td>2</td>
+<td><code>v</code></td>
+<td>Scanner line at stop, including blanking</td>
+</tr>
+<tr>
+<td>76</td>
+<td>8</td>
+<td><code>c14m</code></td>
+<td>Absolute emulated 14 MHz clock count at stop (unsigned)</td>
+</tr>
 </tbody>
 </table>
+<p>Every stop reason carries the same timing, sampled on the emulation thread before event delivery. Subtract <code>c14m</code> across stops on the same clock to measure elapsed ticks. The trace's <code>cycle</code> is a CPU cycle count and can refer to the start of the preceding instruction. For a raster hit, <code>(v &lt;&lt; 16) | h</code> equals <code>value</code>.</p>
+<p>The little-endian timing fields begin at <code>32 + trace_size</code>. Older servers end there and supply no timing. Clients should treat missing fields as unavailable and skip trailing extensions. If the clock has no scanner, both coordinates are <code>0xFFFF</code>. Zero is a valid coordinate or count.</p>
 <p><strong><code>reason</code> values:</strong></p>
 <table>
 <thead>
@@ -6713,6 +7778,11 @@ else:
 <td>5</td>
 <td><code>STOP_PAUSE</code></td>
 <td>Explicit <code>PAUSE</code> from host</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>STOP_BP_RASTER</code></td>
+<td>Scanner crossed the raster target</td>
 </tr>
 </tbody>
 </table>
@@ -6825,7 +7895,7 @@ else:
 </thead>
 <tbody>
 <tr>
-<td><code>STOP_BP_DATA</code>, <code>STOP_BP_IO</code>, <code>STOP_STEP</code> (after insn)</td>
+<td><code>STOP_BP_DATA</code>, <code>STOP_BP_IO</code>, <code>STOP_BP_RASTER</code>, <code>STOP_STEP</code> (after insn)</td>
 <td>Copy the just-completed <code>trace_entry</code> (regs <strong>before</strong> that insn, <code>eaddr</code>/<code>data</code> for that access) — ideal fit.</td>
 </tr>
 <tr>
@@ -6911,8 +7981,12 @@ else:
 </thead>
 <tbody>
 <tr>
-<td><code>EXEC</code> / <code>DATA</code> / <strong><code>IO</code></strong>, R/W, range, domain, <strong><code>addr_mask</code></strong> (non-<code>IO</code>)</td>
+<td><code>EXEC</code> / <code>DATA</code> / <strong><code>IO</code></strong>, R/W, range, domain, <strong><code>addr_mask</code></strong> (EXEC and DATA)</td>
 <td>Symbol → address</td>
+</tr>
+<tr>
+<td><code>RASTER</code> scanner position</td>
+<td>Choosing line and horizontal slot</td>
 </tr>
 <tr>
 <td>Fixed I/O bank whitelist <code>{00,01,E0,E1}</code></td>

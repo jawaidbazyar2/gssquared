@@ -9,7 +9,7 @@
       
       
       
-        <link rel="prev" href="../BlankFloppy/">
+        <link rel="prev" href="../ProdosHostFiles/">
       
       
         <link rel="next" href="../SerialConnections/">
@@ -898,6 +898,62 @@
                 
   
   
+  
+  
+    <li class="md-nav__item">
+      <a href="../BazFastDriver/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BazFast Driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ProdosHostFiles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    ProDOS 8 Host Files
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
     
   
   
@@ -1171,6 +1227,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../Arqyv/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    arQyv Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../Gs2Pack/" class="md-nav__link">
         
   
@@ -1235,6 +1319,62 @@
     
   
     Using the Debugger
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../gs2debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python Client
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../DebugProtocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debug Protocol
   
 
     
@@ -3421,17 +3561,18 @@
 <li>Choose <strong>File → Mount Drivers</strong>.<br />
    That mounts the write-protected <code>/GS2.DRIVERS</code> volume on an empty BazFast drive.<br />
    (Grayed out if there is no BazFast, emulation is not running, or every BazFast icon already has media — free a drive and try again.)</li>
-<li>Run <strong>Installer</strong> on <code>/GS2.DRIVERS</code>. It has options to install <strong>Host FST</strong>, <strong>Marinetti</strong>, and <strong>Uthernet II</strong> drivers. Select <strong>Host FST</strong> (and the others if you want TCP/IP — see <a href="../Cards_UthernetII/">Uthernet II</a>).</li>
+<li>Run <strong>Installer</strong> on <code>/GS2.DRIVERS</code>. It has options to install the <a href="../BazFastDriver/">BazFast driver</a>, <strong>Host FST</strong>, <strong>Marinetti</strong>, and <strong>Uthernet II</strong> drivers. Select <strong>Host FST</strong> (and the others if you want TCP/IP — see <a href="../Cards_UthernetII/">Uthernet II</a>).</li>
 <li>Restart GS/OS (or otherwise let it load the new FST/driver) so Host FST becomes active.</li>
 <li>You can uncheck <strong>File → Mount Drivers</strong> when you no longer need the drivers volume mounted.</li>
 </ol>
 <h2 id="choose-the-host-side-folder">Choose the host-side folder<a class="headerlink" href="#choose-the-host-side-folder" title="Permanent link">&para;</a></h2>
 <ol>
-<li>With the IIgs running, press <strong>F4</strong> (or open the Control Panel tab).</li>
-<li>In the <strong>Serial / Parallel</strong> row, find the <strong>Host Folder</strong> card.</li>
-<li>Click the pencil on that card and pick the folder on your Mac / PC / Linux machine that you want GS/OS to see as <code>:Host</code>.</li>
+<li>With the IIgs running, open <strong>F4 → Connections → Host Folder</strong>.</li>
+<li>Check the displayed path. The default is <code>Documents/GS2HostFiles</code>. GSSquared keeps any folder you previously selected. Click the path to choose a different folder.</li>
+<li>In the <strong>GS/OS</strong> row, choose <strong>Read Only</strong> to let programs read files without changing them, <strong>Read/Write</strong> to allow changes, or <strong>Off</strong> to take the volume offline.</li>
 </ol>
-<p>If you never pick a folder, GSSquared shares your <strong>Documents</strong> folder. The choice is remembered in app settings.</p>
+<p><strong>Read/Write is the default.</strong> Guest programs can overwrite or delete real files. The folder and access settings apply across machines. On macOS, <a href="../ProdosHostFiles/">ProDOS 8</a> uses the same folder as <code>/HOST</code> with its own access setting, also <strong>Read/Write</strong> by default. Turning off GS/OS access leaves the ProDOS 8 setting unchanged.</p>
+<p>On Windows and Linux, the access selector applies only to GS/OS. Launching BASIC.SYSTEM from GS/OS switches to ProDOS 8, where the shared folder is unavailable on those hosts.</p>
 <p>Changing the host folder while GS/OS is running remounts <code>:Host</code> to the new path.</p>
 <h2 id="using-host">Using <code>:Host</code><a class="headerlink" href="#using-host" title="Permanent link">&para;</a></h2>
 <p>After the FST is installed and loaded, the shared folder appears in the GS/OS Finder (and to apps) as <strong><code>:Host</code></strong>. Copy files to and from it like any other volume.</p>
