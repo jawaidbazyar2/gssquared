@@ -701,7 +701,7 @@ int Woz::save(const std::string& filename) {
         return -1;
     }
     bool ok = (fwrite(out.data(), 1, out.size(), fp) == out.size());
-    fclose(fp);
+    if (fclose(fp) != 0) ok = false;
     if (!ok) {
         std::cerr << "WOZ: write error on '" << filename << "'\n";
         return -1;

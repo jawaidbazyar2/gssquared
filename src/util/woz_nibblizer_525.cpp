@@ -415,25 +415,21 @@ int Woz_Nibblizer_525::decode_track(const woz_track_t *trk, int track_num,
  * to write the data back to.
  */
 
-int Woz_Nibblizer_525::write_disk_image_po_do(const media_descriptor *media, const disk_image_t *disk_image) {
+bool Woz_Nibblizer_525::write_disk_image_po_do(const media_descriptor *media, const disk_image_t *disk_image) {
     FILE *out_fp = fopen(media->filename.c_str(), "r+b");
     if (!out_fp) {
         std::cerr << "Could not open " << media->filename << " for writing" << std::endl;
         return false;
     }
-    fseek(out_fp, media->data_offset, SEEK_SET);
-    for (int t = 0; t < TRACKS_PER_DISK; t++) {
-        fwrite(disk_image->sectors[t], sizeof(sector_t), SECTORS_PER_TRACK, out_fp);
+    bool ok = fseek(out_fp, media->data_offset, SEEK_SET) == 0;
+    for (int t = 0; ok && t < TRACKS_PER_DISK; ++t) {
+        ok = fwrite(disk_image->sectors[t], sizeof(sector_t), SECTORS_PER_TRACK, out_fp) == SECTORS_PER_TRACK;
     }
-
-    fclose(out_fp);
-    return true;
+    return fclose(out_fp) == 0 && ok;
 }
 
 
 int Woz_Nibblizer_525::export_block_image(const Woz& woz, const media_descriptor* media) {
-    disk_image_t *out = new disk_image_t;
-
     const interleave_t* phys_to_logical = nullptr;
     if (media->interleave == INTERLEAVE_PO) {
         phys_to_logical = &po_phys_to_logical;
@@ -445,6 +441,7 @@ int Woz_Nibblizer_525::export_block_image(const Woz& woz, const media_descriptor
         return -1;
     }
 
+    disk_image_t *out = new disk_image_t;
     // Start from a clean slate so any sector we fail to decode is left zeroed
     // rather than carrying whatever the caller's stack had.
     std::memset(out, 0, sizeof(disk_image_t));
@@ -481,18 +478,13 @@ int Woz_Nibblizer_525::export_block_image(const Woz& woz, const media_descriptor
     int status = (tracks_with_full_data == TRACKS_PER_DISK) ? 0 : -1;
 
     if (status < 0) {
-        fprintf(stderr,
-                "Floppy_woz: WOZ->block export had decode errors for '%s'; "
-                "writing partial result\n",
+        fprintf(stderr, "Floppy_woz: incomplete decode, skipping writeback for '%s'\n",
                 media->filename.c_str());
-        // Fall through and write whatever was recovered, matching
-        // Floppy525::writeback()'s always-write behaviour.
-    }
-    if (write_disk_image_po_do(media, out) != 0) {
+    } else if (!write_disk_image_po_do(media, out)) {
         fprintf(stderr, "Floppy_woz: block writeback failed for '%s'\n",
                 media->filename.c_str());
-        return -1;
+        status = -1;
     }
-
+    delete out;
     return status;
 }
