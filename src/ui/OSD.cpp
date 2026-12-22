@@ -326,7 +326,8 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
         });
 #ifndef __EMSCRIPTEN__
     if (computer->platform && (platform_is_iigs(computer->platform->id) ||
-                               computer->platform->id == PLATFORM_APPLE_IIE_ENHANCED)) {
+                               (SerialPortsOSD_t::kHasProDOS8Host &&
+                                computer->platform->id == PLATFORM_APPLE_IIE_ENHANCED))) {
         serial_ports_container->set_host_folder_callbacks(
             []() { return hostfst_resolved_dir(); },
             [this]() { open_host_fst_folder_dialog(); },

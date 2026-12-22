@@ -133,7 +133,7 @@ void SerialPortsOSD_t::set_host_folder_callbacks(std::function<std::string()> pa
     host_notice_ = std::move(notice);
     const auto style = config_selector_button_style();
     constexpr const char *labels[] = {"Off", "Read Only", "Read/Write"};
-    for (int row = 0; row < 2; ++row) {
+    for (int row = 0; row < kAccessRows; ++row) {
         for (int i = 0; i < 3; ++i) {
             auto &button = access_buttons_[row][i];
             button = std::make_unique<FaceButton>(ctx, labels[i], style, i);
@@ -297,10 +297,10 @@ void SerialPortsOSD_t::layout() {
         has_host_folder_section_ = true;
         host_folder_header_y_ = y;
         y += kSectionHeaderH + kSectionHeaderGap;
-        host_folder_card_ = SDL_FRect{card_x, y, card_w, 138.0f};
+        host_folder_card_ = SDL_FRect{card_x, y, card_w, kHasProDOS8Host ? 138.0f : 112.0f};
         constexpr float inset = 6;
         const float widths[] = {46, 90, card_w - 2*inset - 46 - 90};
-        for (int row = 0; row < 2; ++row) {
+        for (int row = 0; row < kAccessRows; ++row) {
             float x = card_x + inset;
             for (int i = 0; i < 3; ++i) {
                 auto &button = access_buttons_[row][i];
@@ -897,7 +897,7 @@ void SerialPortsOSD_t::render_host_folder_card() {
         render_text(tr, ui_crop_text_front(tr, dir, card.w-16), card.x+8,
                     path.y + (path.h-tr->get_font_line_height())/2, 0xFFFFFFFF);
     }
-    for (int row = 0; row < 2; ++row) {
+    for (int row = 0; row < kAccessRows; ++row) {
         render_text(tr, row ? "ProDOS 8" : "GS/OS", card.x+8, card.y+31+row*52, 0xFFFFFFFF);
         const auto mode = SystemSettings::instance().host_access(row ? HostOS::ProDOS8 : HostOS::GSOS);
         for (int i = 0; i < 3; ++i) {
@@ -906,8 +906,9 @@ void SerialPortsOSD_t::render_host_folder_card() {
             button->render();
         }
     }
+    if (!kHasProDOS8Host)
+        render_text(tr, "ProDOS 8 (macOS only)", card.x+8, card.y+85, kSectionLabelColor);
     ctx->draw_rounded_rect(card, 6, 0xFFFFFFFF, 1);
-
 }
 
 void SerialPortsOSD_t::render_overlay() {

@@ -37,6 +37,15 @@ using ConnectionApplyHandler = std::function<void(
  * overlap neighboring panels (e.g. Drives).
  */
 class SerialPortsOSD_t : public Container_t {
+public:
+    // Match the platforms that build the BazFast ProDOS 8 adapter.
+#ifdef __APPLE__
+    static constexpr bool kHasProDOS8Host = true;
+#else
+    static constexpr bool kHasProDOS8Host = false;
+#endif
+
+private:
     enum class OverlayMode {
         NONE,
         ASSIGN,
@@ -73,7 +82,8 @@ class SerialPortsOSD_t : public Container_t {
     SDL_FRect bazfast_card_{};
     std::unique_ptr<SelectButton_t> bazfast_buttons_[2];
     bool hover_host_folder_ = false;
-    std::unique_ptr<SelectButton_t> access_buttons_[2][3];
+    static constexpr int kAccessRows = kHasProDOS8Host ? 2 : 1;
+    std::unique_ptr<SelectButton_t> access_buttons_[kAccessRows][3];
     std::function<void(const std::string &)> host_notice_;
     std::function<std::string()> host_folder_path_provider_;
     std::function<void()> host_folder_pick_cb_;

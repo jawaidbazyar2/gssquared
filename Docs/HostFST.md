@@ -24,6 +24,8 @@ You only need to do this once per GS/OS boot volume (or after you rebuild that S
 
 **Read/Write is the default.** Guest programs can overwrite or delete real files. The folder and access settings apply across machines. On macOS, [ProDOS 8](ProdosHostFiles.md) uses the same folder as `/HOST` with its own access setting, also **Read/Write** by default. Turning off GS/OS access leaves the ProDOS 8 setting unchanged.
 
+On Windows and Linux, the access selector applies only to GS/OS. Launching BASIC.SYSTEM from GS/OS switches to ProDOS 8, where the shared folder is unavailable on those hosts.
+
 Changing the host folder while GS/OS is running remounts `:Host` to the new path.
 
 ## Using `:Host`

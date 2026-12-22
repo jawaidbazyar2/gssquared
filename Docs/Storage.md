@@ -117,7 +117,7 @@ BazFast has six drive icons. Each mounted image or recognized partition gets its
 Choose **F4 → Connections → BazFast 3 → SmartPort units** and reboot the guest to rescan devices. The default is **32** on the IIgs and **8** elsewhere. Choosing a value [overrides the default for all machines](ConfigFiles.md#bazfast-smartport-units).
 
 * Choose **32** for GS/OS to see units beyond the first eight.
-* Choose **8** to leave room for a `/HOST` slot and drive on a stock IIgs running ProDOS 2.4.3. This keeps all images mounted but limits discovery to the first eight units.
+* On macOS, choose **8** to leave room for a `/HOST` slot and drive on a stock IIgs running ProDOS 2.4.3. This keeps all images mounted but limits discovery to the first eight units.
 
 Unlike the other drive types that *replace* any existing image when mounting a new one, BazFast is additive - if you drag a new image over a device that has a mount, the new image is ADDED to the images there.
 
@@ -141,6 +141,8 @@ If you mount this pmap on a BazFast device, all 7 images will be mounted at once
 BazFast also understands **Apple Partition Map** (APM) images — the on-disk partition scheme used on many 1990s Macintosh / Apple IIgs CD-ROMs and some hard disks such as BlueSCSI images. Mounting an APM `.iso` (or an APM `.hdv` / `.img` / `.hda`) on a BazFast icon expands each `Apple_PRODOS` and `Apple_HFS` partition into its own SmartPort unit, the same way a `.pmap` expands a list of files. Driver, free-space, and partition-map entries are skipped. `.iso` images are always mounted write-protected. They are identified as CD-ROM on the host, but BazFast still reports SmartPort device type `$02` (hard disk) - and GS/OS shows the hard drive icon. This is a GS/OS-SmartPort limitation. A plain ISO 9660 disc with no APM is mounted as a single block device (GS/OS already has an ISO 9660 FST). An APM image that contains no ProDOS or HFS partitions is refused.
 
 ## ProDOS 8 host files
+
+**macOS only.** Windows and Linux support [GS/OS Host FST](HostFST.md) on the IIgs. ProDOS 8 cannot access the shared folder on those platforms, even when launched from GS/OS.
 
 On macOS with an enhanced IIe or IIgs and BazFast 3 in slot 7, open **F4 → Connections → Host Folder**. Check the path and access mode before starting guest software. **Read/Write** lets programs change or delete host files. Choose **Read Only** to protect them. Boot a [supported ProDOS 8 version](ProdosHostFiles.md#kernel-recognition) and type `CATALOG /HOST` in BASIC.SYSTEM. See [ProDOS 8 host files](ProdosHostFiles.md) for examples.
 

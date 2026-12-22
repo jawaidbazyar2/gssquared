@@ -35,7 +35,7 @@ Press **F4** and look under **Connections**. The controls depend on the machine 
 
 * **Serial and parallel ports** — Click a port to choose an attachment. See [Serial & Parallel Connections](SerialConnections.md) for the options on each port.
 * **Video Overlay Card** — On desktop, click the input to choose a camera or capture device. **Automatic** uses the first camera in the list. **Off** closes the camera. GSSquared remembers the selection. See [Video Overlay Card](Cards_VOC.md) for permission and device status.
-* **Host Folder** — On desktop, click the path to choose the folder shared with [GS/OS](HostFST.md) or, on macOS, [ProDOS 8](ProdosHostFiles.md). Each system defaults to **Read/Write**, so guest programs can change or delete real files. Choose **Read Only** or **Off** separately for each system.
+* **Host Folder** — On desktop, click the path to choose the folder shared with [GS/OS](HostFST.md) or, on macOS, [ProDOS 8](ProdosHostFiles.md). On Windows and Linux, only the IIgs shows this card and only GS/OS has an access selector. Each selector defaults to **Read/Write**, so guest programs can change or delete real files. Choose **Read Only** or **Off** to prevent changes.
 * **BazFast 3** — Choose **8** or **32** [SmartPort units](ConfigFiles.md#bazfast-smartport-units), then reboot the guest to rescan devices.
 
 ### Disk Drives / Storage

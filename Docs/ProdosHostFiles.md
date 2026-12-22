@@ -1,5 +1,7 @@
 # ProDOS 8 host files
 
+**ProDOS 8 `/HOST` is available only on macOS in this release.** On Windows and Linux, `CATALOG /HOST` cannot access the shared folder, whether you boot ProDOS 8 directly or launch BASIC.SYSTEM from GS/OS. On the IIgs, you can use [GS/OS Host FST](HostFST.md) to copy files to a ProDOS disk image before starting BASIC.SYSTEM.
+
 On macOS, open **F4 → Connections → Host Folder** on an enhanced IIe or IIgs. Click the pathname to choose the shared directory. GS/OS and ProDOS 8 have independent access settings. Both default to **Read/Write**, so guest software can change or delete real files in the selected directory.
 
 | Guest | Current requirements | Guest volume |
@@ -7,7 +9,7 @@ On macOS, open **F4 → Connections → Host Folder** on an enhanced IIe or IIgs
 | ProDOS 8 | Enhanced IIe or IIgs (ROM 01 or 03), BazFast 3 in slot 7, visible slot ROM and a [recognized kernel](#kernel-recognition) | `/HOST` |
 | GS/OS | IIgs with the guest [Host FST](HostFST.md) installed | `:Host` |
 
-The panel shows both preferences on either machine. Selecting a mode does not add missing hardware or install guest software. With the IIgs default of 32 BazFast units, ProDOS 2.4.3 fills all 14 device entries on both stock IIgs configurations. Use `CATALOG /HOST` in BASIC.SYSTEM. The adapter leaves every native unit in place, so a slot/drive picker may omit the share. See [verification and rollout](#verification-and-rollout) for the tested combinations and remaining checks.
+On macOS, the panel shows both preferences on either machine. On Windows and Linux, the IIgs panel shows only the GS/OS selector and the enhanced IIe has no Host Folder card. Selecting a mode does not add missing hardware or install guest software. With the IIgs default of 32 BazFast units, ProDOS 2.4.3 fills all 14 device entries on both stock IIgs configurations. Use `CATALOG /HOST` in BASIC.SYSTEM. The adapter leaves every native unit in place, so a slot/drive picker may omit the share. See [verification and rollout](#verification-and-rollout) for the tested combinations and remaining checks.
 
 For a logical slot and drive, select **8** under [F4 → Connections → BazFast 3 → SmartPort units](ConfigFiles.md#bazfast-smartport-units) and reboot. This frees S3D1 for `/HOST` on the stock IIgs with ProDOS 2.4.3. Access remains file-level. Choose **32** to let GS/OS discover units beyond eight.
 

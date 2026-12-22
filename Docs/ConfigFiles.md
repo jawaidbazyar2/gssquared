@@ -229,7 +229,7 @@ image = "volumes/Games.po"
 
 ### BazFast SmartPort units
 
-On machines with BazFast 3, open **F4 → Connections → BazFast 3 → SmartPort units**. The default is **32** on the IIgs and **8** on other machines. After changing the count, reboot the guest to rescan devices. Both GS/OS and ProDOS 8 see this count. With 8 selected, GS/OS discovers only the first eight BazFast units. The stock IIgs running ProDOS 2.4.3 then has room for [`/HOST`](ProdosHostFiles.md) at slot 3, drive 1.
+On machines with BazFast 3, open **F4 → Connections → BazFast 3 → SmartPort units**. The default is **32** on the IIgs and **8** on other machines. After changing the count, reboot the guest to rescan devices. Both GS/OS and ProDOS 8 see this count. With 8 selected, GS/OS discovers only the first eight BazFast units. On macOS, the stock IIgs running ProDOS 2.4.3 then has room for [`/HOST`](ProdosHostFiles.md) at slot 3, drive 1.
 
 The six mount positions stay the same. One mount can supply multiple units through a partitioned image or a `.pmap` file. Changing the advertised count leaves mounted media and existing guest mappings intact. Changing the selector saves one override for all machines in `system_settings.toml` under `[bazfast]` as `units_override = 32` or `units_override = 8`. To restore platform defaults, quit GSSquared and remove that key.
 
