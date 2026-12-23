@@ -853,6 +853,7 @@ endif()
 if(APPLE)
     add_library(platform_specific
         src/platform-specific/macos/menu.mm
+        src/platform-specific/macos/edr.mm
         src/platform-specific/macos/gs2_save_dialog.mm
         src/platform-specific/macos/HttpsGet.mm
         src/platform-specific/HttpsBody.cpp

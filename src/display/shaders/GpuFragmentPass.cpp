@@ -51,6 +51,22 @@ bool GpuFragmentPass::create(SDL_Renderer *renderer, SDL_GPUDevice *device, cons
     return true;
 }
 
+bool GpuFragmentPass::create_video(SDL_Renderer *renderer, SDL_GPUDevice *device, const char *name)
+{
+    if (!create(renderer, device, name, 1, 2)) return false;
+    // SDL chooses the sRGB texture format at renderer creation, even for
+    // packed data such as the 32-bit NTSC dot words. See transfer.hlsli.
+    const bool linear = SDL_GetNumberProperty(SDL_GetRendererProperties(renderer),
+        SDL_PROP_RENDERER_OUTPUT_COLORSPACE_NUMBER, SDL_COLORSPACE_SRGB) == SDL_COLORSPACE_SRGB_LINEAR;
+    const Uint32 transfer[4] = {linear ? 1u : 0u, 0, 0, 0};
+    if (!SDL_SetGPURenderStateFragmentUniforms(state, 1, transfer, sizeof(transfer))) {
+        destroy(device);
+        status = NO_STATE;
+        return false;
+    }
+    return true;
+}
+
 void GpuFragmentPass::destroy(SDL_GPUDevice *device) {
     if (state) SDL_DestroyGPURenderState(state);
     if (shader && device) SDL_ReleaseGPUShader(device, shader);

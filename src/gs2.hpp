@@ -37,6 +37,7 @@ typedef struct gs2_app_t {
     // When true, enable the CRT post-process shader when guest emulation starts
     // (same effect as pressing F7 with the shader off).
     bool crt_shader_at_boot = false;
+    bool hdr = false; // experimental macOS AppleColor EDR presentation
     /** Decode composite/monochrome video on the CPU even when the GPU NTSC shader is available. */
     bool ntsc_cpu = false;
     bool right_mouse_accelerate = true;

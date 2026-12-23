@@ -3,6 +3,11 @@
 
 using namespace metal;
 
+struct Transfer
+{
+    uint linearRenderer;
+};
+
 struct Voc
 {
     packed_float3 key_rgb;
@@ -24,30 +29,42 @@ struct main0_in
     float2 input_v_uv [[user(locn1)]];
 };
 
-fragment main0_out main0(main0_in in [[stage_in]], constant Voc& _39 [[buffer(0)]], texture2d<float> u_texture [[texture(0)]], sampler u_sampler [[sampler(0)]])
+fragment main0_out main0(main0_in in [[stage_in]], constant Voc& _80 [[buffer(0)]], constant Transfer& _25 [[buffer(1)]], texture2d<float> u_texture [[texture(0)]], sampler u_sampler [[sampler(0)]])
 {
     main0_out out = {};
-    float4 _130 = u_texture.sample(u_sampler, in.input_v_uv);
-    float _189;
-    if (_39.key_on > 0.5)
+    float4 _177 = u_texture.sample(u_sampler, in.input_v_uv);
+    float _263;
+    if (_80.key_on > 0.5)
     {
-        float3 _121 = abs(_130.xyz - float3(_39.key_rgb));
-        float _190;
-        if (((_121.x <= _39.slop) && (_121.y <= _39.slop)) && (_121.z <= _39.slop))
+        float3 _185 = _177.xyz;
+        float3 _262;
+        do
         {
-            _190 = _39.key_alpha;
+            if (_25.linearRenderer == 0u)
+            {
+                _262 = _185;
+                break;
+            }
+            _262 = mix(_185 * 12.9200000762939453125, (powr(abs(_185), float3(0.4166666567325592041015625)) * 1.05499994754791259765625) - float3(0.054999999701976776123046875), step(float3(0.003130800090730190277099609375), _185));
+            break;
+        } while(false);
+        float3 _167 = abs(_262 - float3(_80.key_rgb));
+        float _264;
+        if (((_167.x <= _80.slop) && (_167.y <= _80.slop)) && (_167.z <= _80.slop))
+        {
+            _264 = _80.key_alpha;
         }
         else
         {
-            _190 = _39.nonkey_alpha;
+            _264 = _80.nonkey_alpha;
         }
-        _189 = _190;
+        _263 = _264;
     }
     else
     {
-        _189 = _39.nonkey_alpha;
+        _263 = _80.nonkey_alpha;
     }
-    out._entryPointOutput_o_color = float4(_130.xyz, _189) * in.input_v_color;
+    out._entryPointOutput_o_color = float4(_177.xyz, _263) * in.input_v_color;
     return out;
 }
 

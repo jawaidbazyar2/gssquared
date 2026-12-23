@@ -48,7 +48,8 @@ for name in "$@"; do
     glslangValidator -D -V -S frag -e main "$src" -o "$TMP/$name.spv"
 
     echo "Compiling $name: SPIR-V -> MSL"
-    spirv-cross "$TMP/$name.spv" --msl --msl-version 20100 --output "$dst"
+    # Preserve b0 (per draw) and b1 (transfer.hlsli) even if b1 is used first.
+    spirv-cross "$TMP/$name.spv" --msl --msl-decoration-binding --msl-version 20100 --output "$dst"
 
     if [[ "$METAL_CHECK" -eq 1 ]]; then
         echo "Checking $name: xcrun metal"

@@ -12,7 +12,7 @@ void GsRgbGpu::Uniforms::pack(const Timing &timing) {
 
 bool GsRgbGpu::init(SDL_Renderer *r, SDL_GPUDevice *device) {
     renderer = r;
-    return pass.create(renderer, device, "gsrgb", 1, 1);
+    return pass.create_video(renderer, device, "gsrgb");
 }
 
 void GsRgbGpu::shutdown(SDL_GPUDevice *device) {

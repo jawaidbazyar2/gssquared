@@ -3,6 +3,11 @@
 
 using namespace metal;
 
+struct Transfer
+{
+    uint linearRenderer;
+};
+
 struct GsRgb
 {
     uint4 masks[132];
@@ -14,40 +19,80 @@ struct main0_out
     float4 _entryPointOutput [[color(0)]];
 };
 
-fragment main0_out main0(constant GsRgb& _36 [[buffer(0)]], texture2d<float> u_src [[texture(0)]], float4 gl_FragCoord [[position]])
+fragment main0_out main0(constant GsRgb& _106 [[buffer(0)]], constant Transfer& _27 [[buffer(1)]], texture2d<float> u_src [[texture(0)]], float4 gl_FragCoord [[position]])
 {
     main0_out out = {};
-    float4 _374;
+    float4 _574;
     do
     {
-        uint _245 = uint(gl_FragCoord.y);
-        float _254 = gl_FragCoord.x - _36.shifts[_245 >> uint(2)][_245 & 3u];
-        if ((_254 < 96.0) || (_254 >= 944.0))
+        uint _348 = uint(gl_FragCoord.y);
+        float _357 = gl_FragCoord.x - _106.shifts[_348 >> uint(2)][_348 & 3u];
+        if ((_357 < 96.0) || (_357 >= 944.0))
         {
-            _374 = float4(0.0, 0.0, 0.0, 1.0);
+            _574 = float4(0.0, 0.0, 0.0, 1.0);
             break;
         }
-        uint _264 = uint(_254) >> uint(4);
-        uint _266 = _245 >> uint(1);
-        uint2 _229 = select(_36.masks[_266].xy, _36.masks[_266].zw, bool2((_245 & 1u) != 0u));
-        uint _279 = _264 >> uint(5);
-        uint _284 = 1u << (_264 & 31u);
-        uint _289 = popcount(_229[_279] & (_284 - 1u));
-        uint _373;
-        if (_264 >= 32u)
+        uint _367 = uint(_357) >> uint(4);
+        uint _369 = _348 >> uint(1);
+        uint2 _328 = select(_106.masks[_369].xy, _106.masks[_369].zw, bool2((_348 & 1u) != 0u));
+        uint _382 = _367 >> uint(5);
+        uint _387 = 1u << (_367 & 31u);
+        uint _392 = popcount(_328[_382] & (_387 - 1u));
+        uint _570;
+        if (_367 >= 32u)
         {
-            _373 = _289 + popcount(_229.x);
+            _570 = _392 + popcount(_328.x);
         }
         else
         {
-            _373 = _289;
+            _570 = _392;
         }
-        float _319 = ((_254 - float(_264 * 16u)) * (float(((_229[_279] & _284) != 0u) ? 16u : 14u) * 0.0625)) - 0.5;
-        int _325 = int((14u * _264) + (2u * _373)) + int(floor(_319));
-        _374 = mix(u_src.read(uint2(int3(_325, int(_245), 0).xy), 0), u_src.read(uint2(int3(_325 + 1, int(_245), 0).xy), 0), float4(fract(_319)));
+        float _422 = ((_357 - float(_367 * 16u)) * (float(((_328[_382] & _387) != 0u) ? 16u : 14u) * 0.0625)) - 0.5;
+        int _428 = int((14u * _367) + (2u * _570)) + int(floor(_422));
+        float4 _440 = u_src.read(uint2(int3(_428, int(_348), 0).xy), 0);
+        float4 _337 = _440;
+        float4 _454 = u_src.read(uint2(int3(_428 + 1, int(_348), 0).xy), 0);
+        float4 _338 = _454;
+        float3 _456 = _440.xyz;
+        float3 _571;
+        do
+        {
+            if (_27.linearRenderer == 0u)
+            {
+                _571 = _456;
+                break;
+            }
+            _571 = mix(_456 * 12.9200000762939453125, (powr(abs(_456), float3(0.4166666567325592041015625)) * 1.05499994754791259765625) - float3(0.054999999701976776123046875), step(float3(0.003130800090730190277099609375), _456));
+            break;
+        } while(false);
+        float3 _459 = _454.xyz;
+        float3 _572;
+        do
+        {
+            if (_27.linearRenderer == 0u)
+            {
+                _572 = _459;
+                break;
+            }
+            _572 = mix(_459 * 12.9200000762939453125, (powr(abs(_459), float3(0.4166666567325592041015625)) * 1.05499994754791259765625) - float3(0.054999999701976776123046875), step(float3(0.003130800090730190277099609375), _459));
+            break;
+        } while(false);
+        float3 _464 = mix(_571, _572, float3(fract(_422)));
+        float3 _573;
+        do
+        {
+            if (_27.linearRenderer == 0u)
+            {
+                _573 = _464;
+                break;
+            }
+            _573 = mix(_464 * float3(0.077399380505084991455078125), powr(abs((_464 + float3(0.054999999701976776123046875)) * float3(0.947867333889007568359375)), float3(2.400000095367431640625)), step(float3(0.040449999272823333740234375), _464));
+            break;
+        } while(false);
+        _574 = float4(_573, mix(_337.w, _338.w, fract(_422)));
         break;
     } while(false);
-    out._entryPointOutput = _374;
+    out._entryPointOutput = _574;
     return out;
 }
 

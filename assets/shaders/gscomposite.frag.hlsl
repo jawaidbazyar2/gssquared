@@ -27,6 +27,8 @@ cbuffer GsComposite : register(b0, space3) {
     uint pad;
 };
 
+#include "transfer.hlsli"
+
 Texture2D u_src : register(t0, space2);
 SamplerState u_sampler : register(s0, space2);
 
@@ -54,8 +56,8 @@ PSOutput main(PSInput input) {
     bool clock16 = (info & 2u) != 0u;
 
     if (!burst) {
-        float l = dot(enc[0].xyz, u_src.Load(int3(x, y, 0)).rgb);
-        output.o_color = float4(saturate(float3(l, l, l)), 1.0);
+        float l = dot(enc[0].xyz, signalFromTexture(u_src.Load(int3(x, y, 0)).rgb));
+        output.o_color = float4(signalToTarget(saturate(float3(l, l, l))), 1.0);
         return output;
     }
 
@@ -66,7 +68,7 @@ PSOutput main(PSInput input) {
         if (sx < 0 || sx >= src_size.x) {
             continue;
         }
-        float3 rgb = u_src.Load(int3(sx, y, 0)).rgb;
+        float3 rgb = signalFromTexture(u_src.Load(int3(sx, y, 0)).rgb);
         float2 sc = clock16 ? b16[sx & 31].xy : b14[sx & 3].xy;
         float s = dot(enc[0].xyz, rgb)
                 + dot(enc[1].xyz, rgb) * sc.x
@@ -76,6 +78,6 @@ PSOutput main(PSInput input) {
     }
 
     float3 rgb_out = float3(dot(m[0].xyz, yiq), dot(m[1].xyz, yiq), dot(m[2].xyz, yiq));
-    output.o_color = float4(saturate(rgb_out), 1.0);
+    output.o_color = float4(signalToTarget(saturate(rgb_out)), 1.0);
     return output;
 }

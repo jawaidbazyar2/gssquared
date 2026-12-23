@@ -14,6 +14,8 @@ struct GpuFragmentPass {
     // Loads shaders/<name>.frag.{metal|dxil|spv}, picked by the device's shader formats.
     bool create(SDL_Renderer *renderer, SDL_GPUDevice *device, const char *name,
                 Uint32 num_samplers, Uint32 num_uniform_buffers);
+    // Single-source video passes with a second, renderer-wide Transfer block.
+    bool create_video(SDL_Renderer *renderer, SDL_GPUDevice *device, const char *name);
     void destroy(SDL_GPUDevice *device);
     bool ok() const { return state != nullptr; }
 };

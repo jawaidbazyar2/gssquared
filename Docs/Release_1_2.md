@@ -2,7 +2,7 @@
 
 I'm pleased to announce the release of **GSSquared 1.2.0**.
 
-GSSquared is an Apple II series computer emulator. With 1.2 you can put IIgs graphics over live video, run two monitors side by side, and share files between your Mac and ProDOS 8 right from Applesoft.
+GSSquared is an Apple II series computer emulator. With 1.2 you can put IIgs graphics over live video, run two monitors side by side, and share files between your Mac and ProDOS 8.
 
 * **Supported machines** include the Apple ][, ][ Plus, //e, Enhanced //e, Enhanced //e with 65816 and Super Hires video, and Apple IIgs ROM 01 and ROM 03.
 * **Pre-built binaries** are available for macOS (Intel and Apple Silicon), Windows 10+ and Linux (AppImage). You can also [run GSSquared in your browser](https://gssquared.net/live).
@@ -20,16 +20,16 @@ GSSquared is an Apple II series computer emulator. With 1.2 you can put IIgs gra
   * Check the shared folder under **F4 → Connections → Host Folder**. Boot ProDOS 8 (2.4.3 for example) and try `CATALOG /HOST` from BASIC.SYSTEM.
   * With a program in memory, type `SAVE /HOST/HELLO`. You'll see HELLO in the Mac Finder. Boot another ProDOS disk and `LOAD /HOST/HELLO` will get it back.
   * **ProDOS 8 and GS/OS can both change or delete files in the shared folder by default.** You can set either one to Read Only or turn it off independently. The GS/OS Host FST also works on Windows and Linux.
-* **Faster GS/OS file copies.** The new native BazFast driver reads and writes multiple blocks at a time. Choose **File → Mount Drivers**, run the installer on GS2.Drivers, select **BazFast Driver** and restart GS/OS.
-* **Mount several hard drives at once.** Click an empty BazFast drive and select the disk images you want. They mount in filename order. Click the same drive to eject them all.
+* **Faster GS/OS file access.** A new native GS/OS BazFast driver reads and writes multiple blocks at a time. Choose **File → Mount Drivers**, run the installer on GS2.Drivers, select **BazFast Driver** and restart GS/OS.
+* **Mount several hard drives at once.** Click an empty BazFast drive and select the disk images (multiple) you want. They mount in filename order. Click the same drive to eject them all.
 * **8 or 32 SmartPort units.** Use 32 for large GS/OS setups. If a ProDOS 8 program needs a slot and drive number for `/HOST`, choose 8 under **F4 → Connections → BazFast 3** and reboot to make room in the ProDOS device table.
 
 ## Keyboards
 
-* **International IIgs keyboards.** GSSquared now maps your keys according to the keyboard language you select in the IIgs Control Panel.
+* **International IIgs keyboards.** GSSquared now maps your keys for all supported languages in the IIgs Control Panel.
 * **On-screen IIgs keyboard.** Choose **Settings → Keyboard → Show IIgs Keyboard** to see the original keyboard for that language. Keys light up as you type. You can also click a key to type it, or hold it down to repeat.
 * **IIgs Control Panel.** If your computer intercepts Control-Open Apple-Escape, use **Machine → Control Panel**.
-* **//e Backspace.** Prefer the Delete key to work like the left arrow key in Applesoft? Turn on **Settings → Keyboard → Delete as Backspace**.
+* **//e Backspace.** Prefer the Delete key to work like the left arrow key on a //e? Turn on **Settings → Keyboard → Delete as Backspace**.
 
 ## Floppies
 
@@ -40,9 +40,9 @@ GSSquared is an Apple II series computer emulator. With 1.2 you can put IIgs gra
 
 ## Speed and other improvements
 
-* **Ludicrous Speed** is quite a bit faster. I spent several days speeding up the CPU, all on account of a two-line Applesoft program that draws a Thanksgiving turkey in Hires!
+* **Ludicrous Speed** is now multiple times faster. I spent several days speeding up the CPU, all on account of a two-line Applesoft program that draws a Thanksgiving turkey in Hires! On my Mac Mini M4, I get emulated speeds of 400MHz to 500MHz on both IIe and IIgs.
 * **Pause** no longer uses 100% of a CPU.
-* **IIgs video.** Software can now switch between 50 Hz PAL and 60 Hz NTSC timing. I also fixed several display problems with programs that switch video modes partway across a scan line.
+* **IIgs video.** Software can now switch between 50 Hz PAL and 60 Hz NTSC timing. I also fixed several display problems with programs that switch video modes partway across a scan line. The No Hard Feelings demo intro, XMas Demo, GS<>IRC and more now all render with correct display skewing.
 * **HyperCard IIgs.** The mouse now points where it should in the Color.Gallery stack and other programs that mix 320 and 640 mode.
 * **Ensoniq stereo.** In MIDI Synth and NinjaTrackerPlus the sound no longer jumps to the center every time one channel goes quiet for a moment. Thanks to Geoff Pursell for this fix and for his work on the Linux builds.
 

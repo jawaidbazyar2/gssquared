@@ -6,6 +6,8 @@ cbuffer GsRgb : register(b0, space3) {
     float4 shifts[66];   // positive moves the whole line to the right
 };
 
+#include "transfer.hlsli"
+
 Texture2D u_src : register(t0, space2);
 SamplerState u_sampler : register(s0, space2);
 
@@ -41,5 +43,6 @@ float4 main(PSInput input) : SV_Target {
     int left = int(base) + int(floor(dotX));
     float4 a = u_src.Load(int3(left, y, 0));
     float4 b = u_src.Load(int3(left + 1, y, 0));
-    return lerp(a, b, frac(dotX));
+    float3 rgb = lerp(signalFromTexture(a.rgb), signalFromTexture(b.rgb), frac(dotX));
+    return float4(signalToTarget(rgb), lerp(a.a, b.a, frac(dotX)));
 }

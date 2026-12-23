@@ -5,7 +5,7 @@ static_assert(GS_NUM_TAPS + 1 == 16, "gscomposite.frag has 16 taps per side");
 
 bool GsCompositeGpu::init(SDL_Renderer *r, SDL_GPUDevice *device) {
     renderer = r;
-    return pass.create(renderer, device, "gscomposite", 1, 1);
+    return pass.create_video(renderer, device, "gscomposite");
 }
 
 void GsCompositeGpu::shutdown(SDL_GPUDevice *device) {

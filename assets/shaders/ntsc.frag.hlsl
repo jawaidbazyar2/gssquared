@@ -21,6 +21,8 @@ cbuffer Ntsc : register(b0, space3) {
     uint force_mono;       // decode every line as white/black dots
 };
 
+#include "transfer.hlsli"
+
 Texture2D u_bits : register(t0, space2);
 SamplerState u_sampler : register(s0, space2);
 
@@ -40,7 +42,8 @@ static const int DOT_WORDS = 18;
 static const int DATA_DOTS = 560;
 
 uint load_texel(int x, int y) {
-    uint4 b = (uint4)round(u_bits.Load(int3(x, y, 0)) * 255.0);
+    float4 values = u_bits.Load(int3(x, y, 0));
+    uint4 b = (uint4)round(float4(signalFromTexture(values.rgb), values.a) * 255.0);
     return b.x | (b.y << 8) | (b.z << 16) | (b.w << 24);
 }
 
@@ -95,6 +98,6 @@ PSOutput main(PSInput input) {
 
     float3 rgb = float3(dot(m[0].xyz, yiq), dot(m[1].xyz, yiq), dot(m[2].xyz, yiq));
     rgb = floor(saturate(rgb) * 255.0) / 255.0;
-    output.o_color = float4(rgb, 1.0);
+    output.o_color = float4(signalToTarget(rgb), 1.0);
     return output;
 }

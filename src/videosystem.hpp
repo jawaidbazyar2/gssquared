@@ -86,6 +86,13 @@ struct video_output_t {
 
     // Per-renderer CRT pass. Bound to this output's gpu_device; not shared.
     GpuFragmentPass crt_pass;
+    // Primary Apple raster only. Card outputs keep the generic CRT pass.
+    GpuFragmentPass applecolor_pass;
+    bool apple_raster = false;
+    bool linear_output = false;
+    bool edr_enabled = false;
+    float edr_headroom = 1.0f;
+    Uint64 edr_next_check = 0;
     // VOC chroma-key overlay pass. Created on the primary GPU renderer only.
     GpuFragmentPass voc_pass;
     // Last guest blit. Producer-owned unless it aliases upload_texture.
@@ -154,6 +161,7 @@ struct video_system_t {
     // User toggle for the CRT post-process shader. Only takes effect when the
     // GPU renderer + shader are available (crt_pass.ok()).
     bool crt_shader_enabled = false;
+    bool prefer_applecolor = true; // Shift+F7 comparison, session only
 
     display_fullscreen_mode_t display_fullscreen_mode = DISPLAY_WINDOWED_MODE;
     display_color_engine_t display_color_engine = DM_ENGINE_NTSC;

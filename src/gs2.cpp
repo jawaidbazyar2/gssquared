@@ -2010,10 +2010,13 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     // elsewhere; without this, scripted launches (no TTY) would ignore --debug / -p / etc.
     if (gs2_app_values.console_mode || argc > 1) {
         // parse command line options
-        enum { OPT_NO_QUIT_CONFIRM = 1000, OPT_NTSC_CPU };
+        enum { OPT_NO_QUIT_CONFIRM = 1000, OPT_NTSC_CPU, OPT_HDR };
         static struct option long_options[] = {
             {"debug", required_argument, nullptr, 'D'},
             {"no-quit-confirm", no_argument, nullptr, OPT_NO_QUIT_CONFIRM},
+#ifdef SDL_PLATFORM_MACOS
+            {"hdr", no_argument, nullptr, OPT_HDR},
+#endif
             {"ntsc-cpu", no_argument, nullptr, OPT_NTSC_CPU},
             {nullptr, 0, nullptr, 0}
         };
@@ -2056,6 +2059,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
                 case OPT_NO_QUIT_CONFIRM:
                     gs2_app_values.no_quit_confirm = true;
                     break;
+                case OPT_HDR:
+                    gs2_app_values.hdr = true;
+                    gs2_app_values.crt_shader_at_boot = true;
+                    break;
                 case OPT_NTSC_CPU:
                     gs2_app_values.ntsc_cpu = true;
                     break;
@@ -2081,6 +2088,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
                     std::cerr << "  -s: sleep mode (don't busy-wait, sleep)\n";
                     std::cerr << "  -g: enable CRT post-process shader when guest emulation\n";
                     std::cerr << "        starts (same as pressing F7 with shader off).\n";
+#ifdef SDL_PLATFORM_MACOS
+                    std::cerr << "  --hdr: enable CRT with experimental AppleColor RGB EDR (Option+F7 compares SDR).\n";
+#endif
                     std::cerr << "  -D PATH, --debug PATH: listen for external debug protocol on\n";
                     std::cerr << "        Unix-domain socket PATH (see Docs/DebugProtocol.md).\n";
                     std::cerr << "  --no-quit-confirm: skip QuitModal / dirty-disk prompts on\n";

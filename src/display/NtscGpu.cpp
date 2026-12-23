@@ -5,7 +5,7 @@
 
 bool NtscGpu::init(SDL_Renderer *r, SDL_GPUDevice *device) {
     renderer = r;
-    if (!pass.create(renderer, device, "ntsc", 1, 1)) {
+    if (!pass.create_video(renderer, device, "ntsc")) {
         return false;
     }
     bits_tex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,

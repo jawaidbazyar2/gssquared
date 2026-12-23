@@ -15,6 +15,8 @@ cbuffer Voc : register(b0, space3) {
     float pad;
 };
 
+#include "transfer.hlsli"
+
 Texture2D u_texture : register(t0, space2);
 SamplerState u_sampler : register(s0, space2);
 
@@ -33,7 +35,7 @@ PSOutput main(PSInput input) {
     float4 color = u_texture.Sample(u_sampler, input.v_uv);
     float a = nonkey_alpha;
     if (key_on > 0.5) {
-        float3 d = abs(color.rgb - key_rgb);
+        float3 d = abs(signalFromTexture(color.rgb) - key_rgb);
         if (d.r <= slop && d.g <= slop && d.b <= slop) {
             a = key_alpha;
         }

@@ -3,6 +3,10 @@
 #include "SDL3/SDL_mouse.h"
 #include "computer.hpp"
 #include "videosystem.hpp"
+#include "display/shaders/AppleColor.hpp"
+#ifdef SDL_PLATFORM_MACOS
+#include "platform-specific/macos/edr.hpp"
+#endif
 #include "display/display.hpp"
 #include "ui/Clipboard.hpp"
 #include "ui/ScreenshotWriter.hpp"
@@ -19,6 +23,23 @@
 #include "display/GsRgbGpu.hpp"
 #if defined(__EMSCRIPTEN__)
 #include <emscripten.h>
+#endif
+
+#ifdef SDL_PLATFORM_MACOS
+static void update_edr(video_output_t &out) {
+    if (!out.linear_output) return;
+    const Uint64 now = SDL_GetTicks();
+    if (now < out.edr_next_check) return;
+    const auto limits = display_edr(out.window);
+    const float headroom = std::isfinite(limits.current)
+        ? std::clamp(limits.current, 1.0f, 4.0f) : 1.0f;
+    if (!out.edr_next_check || std::abs(out.edr_headroom - headroom) > .01f) {
+        printf("AppleColor EDR: current %.2fx, potential %.2fx, limit %.2fx\n",
+               limits.current, limits.potential, headroom);
+    }
+    out.edr_headroom = headroom;
+    out.edr_next_check = now + 250;
+}
 #endif
 
 // Create one video output's window, renderer, and CRT pass.
@@ -68,7 +89,29 @@ bool video_system_t::init_output(video_output_t &out, const char *title, int nom
     SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_DXIL_BOOLEAN, true);
     SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_SPIRV_BOOLEAN, true);
     SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, SDL_GPU_RENDERER);
-    out.renderer = SDL_CreateRendererWithProperties(props);
+#ifdef SDL_PLATFORM_MACOS
+    if (is_primary && gs2_app_values.hdr) {
+        SDL_SetNumberProperty(props, SDL_PROP_RENDERER_CREATE_OUTPUT_COLORSPACE_NUMBER,
+                              SDL_COLORSPACE_SRGB_LINEAR);
+        out.renderer = SDL_CreateRendererWithProperties(props);
+        auto *device = out.renderer ? SDL_GetGPURendererDevice(out.renderer) : nullptr;
+        // The renderer can survive a rejected swapchain change. Verify the
+        // actual output before committing to a linear texture pipeline.
+        if (device && SDL_GetGPUSwapchainTextureFormat(device, out.window) ==
+                          SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) {
+            out.linear_output = true;
+            out.edr_enabled = true;
+            printf("AppleColor EDR: linear RGBA16F swapchain\n");
+            update_edr(out);
+        } else {
+            printf("AppleColor EDR unavailable, retrying SDR (%s)\n", SDL_GetError());
+            if (out.renderer) SDL_DestroyRenderer(out.renderer);
+            out.renderer = nullptr;
+            SDL_ClearProperty(props, SDL_PROP_RENDERER_CREATE_OUTPUT_COLORSPACE_NUMBER);
+        }
+    }
+#endif
+    if (!out.renderer) out.renderer = SDL_CreateRendererWithProperties(props);
     SDL_DestroyProperties(props);
     out.gpu_device = out.renderer ? SDL_GetGPURendererDevice(out.renderer) : nullptr;
     if (!out.renderer) {
@@ -128,6 +171,7 @@ void video_system_t::destroy_output(video_output_t &out) {
         out.chroma_keyed_h = 0;
     }
     out.voc_pass.destroy(out.gpu_device);
+    out.applecolor_pass.destroy(out.gpu_device);
     out.crt_pass.destroy(out.gpu_device);
     if (out.renderer) {
         SDL_DestroyRenderer(out.renderer);
@@ -382,7 +426,33 @@ video_system_t::video_system_t(computer_t *computer) {
             return true;
         }
         if (key == SDLK_F7) {
-            toggle_crt_shader();
+#ifdef SDL_PLATFORM_MACOS
+            if ((event.key.mod & SDL_KMOD_ALT) && !outputs.empty() && gs2_app_values.hdr) {
+                auto &out = *outputs.front();
+                if (!out.linear_output || !out.apple_raster || !out.applecolor_pass.ok() ||
+                    display_color_engine != DM_ENGINE_RGB || !prefer_applecolor || !crt_shader_enabled) {
+                    event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "EDR requires AppleColor RGB and HDR output"));
+                    return true;
+                }
+                update_edr(out);
+                out.edr_enabled = !out.edr_enabled;
+                static char message[96]; // Event stores the pointer until dispatch
+                snprintf(message, sizeof(message), "AppleColor %s (%.2fx available)",
+                         out.edr_enabled ? "EDR" : "SDR", out.edr_headroom);
+                event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, message));
+                return true;
+            }
+#endif
+            if ((event.key.mod & SDL_KMOD_SHIFT) && !outputs.empty() &&
+                outputs.front()->apple_raster && outputs.front()->applecolor_pass.ok() &&
+                display_color_engine == DM_ENGINE_RGB) {
+                prefer_applecolor = !prefer_applecolor;
+                set_crt_shader_enabled(true);
+                event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0,
+                    prefer_applecolor ? "AppleColor RGB" : "Generic CRT"));
+            } else {
+                toggle_crt_shader();
+            }
             return true;
         }
         if (key == SDLK_PRINTSCREEN) {
@@ -470,7 +540,7 @@ video_system_t::~video_system_t() {
 struct crt_uniforms_t {
     float texture_width;
     float texture_height;
-    float pad0;
+    float linear_output; // macOS generic CRT pass
     float pad1;
 };
 
@@ -501,6 +571,10 @@ bool video_system_t::init_crt_shader(video_output_t &out) {
     if (!out.crt_pass.create(out.renderer, out.gpu_device, "crt", 1, 1)) {
         return false;
     }
+    if (out.primary) {
+        const bool ready = out.applecolor_pass.create_video(out.renderer, out.gpu_device, "applecolor");
+        printf("AppleColor RGB shader: %s\n", ready ? "initialized" : "unavailable, using generic CRT");
+    }
     printf("CRT shader: initialized (%s)\n", out.primary ? "primary" : "secondary");
     return true;
 }
@@ -509,7 +583,7 @@ bool video_system_t::init_voc_shader(video_output_t &out) {
     if (!out.gpu_device) {
         return false;
     }
-    if (!out.voc_pass.create(out.renderer, out.gpu_device, "voc", 1, 1)) {
+    if (!out.voc_pass.create_video(out.renderer, out.gpu_device, "voc")) {
         return false;
     }
     printf("VOC overlay shader: initialized (%s)\n", out.primary ? "primary" : "secondary");
@@ -666,6 +740,7 @@ void video_system_t::render_frame(SDL_Texture *texture, SDL_FRect *srcrect, SDL_
     video_output_t *out = active_compose_output();
     if (out) {
         render_frame(*out, texture, srcrect, dstadj, respect_mode, content_inset_src, true);
+        out->apple_raster = true;
     }
 }
 
@@ -1477,6 +1552,7 @@ void video_system_t::compose_output(video_output_t &out, bool force_full_frame) 
     SDL_SetRenderDrawColor(out.renderer, 0, 0, 0, 255);
     SDL_RenderClear(out.renderer);
 
+    out.apple_raster = false;
     composing = &out;
     // Separate card window is the VOC/Videx monitor. The Apple window stays
     // Mega II; overlay_active is set later on the extra compose if mixing.
@@ -1573,13 +1649,33 @@ void video_system_t::present_output(video_output_t &out) {
         : (out.target.h > 0.0f ? out.target.h : (float)out.scene_target_h);
     const float src_w = out.last_srcrect.w > 0.0f ? out.last_srcrect.w : dest_w;
     const float src_h = out.last_srcrect.h > 0.0f ? out.last_srcrect.h : dest_h;
-    crt_uniforms_t uniforms = {};
-    uniforms.texture_width = (float)out.scene_target_w * src_w / dest_w;
-    uniforms.texture_height = 2.0f * (float)out.scene_target_h * src_h / dest_h;
-    SDL_SetGPURenderStateFragmentUniforms(out.crt_pass.state, 0, &uniforms, sizeof(uniforms));
+    auto *state = out.crt_pass.state;
+    if (out.apple_raster && display_color_engine == DM_ENGINE_RGB && prefer_applecolor &&
+        out.applecolor_pass.ok() && out.content.w > 0 && out.target.w > 0) {
+        // Use the actual crop for the raster, the unadjusted glass for the mask.
+        // Both Apple formats have 40 active cycles in a 46-cycle visible window.
+        const float cell_w = dest_w / src_w;
+        const float pitch = out.target.w * (40.0f / 46.0f) / (600.0f * 0.8660254f);
+#ifdef SDL_PLATFORM_MACOS
+        update_edr(out);
+#endif
+        const applecolor_uniforms_t uniforms = {
+            (float)out.scene_target_w, (float)out.scene_target_h, out.content.x, out.content.y,
+            cell_w, dest_h / src_h, std::round(out.content.w / cell_w), pitch,
+            out.edr_enabled ? out.edr_headroom : 1.0f, {}
+        };
+        state = out.applecolor_pass.state;
+        SDL_SetGPURenderStateFragmentUniforms(state, 0, &uniforms, sizeof(uniforms));
+    } else {
+        crt_uniforms_t uniforms = {};
+        uniforms.linear_output = out.linear_output ? 1.0f : 0.0f;
+        uniforms.texture_width = (float)out.scene_target_w * src_w / dest_w;
+        uniforms.texture_height = 2.0f * (float)out.scene_target_h * src_h / dest_h;
+        SDL_SetGPURenderStateFragmentUniforms(state, 0, &uniforms, sizeof(uniforms));
+    }
 
     // Blit the offscreen scene onto the swapchain 1:1 through the CRT shader.
-    SDL_SetGPURenderState(out.renderer, out.crt_pass.state);
+    SDL_SetGPURenderState(out.renderer, state);
     SDL_RenderTexture(out.renderer, out.scene_target, nullptr, nullptr);
     SDL_SetGPURenderState(out.renderer, nullptr);
 }

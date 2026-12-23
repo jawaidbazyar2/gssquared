@@ -8,6 +8,7 @@
  *   vsgtest          run all checks (exit 1 on any failure)
  *   vsgtest --bench-frame DRIVER   time CPU raster and upload with an SDL renderer (gpu, metal, ...)
  *   vsgtest --bench  also time generate+render and render alone, old vs new
+ *   vsgtest --gpu-linear   require a linear renderer and test EDR offscreen
  *   vsgtest --gpu    also decode every frame with the GPU shader (NtscGpu) and
  *                    compare to the CPU decoders: mono exact, NTSC within 1 per
  *                    channel. Skips when no GPU renderer / shader is available.
@@ -45,6 +46,7 @@
 #include "mmus/iigs_aux_linear.hpp"
 #include "mmus/mmu_iie.hpp"
 #include "display/NtscGpu.hpp"
+#include "display/shaders/AppleColor.hpp"
 #include "display/GsCompositeGpu.hpp"
 #include "display/GsRgbGpu.hpp"
 #include "display/ScannerIndicator.hpp"
@@ -139,7 +141,7 @@ struct Gpu {
     uint64_t ntsc_off1 = 0;     // NTSC pixels off by exactly 1 in some channel
     uint64_t frames = 0;
 
-    bool init() {
+    bool init(bool linear) {
         if (!SDL_Init(SDL_INIT_VIDEO)) {
             printf("gpu: SDL_Init failed: %s\n", SDL_GetError());
             return false;
@@ -155,6 +157,10 @@ struct Gpu {
         SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_DXIL_BOOLEAN, true);
         SDL_SetBooleanProperty(props, SDL_PROP_RENDERER_CREATE_GPU_SHADERS_SPIRV_BOOLEAN, true);
         SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, SDL_GPU_RENDERER);
+        if (linear) {
+            SDL_SetNumberProperty(props, SDL_PROP_RENDERER_CREATE_OUTPUT_COLORSPACE_NUMBER,
+                                  SDL_COLORSPACE_SRGB_LINEAR);
+        }
         renderer = SDL_CreateRendererWithProperties(props);
         SDL_DestroyProperties(props);
         device = renderer ? SDL_GetGPURendererDevice(renderer) : nullptr;
@@ -242,6 +248,50 @@ struct Gpu {
         return true;
     }
 };
+
+// Exercise physical values above desktop white without requiring an HDR panel.
+void check_edr(Gpu &gpu) {
+    GpuFragmentPass pass;
+    SDL_Renderer *r = gpu.renderer;
+    SDL_Texture *target = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA64_FLOAT,
+                                             SDL_TEXTUREACCESS_TARGET, W, H);
+    auto peak = [&](float limit, Uint8 value) {
+        applecolor_uniforms_t uniforms = {float(W), float(H), 0, 0, 4, 10, 640, 6, limit, {}};
+        if (!SDL_SetRenderTarget(r, gpu.target) ||
+            !SDL_SetRenderDrawColor(r, value, value, value, 255) || !SDL_RenderClear(r) ||
+            !SDL_SetRenderTarget(r, target) ||
+            !SDL_SetGPURenderStateFragmentUniforms(pass.state, 0, &uniforms, sizeof(uniforms)) ||
+            !SDL_SetGPURenderState(r, pass.state) ||
+            !SDL_RenderTexture(r, gpu.target, nullptr, nullptr) ||
+            !SDL_SetGPURenderState(r, nullptr)) return -1.f;
+        SDL_Surface *raw = SDL_RenderReadPixels(r, nullptr);
+        if (!raw) return -1.f;
+        SDL_Surface *fp = SDL_ConvertSurface(raw, SDL_PIXELFORMAT_RGBA128_FLOAT);
+        SDL_DestroySurface(raw);
+        if (!fp) return -1.f;
+        float maximum = 0;
+        for (int y = 0; y < fp->h; ++y) {
+            const auto *row = (const float *)((const Uint8 *)fp->pixels + y * fp->pitch);
+            for (int x = 0; x < fp->w; ++x) maximum = std::max(maximum, row[4*x]);
+        }
+        SDL_DestroySurface(fp);
+        return maximum;
+    };
+    if (target && pass.create_video(r, gpu.device, "applecolor")) {
+        const float black = peak(3, 0), sdr = peak(1, 255), hdr = peak(3, 255);
+        const bool ok = black == 0 && sdr > 0 && sdr <= 1 && hdr > 1 && hdr <= 3;
+        printf("AppleColor linear peaks: black %.3f SDR %.3f EDR %.3f %s\n",
+               black, sdr, hdr, ok ? "ok" : "FAIL");
+        if (!ok) ++failures;
+    } else {
+        printf("AppleColor EDR setup failed: %s\n", SDL_GetError());
+        ++failures;
+    }
+    SDL_SetGPURenderState(r, nullptr);
+    SDL_SetRenderTarget(r, nullptr);
+    pass.destroy(gpu.device);
+    if (target) SDL_DestroyTexture(target);
+}
 
 struct Context {
     MMU_IIe *mmu;
@@ -2365,13 +2415,14 @@ void bench_gpu(Context &ctx) {
 int main(int argc, char **argv) {
     const char *frame_driver = nullptr;
     bool do_bench = false;
-    bool do_gpu = false;
+    bool do_gpu = false, linear = false;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--bench") == 0) do_bench = true;
         else if (strcmp(argv[i], "--bench-frame") == 0 && i + 1 < argc) frame_driver = argv[++i];
         else if (strcmp(argv[i], "--gpu") == 0) do_gpu = true;
+        else if (strcmp(argv[i], "--gpu-linear") == 0) do_gpu = linear = true;
         else {
-            printf("usage: %s [--bench] [--gpu] [--bench-frame DRIVER]\n", argv[0]);
+            printf("usage: %s [--bench] [--gpu|--gpu-linear] [--bench-frame DRIVER]\n", argv[0]);
             return 2;
         }
     }
@@ -2392,10 +2443,14 @@ int main(int argc, char **argv) {
     if (frame_driver) return run_frame_bench(ctx, frame_driver);
     Gpu gpu;
     if (do_gpu) {
-        if (gpu.init()) {
+        if (gpu.init(linear)) {
             ctx.gpu = &gpu;
             printf("gpu: %s, comparing GPU decode against CPU\n", SDL_GetRendererName(gpu.renderer));
         } else {
+            if (linear) {
+                gpu.shutdown();
+                return 1;
+            }
             printf("gpu: SKIPPED (GPU decoder unavailable)\n");
         }
     }
@@ -2416,6 +2471,7 @@ int main(int argc, char **argv) {
     check_scanner_handoff(ctx);
     check_colorburst_latency(ctx);
     check_colorburst_partial(ctx);
+    if (linear) check_edr(gpu);
     if (ctx.gpu && ctx.gpu->rgb_ok && ctx.gpu->src) check_rgb_mapping(*ctx.gpu);
     if (ctx.gpu && ctx.gpu->gs_ok && ctx.gpu->src) {
         check_gscomposite_image(ctx);
