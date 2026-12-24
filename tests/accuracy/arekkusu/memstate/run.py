@@ -6,6 +6,7 @@ from pathlib import Path
 
 # ROM folder, first three SYSID bytes, main RAM KiB, text width.
 PROFILES = {
+    1: ("apple2_plus", "EAEAEA", 64, 40),
     3: ("apple2e_enh", "06E000", 128, 40),
     5: ("apple2gs", "06E001", 8192, 80),
     6: ("apple2gs_rom3", "06E003", 8192, 80),

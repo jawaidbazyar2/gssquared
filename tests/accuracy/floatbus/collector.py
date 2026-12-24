@@ -13,14 +13,22 @@ def run(ctx):
     from gs2debug import MEM_MAIN, VIDEO_MODE_TEXT40
     from gs2debug.types import BP_KIND_EXEC, STOP_BP_EXEC
 
-    os.environ.update(SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software")
-    ctx.data["settings"] = dict(video_driver="dummy", renderer="software")
+    if os.getenv("GS2_FLOATBUS_VISIBLE") != "1":
+        os.environ.update(SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software")
+    ctx.data["settings"] = dict(video_driver=os.getenv("SDL_VIDEO_DRIVER", "default"),
+                                renderer=os.getenv("SDL_RENDER_DRIVER", "default"))
     machine, identity, _, _ = PROFILES[ctx.platform]
-    modes = MODES[:9] if ctx.platform == 3 else MODES
+    modes = MODES[:9] if ctx.platform in (1, 3) else MODES
     rom = ctx.build / "resources/roms" / machine / "main.rom"
     with ctx.emulator("-s", f"-ds6d1={ctx.inputs['boot']}", rom=rom) as c:
         if c.get_status().platform_id != ctx.platform:
             raise ValueError("wrong FloatBus platform")
+        if ctx.platform == 1:
+            def startup():
+                rows = lines(c.video_text(page=1, mode=VIDEO_MODE_TEXT40))
+                return any("APPLE ][+" in row for row in rows)
+
+            ctx.wait_for(startup, "FloatBus II Plus startup identification", interval=0.2)
         bp = c.bp_set(kind=BP_KIND_EXEC, address=PR)
         failed = False
         # BASIC lines 40–57 call PR for optional unpack, SNAP, TEST, PACK.
@@ -31,7 +39,13 @@ def run(ctx):
             calls.extend((op, mode) for op in (0, 64, 1))
         for index, (op, mode) in enumerate(calls):
             while True:
-                st = c.wait_stopped(timeout=min(100, ctx.remaining()))
+                try:
+                    st = c.wait_stopped(timeout=min(100, ctx.remaining()))
+                except TimeoutError:
+                    rows = lines(c.video_text(page=1, mode=VIDEO_MODE_TEXT40))
+                    ctx.event("dispatch-timeout", mode=mode, op=op, rows=rows)
+                    raise TimeoutError(f"waiting for FloatBus phase {op} mode {mode}: "
+                                       + " ".join(row.strip() for row in rows[-4:])) from None
                 if st.reason != STOP_BP_EXEC or st.bp_id != bp or st.pc != PR:
                     raise ValueError(f"unexpected FloatBus stop at {st.pc:#x}")
                 if index or c.read_mem(MEM_MAIN, 0xC00, len(ENTRY)) == ENTRY:

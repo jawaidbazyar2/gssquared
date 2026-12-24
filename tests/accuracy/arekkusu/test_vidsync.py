@@ -9,6 +9,14 @@ from accuracy.arekkusu.vidmodes.vidsync.run import label, measure, plan, selecte
 
 
 class VidSyncTests(unittest.TestCase):
+    def test_ii_plus_vapor_sweep(self):
+        steps = list(plan(1))
+        self.assertEqual("".join(key for key, _, _ in steps), "\x15\x08\x08\x15MMMMM")
+        self.assertEqual([state for _, state, retain in steps if retain], [
+            (60, 0, mode, phase) for mode, phase in
+            [(0, 0), (0, 1), (0, -1), (1, 0), (2, 0), (3, 0), (4, 0), (0, 0)]
+        ])
+
     def test_profile_coverage(self):
         for platform in (3, 5, 6):
             gs = platform != 3

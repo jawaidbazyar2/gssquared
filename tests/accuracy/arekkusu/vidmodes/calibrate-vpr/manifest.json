@@ -1,0 +1,25 @@
+{
+  "id": "calibrate-vpr",
+  "suite": "arekkusu",
+  "version": "260421",
+  "scoring": "1",
+  "tags": [
+    "vidmodes",
+    "informational",
+    "video"
+  ],
+  "platforms": [
+    1
+  ],
+  "timeout": 150,
+  "completion": "Nine VPR frame entries and paired PAGE2 and PAGE1 stores",
+  "inputs": {
+    "boot": {
+      "path": "../disks/VidModes_260421.po",
+      "sha256": "c71c5e0cff2708c804580404ab6b1b981b90f91c4b0d107f54544a138a844bba",
+      "writable": false
+    }
+  },
+  "checks": {},
+  "capture_only": true
+}

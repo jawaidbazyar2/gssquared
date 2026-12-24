@@ -341,8 +341,8 @@ def main(argv=None, root=TESTS):
                 if args.json:
                     print(json.dumps(dict(schema=1, tests=items)))
                 else:
-                    machines = {None: "Native", 3: "IIe Enhanced (3)", 5: "IIgs ROM 01 (5)",
-                                6: "IIgs ROM 03 (6)"}
+                    machines = {None: "Native", 1: "Apple II Plus (1)", 3: "IIe Enhanced (3)",
+                                5: "IIgs ROM 01 (5)", 6: "IIgs ROM 03 (6)"}
                     print(f"{'Test':<18} {'Machine':<17} Checks  Tags")
                     for item in items:
                         machine = machines.get(item["platform"], str(item["platform"]))

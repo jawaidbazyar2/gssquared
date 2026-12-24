@@ -16,9 +16,10 @@ from gs2debug.types import STOP_BP_EXEC
 
 
 class FloatBusTests(unittest.TestCase):
-    def replay(self, platform, sanity=255, mismatch=False, summary=None, bad_mode=False):
-        gs = platform != 3
-        manifest = json.loads((HERE / ("floatbus" if gs else "floatbus-iie") / "manifest.json").read_text())
+    def replay(self, platform, sanity=255, mismatch=False, summary=None, bad_mode=False, timeout=False):
+        gs = platform in (5, 6)
+        test_id = {1: "floatbus-iiplus", 3: "floatbus-iie"}.get(platform, "floatbus")
+        manifest = json.loads((HERE / test_id / "manifest.json").read_text())
         ctx = Mock(platform=platform, build=HERE, inputs={"boot": "copy.po"}, data={})
         ctx.remaining.return_value = 30
         ctx.wait_for.side_effect = lambda f, *args, **kw: self.assertTrue(f())
@@ -27,7 +28,9 @@ class FloatBusTests(unittest.TestCase):
         ctx.emulator.return_value = nullcontext(client)
         client.bp_set.return_value = 2
         client.wait_stopped.return_value = SimpleNamespace(reason=STOP_BP_EXEC, bp_id=2, pc=PR)
-        data = [ENTRY, bytes(4), bytes.fromhex({3:"06e000", 5:"06e001", 6:"06e003"}[platform])]
+        if timeout:
+            client.wait_stopped.side_effect = TimeoutError
+        data = [ENTRY, bytes(4), bytes.fromhex({1: "eaeaea", 3: "06e000", 5: "06e001", 6: "06e003"}[platform])]
         for mode in range(1, 12 if gs else 10):
             if mode in (1, 2, 3, 4, 10, 11):
                 data.append(bytes([128, mode, sanity, 0]))
@@ -35,12 +38,25 @@ class FloatBusTests(unittest.TestCase):
                          bytes([1, 99 if bad_mode else mode, 3 if mismatch and mode == 1 else 0, 10])])
         client.read_mem.side_effect = data
         text = summary or ("INSPECT SNAPSHOT FAILURES VISUALLY..." if mismatch else "ALL SPOTCHECKS PASSED")
-        client.video_text.return_value = SimpleNamespace(cols=40, chars=(text.ljust(40)+"]").encode())
+        terminal = SimpleNamespace(cols=40, chars=(text.ljust(40)+"]").encode())
+        if platform == 1:
+            client.video_text.side_effect = [SimpleNamespace(cols=40, chars=b"6502  APPLE ][+"), terminal]
+        else:
+            client.video_text.return_value = terminal
         with patch.dict(os.environ):
             run(ctx)
         result = {c.args[0]: c for c in ctx.observe.call_args_list}
         self.assertEqual(set(result), set(manifest["checks"]))
         return result
+
+    def test_ii_plus(self):
+        result = self.replay(1)
+        self.assertEqual(len(result), 10)
+        self.assertTrue(all(call.args[1] == "PASS" for call in result.values()))
+
+    def test_dispatch_timeout_reports_guest_error(self):
+        with self.assertRaisesRegex(TimeoutError, "phase 0 mode 0: WRITE PROTECTED"):
+            self.replay(1, summary="WRITE PROTECTED", timeout=True)
 
     def test_sanity_failure_does_not_count_as_spot_failure(self):
         result = self.replay(3, sanity=0)

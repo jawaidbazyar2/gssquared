@@ -20,12 +20,17 @@ with `-f3` to the exact FLOATBUS.B on this disk, SHA-256
 
 ```sh
 python3 tests/run.py --tag floatbus
+python3 tests/run.py floatbus-iiplus
 python3 tests/run.py floatbus-iie
 python3 tests/run.py floatbus --platform 5
 python3 tests/run.py floatbus --platform 6
 ```
 
-The offscreen collector watches entry to the assembly dispatcher at
+Set `GS2_FLOATBUS_VISIBLE=1` to watch the run in an emulator window.
+The default is offscreen software rendering.
+
+On the II Plus the collector waits for the startup identification screen
+before arming the breakpoint. It watches the assembly dispatcher at
 $0C03. It checks the guest's mode and operation before interpreting its
 results. At the first unpack, $0302 still holds the sanity result.
 $FF means success. On failure, the probe address comes from the release's
@@ -36,8 +41,7 @@ for success. On failure $0303 records the byte the guest actually read.
 The runner scores one check per mode because the guest stops testing
 the mode at the first mismatch. The final BASIC prompt and summary must
 agree with the observed mode results. Sanity is a separate check.
-The resulting totals are ten checks on IIe Enhanced and twelve on
-each IIgs ROM.
+The II Plus and IIe Enhanced each have ten checks. Each IIgs ROM has twelve.
 
 The IIgs driver temporarily switches refresh rate for HGR.MIX, GR2
 and SHR.DP. The runner preserves the terminal screenshot, text and

@@ -15,13 +15,18 @@ FRAMES = {
 
 
 def capture(ctx):
+    from accuracy.arekkusu.vidmodes.live import capture_scanner, resume_scanout
     from gs2debug import MEM_MAIN, VIDEO_MODE_TEXT40
     from gs2debug.types import BP_KIND_EXEC, STOP_BP_EXEC
 
     name = ctx.manifest["id"]
     key, address, entry = FRAMES[name]
-    os.environ.update(SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software")
-    ctx.data["settings"] = dict(video_driver="dummy", renderer="software", sweep=1)
+    if name != "vidmodes" or os.getenv("GS2_VIDMODES_VISIBLE") != "1":
+        os.environ.update(SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software")
+    ctx.data["settings"] = dict(video_driver=os.getenv("SDL_VIDEO_DRIVER", "default"),
+                                renderer=os.getenv("SDL_RENDER_DRIVER", "default"), sweep=1)
+    if ctx.platform == 1 and name == "vidmodes":
+        ctx.data["settings"]["sweep"] = 2
     with program(ctx, key, name.upper(), vidmodes=True) as c:
         if name == "flashhz":
             def warning():
@@ -109,6 +114,10 @@ def capture(ctx):
                 ctx.screenshot("frame9")
                 first = advance()
             record("result", first)
+            if ctx.platform == 1 and name == "vidmodes":
+                ctx.screenshot("frame18")
+                capture_scanner(ctx, c, "result")
+                resume_scanout(ctx, c, [bp])
 
 
 def language(rows):
