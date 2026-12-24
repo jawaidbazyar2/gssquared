@@ -24,6 +24,8 @@ Host-driven imperative commands over a 12-byte binary frame. Opaque payloads; no
 - Typed stop engine (address / access / mask / ignore-count)
 - Host owns symbols and fancy predicates
 - Agent / CLI first
+- A host can pair raster breakpoints with `GET_SCANNER`, `SET_SCANNER` and
+  `VIDEO_PNG` to show a partially scanned frame in a custom view.
 
 **Split:** GS2 matches addresses / access / masks; the host maps source lines, symbols, and complex conditions via stop → inspect → `CONTINUE`.
 

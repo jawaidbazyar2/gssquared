@@ -100,7 +100,7 @@ public:
     ~VideoScanGenerator_Comp() { delete frame_bits; }
 
     virtual ScanResult generate_frame(ScanBuffer *frame_scan);
-    bool generate_step(ScanBuffer *samples, ScanlineRenderer &decoder);
+    bool generate_step(ScanBuffer *samples, ScanlineRenderer &decoder, bool dimming = true);
     virtual void set_display_shift(bool enable) { display_shift_enabled = enable; }
     virtual void set_dhgr_mono_mode(bool mono) { dhgr_mono_mode = mono; }
     virtual bool get_dhgr_mono_mode() const { return dhgr_mono_mode; }

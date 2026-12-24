@@ -67,6 +67,8 @@ from .types import (
     VIDEO_MODE_CURRENT,
     VIDEO_PAGE_CURRENT,
     VIDEO_PNG,
+    GET_SCANNER,
+    SET_SCANNER,
     VIDEO_TEXT,
     WRITEMEM,
 )
@@ -83,6 +85,13 @@ class HelloInfo:
 class StatusInfo:
     execution_mode: int
     platform_id: int
+
+
+@dataclass(frozen=True)
+class ScannerInfo:
+    enabled: bool
+    available: bool
+    dimming: bool
 
 
 @dataclass(frozen=True)
@@ -600,6 +609,30 @@ class Client:
             raise ProtocolError(0, f"UNMOUNT reply length {len(reply)}, expected 4")
         (status,) = struct.unpack("<I", reply)
         return status
+
+    def _scanner(self, command: int, payload: bytes) -> ScannerInfo:
+        if not self._handshaked:
+            raise RuntimeError("hello() required before scanner commands")
+        data = self.request(command, payload)
+        if len(data) != 12:
+            raise ProtocolError(0, "invalid scanner reply length")
+        values = struct.unpack("<III", data)
+        if any(v > 1 for v in values):
+            raise ProtocolError(0, "invalid scanner flags")
+        return ScannerInfo(*(bool(v) for v in values))
+
+    def get_scanner(self) -> ScannerInfo:
+        """Query the debugger's Apple video scanner preference and availability."""
+        return self._scanner(GET_SCANNER, b"")
+
+    def set_scanner(self, enabled: bool, *, dimming: bool | None = None) -> ScannerInfo:
+        """Set the stopped raster view. Omit dimming to preserve its setting."""
+        if not isinstance(enabled, bool) or (dimming is not None and not isinstance(dimming, bool)):
+            raise TypeError("scanner flags must be booleans")
+        payload = struct.pack("<I", enabled)
+        if dimming is not None:
+            payload += struct.pack("<I", dimming)
+        return self._scanner(SET_SCANNER, payload)
 
     def video_png(self) -> bytes:
         """Return the last rendered primary guest frame as a PNG."""

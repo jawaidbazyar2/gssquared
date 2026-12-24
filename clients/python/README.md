@@ -28,7 +28,16 @@ PYTHONPATH=src python examples/hello_ping.py /tmp/gs2.sock
 
 `hello_ping.py` prints `execution_mode` and `platform_id` from `GET_STATUS`.
 
-## Tests (framing only)
+## Scanner captures
+
+After `hello()`, use `c.get_scanner()` to check availability. Call
+`c.set_scanner(True, dimming=False)` before running to a breakpoint and
+`c.video_png()` after `c.wait_stopped()`. The debugger shares the settings.
+See the [capture example](../../Docs/gs2debug.md#capture-a-beam-racing-program-at-a-stop).
+Run `python3 clients/python/examples/test_scanner.py /tmp/gs2.sock`
+against a fresh emulator to exercise both views. The example sends QUIT.
+
+## Tests
 
 ```bash
 cd clients/python

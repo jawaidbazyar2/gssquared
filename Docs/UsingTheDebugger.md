@@ -54,7 +54,12 @@ These appear in the upper-right when the Trace pane is open:
 
 With **Scanner** off (the default), the main window shows a snapshot of video memory using the current display soft switches. Use this view to see a screen write immediately. Flashing text continues to blink while the CPU is stopped.
 
-Click **Scanner** in the Trace toolbar to see what the video hardware has read so far. The button lights up when selected. At vertical sync, the completed frame dims to half brightness. Each new scan replaces dim pixels with fresh ones. A write behind the scanner becomes visible on its next pass. Flashing text follows emulated frames in this view.
+Click **Scanner** in the Trace toolbar to see what the video hardware has read so far. The button lights up when selected. By default, at vertical sync the completed frame dims to half brightness. Each new scan replaces dim pixels with fresh ones. A write behind the scanner becomes visible on its next pass. Flashing text follows emulated frames in this view.
+
+The [debug protocol](DebugProtocol.md) shares this button's setting.
+`GET_SCANNER` reports availability and dimming. `SET_SCANNER` can disable
+dimming for undimmed captures. The setting persists across steps and
+continues. `VIDEO_PNG` includes the stopped raster without position markers.
 
 White markers with black outlines show the next scanner position. The top and bottom markers span one video cycle. The left and right markers identify the scanline. During offscreen blanking, each marker stays at the nearest visible edge. The markers follow scanner timing, so monitor phase shifts can displace the displayed pixels relative to them.
 

@@ -88,7 +88,7 @@ static void select_generator(display_state_t *ds, ScanBuffer *samples, bool step
         // The last RUN frame can still be in packed GPU input format.
         if (previous == ds->vsgc)
             ds->mon_ntsc.render(*ds->vsgc->get_frame_bits(), &frame);
-        frame.darken();
+        if (ds->scanner_dimming) frame.darken();
     }
     ds->scanner_texture_current = false;
     if (rgb) {
@@ -142,8 +142,8 @@ static bool render_live(display_state_t *ds, bool stepping, bool present = true)
     ds->vsgr->set_pll_pal((ds->ss.langsel & 0x10) != 0);
 
     if (stepping) {
-        const bool changed = rgb ? ds->vsgr->generate_step(scanbuf)
-                                 : ds->vsgc->generate_step(scanbuf, *decoder);
+        const bool changed = rgb ? ds->vsgr->generate_step(scanbuf, ds->scanner_dimming)
+                                 : ds->vsgc->generate_step(scanbuf, *decoder, ds->scanner_dimming);
         if (changed) {
             ds->scanner_texture_current = false;
             ds->scanner_partial = true;

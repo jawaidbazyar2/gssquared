@@ -65,7 +65,7 @@ Listen for the external debug protocol on a Unix-domain socket. Desktop builds o
 GSSquared --debug /tmp/gs2.sock -p 3
 ```
 
-Then use the [Python client](gs2debug.md) or the [MCP sidecar](McpServer.md). Wire format: [DebugProtocol.md](DebugProtocol.md).
+The [scanner example](gs2debug.md#capture-a-beam-racing-program-at-a-stop) captures the raster at a breakpoint. Use the [Python client](gs2debug.md) or the [MCP sidecar](McpServer.md). Wire format: [DebugProtocol.md](DebugProtocol.md).
 
 ## `--no-quit-confirm`
 

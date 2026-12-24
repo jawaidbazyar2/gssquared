@@ -914,6 +914,11 @@ void check_scanner_step(Context &ctx) {
     ok &= rgb.generate_frame(buf.get()) == ScanResult::VSYNC_REACHED && row[27] == full;
     ok &= rgb.generate_step(buf.get()) && row[27] == dim;
     ok &= !rgb.generate_step(buf.get()) && row[27] == dim;
+    line(); white(); white(); sync();
+    ok &= rgb.generate_frame(buf.get()) == ScanResult::VSYNC_REACHED;
+    ok &= rgb.generate_step(buf.get(), false) && row[27] == full;
+    sync();
+    ok &= rgb.generate_step(buf.get(), false) && row[27] == full && !buf->get_count();
     if (!ok) ++failures;
     printf("%-44s %s\n", "RGB: scanner entry, idle, VSYNC and resume", ok ? "ok" : "FAIL");
 }
@@ -2133,6 +2138,9 @@ void check_incremental_composite(Context &ctx) {
             for (int x = 0; x < 560; ++x)
                 ok &= row[x] == (x < 14 * n ? PLL_WHITE : dim);
         }
+        buf->push({VM_VSYNC, 0, 0, 0, 0});
+        ok &= gen.generate_step(buf.get(), mono, false) && !buf->get_count();
+        ok &= row[0] == PLL_WHITE && row[559] == PLL_WHITE;
         if (!ok) { ++failures; printf("FAIL composite packed entry or partial word\n"); }
     }
 

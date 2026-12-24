@@ -263,14 +263,14 @@ int VideoScanGenerator_RGB::raster_dots(PixelCursor &cursor, const Scan_t &scan)
     return dots;
 }
 
-bool VideoScanGenerator_RGB::generate_step(ScanBuffer *samples)
+bool VideoScanGenerator_RGB::generate_step(ScanBuffer *samples, bool dimming)
 {
     // RUN stops at VSYNC, leaving the start of the next frame queued.
     // Dim that last full raster once, even when we stopped exactly at sync.
     bool changed = at_vsync || samples->get_count();
-    if (at_vsync) frame_vsg->darken();
+    if (at_vsync && dimming) frame_vsg->darken();
     while (samples->get_count()) {
-        if (generate_frame(samples) == ScanResult::VSYNC_REACHED) frame_vsg->darken();
+        if (generate_frame(samples) == ScanResult::VSYNC_REACHED && dimming) frame_vsg->darken();
     }
     at_vsync = false;
     return changed;

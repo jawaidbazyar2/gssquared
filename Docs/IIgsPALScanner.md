@@ -283,7 +283,9 @@ Both only affect the floating bus during VBL.
   during lines 256–311.
 - Transitions: flip the switch during each region in the transition table
   above and verify the resulting frame lengths (via debug protocol
-  breakpoints and `get_vcounter()`).
+  breakpoints and `get_vcounter()`). For a stopped raster capture check
+  `get_scanner().available` before `set_scanner(True, dimming=False)`.
+  Use an RGB-backed mode for SHR and capture with `video_png()`.
 - Mode-change queue: queue a delayed switch in the last two cycles of line 255
   in NTSC and verify it applies.
 - Quarter-second interrupt fires once per frame in both modes.

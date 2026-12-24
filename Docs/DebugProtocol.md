@@ -17,7 +17,7 @@ This document is the source of truth for the wire format. Exploratory notes in `
 - TCP listen/connect (frame is ready; transport comes later).
 - Required request pipelining (header supports it; implementation may allow only one outstanding request).
 - MCP, GDB RSP, or an embedded script runtime.
-- Full debug command set — session meta plus GET_STATUS / RESET / PAUSE / CONTINUE / STEP_INTO / GET_TRACE / GET_REGS / SET_REGS / READMEM / WRITEMEM / FINDMEM / LOADMEM / BP_* / KEYEVENT / MOUSEEVENT / PASTE_TEXT / STATE_GET / STATE_SET / VIDEO_TEXT / VIDEO_PNG / MOUNT / UNMOUNT / DISK_SAVE / QUIT below.
+- Full debug command set — session meta plus GET_STATUS / RESET / PAUSE / CONTINUE / STEP_INTO / GET_TRACE / GET_REGS / SET_REGS / READMEM / WRITEMEM / FINDMEM / LOADMEM / BP_* / KEYEVENT / MOUSEEVENT / PASTE_TEXT / STATE_GET / STATE_SET / VIDEO_TEXT / VIDEO_PNG / GET_SCANNER / SET_SCANNER / MOUNT / UNMOUNT / DISK_SAVE / QUIT below.
 
 ---
 
@@ -198,6 +198,8 @@ Rules:
 | `STATE_SET` | 6 | 2 | `0x00000602` | main | empty (or device ack) |
 | `VIDEO_TEXT` | 7 | 1 | `0x00000701` | main | 20-byte header + linearized chars |
 | `VIDEO_PNG` | 7 | 2 | `0x00000702` | main | PNG bytes |
+| `GET_SCANNER` | 7 | 3 | `0x00000703` | main | 12-byte scanner state |
+| `SET_SCANNER` | 7 | 4 | `0x00000704` | main | 12-byte scanner state |
 | `MOUNT` | 8 | 1 | `0x00000801` | main | 4 bytes: `status` |
 | `UNMOUNT` | 8 | 2 | `0x00000802` | main | 4 bytes: `status` |
 | `DISK_SAVE` | 8 | 3 | `0x00000803` | main | 4 bytes: `status` |
@@ -810,11 +812,45 @@ no extra header. It captures the last rendered primary guest texture,
 including scanline duplication when enabled. Focus, desktop contents,
 window decorations and host overlays are excluded. This reads the guest
 blit before final display effects such as the shadow mask. The request
-does not advance a paused guest or wait for pending video changes.
+never advances a stopped guest. With Scanner enabled and available at a
+stop, the server composes the primary output through that stop before
+readback, even when the stop event preceded the window repaint. The PNG
+excludes the debugger position markers. A display card can still own the
+primary output.
 
 A nonempty request returns `E_BAD_LENGTH`. An unavailable frame, failed
 encoding or PNG exceeding the 1 MiB payload limit returns `E_INTERNAL`.
 The server accepts no filename. The client decides where to save the bytes.
+
+#### `GET_SCANNER` and `SET_SCANNER` (0x00000703 and 0x00000704)
+
+Both require HELLO. All fields are little-endian u32 booleans (0 or 1).
+GET takes an empty payload. SET takes `enabled` followed by optional
+`dimming` (4 or 8 bytes total). Omitting dimming preserves its setting.
+Invalid lengths and nonboolean fields return `E_BAD_LENGTH` without changes.
+Both return the same 12-byte payload.
+
+| Offset | Field | Meaning |
+| --- | --- | --- |
+| 0 | enabled | Scanner preference shared with the debugger button, initially off |
+| 4 | available | The current Apple video mode supports scanner rendering |
+| 8 | dimming | Dim the previous frame at stepped VSYNC, initially on |
+
+The settings belong to the machine, persist across stops, steps and
+continues, and do not change execution mode. Normal running still renders
+full frames. At a stop, Scanner uses accumulated video fetches instead of
+reconstructing the screen from RAM and the current switches. Dimming changes
+apply at the next dimming boundary and cannot restore already dimmed pixels.
+For beam-racing tests set enabled=1, dimming=0 before running to a breakpoint.
+The partial raster then retains undimmed pixels from the preceding frame
+where the beam has yet to scan.
+
+Availability can change, for example when entering IIgs SHR with the legacy
+composite decoder. An unavailable scanner falls back to snapshot rendering
+without clearing the preference. SET with enabled=1 while unavailable and
+either command without an Apple display return `E_INTERNAL`. Disabling
+remains possible while unavailable. Older servers return `E_UNKNOWN_TYPE`.
+Neither command changes the `VIDEO_PNG` payload or reply format.
 
 ### Storage (`main == 8`)
 

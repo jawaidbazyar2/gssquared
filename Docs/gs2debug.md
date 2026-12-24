@@ -56,7 +56,9 @@ Import path: `clients/python/src` on `PYTHONPATH`, or `pip install -e clients/py
 | `get_regs()` → `bytes` | Live 40-byte CPU snapshot (same layout as stop/trace) |
 | `set_regs(mask, *, pc=…, a=…, …)` | Masked register write (`REG_PC`, `REG_A`, …) |
 | `find_mem(domain, address, length, pattern, *, mask=None, max_hits=16)` → `list[int]` | Pattern search; optional wildcard mask |
-| `video_png()` → `bytes` | Last rendered primary guest frame as a PNG |
+| `get_scanner()` → `ScannerInfo` | Read `enabled`, `available`, and `dimming` |
+| `set_scanner(enabled, *, dimming=None)` → `ScannerInfo` | Set the debugger view. Omit dimming to keep it unchanged. |
+| `video_png()` → `bytes` | Primary guest PNG, including accumulated scanner pixels when stopped with Scanner on |
 | `video_text(page=CURRENT, mode=CURRENT)` → `VideoText` | Linearized text page; `.page`/`.mode` resolved; `.as_lines()` |
 | `mount(slot, unit, path)` → `int` | Mount media (0-based `unit`); prefer absolute `path`; returns `MEDIA_*` |
 | `unmount(slot, unit, *, save=False)` → `int` | Discard by default. Use `save=True` to write a floppy before ejecting. Save failure leaves it mounted. Returns `MEDIA_*`. |
@@ -155,6 +157,36 @@ works in graphics and text modes and uses the primary Apple display.
 from pathlib import Path
 Path("result.png").write_bytes(c.video_png())
 ```
+
+### Capture a beam-racing program at a stop
+
+For a running NTSC guest with no other breakpoints, select the undimmed
+scanner before the target frame. The debugger's Scanner button shares
+this setting. The previous frame remains visible ahead of the beam.
+
+```python
+from pathlib import Path
+
+old = c.get_scanner()
+if not old.available:
+    raise RuntimeError("Scanner unavailable in this video mode")
+c.set_scanner(True, dimming=False)
+try:
+    bp = c.bp_raster(158, 40, ignore_count=1)
+    try:
+        stop = c.wait_stopped(timeout=10)
+        assert stop.bp_id == bp
+        Path("raster.png").write_bytes(c.video_png())
+    finally:
+        c.bp_clear(bp)
+finally:
+    c.set_scanner(old.enabled, dimming=old.dimming)
+```
+
+The guest stays stopped. No sleep or extra instruction is required.
+Markers are excluded from the PNG. Dimming defaults to on and affects
+future scanner frame boundaries. An already dimmed area stays dim until
+rescanned. Older servers reject the scanner commands with `E_UNKNOWN_TYPE`.
 
 ### Text screen snapshot
 
@@ -260,6 +292,7 @@ IIe-only soft-switch **status** reads (`$C01A` TEXT, `$C01D` HIRES, …) are inv
 | `examples/test_breakpoints.py` | PAUSE/CONTINUE + EXEC/IO breakpoints (IIe Enhanced `-p 3` and IIgs `-p 5`) |
 | `examples/test_regs_findmem.py` | `GET_REGS` / `SET_REGS` / `FINDMEM` smoke (IIe Enhanced `-p 3`) |
 | `examples/test_load_mem.py` | `LOADMEM` binary file load (whole file, slice, raw domain, error paths) |
+| `examples/test_scanner.py` | Scanner flags, malformed packets, raster stops, repeatable PNG, step and QUIT |
 | `examples/test_video_text.py` | `VIDEO_TEXT` CURRENT + TEXT40/TEXT80 (IIe Enhanced `-p 3`) |
 | `examples/test_media_mount.py` | `MOUNT` / `UNMOUNT` Disk II slot 6 unit 0 (IIe Enhanced `-p 3`) |
 | `examples/test_mouse_event.py` | Checks `MOUSEEVENT` bounds. Use `--desktop` for window and Event Manager motion on a 640-column desktop or `--gallery` for mixed-mode tracking after clicking the right arrow in HyperCard's Color.Gallery. |

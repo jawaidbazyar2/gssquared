@@ -85,6 +85,8 @@ constexpr uint32_t kMouseSpaceWindow = 0;
 constexpr uint32_t kMouseSpaceEm = 1;
 constexpr uint32_t kTypeVideoText = 0x00000701;
 constexpr uint32_t kTypeVideoPng = 0x00000702;
+constexpr uint32_t kTypeGetScanner = 0x00000703;
+constexpr uint32_t kTypeSetScanner = 0x00000704;
 constexpr uint32_t kTypeMount     = 0x00000801;
 constexpr uint32_t kTypeUnmount   = 0x00000802;
 constexpr uint32_t kTypeDiskSave  = 0x00000803;
@@ -1077,7 +1079,34 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
                 pack_bp_fields(rec + 8, e);
             }
         }
+    } else if (bridge_type_ == kTypeGetScanner || bridge_type_ == kTypeSetScanner) {
+        auto *ds = static_cast<display_state_t *>(computer ? computer->cached_display_state : nullptr);
+        if (!ds || !ds->video_scanner) {
+            bridge_error_ = kEInternal;
+            bridge_error_text_ = "no Apple video scanner";
+        } else {
+            const bool available = apple_scanner_available(ds);
+            if (bridge_type_ == kTypeSetScanner && bridge_arg0_ && !available) {
+                bridge_error_ = kEInternal;
+                bridge_error_text_ = "scanner unavailable in current video mode";
+            } else {
+                if (bridge_type_ == kTypeSetScanner) {
+                    ds->step_scanner = bridge_arg0_ != 0;
+                    if (bridge_request_.size() == 8) ds->scanner_dimming = bridge_arg1_ != 0;
+                    if (computer->execution_mode != EXEC_NORMAL && computer->video_system)
+                        computer->video_system->update_display(true);
+                }
+                const uint32_t state[] = {ds->step_scanner, available, ds->scanner_dimming};
+                bridge_reply_.resize(sizeof(state));
+                std::memcpy(bridge_reply_.data(), state, sizeof(state));
+            }
+        }
     } else if (bridge_type_ == kTypeVideoPng) {
+        // A breakpoint emits EVT_STOPPED before the next debugger repaint.
+        // Compose pending scans on this thread without executing the guest.
+        auto *ds = static_cast<display_state_t *>(computer ? computer->cached_display_state : nullptr);
+        if (ds && ds->step_scanner && computer->execution_mode != EXEC_NORMAL && computer->video_system)
+            computer->video_system->update_display(true);
         if (!computer || !computer->video_system || !computer->video_system->primary_png(bridge_reply_)) {
             bridge_error_ = kEInternal;
             bridge_error_text_ = "guest frame unavailable";
@@ -2429,6 +2458,28 @@ next_request:
                 REJECT(client_fd, hdr.seq, kEInternal, "bad bp_list reply");
             }
             REPLY_OK(kTypeBpList, hdr.seq, reply.data(), static_cast<uint32_t>(reply.size()));
+            break;
+        }
+        case kTypeGetScanner:
+        case kTypeSetScanner: {
+            const bool set = hdr.type == kTypeSetScanner;
+            if (set ? (hdr.length != 4 && hdr.length != 8) : hdr.length != 0) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "invalid scanner request length");
+            }
+            uint32_t enabled = 0, dimming = 0;
+            if (set) std::memcpy(&enabled, payload.data(), 4);
+            if (hdr.length == 8) std::memcpy(&dimming, payload.data() + 4, 4);
+            if (enabled > 1 || dimming > 1) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "scanner flags must be 0 or 1");
+            }
+            std::vector<uint8_t> reply;
+            uint32_t err = 0;
+            if (!submit_and_wait(hdr.type, hdr.seq, enabled, dimming, 0, payload, reply, err, kMainThreadTimeoutMs))
+                return;
+            if (err) {
+                REJECT(client_fd, hdr.seq, err, bridge_error_message(err));
+            }
+            REPLY_OK(hdr.type, hdr.seq, reply.data(), static_cast<uint32_t>(reply.size()));
             break;
         }
         case kTypeVideoPng: {

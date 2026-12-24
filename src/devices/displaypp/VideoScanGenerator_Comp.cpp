@@ -98,18 +98,18 @@ ScanResult VideoScanGenerator_Comp::generate_frame(ScanBuffer *frame_scan)
     return result;
 }
 
-bool VideoScanGenerator_Comp::generate_step(ScanBuffer *samples, ScanlineRenderer &decoder)
+bool VideoScanGenerator_Comp::generate_step(ScanBuffer *samples, ScanlineRenderer &decoder, bool dimming)
 {
     const bool changed = at_vsync || samples->get_count();
     if (at_vsync) {
         // GPU playback retains the complete packed frame. Decode it once
         // before the next HSYNC starts clearing its rows for reuse.
         decoder.render(*frame_bits, frame_vsg);
-        frame_vsg->darken();
+        if (dimming) frame_vsg->darken();
         at_vsync = false;
     }
     while (samples->get_count()) {
-        if (consume(samples, &decoder) == ScanResult::VSYNC_REACHED)
+        if (consume(samples, &decoder) == ScanResult::VSYNC_REACHED && dimming)
             frame_vsg->darken();
     }
     return changed;

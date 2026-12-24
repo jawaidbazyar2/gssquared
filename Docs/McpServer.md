@@ -19,6 +19,13 @@ Expose the [external debug protocol](DebugProtocol.md) to LLM hosts (Cursor, Cla
 
 Python `gs2debug` ([DebugClient.md](DebugClient.md), [gs2debug.md](gs2debug.md)) stays the in-tree client for scripts, examples, and smoke tests. The Go binary is a second client that happens to speak MCP.
 
+## Scanner and PNG tools
+
+Use `get_scanner` to query the debugger view. Before a beam-racing breakpoint,
+call `set_scanner` with `enabled: true` and `dimming: false`. After
+`wait_stopped`, `video_png` returns a PNG image of the primary guest output.
+Restore the original settings when done. See [wire protocol](DebugProtocol.md).
+
 ## Why Go
 
 MCP itself is language-agnostic: the host spawns a subprocess and speaks JSON-RPC over stdio. Language choice is install story, who already speaks the wire protocol, and process overhead.
