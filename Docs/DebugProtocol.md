@@ -651,7 +651,9 @@ Generic device ops. Devices register in-process handlers via `computer_t::regist
 
 | Offset | Size | Field | Description |
 |--------|------|-------|-------------|
-| 0 | 4 | `device_id` | `uint32` matching `device_id` / `DEVICE_ID_*` (e.g. `DEVICE_ID_ENSONIQ` = 22). |
+| 0 | 4 | `device_id` | `uint32` matching `device_id` / `DEVICE_ID_*` (e.g. `DEVICE_ID_ENSONIQ` = 21). |
+
+GSSquared v1.1 and later use Mouse ID 16 and Ensoniq ID 21. Earlier releases used 17 and 22 respectively. Disk II remains 9.
 
 **Success reply:** opaque device blob (layout owned by the device; versioned).
 
@@ -695,7 +697,7 @@ Per-oscillator (24 bytes): `freq` u16, `wtsize` u16, `control` u8, `vol` u8, `da
 
 Per-drive (16 bytes): `track` i16 (quarter-tracks), `max_tracks` i16, `phase0`…`phase3` u8 each, `enable` u8, `write_protect` u8, `mounted` u8, pad×5.
 
-##### Apple Mouse III `STATE_GET` blob (v1) — 32 bytes (`DEVICE_ID_MOUSE` = 17)
+##### Apple Mouse III `STATE_GET` blob (v1) — 32 bytes (`DEVICE_ID_MOUSE` = 16)
 
 | Offset | Size | Field |
 |--------|------|-------|

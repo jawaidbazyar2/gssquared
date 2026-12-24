@@ -27,6 +27,9 @@ from .types import (
     BP_LIST,
     BP_SET,
     CONTINUE,
+    DEVICE_ID_ENSONIQ,
+    DEVICE_ID_MOUSE,
+    E_INTERNAL,
     ERROR,
     EVENT,
     EVT_RUN_STATE,
@@ -330,17 +333,32 @@ class Client:
         if reply:
             raise ProtocolError(0, f"SET_REGS reply not empty ({len(reply)} bytes)")
 
+    def _state_request(self, op: int, device_id: int, blob: bytes = b"") -> bytes:
+        try:
+            return self.request(op, struct.pack("<I", device_id) + blob)
+        except ProtocolError as exc:
+            # Pre-1.1 IDs. Only a rejected lookup is safe to retry for writes.
+            if exc.code != E_INTERNAL or exc.message != "unknown device":
+                raise
+            if device_id == DEVICE_ID_MOUSE:
+                legacy_id = 17
+            elif op == STATE_GET and device_id == DEVICE_ID_ENSONIQ:
+                legacy_id = 22
+            else:
+                raise
+        return self.request(op, struct.pack("<I", legacy_id) + blob)
+
     def state_get(self, device_id: int) -> bytes:
         """STATE_GET: device snapshot blob for ``device_id`` (DEVICE_ID_*)."""
         if not self._handshaked:
             raise RuntimeError("hello() required before state_get()")
-        return self.request(STATE_GET, struct.pack("<I", device_id))
+        return self._state_request(STATE_GET, device_id)
 
     def state_set(self, device_id: int, blob: bytes) -> bytes:
         """STATE_SET: apply device-specific blob for ``device_id`` (DEVICE_ID_*)."""
         if not self._handshaked:
             raise RuntimeError("hello() required before state_set()")
-        return self.request(STATE_SET, struct.pack("<I", device_id) + blob)
+        return self._state_request(STATE_SET, device_id, blob)
 
     def bp_set(
         self,
