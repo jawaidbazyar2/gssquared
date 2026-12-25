@@ -9,6 +9,7 @@
 #include "mmus/mmu.hpp"
 #include "mmus/mmu_ii.hpp"
 #include "NClock.hpp"
+#include "devices/mockingboard/W6522.hpp"
 #include "util/printf_helper.hpp"
 
 gs2_app_t gs2_app_inues;
@@ -1266,6 +1267,117 @@ bool test_instruction(std::unique_ptr<BaseCPU> &cpux, cpu_state *cpu, test_recor
     return true;
 }
 
+// VIAs follow the video clock, even when the CPU runs faster. With T1L=2
+// in continuous mode, underflows must stay four video cycles apart.
+static int test_via_clock() {
+    for (auto mode : {CLOCK_1_024MHZ, CLOCK_7_159MHZ, CLOCK_FREE_RUN}) {
+        NClockII clock(CLOCK_SET_US, mode);
+        if (mode == CLOCK_FREE_RUN) clock.set_cpu_per_14m(4);
+        const int cycles_per_slot = mode == CLOCK_FREE_RUN ? 56 : mode == CLOCK_7_159MHZ ? 7 : 1;
+        MMU_II bus(256, 65536, nullptr);
+        VideoScannerII scanner(&bus);
+        scanner.initialize();
+        scanner.set_video_mode();
+        clock.set_video_scanner(&scanner);
+        InterruptController irq;
+        N6522 via("T1", &clock, &irq);
+        clock.set_cycle_handler([&] { via.incr_cycle(); });
+        via.write(MB_6522_ACR, 0x40);
+        via.write(MB_6522_T1C_L, 2);
+        via.write(MB_6522_T1C_H, 0);
+        for (int cycle = 1; cycle <= 12 * cycles_per_slot; ++cycle) {
+            clock.incr_cycles();
+            const bool timeout = cycle % (4 * cycles_per_slot) == 0;
+            if (via.read(MB_6522_IFR) != (timeout ? 0x40 : 0)) {
+                fprintf(stderr, "T1 cadence changed at CPU cycle %d in mode %d\n", cycle, int(mode));
+                return 1;
+            }
+            if (timeout) via.read(MB_6522_T1C_L);
+        }
+    }
+    return 0;
+}
+
+static int test_via_reload() {
+    NClockII clock;
+    InterruptController irq;
+    N6522 via("T1", &clock, &irq);
+    clock.set_cycle_handler([&] { via.incr_cycle(); });
+    auto write = [&](uint8_t reg, uint8_t value) {
+        clock.phase0_low();
+        via.write(reg, value);
+        clock.phase0_high();
+    };
+    write(MB_6522_T1C_L, 1);
+    write(MB_6522_T1C_H, 0);
+    write(MB_6522_T1C_L, 0xff);
+    clock.incr_cycles(); // Underflow, reload pending.
+    write(MB_6522_T1C_H, 0xff); // Explicit load supersedes the pending reload.
+    clock.incr_cycles();
+    if (via.read(MB_6522_T1C_H) != 0xff || via.read(MB_6522_T1C_L) != 0xfe) {
+        fprintf(stderr, "Stale T1 reload delayed the first decrement after loading $FFFF\n");
+        return 1;
+    }
+    return 0;
+}
+
+// Timing-sensitive card detection from mb-audit (Docs/IRQTiming.md).
+static int test_via_irq() {
+    NClockII clock;
+    cpu_state cpu(PROCESSOR_65C02);
+    InterruptController irq;
+    N6522 via("T1", &clock, &irq);
+    struct Bus : MMU_II {
+        N6522 &via;
+        explicit Bus(N6522 &via) : MMU_II(256, 65536, nullptr), via(via) {}
+        void write(uint32_t address, uint8_t data) override {
+            if (address == 0xc405) via.write(MB_6522_T1C_H, data);
+            else MMU_II::write(address, data);
+        }
+    } bus(via);
+    cpu.cpun = createCPU(PROCESSOR_65C02, &clock);
+    cpu.core = cpu.cpun.get();
+    cpu.set_mmu(&bus);
+    cpu.reset();
+    cpu._reset_pending = false;
+    cpu.pc = 0x1000;
+    cpu.a = 0;
+    auto *ram = bus.get_memory_base();
+    const uint8_t program[] = {
+        0x8d, 0x05, 0xc4, // STA $C405 loads T1 at the end of cycle 4
+        0xa9, 2, 0xa2, 1, 0x58, // LDA #2 / LDX #1 / CLI
+        0x85, 0x42, 0x86, 0x42 // STA $42 / STX $42
+    };
+    memcpy(ram + cpu.pc, program, sizeof program);
+    irq.register_irq_receiver([&](bool level) { cpu.core->set_irq_level(&cpu, level); });
+    clock.set_cycle_handler([&] { via.incr_cycle(); });
+    via.write(MB_6522_IER, 0xc0);
+    via.write(MB_6522_T1C_L, 6);
+    cpu.core->execute_next(&cpu);
+    if (clock.get_vid_cycles() != 4 || via.read(MB_6522_T1C_H) || via.read(MB_6522_T1C_L) != 6) {
+        fprintf(stderr, "T1 decremented on its load cycle\n");
+        return 1;
+    }
+    cpu.core->execute_batch(&cpu, 3);
+    if (clock.get_cycles() != 10 || via.read(MB_6522_IFR) || cpu.irq_asserted) {
+        fprintf(stderr, "Unexpected IRQ before STA\n");
+        return 1;
+    }
+    cpu.core->execute_next(&cpu);
+    if (clock.get_cycles() != 13 || cpu.irq_change_cycle != 11 || !cpu.irq_asserted ||
+        via.read(MB_6522_IFR) != 0xc0 || ram[0x42] != 2) {
+        fprintf(stderr, "Expected T1 IRQ on first STA cycle, edge=%llu\n",
+                       (unsigned long long)cpu.irq_change_cycle);
+        return 1;
+    }
+    cpu.core->execute_next(&cpu);
+    if (clock.get_cycles() != 20 || ram[0x42] != 2 || !cpu.I) {
+        fprintf(stderr, "IRQ must run after STA and before STX\n");
+        return 1;
+    }
+    return 0;
+}
+
 // Exercise the actual CPU wrappers, including opcode/operand cache hits.
 // The fourth cycle of STA coincides with the first visible text fetch.
 static int test_phase0() {
@@ -1344,6 +1456,9 @@ static int test_phase0() {
  */
 
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--via-clock") == 0) return test_via_clock();
+    if (argc == 2 && strcmp(argv[1], "--via-reload") == 0) return test_via_reload();
+    if (argc == 2 && strcmp(argv[1], "--via-irq") == 0) return test_via_irq();
     if (argc == 2 && strcmp(argv[1], "--phase0") == 0) return test_phase0();
     bool trace_on = true;
     bool verbose = false;
@@ -1367,7 +1482,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "65816") == 0) {
             cputype = PROCESSOR_65816;
         } else {
-            fprintf(stderr, "usage: cycletest --phase0 | [-v] [trace] [quiet] [--measure] [6502|65c02|65816]\n");
+            fprintf(stderr, "usage: cycletest --phase0 | --via-irq | --via-clock | --via-reload | [-v] [trace] [quiet] [--measure] [6502|65c02|65816]\n");
             return 2;
         }
     }

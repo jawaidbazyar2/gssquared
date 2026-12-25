@@ -21,7 +21,8 @@ def collect(ctx):
     from accuracy.arekkusu.memstate.run import lines
     from gs2debug.keys import SCANCODE_ESCAPE
 
-    os.environ.update(SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software")
+    if os.getenv("GS2_COMPAT_VISIBLE") != "1":
+        os.environ.update(SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software")
     rom = ctx.build / "resources/roms/apple2e_enh/main.rom"
     with ctx.emulator("-s", f"-ds6d1={ctx.inputs['boot']}", rom=rom) as c:
         if c.get_status().platform_id != 3:

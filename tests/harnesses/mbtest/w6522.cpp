@@ -9,62 +9,9 @@
 uint64_t debug_level = DEBUG_MOCKINGBOARD;
 
 
-class NClockIIMB : public NClock {
-    protected:
-        bool slow_mode = false;
-        
-        // have a predefined vector of max 8 cycle handlers.
-        std::vector<std::function<void()>> cycle_handlers;
-    
-    public:
-        NClockIIMB(clock_set_t clock_set = CLOCK_SET_US, clock_mode_t clock_mode = CLOCK_1_024MHZ) : NClock(clock_set, clock_mode) {
-            fast_cycles_rem = 1;  // One video tick per CPU cycle in this fixture.
-            // preallocate max size of 8
-            cycle_handlers.reserve(8);
-        }
-
-        void set_cycle_handler(std::function<void()> cycle_handler) {
-            cycle_handlers.push_back(cycle_handler);
-        }
-    
-        // II, II+, IIe
-        inline virtual void slow_incr_cycles() override {
-            fast_cycles_rem = 1;  // incr_cycles already counted the CPU tick.
-            add_c14m(current.c_14M_per_cpu_cycle);
-
-                video_cycle_14M_count += current.c_14M_per_cpu_cycle;
-                scanline_14M_count += current.c_14M_per_cpu_cycle;
-    
-                if (video_cycle_14M_count >= 14) {
-                    video_cycle_14M_count -= 14;
-                    //video_scanner->video_cycle();
-                    tick_vid();
-                    
-                    for (auto &cycle_handler : cycle_handlers) {
-                        cycle_handler();
-                    }
-                }
-                if (scanline_14M_count >= 910) {  // end of scanline
-                    add_c14m(current.extra_per_scanline);
-                    scanline_14M_count = 0;
-                }
-        }
-    
-        inline void set_slow_mode(bool value) { slow_mode = value; }
-        inline bool get_slow_mode() { return slow_mode; }
-    
-        virtual DebugFormatter *debug() override {
-            DebugFormatter *f = NClock::debug();
-            f->addLine("CPU Slow Mode: %d", get_slow_mode());
-    
-            return f;
-        }
-    
-    };
-
 int main(int argc, char *argv[]) {
     InterruptController irq_controller;
-    NClockIIMB clock(CLOCK_SET_US, CLOCK_1_024MHZ);
+    NClockII clock;
     N6522 chip("6522 #1 $80", &clock, &irq_controller);
     int test_num = 1;
 
@@ -89,10 +36,10 @@ int main(int argc, char *argv[]) {
     while (1) {
         uint64_t system_cycles = clock.get_vid_cycles();
 
-        if (system_cycles >= test_recs[recindex].cycle) {
-            if (test_recs[recindex].action == END) {
-                break;
-            }
+        const bool due = system_cycles >= test_recs[recindex].cycle;
+        if (due && test_recs[recindex].action == END) break;
+        clock.phase0_low();
+        if (due) {
             if (test_recs[recindex].action == WRITE) {
                 chip.write(test_recs[recindex].reg, test_recs[recindex].value);
                 //printf("write: Reg %02X <= %02X\n", recs[recindex].reg, recs[recindex].value);
@@ -119,8 +66,7 @@ int main(int argc, char *argv[]) {
         }
 
         printf("%8llu: ",system_cycles); chip.debug_one();
-        clock.incr_cycles(); // this should trigger the cycle_handler..
-        //chip.incr_cycle();
+        clock.phase0_high(); // Tick the VIA after the register access.
         printf("after   : "); chip.debug_one();
         printf("\n");
     }

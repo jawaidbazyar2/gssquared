@@ -11,7 +11,7 @@ Apple II, II Plus and IIe. The first phase split now runs at the stock
 1 MHz setting on those machines, including PAL IIe. Accelerated clocks
 and the IIgs retain the batched clock path. The 8-bit scanners use the
 new slot convention at all speeds. Mockingboard timing and softswitch
-latency adjustments are separate work.
+latency adjustments are covered below.
 
 ## Temporary timing code
 
@@ -198,6 +198,42 @@ read during Φ0 low. It may still affect the output circuitry for that byte.
 Determine which stage actually changes before adjusting a delay or removing
 lookback on the remaining machines. Check adjacent writes,
 queue ordering and wraparound. Record the evidence for each decision.
+
+## Mockingboard timer timing
+
+Keep the VIAs on the video clock at every CPU speed. Music paced by their
+interrupts should retain its stock tempo. The active card in
+[mb2.cpp](../src/devices/mockingboard/mb2.cpp) registers both instances of
+`N6522` from [W6522.hpp](../src/devices/mockingboard/W6522.hpp) as a single
+video-cycle callback. The similarly named `N6522.hpp` uses a separate
+implementation. The running card does not schedule T1 or T2 deadlines.
+
+At stock speed the register access occurs after the video fetch. At the
+end of Φ0 high the clock advances the CPU and video counters, then ticks
+the VIAs, then dispatches scheduled events. A timer high-byte write loads
+the counter. The VIA callback for that slot must leave the load intact.
+Counting begins on the following video tick. Underflow sets the timer
+flag on the transition from zero to $FFFF. An explicit T1 load replaces
+any pending automatic reload, even when the new value is also $FFFF.
+
+The native `cpu_via_irq` test models the [audit detection sequence](IRQTiming.md#mb-audit)
+with T1 set to six. The table uses completed cycles since the initial STA began.
+
+| Cycles | Observation |
+| --- | --- |
+| 4 | STA $C405 has loaded T1 with six. |
+| 10 | LDA, LDX and CLI have completed. IRQ is still clear. |
+| 11 | T1 underflows during the first cycle of STA zero page. IRQ rises. |
+| 13 | STA has stored two. IFR reads $C0. |
+| 20 | IRQ entry has completed before STX can overwrite the two. |
+
+`via_reload` checks the explicit $FFFF load. `via_clock` checks a four-slot
+continuous T1 period at stock, 7 MHz and Ludicrous speeds. To repeat the
+guest tests with a visible window, run
+`GS2_COMPAT_VISIBLE=1 python3 tests/compatibility/run.py mb-audit 6502irq --platform 3`.
+Both passed on the split-cycle baseline before changing the VIA
+(run `3244eea5-10af-465c-80aa-09ab3ccb3baa`). The earlier audit failure
+was specific to the clock-first experiment.
 
 ## IIgs boundary
 
