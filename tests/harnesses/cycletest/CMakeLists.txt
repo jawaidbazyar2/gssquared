@@ -8,6 +8,8 @@ target_link_libraries(cycletest PRIVATE
     gs2_video_scanner
 )
 
+add_test(NAME cpu_phase0 COMMAND cycletest --phase0)
+
 add_executable(cycletest816 main816.cpp)
 
 target_link_libraries(cycletest816 PRIVATE

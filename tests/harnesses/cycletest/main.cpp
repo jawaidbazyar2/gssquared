@@ -7,6 +7,7 @@
 //#include "cpu.hpp"
 #include "cpus/cpu_implementations.cpp"
 #include "mmus/mmu.hpp"
+#include "mmus/mmu_ii.hpp"
 #include "NClock.hpp"
 #include "util/printf_helper.hpp"
 
@@ -1265,12 +1266,85 @@ bool test_instruction(std::unique_ptr<BaseCPU> &cpux, cpu_state *cpu, test_recor
     return true;
 }
 
+// Exercise the actual CPU wrappers, including opcode/operand cache hits.
+// The fourth cycle of STA coincides with the first visible text fetch.
+static int test_phase0() {
+    NClockII clock;
+    struct Bus : MMU_II {
+        NClockII &clock;
+        bool sampled = false;
+        uint64_t event_cycle = 0;
+        explicit Bus(NClockII &clk) : MMU_II(256, 65536, nullptr), clock(clk) {}
+        uint8_t read(uint32_t address) override {
+            if (address == 0xc050) {
+                sampled = event_cycle == 27 && clock.get_cycles() == 29 && clock.get_vid_cycles() == 29 &&
+                          clock.get_c14m() == 29 * 14 + 2 + 7 &&
+                          clock.get_video_scanner()->get_scan_cycle() == 29;
+            }
+            return MMU_II::read(address);
+        }
+    } bus(clock);
+    VideoScannerII scanner(&bus);
+    scanner.initialize();
+    scanner.set_video_mode();
+    clock.set_video_scanner(&scanner);
+    cpu_state cpu(PROCESSOR_6502);
+    cpu.cpun = createCPU(PROCESSOR_6502, &clock);
+    cpu.core = cpu.cpun.get();
+    cpu.set_mmu(&bus);
+    cpu.reset();
+    cpu._reset_pending = false;
+    cpu.pc = 0x1000;
+    cpu.a = 0x5a;
+    auto *ram = bus.get_memory_base();
+    const uint8_t code[] = {0x8d, 0x00, 0x04, 0xad, 0x50, 0xc0}; // STA $0400 / LDA $C050
+    memcpy(ram + cpu.pc, code, sizeof code);
+    ram[0x400] = 0xa5;
+    ram[0x403] = 0x33;
+    ram[0x404] = 0x44;
+    for (int i = 0; i < 22; ++i) clock.incr_cycles();
+    // The LDA opcode fetch completes cycle 27. Dispatch before its operands.
+    clock.cpu.schedule(CpuCycles{27}, [](uint64_t, void *p) {
+        auto &bus = *static_cast<Bus *>(p);
+        bus.event_cycle = bus.clock.get_cycles();
+    }, 1, &bus);
+    cpu.cpun->execute_next(&cpu);
+    if (bus.floating_bus_read() != 0xa5 || ram[0x400] != 0x5a || bus.event_cycle) {
+        fprintf(stderr, "STA must follow the video fetch at slot 25\n");
+        return 1;
+    }
+    cpu.cpun->execute_next(&cpu);
+    if (!bus.sampled || cpu.a != 0x44 || clock.get_cycles() != 30) {
+        fprintf(stderr, "LDA must sample the floating bus at slot 29\n");
+        return 1;
+    }
+    // Reuse the same core across speed changes. Two NOPs at four cycles
+    // per 14 MHz tick then one stock NOP must advance video by two slots.
+    memset(ram + cpu.pc, 0xea, 3);
+    const auto start = clock.get_c14m();
+    clock.set_clock_mode(CLOCK_FREE_RUN);
+    clock.set_cpu_per_14m(4);
+    if (cpu.core->execute_batch(&cpu, 2) != 2 || clock.get_cycles() != 34 ||
+        clock.get_c14m() != start + 1 || clock.get_vid_cycles() != 30) {
+        fprintf(stderr, "Ludicrous batch must use the fast cycle counter\n");
+        return 1;
+    }
+    clock.set_clock_mode(CLOCK_1_024MHZ);
+    if (cpu.core->execute_batch(&cpu, 1) != 1 || clock.get_cycles() != 36 ||
+        clock.get_c14m() != start + 29 || clock.get_vid_cycles() != 32) {
+        fprintf(stderr, "Stock batch must resume split phases\n");
+        return 1;
+    }
+    return 0;
+}
+
 /**
  * ------------------------------------------------------------------------------------
  * Main
  */
 
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--phase0") == 0) return test_phase0();
     bool trace_on = true;
     bool verbose = false;
     bool measure = false;
@@ -1293,7 +1367,7 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "65816") == 0) {
             cputype = PROCESSOR_65816;
         } else {
-            fprintf(stderr, "usage: cycletest [-v] [trace] [quiet] [--measure] [6502|65c02|65816]\n");
+            fprintf(stderr, "usage: cycletest --phase0 | [-v] [trace] [quiet] [--measure] [6502|65c02|65816]\n");
             return 2;
         }
     }

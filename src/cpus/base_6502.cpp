@@ -385,22 +385,6 @@ public:
     CPU6502Core(NClock *clock) : BaseCPU(clock) {
     }
 
-    // Stamp only a real I edge. The architectural cycle includes uncommitted
-    // fast cycles, so a CLI/SEI/PLP write on the last cycle compares equal to
-    // `end` and the penultimate still sees the old I.
-    GS2_FORCE_INLINE void note_i_edge(Regs &r, const BusCtx *bus, bool old_i) {
-        if (r.get_I() == old_i)
-            return;
-        bus->state->i_change_cycle = bus->clk->get_cycles_with_rem(r.fast_cycles_rem);
-        bus->state->irq_active = true;
-    }
-
-    GS2_FORCE_INLINE void incr_cycles(Regs &r, const BusCtx *bus) {
-        if (__builtin_expect(--r.fast_cycles_rem == 0, 0)) {
-            r.fast_cycles_rem = clock_slow_tick(bus->clk);
-        }
-    }
-
     void reset(cpu_state* cpu) override {
         cpu->clock_stopped = false;
         if constexpr (CPUTraits::has_65816_ops) {
@@ -433,7 +417,69 @@ public:
     
     const char *get_name() override { return CPUTraits::name; }
 
+    int execute_next(cpu_state *cpu) override {
+        this->CPU6502Core::execute_batch_core(cpu, 1, nullptr);
+        return 0;
+    }
+
+    int execute_batch(cpu_state *cpu, int max_insns) override {
+        return this->CPU6502Core::execute_batch_core(cpu, max_insns, nullptr);
+    }
+
+    // TODO(timing) Retire the split/unsplit selector once every clock supplies both phases.
+    // Clock mode can change between batches. Specialize the entire opcode
+    // loop so even inlined cache hits need no per-access mode check.
+    int execute_batch_core(cpu_state *cpu, int max_insns, BatchExit *reason) override {
+        if (clock->uses_phase0())
+            return Batch<true>{}.run(cpu, clock, max_insns, reason);
+        return Batch<false>{}.run(cpu, clock, max_insns, reason);
+    }
+
 private:
+    template<bool Split>
+    class Batch;
+};
+
+template<typename CPUTraits, typename TraceTraits, typename FetchCacheTraits>
+template<bool Split>
+class CPU6502Core<CPUTraits, TraceTraits, FetchCacheTraits>::Batch {
+    // Stamp only a real I edge. The architectural cycle includes uncommitted
+    // fast cycles, so a CLI/SEI/PLP write on the last cycle compares equal to
+    // `end` and the penultimate still sees the old I.
+    GS2_FORCE_INLINE void note_i_edge(Regs &r, const BusCtx *bus, bool old_i) {
+        if (r.get_I() == old_i)
+            return;
+        bus->state->i_change_cycle = bus->clk->get_cycles_with_rem(r.fast_cycles_rem);
+        bus->state->irq_active = true;
+    }
+
+    // Keep the two calls out of the inlined opcode bodies. Stock clocks
+    // advance the CPU rail directly, leaving the fast-cycle remainder intact.
+    static GS2_NOINLINE void phase0_low(NClock *clk) { clk->phase0_low(); }
+    static GS2_NOINLINE void phase0_high(NClock *clk) { clk->phase0_high(); }
+
+    // TODO(timing) Replace before_access/after_access with clock phase calls at unification.
+    // Keep accesses directly in the caller. Wrapping them in lambdas can
+    // force Regs onto the stack even when the wrapper itself is inlined.
+    GS2_FORCE_INLINE void before_access(const BusCtx *bus) {
+        if constexpr (Split) phase0_low(bus->clk);
+    }
+
+    GS2_FORCE_INLINE void after_access(Regs &r, const BusCtx *bus) {
+        if constexpr (Split) {
+            phase0_high(bus->clk);
+        } else if (__builtin_expect(--r.fast_cycles_rem == 0, 0)) {
+            // Accelerated clocks and the IIgs charge the cycle after the MMU.
+            r.fast_cycles_rem = clock_slow_tick(bus->clk);
+        }
+    }
+
+    // Internal cycles and omitted phantom accesses still run both phases.
+    GS2_FORCE_INLINE void incr_cycles(Regs &r, const BusCtx *bus) {
+        before_access(bus);
+        after_access(r, bus);
+    }
+
     // Type alias for ALU operations that can be either 8-bit or 16-bit based on A register width (m_16 trait)
     using alu_t = std::conditional_t<CPUTraits::m_16, word_t, byte_t>;
     using index_t = std::conditional_t<CPUTraits::x_16, word_t, byte_t>;
@@ -448,7 +494,7 @@ GS2_FORCE_INLINE word_t word(uint8_t lo, uint8_t hi) { return lo | (hi << 8); }
 /*
  Raw cache/MMU access depends only on BusCtx* (never Regs) so it can be
  out-of-lined later without escaping Regs. bus_read/bus_write wrap the raw
- access with GS2_FORCE_INLINE incr_cycles(r, bus).
+ access in a single bus_cycle, including cache hits.
 */
 static GS2_FORCE_INLINE ColdReadResult bus_read_raw(const BusCtx *bus, uint32_t addr, uint32_t fast_cycles_rem) {
     uint32_t a = addr & 0xFFFFFFu;
@@ -474,9 +520,10 @@ static GS2_FORCE_INLINE ColdReadResult bus_read_raw(const BusCtx *bus, uint32_t 
 }
 
 GS2_FORCE_INLINE uint8_t bus_read(Regs &r, const BusCtx *bus, uint32_t addr) {
+    before_access(bus);
     ColdReadResult res = bus_read_raw(bus, addr, r.fast_cycles_rem);
     r.fast_cycles_rem = res.fast_cycles_rem;
-    incr_cycles(r, bus);
+    after_access(r, bus);
     return res.data;
 }
 
@@ -490,13 +537,15 @@ static GS2_NOINLINE GS2_PRESERVE_MOST uint32_t bus_write_raw(const BusCtx *bus, 
 }
 
 GS2_FORCE_INLINE void bus_write(Regs &r, const BusCtx *bus, uint32_t addr, uint8_t data) {
+    before_access(bus);
     r.fast_cycles_rem = bus_write_raw(bus, addr, data, r.fast_cycles_rem);
-    incr_cycles(r, bus);
+    after_access(r, bus);
 }
 
 GS2_FORCE_INLINE uint8_t vp_read(Regs &r, const BusCtx *bus, uint32_t addr) {
+    before_access(bus);
     uint8_t data = bus->mmu->vp_read(addr);
-    incr_cycles(r, bus);
+    after_access(r, bus);
     return data;
 }
 
@@ -768,9 +817,10 @@ static GS2_FORCE_INLINE ColdReadResult fetch_byte_raw(const BusCtx *bus, uint32_
 }
 
 GS2_FORCE_INLINE uint8_t fetch_pc(Regs &r, const BusCtx *bus) {
+    before_access(bus);
     ColdReadResult res = fetch_byte_raw(bus, _PC(r), r.fast_cycles_rem);
     r.fast_cycles_rem = res.fast_cycles_rem;
-    incr_cycles(r, bus);
+    after_access(r, bus);
     r.pc++;
     return res.data;
 }
@@ -2356,22 +2406,10 @@ GS2_FORCE_INLINE void invalid_nop(Regs &r, const BusCtx *bus, int bytes, int cyc
 }
 
 public:
-
-int execute_next(cpu_state *cpu) override {
+int run(cpu_state *ext_cpu, NClock *clock, int max_insns, BatchExit *exit_reason) {
     BatchExit reason = BatchExit::Limit;
-    this->CPU6502Core::execute_batch_core(cpu, 1, &reason);
-    return 0;
-}
-
-int execute_batch(cpu_state *cpu, int max_insns) override {
-    BatchExit reason = BatchExit::Limit;
-    return this->CPU6502Core::execute_batch_core(cpu, max_insns, &reason);
-}
-
-int execute_batch_core(cpu_state *ext_cpu, int max_insns, BatchExit *exit_reason) override {
-    BatchExit reason = BatchExit::Limit;
-    Regs r(ext_cpu, this->clock);
-    const BusCtx bus_ctx(ext_cpu, this->clock, &reason);
+    Regs r(ext_cpu, clock);
+    const BusCtx bus_ctx(ext_cpu, clock, &reason);
     const BusCtx *bus = &bus_ctx;
     system_trace_entry_t *tb = &ext_cpu->trace_entry;
     int rem = max_insns;

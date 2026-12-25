@@ -331,8 +331,9 @@ void run_scenario(Context &ctx, const Scenario &sc, uint32_t seed,
 
     for (int f = 0; f < sc.frames; f++) {
         for (uint32_t c = 0; c < CYCLES_PER_FRAME; c++) {
+            if (sc.scanner != SC_IIGS) scanner->video_cycle();
             if (sc.per_cycle) sc.per_cycle(scanner, c, rng);
-            scanner->video_cycle();
+            if (sc.scanner == SC_IIGS) scanner->video_cycle();
         }
         split_stream(scanner->get_frame_scan(), bufRef.get(), bufNew.get());
 
@@ -514,8 +515,10 @@ void check_an3(Context &ctx) {
         std::unique_ptr<VideoScannerII> scanner(make_scanner(kind, ctx.mmu));
         for (bool on : { false, true }) {
             const bool previous = scanner->is_dblres();
+            // Place the write in slot N, then check the transition at N+1.
+            if (kind == SC_IIE) scanner->video_cycle();
             scanner->set_an3(on);
-            scanner->video_cycle();
+            if (kind == SC_IIGS) scanner->video_cycle();
             const bool delayed = scanner->is_dblres() == previous;
             scanner->video_cycle();
             if (!delayed || scanner->is_dblres() != !on) {
@@ -524,6 +527,73 @@ void check_an3(Context &ctx) {
             }
         }
     }
+}
+
+// PAGE2 and HIRES change the next fetch. A write in the burst window
+// must leave the flags tagged by the video half of this slot intact.
+void check_ii_softswitch_fetch(Context &ctx) {
+    VideoScannerII scanner(ctx.mmu);
+    scanner.initialize();
+    scanner.set_video_mode();
+    auto *stream = scanner.get_frame_scan();
+    scanner.set_graf();
+    for (int i = 0; i < 13; ++i) scanner.video_cycle();
+    bool ok = true;
+    for (auto change : {&VideoScannerII::set_page_2, &VideoScannerII::set_hires,
+                        &VideoScannerII::set_page_1, &VideoScannerII::set_lores}) {
+        scanner.video_cycle();
+        const auto count = stream->get_count();
+        const auto flags = stream->get(count - 1).flags;
+        ok &= (flags & VS_FL_BURST_WIN) && (flags & VS_FL_COLORBURST);
+        (scanner.*change)();
+        ok &= stream->get_count() == count && stream->get(count - 1).flags == flags;
+    }
+    if (!ok) ++failures;
+    printf("%-44s %s\n", "II/II+: preserve emitted burst flags", ok ? "ok" : "FAIL");
+}
+
+void check_phase0(Context &ctx) {
+    auto run = [&](const char *name, VideoScannerII &scanner, clock_set_t region, unsigned lines) {
+        scanner.initialize();
+        scanner.set_video_mode();
+        NClockII clock(region);
+        clock.set_video_scanner(&scanner);
+        bool ok = clock.uses_phase0();
+        unsigned callbacks = 0, events = 0;
+        clock.set_cycle_handler([&] {
+            ++callbacks;
+            ok &= clock.get_cycles() == callbacks && clock.get_vid_cycles() == callbacks;
+        });
+        auto due = [](uint64_t, void *p) { ++*static_cast<unsigned *>(p); };
+        clock.c14m.schedule(C14mTicks{3}, due, 1, &events);
+        clock.cpu.schedule(CpuCycles{1}, due, 2, &events);
+        clock.vid.schedule(VidCycles{1}, due, 3, &events);
+        const unsigned count = lines * 65;
+        for (unsigned i = 0; i < count && ok; ++i) {
+            const unsigned h = i % 65;
+            const uint64_t start = (i / 65) * 912 + h * 14 + (h ? 2 : 0);
+            clock.phase0_low();
+            ok &= scanner.get_scan_cycle() == i && scanner.is_vbl() == (i >= 192 * 65);
+            ok &= clock.get_cycles() == i && clock.get_vid_cycles() == i;
+            ok &= clock.get_c14m() == start + 7 && events == (i ? 3u : 0u);
+            clock.phase0_high();
+            ok &= clock.get_c14m() == start + (h ? 14 : 16) && events == 3;
+        }
+        ok &= callbacks == count && clock.get_c14m() == lines * 912;
+        clock.incr_cycles();
+        ok &= scanner.get_scan_cycle() == 0 && clock.get_vid_cycles() == count + 1;
+        scanner.reset();
+        scanner.video_cycle();
+        ok &= scanner.get_scan_cycle() == 0;
+        if (!ok) ++failures;
+        printf("Phase 0: %s, %u lines, events and wrap   %s\n", name, lines, ok ? "ok" : "FAIL");
+    };
+    VideoScannerII ii(ctx.mmu);
+    VideoScannerIIe iie(ctx.mmu);
+    VideoScannerIIePAL pal(ctx.mmu);
+    run("II", ii, CLOCK_SET_US, 262);
+    run("IIe", iie, CLOCK_SET_US, 262);
+    run("IIe PAL", pal, CLOCK_SET_PAL, 312);
 }
 
 void check_iigs_timing(Context &ctx) {
@@ -761,8 +831,9 @@ void check_incremental_rgb(Context &ctx) {
         unsigned frames = 0;
         bool ok = true;
         for (unsigned i = 0; i < scanner.get_frame_cycles() * 3 && ok; ++i) {
-            const unsigned h = scanner.get_hcount(), v = scanner.get_vcount();
+            const unsigned h = i % 65, v = (i % scanner.get_frame_cycles()) / 65;
             scanner.video_cycle();
+            if (!gs) ok &= scanner.get_hcount() == h && scanner.get_vcount() == v;
             while (stream->get_count()) {
                 const auto sample = stream->pull();
                 batch->push(sample);
@@ -2018,13 +2089,13 @@ void check_colorburst_latency(Context &ctx) {
         for (uint32_t c = 0; c < CYCLES_PER_FRAME; c++) {
             const uint32_t line = c / 65;
             const uint32_t hc = c % 65;
+            scanner->video_cycle();
             if (hc == 0 && line == 0) {
                 scanner->set_graf();
                 scanner->set_hires();
             } else if (hc == 0 && line == 100) {
                 scanner->set_text();
             }
-            scanner->video_cycle();
         }
         vsgc.generate_frame(scanner->get_frame_scan());
         check(frame == 0 ? "switch frame" : "next frame");
@@ -2067,13 +2138,13 @@ void check_colorburst_partial(Context &ctx) {
             for (uint32_t c = 0; c < CYCLES_PER_FRAME; c++) {
                 const uint32_t line = c / 65;
                 const uint32_t hc = c % 65;
+                scanner->video_cycle();
                 // VIDSYNC's HBL pulse: TEXT/GRAF takes effect one cycle after the write,
                 // so graphics runs horz 5 through horz 14 + phase.
                 if (line >= BOX_TOP && line < BOX_TOP + BOX_LINES) {
                     if (hc == 4) scanner->set_graf();
                     else if (hc == 14 + e.phase) scanner->set_text();
                 }
-                scanner->video_cycle();
             }
             vsgc.generate_frame(scanner->get_frame_scan());
             const FrameBits *bits = vsgc.get_frame_bits();
@@ -2420,6 +2491,8 @@ int main(int argc, char **argv) {
     check_iigs_rgb_pll(ctx);
     check_static_view(ctx);
     check_an3(ctx);
+    check_ii_softswitch_fetch(ctx);
+    check_phase0(ctx);
     check_iigs_timing(ctx);
     check_scanner_handoff(ctx);
     check_colorburst_latency(ctx);

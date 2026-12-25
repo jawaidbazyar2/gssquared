@@ -88,7 +88,7 @@ void VideoScannerIIePAL::init_video_addresses()
 
 void VideoScannerIIePAL::video_cycle()
 {
-    apply_due_mode_changes();
+    begin_video_fetch();
 
     scan_address_t &sa = video_addresses[scan_index];
     uint16_t address = sa.addr;
@@ -99,7 +99,6 @@ void VideoScannerIIePAL::video_cycle()
     // Like the IIgs, keep the extra 50 PAL blank lines on the bus but
     // omit them from the 262-line display stream, including their HSYNCs.
     if (scan_index >= 256 * 65 && scan_index < 306 * 65) {
-        ++scan_index;
         return;
     }
 
@@ -129,12 +128,10 @@ void VideoScannerIIePAL::video_cycle()
         scan.flags = mode_flags;
         frame_scan->push(scan);
     }
-    if (++scan_index == cycles_per_frame) {
-        scan_index = 0;
-    }
 }
 
 VideoScannerIIePAL::VideoScannerIIePAL(MMU_II *mmu) : VideoScannerII(mmu)
 {
     cycles_per_frame = SCANNER_CYCLES;
+    reset();
 }

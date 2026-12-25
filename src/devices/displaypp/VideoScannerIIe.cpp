@@ -88,7 +88,7 @@ void VideoScannerIIe::init_video_addresses()
 
 void VideoScannerIIe::video_cycle()
 {
-    apply_due_mode_changes();
+    begin_video_fetch();
 
     scan_address_t &sa = video_addresses[scan_index];
     uint16_t address = sa.addr;
@@ -123,9 +123,6 @@ void VideoScannerIIe::video_cycle()
         scan.mainbyte = 0;
         scan.flags = mode_flags;
         frame_scan->push(scan);
-    }
-    if (++scan_index == 17030) {
-        scan_index = 0;
     }
 }
 

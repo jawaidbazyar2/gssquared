@@ -93,8 +93,8 @@ typedef struct mode_table_t {
 typedef scan_address_t scanner_lut_t[SCANNER_LUT_SIZE];
 
 // Softswitches whose display effect may be delayed by N video cycles.
-// Per-platform LUT latencies: 0 = patch prior ScanBuffer entry (same cycle),
-// 1 or 2 = take effect at scan_index + N on the next video_cycle drain(s).
+// Zero updates scanner state immediately. Positive latencies apply at
+// the start of the fetch at scan_index + N.
 enum class vs_mode_switch_t : uint8_t {
     TEXT_GRAF = 0, // C050/C051 (graf)
     MIXED,         // C052/C053
@@ -119,7 +119,8 @@ class VideoScannerII
 protected:
     static constexpr uint8_t MODE_Q_SIZE = 8;
     static constexpr uint8_t delay_lut_ii[static_cast<uint8_t>(vs_mode_switch_t::COUNT)] = {
-        1, 1, 0, 0, 1, 1, 1, 1, 1
+        // TEXT, MIXED, PAGE2, HIRES, STORE80, COL80, ALTCHAR, DBLRES, SHR
+        2, 2, 0, 0, 1, 1, 1, 1, 1
     };
 
     // LUTs for video addresses
@@ -206,6 +207,11 @@ protected:
     void drain_due_mode_changes();
     void clear_mode_change_queue();
 
+    // TODO(timing) Delete this hook once the last scanner drops lookback.
+    // The II/II+ never changes a sample once emitted. Later scanners
+    // retain their existing same-slot flag handling.
+    virtual bool patch_last_sample_flags() const { return false; }
+
     // Per-platform latency; override in IIe / IIgs / PAL.
     inline virtual uint8_t mode_change_delay(vs_mode_switch_t sw) const {
         return delay_lut_ii[static_cast<uint8_t>(sw)];
@@ -216,6 +222,12 @@ protected:
         if (mode_q_count) {
             drain_due_mode_changes();
         }
+    }
+
+    // 8-bit scanners hold the fetched slot until the next video cycle.
+    inline void begin_video_fetch() {
+        if (++scan_index == cycles_per_frame) scan_index = 0;
+        apply_due_mode_changes();
     }
 
     // Mark an HBL sample when it falls in the color-burst window, and record
@@ -246,7 +258,7 @@ public:
 
     virtual void reset() {
         frame_scan->clear();
-        scan_index = 0;
+        scan_index = cycles_per_frame - 1;
         clear_mode_change_queue();
     };
 

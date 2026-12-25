@@ -23,6 +23,8 @@ void VideoScannerIIgs::set_video_mode()
 void VideoScannerIIgs::reset()
 {
     VideoScannerII::reset();
+    // TODO(timing) Drop only the slot-zero assignment when the IIgs pre-increments its slot.
+    scan_index = 0;  // IIgs still advances after fetching the slot.
     cycles_per_frame = requested_cycles;
     lut_offset = 0;
 }
@@ -256,6 +258,7 @@ void VideoScannerIIgs::video_cycle()
             irq_handler.handler(irq_handler.context, VS_EVENT_QTR);
         }
     }
+    // TODO(timing) Move slot advance to fetch entry together with preset and frame wrap.
     if (++scan_index == PRESET_CYCLE) {
         lut_offset = PAL_FRAME_CYCLES - cycles_per_frame;
     } else if (scan_index == cycles_per_frame) {
@@ -268,4 +271,6 @@ void VideoScannerIIgs::video_cycle()
 
 VideoScannerIIgs::VideoScannerIIgs(MMU_II *mmu) : VideoScannerII(mmu)
 {
+    // TODO(timing) Recheck this extra reset after removing the IIgs slot-zero override.
+    reset();
 }

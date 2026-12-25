@@ -11,6 +11,8 @@ protected:
     };
 
     inline virtual bool supports_dblres() const override { return true; }
+    // TODO(timing) Remove this override after validating IIe without lookback.
+    bool patch_last_sample_flags() const override { return true; }
     inline uint8_t mode_change_delay(vs_mode_switch_t sw) const override {
         return delay_lut_iie[static_cast<uint8_t>(sw)];
     }
