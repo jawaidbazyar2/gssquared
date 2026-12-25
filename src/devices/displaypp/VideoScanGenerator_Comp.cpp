@@ -141,7 +141,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
         if (eff_mode == VM_HSYNC || eff_mode == VM_VSYNC) {
             flush_line();
             if (preview && cur && hcount)
-                preview->render_prefix(*frame_bits, *frame_vsg, vcount, hcount);
+                preview->render_prefix(*frame_bits, *frame_vsg, vcount, hcount * 14);
         }
 
         switch (eff_mode) {
@@ -299,7 +299,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
                         invert = 0x00;
                     }
                     cdata ^= invert;
-                    emit14(aux7 | (uint32_t)(cdata & 0x7F) << 7);
+                    emit14(aux7 | (uint32_t)(cdata & 0x7F) << 7, true);
                 }
                 hcount++;
                 break;
@@ -358,7 +358,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
                     }
                     // both halves start at the same rotation.
                     uint32_t odd = hcount & 1;
-                    emit14(lo7[auxc & 0x0F][odd] | (uint32_t)lo7[mainc & 0x0F][odd] << 7);
+                    emit14(lo7[auxc & 0x0F][odd] | (uint32_t)lo7[mainc & 0x0F][odd] << 7, true);
                 }
                 hcount++;
                 break;
@@ -392,7 +392,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
                         cmode.phase_offset = 1;
                         start_line(cmode);
                     }
-                    emit14((scan.auxbyte & 0x7F) | (uint32_t)(scan.mainbyte & 0x7F) << 7);
+                    emit14((scan.auxbyte & 0x7F) | (uint32_t)(scan.mainbyte & 0x7F) << 7, true);
                 }
                 hcount++;
                 break;
@@ -404,8 +404,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
     if (preview && cur && hcount) {
         // Expose the unfinished 32-bit word without consuming it. The next
         // drain continues at the same bit offset, even after a one-cell step.
-        publish_word();
-        preview->render_prefix(*frame_bits, *frame_vsg, vcount, hcount);
+        preview_line(*preview);
     }
     return ScanResult::BUFFER_EMPTY;
 }

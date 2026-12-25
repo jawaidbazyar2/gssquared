@@ -75,9 +75,9 @@ public:
             decode_line(bits, y, base + (y + 35) * pitch + region_x());
     }
 
-    void render_prefix(const FrameBits &bits, FrameVSG &frame, uint32_t y, uint32_t cells) {
+    void render_prefix(const FrameBits &bits, FrameVSG &frame, uint32_t y, uint32_t dots) {
         auto *dst = frame.line(y + 35) + region_x();
-        if (cells >= 40) {
+        if (dots >= 560) {
             decode_line(bits, y, dst);
             return;
         }
@@ -85,7 +85,6 @@ public:
         // zero padding, replacing provisional edge colors as more bits arrive.
         RGBA_t row[567];
         decode_line(bits, y, row);
-        const uint32_t dots = bits.line_start(y) + cells * 14;
         std::memcpy(dst, row, dots * sizeof(RGBA_t));
     }
 

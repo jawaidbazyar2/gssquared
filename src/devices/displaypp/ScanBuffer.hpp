@@ -22,7 +22,7 @@ public:
     inline Scan_t get(uint32_t index) const noexcept { return buffer[(read_pos + index) & BUFFER_MASK]; };
 
     // TODO(timing) Delete update_last_flags() with the last lookback caller.
-    // Legacy IIe and IIgs handling for zero-delay softswitches.
+    // Legacy PAL IIe and IIgs handling for zero-delay softswitches.
     // Do not rewrite mode — turning VM_BLANK into TEXT/HIRES overflows
     // the visible Frame560 during generate_frame.
     inline void update_last_flags(uint8_t flags) noexcept {

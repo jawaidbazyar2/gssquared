@@ -56,7 +56,7 @@ positions and 14 MHz timing. All screenshots are static and unscored.
 
 - VIDMODES changes softswitches within each frame. Its arrow controls
   require a debug flag disabled on the original disk. The first two
-  captures show startup. The II Plus also saves a live frame after sampling.
+  captures show startup. The II Plus and Enhanced IIe also save a live frame after sampling.
 - FLASHHZ records the warning before continuing. At 60 Hz and also at
   50 Hz on IIgs, the collector sends D, detects the patched delay
   instruction in FLASHHZ.S and saves the 35 column counters before
@@ -133,7 +133,8 @@ Run menu item 2 twice in a visible window on the II Plus with
 GS2_VIDMODES_VISIBLE=1 python3 tests/run.py vidmodes --platform 1 --repeat 2
 ```
 
-On the II Plus the collector saves paused screenshots at entries 1, 9 and
+Use `--platform 3` for the Enhanced IIe. On both 8-bit profiles the
+collector saves paused screenshots at entries 1, 9 and
 18 of the frame loop at $6014. The timing event covers entries 10 through
 18. It then clears the breakpoint and resumes for at least three NTSC
 frames (51,090 CPU cycles). Use the live `result.png` to compare the TXT,
@@ -178,10 +179,10 @@ early and one cycle late for each method and refresh rate. The final
 Each `vidsync` event records nine consecutive visits to the assembly
 `frame` label ($6022), the horizontal and vertical raster coordinates,
 absolute 14 MHz clock readings and eight differences between readings.
-Spread is the longest interval minus the shortest. On the II Plus each
+Spread is the longest interval minus the shortest. On the II Plus and Enhanced IIe each
 setting has a `paused-` PNG at the ninth stop and a live PNG after at least
 three uninterrupted frames. The next key is sent after reacquiring the
-frame breakpoint. Other profiles capture at the ninth stop. This measures emulated timing within the running loop.
+frame breakpoint. IIgs profiles capture at the ninth stop. This measures emulated timing within the running loop.
 It does not measure host latency or how consistently the guest acquires
 sync across independent starts. Hardware alignment remains unscored.
 
@@ -207,11 +208,12 @@ remain useful for diagnosing how the debugger affects the display.
 With [Scanner](../../../../Docs/UsingTheDebugger.md) off, a paused display
 uses the soft switches at the stop to reconstruct the entire screen from
 memory. Enable Scanner in the debugger to inspect the partial raster.
-The II Plus collectors use `GET_SCANNER` and `SET_SCANNER` to save a
+The II Plus and Enhanced IIe VIDMODES and VIDSYNC collectors use
+`GET_SCANNER` and `SET_SCANNER` to save a
 `scanner-` PNG at the same stop with dimming off, then restore the previous
 settings. Compare that partial raster with the running frame. VPR stops
 just before PAGE1, so the current scan has yet to show that transition.
-For automated II Plus captures, sweep 2 uses the running display for
+For both 8-bit profiles, sweep 2 uses the running display for
 `result.png` and preserves the paused images for comparison.
 
 Across the two live sweeps, VIDMODES matched byte for byte. Five of eight

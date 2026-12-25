@@ -3,7 +3,8 @@
  *
  * Feeds identical scan streams through the frozen byte-per-dot reference
  * (RefComposite.hpp) and the packed-bitstream VideoScanGenerator_Comp, and
- * requires bit-identical full-frame output from both NTSC560 and Monochrome560.
+ * requires bit-identical full-frame output from both NTSC560 and Monochrome560
+ * after positioning mixed-width IIe reference dots at their column boundaries.
  *
  *   vsgtest          run all checks (exit 1 on any failure)
  *   vsgtest --bench-frame DRIVER   time CPU raster and upload with an SDL renderer (gpu, metal, ...)
@@ -281,6 +282,48 @@ void fill_ram(MMU_IIe *mmu, uint32_t seed) {
     for (uint32_t i = 0; i < 0x20000; i++) ram[i] = (uint8_t)rng();
 }
 
+// The frozen byte renderer uses one offset for a whole line. Reposition
+// its raw dots by absolute column on mixed-width IIe lines only, then
+// evaluate the NTSC window independently of the packed writer.
+void align_iie_reference(const ScanBuffer &samples, Frame560 &frame,
+                         std::vector<RGBA_t> &ntsc, std::vector<RGBA_t> &mono) {
+    unsigned y = 0, col = 0;
+    bool early[40];
+    for (unsigned i = 0; i < samples.get_count() && y < 192; ++i) {
+        const auto s = samples.get(i);
+        if (s.mode == VM_VSYNC) break;
+        if (s.mode > VM_DHIRES) continue;
+        early[col++] = (s.flags & VS_FL_MIXED) && y >= 160
+            ? (s.flags & VS_FL_80COL) != 0
+            : s.mode == VM_TEXT80 || s.mode == VM_DLORES || s.mode == VM_DHIRES;
+        if (col != 40) continue;
+        col = 0;
+        const unsigned row = (35 + y++) * W + 161;
+        if (std::all_of(early, early + 40, [&](bool e) { return e == early[0]; })) continue;
+        const auto mode = frame.get_color_mode(y - 1);
+        const int start = early[0] ? 0 : 7;
+        bool dots[567] = {};
+        for (int h = 0; h < 40; ++h) {
+            int x = h * 14;
+            if (h && early[h-1] && !early[h])
+                std::copy_n(dots + x - 7, 7, dots + x);
+            for (int d = 0; d < 14; ++d)
+                dots[x + (early[h] ? 0 : 7) + d] = mono[row + start + x + d] == ref::white;
+        }
+        for (int x = 0; x < 567; ++x) {
+            mono[row + x] = dots[x] ? ref::white : ref::black;
+            if (!mode.colorburst) {
+                ntsc[row + x] = mono[row + x];
+            } else if (x >= start && x < start + 560) {
+                uint32_t window = 0;
+                for (int d = -NUM_TAPS; d <= NUM_TAPS; ++d)
+                    if (x + d >= 0 && x + d < 567 && dots[x + d]) window |= 1u << (d + NUM_TAPS);
+                ntsc[row + x] = g_hgr_LUT[(x + 1) & 3][window];
+            }
+        }
+    }
+}
+
 // Returns the per-frame outputs of the last frame through out params when requested.
 void run_scenario(Context &ctx, const Scenario &sc, uint32_t seed,
                   std::vector<RGBA_t> *last_new_ntsc = nullptr) {
@@ -345,6 +388,7 @@ void run_scenario(Context &ctx, const Scenario &sc, uint32_t seed,
         refc.generate_frame(bufRef.get(), refN.data(), W);
         rmono.render(refc.get_frame_byte(), refM.data(), W);
 
+        if (shift) align_iie_reference(*bufNew, *refc.get_frame_byte(), refN, refM);
         vsgc.generate_frame(bufNew.get());
         ctx.ntsc->render_lines(*capture.bits, newN.data(), W);
         ctx.mono->render_lines(*capture.bits, newM.data(), W);
@@ -550,6 +594,58 @@ void check_ii_softswitch_fetch(Context &ctx) {
     }
     if (!ok) ++failures;
     printf("%-44s %s\n", "II/II+: preserve emitted burst flags", ok ? "ok" : "FAIL");
+}
+
+// Adjacent IIe writes during visible text must first affect the next fetch.
+void check_iie_text_flags(Context &ctx) {
+    VideoScannerIIe scanner(ctx.mmu);
+    scanner.initialize();
+    scanner.set_video_mode();
+    auto *stream = scanner.get_frame_scan();
+    for (int h = 0; h <= 25; ++h) scanner.video_cycle();
+    bool ok = true;
+    auto check = [&](auto change, uint8_t expected) {
+        const auto index = stream->get_count() - 1;
+        const auto before = stream->get(index).flags;
+        (scanner.*change)();
+        scanner.video_cycle();
+        ok &= stream->get(index).flags == before && stream->get(index + 1).flags == expected;
+    };
+    check(&VideoScannerII::set_80col, VS_FL_80COL);
+    check(&VideoScannerII::set_altchrset, VS_FL_80COL | VS_FL_ALTCHARSET);
+    check(&VideoScannerII::reset_80col, VS_FL_ALTCHARSET);
+    check(&VideoScannerII::reset_altchrset, 0);
+    if (!ok) ++failures;
+    printf("%-44s %s\n", "IIe 80COL and ALTCHAR next fetch", ok ? "ok" : "FAIL");
+}
+
+// BEAMPOS compares RDVBL to the HGR bytes on the last visible line.
+void check_iie_rdvbl(Context &ctx) {
+    VideoScannerIIe scanner(ctx.mmu);
+    scanner.initialize();
+    scanner.set_video_mode();
+    scanner.set_graf();
+    scanner.set_hires();
+    auto *ram = ctx.mmu->get_memory_base();
+    for (int col = 0; col < 40; ++col) ram[0x3fd0 + col] = col;
+    NClockII clock;
+    clock.set_video_scanner(&scanner);
+    bool ok = true;
+    for (unsigned slot = 0; slot <= CYCLES_PER_FRAME; ++slot) {
+        clock.phase0_low();
+        const auto v = scanner.get_vcount();
+        const auto h = scanner.get_hcount();
+        const bool expected = h == 64 ? (v >= 191 && v < 261) : v >= 192;
+        const auto bus = ctx.mmu->floating_bus_read();
+        if (scanner.vbl_at_cpu_access() != expected ||
+            (v == 191 && h >= 25 && bus != h - 25)) {
+            printf("IIe RDVBL H=%u V=%u bus=%u expected blank=%d\n", h, v, bus, expected);
+            ok = false;
+        }
+        clock.phase0_high();
+    }
+    if (!ok) ++failures;
+    printf("%-44s %s\n", "IIe RDVBL and last HGR fetch", ok ? "ok" : "FAIL");
 }
 
 void check_phase0(Context &ctx) {
@@ -2139,11 +2235,13 @@ void check_colorburst_partial(Context &ctx) {
                 const uint32_t line = c / 65;
                 const uint32_t hc = c % 65;
                 scanner->video_cycle();
-                // VIDSYNC's HBL pulse: TEXT/GRAF takes effect one cycle after the write,
-                // so graphics runs horz 5 through horz 14 + phase.
+                // VIDSYNC.S phase 0 stops before "frame" with H=63 last fetched.
+                // LDY, backY, LDY, STA, STY, LDY, STY take 2-13+2+4+3+3+4
+                // cycles modulo 65. The stores land at H=3 and H=13.
+                // Phase shifts both writes. Graphics spans H=5..14 + phase.
                 if (line >= BOX_TOP && line < BOX_TOP + BOX_LINES) {
-                    if (hc == 4) scanner->set_graf();
-                    else if (hc == 14 + e.phase) scanner->set_text();
+                    if (hc == 3 + e.phase) scanner->set_graf();
+                    else if (hc == 13 + e.phase) scanner->set_text();
                 }
             }
             vsgc.generate_frame(scanner->get_frame_scan());
@@ -2185,6 +2283,34 @@ void check_incremental_composite(Context &ctx) {
     const int before = failures;
     auto buf = std::make_unique<ScanBuffer>();
     PackedOnly packed;
+
+    // Drain one cell at a time. Three width changes cross a packed word
+    // boundary and exercise both the provisional and committed dots.
+    {
+        FrameVSG frame;
+        Monochrome560 mono;
+        VideoScanGenerator_Comp gen(ctx.rom_iie, false, &frame);
+        const auto *row = frame.line(35) + 161;
+        auto half = [&](int n) {
+            unsigned dots = 0;
+            for (int d = 0; d < 7; ++d)
+                if (row[7*n+d] == PLL_WHITE) dots |= 1u << d;
+            return dots;
+        };
+        auto step = [&](Scan_t s) {
+            buf->push(s);
+            gen.generate_step(buf.get(), mono, false);
+        };
+        step({VM_DHIRES, 0x21, 0x52, 0, 0});
+        step({VM_LORES, 0, 0xff, 0, 0});
+        bool ok = half(0) == 0x21 && half(1) == 0x52 && half(2) == 0x52
+               && half(3) == 0x7f && half(4) == 0x7f;
+        step({VM_DHIRES, 0x12, 0x35, 0, 0});
+        step({VM_LORES, 0, 0, 0, 0});
+        ok &= half(3) == 0x7f && half(4) == 0x12 && half(5) == 0x35
+           && half(6) == 0x35 && half(7) == 0 && half(8) == 0;
+        if (!ok) { ++failures; printf("FAIL IIe half-cell alignment\n"); }
+    }
 
     // A GPU-rendered frame has no CPU pixels. Reconstruct it on entry,
     // then reveal successive 14-dot cells across packed word boundaries.
@@ -2492,7 +2618,9 @@ int main(int argc, char **argv) {
     check_static_view(ctx);
     check_an3(ctx);
     check_ii_softswitch_fetch(ctx);
+    check_iie_text_flags(ctx);
     check_phase0(ctx);
+    check_iie_rdvbl(ctx);
     check_iigs_timing(ctx);
     check_scanner_handoff(ctx);
     check_colorburst_latency(ctx);

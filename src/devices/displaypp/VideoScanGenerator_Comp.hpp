@@ -62,6 +62,8 @@ private:
     uint64_t acc = 0;
     uint32_t nbits = 0;
     uint32_t word = 0;
+    uint32_t last_half = 0;
+    bool pending_half = false;
 
     inline void select_line(uint32_t y) noexcept {
         cur = (y < FrameBits::LINES) ? frame_bits->line(y) : nullptr;
@@ -73,12 +75,27 @@ private:
         uint32_t line_start = (display_shift_enabled && cmode.phase_offset == 0) ? 7 : 0;
         // cmode.colorburst is the AppleColor killer output, not the raw burst latch.
         cur[FrameBits::DOT_WORDS] = FrameBits::make_mode(cmode.colorburst, cmode.phase_offset, line_start);
-        acc = 0; nbits = line_start; word = 0;
+        acc = 0; nbits = 0; word = 0; last_half = 0; pending_half = false;
     }
 
-    inline void emit14(uint32_t pattern) noexcept {
+    // IIe auxiliary dots start at 14*h, main dots at 14*h+7. A
+    // 40-column pattern begins at main time and spans the next aux slot.
+    // On 80->40 repeat the last main half for that empty slot. On 40->80
+    // the new aux half takes priority over the pending 40-column tail.
+    inline void emit14(uint32_t pattern, bool double_resolution = false) noexcept {
+        uint32_t count = 14;
+        if (display_shift_enabled) {
+            const uint32_t tail = pattern >> 7;
+            pending_half = !double_resolution && hcount < 39;
+            if (!double_resolution) {
+                pattern = last_half | (pattern << 7);
+                if (pending_half) pattern &= 0x3fff;
+                else count = 21;
+            }
+            last_half = tail;
+        }
         acc |= (uint64_t)pattern << nbits;
-        nbits += 14;
+        nbits += count;
         if (nbits >= 32) {
             if (word < FrameBits::DOT_WORDS) cur[word++] = (uint32_t)acc;
             acc >>= 32;
@@ -88,6 +105,18 @@ private:
 
     inline void publish_word() noexcept {
         if (nbits > 0 && word < FrameBits::DOT_WORDS) cur[word] = (uint32_t)acc;
+    }
+
+    // Preview the full fetched cell without advancing the output shifter.
+    inline void preview_line(ScanlineRenderer &preview) {
+        publish_word();
+        if (pending_half && word < FrameBits::DOT_WORDS) {
+            const uint64_t dots = acc | (uint64_t(last_half) << nbits);
+            cur[word] = uint32_t(dots);
+            if (nbits > 25 && word + 1 < FrameBits::DOT_WORDS)
+                cur[word + 1] = uint32_t(dots >> 32);
+        }
+        preview.render_prefix(*frame_bits, *frame_vsg, vcount, hcount * 14 + (pending_half ? 7 : 0));
     }
 
     inline void flush_line() noexcept {

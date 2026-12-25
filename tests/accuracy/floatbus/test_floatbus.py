@@ -39,8 +39,9 @@ class FloatBusTests(unittest.TestCase):
         client.read_mem.side_effect = data
         text = summary or ("INSPECT SNAPSHOT FAILURES VISUALLY..." if mismatch else "ALL SPOTCHECKS PASSED")
         terminal = SimpleNamespace(cols=40, chars=(text.ljust(40)+"]").encode())
-        if platform == 1:
-            client.video_text.side_effect = [SimpleNamespace(cols=40, chars=b"6502  APPLE ][+"), terminal]
+        if platform in (1, 3):
+            banner = b"6502  APPLE ][+" if platform == 1 else b"65C02 Apple //e Enhanced"
+            client.video_text.side_effect = [SimpleNamespace(cols=40, chars=banner), terminal]
         else:
             client.video_text.return_value = terminal
         with patch.dict(os.environ):

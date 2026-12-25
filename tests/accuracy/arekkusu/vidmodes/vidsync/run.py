@@ -79,7 +79,8 @@ def collect(ctx):
     ctx.data["settings"] = dict(sweep=1, samples=SAMPLES,
                                 renderer=os.getenv("SDL_RENDER_DRIVER", "default"),
                                 video_driver=os.getenv("SDL_VIDEO_DRIVER", "default"))
-    if ctx.platform == 1:
+    live = ctx.platform in (1, 3)
+    if live:
         ctx.data["settings"]["sweep"] = 2
     steps = list(plan(ctx.platform))
     with program(ctx, "3", "VIDSYNC", vidmodes=True) as c:
@@ -111,13 +112,13 @@ def collect(ctx):
                 hz, method, mode, phase = state
                 if index == len(steps)-1:
                     name = "result"
-                if ctx.platform == 1:
+                if live:
                     ctx.screenshot("paused-" + name)
                     capture_scanner(ctx, c, name)
                     resume_scanout(ctx, c, [bp])
                 if name != "result":
                     ctx.screenshot(name)
-                    if ctx.platform == 1:
+                    if live:
                         # Stop again before sending the next key.
                         bp = c.bp_set(kind=BP_KIND_EXEC, address=FRAME)
                         st = c.wait_stopped(timeout=min(ctx.remaining(), 10))

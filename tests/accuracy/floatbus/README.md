@@ -29,8 +29,8 @@ python3 tests/run.py floatbus --platform 6
 Set `GS2_FLOATBUS_VISIBLE=1` to watch the run in an emulator window.
 The default is offscreen software rendering.
 
-On the II Plus the collector waits for the startup identification screen
-before arming the breakpoint. It watches the assembly dispatcher at
+On the II Plus and Enhanced IIe the collector waits for the machine name
+on the STARTUP screen before arming the breakpoint. It watches the assembly dispatcher at
 $0C03. It checks the guest's mode and operation before interpreting its
 results. At the first unpack, $0302 still holds the sanity result.
 $FF means success. On failure, the probe address comes from the release's

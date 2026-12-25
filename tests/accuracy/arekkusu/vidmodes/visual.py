@@ -25,7 +25,8 @@ def capture(ctx):
         os.environ.update(SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software")
     ctx.data["settings"] = dict(video_driver=os.getenv("SDL_VIDEO_DRIVER", "default"),
                                 renderer=os.getenv("SDL_RENDER_DRIVER", "default"), sweep=1)
-    if ctx.platform == 1 and name == "vidmodes":
+    live = ctx.platform in (1, 3) and name == "vidmodes"
+    if live:
         ctx.data["settings"]["sweep"] = 2
     with program(ctx, key, name.upper(), vidmodes=True) as c:
         if name == "flashhz":
@@ -114,7 +115,7 @@ def capture(ctx):
                 ctx.screenshot("frame9")
                 first = advance()
             record("result", first)
-            if ctx.platform == 1 and name == "vidmodes":
+            if live:
                 ctx.screenshot("frame18")
                 capture_scanner(ctx, c, "result")
                 resume_scanout(ctx, c, [bp])

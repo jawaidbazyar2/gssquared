@@ -23,7 +23,7 @@ Remove each marker with the code it describes.
   `Batch<Split>` selector, `split_phase0`, `uses_phase0()` and the matching
   branch in `NClock::incr_cycles()` together. Keep fast-cycle batching
   where needed. Recheck speed changes and benchmark `$0800: JMP $0800`.
-- [ ] Validate IIe, PAL IIe and IIgs separately without lookback. Remove
+- [ ] Validate PAL IIe and IIgs separately without lookback. Remove
   each override as its machine passes. Then delete the virtual hook,
   the zero-delay flag patch and `ScanBuffer::update_last_flags()`.
   Keep the immediate scanner state update and test emitted flags.
@@ -166,9 +166,10 @@ completed video cycle during CPU cycle zero.
 
 External readers use scanner accessors. Check their semantics individually.
 
-- [Display](../src/display/display.cpp) reads VBL for $C019 on the IIe
-  and IIgs, and reads counters for IIgs $C02E/F with a slow-sync adjustment.
-  [VOC](../src/devices/voc/voc.cpp) also uses VBL.
+- [Display](../src/display/display.cpp) samples `vbl_at_cpu_access()` for
+  $C019 and reads IIgs $C02E/F with a slow-sync adjustment.
+  [VOC](../src/devices/voc/voc.cpp) and diagnostics use `is_vbl()` for the
+  scanner's position.
 - [Raster breakpoints](../src/debugger/BreakpointTable.cpp) test the
   interval `(before, after]`. Check targets at H=0, VBL entry and frame wrap.
 - [Debug protocol](../src/debugger/DebugProtocolServer.cpp), the
@@ -181,11 +182,12 @@ Treat the per-machine delay tables as provisional. Several values were
 tuned against VIDMODES and VIDSYNC under the former ordering. First run
 the phase split with the tables unchanged and record every difference.
 
-On the II and II Plus, [VideoScannerII.cpp](../src/devices/displaypp/VideoScannerII.cpp)
-applies zero-delay PAGE2 and HIRES changes immediately. The next fetch
-uses the new state. The sample already emitted during Φ0 low stays intact.
-The IIe (including PAL) and IIgs still patch the previous sample's flags
-for zero-delay changes pending separate testing.
+On the II, II Plus and NTSC IIe, [VideoScannerII.cpp](../src/devices/displaypp/VideoScannerII.cpp)
+applies zero-delay changes immediately. These include PAGE2 and HIRES
+on all three machines and 80STORE, 80COL and ALTCHAR on the NTSC IIe.
+The next fetch uses the new state. The sample already emitted during
+Φ0 low stays intact. PAL IIe and IIgs still patch the previous sample's
+flags for zero-delay changes pending separate testing.
 
 The scanner schedules delayed changes at `scan_index + delay`.
 In the clock-first experiment, a write
@@ -383,3 +385,175 @@ patch. A native `vsgtest` regression toggles PAGE2 and HIRES at H=13–16
 and verifies that the emitted samples retain their burst window and
 colorburst flags. The old patch cleared those flags. The two-cycle setting is
 an emulator regression result awaiting comparison with physical hardware.
+
+## Enhanced IIe baseline before changing $C019
+
+Run `526f78f0-ef45-4f6b-a9e9-ca2765147c56` on `94367065` recorded the
+VidModes 260421 programs. FloatBus timed out before its first dispatch
+in this run. Its checks were unresolved. The emulator was unchanged
+throughout. The IIe VIDMODES and VIDSYNC collectors started using sweep 2
+during this run, saving paused, undimmed scanner and running frames.
+
+The FloatBus 260630 retry `693582c4-3191-4aa5-bc81-6e9d1520fa68`
+passed all ten guest checks after waiting for the Enhanced IIe STARTUP
+banner before setting the $0C03 breakpoint. The earlier timeout remains
+in the archive. Its cause is unconfirmed.
+
+All 240 measured intervals were 238,944 master ticks. VIDMODES returned
+to H=58, V=192 for eight intervals. FLASHHZ returned to H=13, V=0 for
+eight intervals each before and after D. Its 35 counters stayed unchanged
+over the delayed frame. This checks the guest delay, not the visible blink
+rate. The SWITCHES table matched the archived raw text in `1070b17a`.
+Only the cursor cell after the BASIC prompt differed.
+
+Use the Enhanced IIe for the full NTSC timing sweep. Both stock IIe
+profiles select the same scanner and MMU. Check the original IIe separately
+for IRQ entry, read-modify-write accesses to softswitches and indexed
+stores whose dummy accesses can reach I/O. The NMOS and CMOS paths in
+[base_6502.cpp](../src/cpus/base_6502.cpp) differ on those bus cycles.
+For cross-model image comparisons account for the character ROM.
+[VIDSYNC BASIC](../tests/accuracy/arekkusu/vidmodes/src/VIDSYNC.txt)
+lines 25 and 52 skip ALT on the original IIe ($FBC0 = $EA).
+
+BEAMPOS reported `F-BUS ERR 1` with samples 38 and 39. The
+[IIe reference](../tests/accuracy/arekkusu/vidmodes/src/BEAMPOS.S#L289)
+is 37 and 38. This measures the relationship between $C019 and the
+floating bus. It does not identify which signal should move.
+
+VIDSYNC supplied an independent comparison on the same build. At $6022
+every VBL-synchronized setting landed one slot later than the matching
+vapor-lock setting, including both HGR phase offsets. The two sync
+methods agreed in the earlier archive `5c854e15`. Comparing methods on
+one build cancels the change in how the debugger reports scan_index.
+
+| Setting | VAPOR H,V | VBL H,V |
+| --- | --- | --- |
+| HGR −1 | 62,5 | 63,5 |
+| HGR 0, GR, MIX | 63,5 | 64,5 |
+| HGR +1, RES, PAG, 80P, 80S | 64,5 | 0,6 |
+| ALT, 80, AN3, DGR | 0,6 | 1,6 |
+
+Compare the live HGR VAPOR +1 and VBL 0 captures at the same position.
+The 70 × 64 stripe interiors at pixel (266,198) matched exactly in both
+the live images and the undimmed scanner captures. The flashing border
+can change independently. The paused redraw alone misses this comparison.
+Keep this evidence separate from the later softswitch latency work.
+
+## NTSC IIe RDVBL
+
+Model the CPU read of $C019 bit 7 using the vertical counter after its
+line transition. The fetched byte, H/V, blanking of the emitted sample
+and floating bus still belong to the slot selected during Φ0 low.
+Only [VideoScannerIIe](../src/devices/displaypp/VideoScannerIIe.hpp)
+overrides the CPU read. The PAL and IIgs scanners retain their previous
+timing. No switch delays changed.
+
+| Fetched H,V | Scanner in VBL | $C019 bit 7 | HGR page 1 fetch |
+| --- | --- | --- | --- |
+| 63,191 | No | 1 | $3FF6, column 38 |
+| 64,191 | No | 0 | $3FF7, column 39 |
+| 0,192 | Yes | 0 | Horizontal blank |
+| 64,261 | Yes | 1 | Last slot of vertical blank |
+| 0,0 | No | 1 | Horizontal blank |
+
+The native `check_iie_rdvbl` test verifies all 40 columns on line 191
+and both signal transitions. BEAMPOS checks the entry edge relative to
+the floating bus. The exit at H=64, V=261 follows the same counter model
+and remains a prediction pending an independent measurement.
+
+Enhanced IIe run `09fa1f58-c68a-4c14-9e07-99483afa0e2d` passed BEAMPOS.
+All 13 VIDSYNC pairs now agree at every measured instruction entry.
+VAPOR stayed at the baseline positions above and VBL moved one slot
+earlier. All 216 VIDSYNC and eight VIDMODES intervals were 238,944 ticks.
+The live VIDMODES PNG matched the baseline byte for byte. Only the BASIC
+cursor cell changed on the raw SWITCHES page.
+
+Timing agreement does not establish correct mode latency. Comparing the
+70 × 64 interiors between methods showed black/white pixel inversions in
+HGR −1 (live), 80 (live and scanner) and 80S (scanner). Account for the
+guest's flashing text when examining these captures.
+
+## NTSC IIe without lookback
+
+Enhanced IIe run `cde12982-395e-42e0-90fa-68d134706467` removed the
+NTSC IIe flag patch with the delay table unchanged. Compare against
+`09fa1f58-c68a-4c14-9e07-99483afa0e2d` above. The native
+`check_iie_text_flags` regression toggles 80COL and ALTCHAR on adjacent
+visible slots. It failed with the patch and passed without it.
+
+BEAMPOS still passed. All VIDMODES and VIDSYNC stop positions matched
+the baseline and all 224 intervals were 238,944 ticks. The image changes
+isolate ALTCHAR.
+
+- VIDMODES changed only on the $C00F row (PNG y=214–229), in both the
+  live and scanner captures. The paused frame 18 redraw was unchanged.
+- VIDSYNC ALT at phase zero now shows an A at the left of the logo
+  pattern and changes the right border. Both VAPOR and VBL show the
+  same shift. Other modes showed no change in the box interior beyond
+  black/white inversions consistent with flashing text.
+
+The new ALTCHAR selection starts one 40-column cell later. The old patch
+changed the character ROM selection for the already fetched byte.
+Check $C00E/$C00F against the physical Enhanced IIe using ALT phase zero
+and the VIDMODES 40/80-column row. If the hardware selects the glyph
+after the RAM fetch, model that stage before emitting the sample.
+
+## NTSC IIe TEXT/GRAF and MIXED latency
+
+Enhanced IIe run `d4ffb75b-9d1d-4e64-a112-427fd5a9542e` changed both
+delays from 1 to 2. A CPU switch access at H first affects the fetch at
+H+2. Compare the right-hand VIDMODES pattern with the
+[Enhanced IIe hardware photo](https://github.com/user-attachments/assets/bc7773d6-567d-40ec-bcab-89997d463eaf).
+The lower TXT and MIX rows now preserve both `40>` and `<40`. PAGE2
+was pixel-identical to the previous live and scanner captures. The
+80ST, upper TXT, DHIRES and HIRES rows also changed. Transition artifacts
+still need hardware comparisons.
+
+BEAMPOS passed. All 224 measured intervals remained 238,944 master ticks
+and all 13 VAPOR/VBL pairs agreed on H,V. At HGR phase zero, the last
+fetch before VIDSYNC's frame instruction is H=63. Counting through
+backY and the two HBL stores puts the writes at H=3 and H=13, so the
+graphics pulse covers H=5 through H=14. The native partial burst test
+now shifts both stores with phase and retains the AppleColor expectations.
+The live phase-zero box stayed monochrome and phase +1 showed partial color.
+
+Use physical hardware as the reference for 80-column work. GSSquared
+already starts 80-column output seven 14 MHz ticks earlier than 40-column
+output. Check for a repeated byte on 80-to-40 transitions that must
+realign to a 40-column boundary before adjusting individual switch delays.
+
+## IIe mid-line column changes
+
+The composite generator previously chose the shift from the first cell
+of each line. It now positions each fetched pattern independently. With
+the IIe shift enabled, slot h starts double-resolution output at dot 14h
+and single-resolution output at 14h + 7. The shifter holds seven dots
+across slots. On 80→40 it repeats the previous main dots before starting
+the 40-column pattern. On 40→80 auxiliary dots replace the pending tail.
+These are output rules. Scanner fetches and softswitch delays are unchanged.
+
+Enhanced IIe VIDMODES run `828364a4-f0b3-4456-9552-622092144007` aligns
+the 80ST and upper TXT center labels with the other three. Both the live
+and scanner captures preserve the upper TXT right-hand pattern pixel for
+pixel against `d4ffb75b-9d1d-4e64-a112-427fd5a9542e`. The 80VID and
+ALTCHAR patterns also change. The exact dots repeated or lost at a
+transition remain a model pending close-up hardware measurements.
+The NTSC color decoder still uses a 560-dot window based on the first
+cell. Check the right edge separately for lines starting in 80 columns
+and ending in 40 columns.
+
+## Open issue — IIe ALTCHAR timing
+
+In run `828364a4-f0b3-4456-9552-622092144007`, VIDSYNC ALT phase zero
+still shows an A before the Apple logos and loses the right marker.
+Both edges appear one 40-column cell late compared with
+[the IIe hardware pattern](https://github.com/user-attachments/assets/c40ee0af-b0e2-4a52-af64-9c8a1f3a9b29).
+VAPOR and VBL agree on beam position, so that check alone misses this error.
+
+The scanner currently records ALTCHAR at RAM fetch. Investigate sampling
+it at video ROM lookup, keeping the fetched bytes and emitted samples
+intact. Sather's *Understanding the Apple IIe*, Table 8.3 and Figure 8.7,
+describe ROM addressing and separate auxiliary and main pattern loads.
+Verify both halves independently against hardware before assigning an
+80-column delay. The native flag test covers the current scanner behavior
+and will need revisiting when those stages are separated.

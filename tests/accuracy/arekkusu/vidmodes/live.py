@@ -1,4 +1,4 @@
-"""Resume the 1 MHz NTSC II Plus for complete frames before live capture."""
+"""Resume a stock NTSC 8-bit machine for complete frames before live capture."""
 
 
 def resume_scanout(ctx, client, breakpoints):
@@ -10,7 +10,7 @@ def resume_scanout(ctx, client, breakpoints):
 
     target = cycles() + 3 * 65 * 262
     client.continue_()
-    ctx.wait_for(lambda: cycles() >= target, "II Plus live scanout", interval=0.02)
+    ctx.wait_for(lambda: cycles() >= target, "NTSC live scanout", interval=0.02)
 
 
 def capture_scanner(ctx, client, name):

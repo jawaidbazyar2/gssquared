@@ -23,12 +23,15 @@ def run(ctx):
     with ctx.emulator("-s", f"-ds6d1={ctx.inputs['boot']}", rom=rom) as c:
         if c.get_status().platform_id != ctx.platform:
             raise ValueError("wrong FloatBus platform")
-        if ctx.platform == 1:
+        if ctx.platform in (1, 3):
+            # STARTUP identifies the machine before FLOATBUS loads at $0C00.
+            model = "APPLE ][+" if ctx.platform == 1 else "APPLE //E ENHANCED"
+
             def startup():
                 rows = lines(c.video_text(page=1, mode=VIDEO_MODE_TEXT40))
-                return any("APPLE ][+" in row for row in rows)
+                return any(model in row.upper() for row in rows)
 
-            ctx.wait_for(startup, "FloatBus II Plus startup identification", interval=0.2)
+            ctx.wait_for(startup, f"FloatBus {model} startup identification", interval=0.2)
         bp = c.bp_set(kind=BP_KIND_EXEC, address=PR)
         failed = False
         # BASIC lines 40–57 call PR for optional unpack, SNAP, TEST, PACK.

@@ -208,8 +208,7 @@ protected:
     void clear_mode_change_queue();
 
     // TODO(timing) Delete this hook once the last scanner drops lookback.
-    // The II/II+ never changes a sample once emitted. Later scanners
-    // retain their existing same-slot flag handling.
+    // Only PAL IIe and IIgs still modify an emitted sample's flags.
     virtual bool patch_last_sample_flags() const { return false; }
 
     // Per-platform latency; override in IIe / IIgs / PAL.
@@ -268,7 +267,9 @@ public:
     virtual void init_video_addresses();
 
     inline bool is_hbl()     { return (scan_index % 65) < 25;   }
-    inline bool is_vbl()     { return scan_index >= (192*65); }
+    inline bool is_vbl() const { return scan_index >= (192*65); }
+    // $C019 can sample a different counter phase from the fetched slot.
+    virtual bool vbl_at_cpu_access() const { return is_vbl(); }
     inline uint16_t get_vcount() { return scan_index / 65; }
     inline uint16_t get_hcount() { return scan_index % 65; }
 
