@@ -185,8 +185,9 @@ the phase split with the tables unchanged and record every difference.
 On the II, II Plus and NTSC IIe, [VideoScannerII.cpp](../src/devices/displaypp/VideoScannerII.cpp)
 applies zero-delay changes immediately. These include PAGE2 and HIRES
 on all three machines and 80STORE, 80COL and ALTCHAR on the NTSC IIe.
-The next fetch uses the new state. The sample already emitted during
-Φ0 low stays intact. PAL IIe and IIgs still patch the previous sample's
+The next fetch uses the new state. On NTSC IIe the main character
+selection can also change for the byte still in the video pipeline.
+All samples already in the scan buffer stay intact. PAL IIe and IIgs still patch the previous sample's
 flags for zero-delay changes pending separate testing.
 
 The scanner schedules delayed changes at `scan_index + delay`.
@@ -542,7 +543,7 @@ The NTSC color decoder still uses a 560-dot window based on the first
 cell. Check the right edge separately for lines starting in 80 columns
 and ending in 40 columns.
 
-## Open issue — IIe ALTCHAR timing
+## IIe ALTCHAR timing before the pipeline
 
 In run `828364a4-f0b3-4456-9552-622092144007`, VIDSYNC ALT phase zero
 still shows an A before the Apple logos and loses the right marker.
@@ -550,10 +551,51 @@ Both edges appear one 40-column cell late compared with
 [the IIe hardware pattern](https://github.com/user-attachments/assets/c40ee0af-b0e2-4a52-af64-9c8a1f3a9b29).
 VAPOR and VBL agree on beam position, so that check alone misses this error.
 
-The scanner currently records ALTCHAR at RAM fetch. Investigate sampling
-it at video ROM lookup, keeping the fetched bytes and emitted samples
-intact. Sather's *Understanding the Apple IIe*, Table 8.3 and Figure 8.7,
-describe ROM addressing and separate auxiliary and main pattern loads.
-Verify both halves independently against hardware before assigning an
-80-column delay. The native flag test covers the current scanner behavior
-and will need revisiting when those stages are separated.
+This run recorded ALTCHAR at RAM fetch. The old native flag test
+checked that convention, which left the main character one cell late.
+
+## NTSC IIe video pipeline
+
+[Sather, *Understanding the Apple IIe*, pp. 8-26–27](https://www.dmcmillan.co.uk/blog/apple-iie-without-a-keyboard/Understanding_the_Apple_IIe.pdf#page=236)
+describes the auxiliary and motherboard pattern loads in Figure 8.7.
+Table 8.3 connects ALTCHRSET to the video ROM address. The discussion
+of mixed mode on pp. 8-37–39 distinguishes GR+1 and GR+2.
+
+| Time | NTSC IIe scanner action |
+| --- | --- |
+| Φ0 low, slot N | Finish the prior visible pair. Fetch main and auxiliary RAM for N. The main byte drives the floating bus immediately. |
+| Before the CPU switch access | Retain the auxiliary character selection with the RAM data. |
+| Φ0 high, slot N | The CPU can write RAM or switch ALTCHAR. Neither action changes the fetched bytes. |
+| Start of slot N+1 | Sample the main character selection and publish the pair before any following blank or sync. |
+
+The scanner records the ROM selections. The generator resolves the glyphs
+when it drains the buffer. The auxiliary lookup uses the earlier selection
+when `VS_FL_AUX_ALT_DIFF` is set. Treat the exact position of the auxiliary
+load relative to the IOU switch window as a hypothesis. The model resolves
+two half-cell selections without simulating individual ROM propagation
+delays. It adds no CPU clock callbacks.
+
+TEXT and MIXED now enter a graphics latch instead of the delay queue.
+A CPU write in N reaches GR+1 after the N+1 address selection. Fetch N+2
+uses it and carries that mode with the bytes to the ROM stage. Two writes
+on adjacent cycles can therefore produce a single-slot pulse. The fetch
+position, RDVBL, burst window and sync positions retain their previous
+timing. During visible output the debugger sees one pair in flight. H=0
+emits the last pair before blanking. Reset discards unfinished data.
+
+`check_iie_pipeline` exercises write-after-fetch, both ALTCHAR edges,
+separate 80-column glyphs, a one-slot graphics pulse, H=64 and reset.
+The PAL IIe and IIgs retain their existing timing.
+
+Enhanced IIe run `4d23f032-a332-45b7-aba9-a2fee4489c2c` passed BEAMPOS
+and all ten FloatBus 260630 checks. Against `828364a4`, all 224 intervals
+remained 238,944 ticks and all 13 VAPOR/VBL pairs agreed on H,V.
+
+- VIDMODES changed only on the $C00F row. Its left 40-column pattern
+  matches the earlier aligned capture in `09fa1f58`. The hardware photo
+  leaves the exact right-hand 80-column edge glyphs uncertain.
+- VIDSYNC ALT phase zero shows logos between the two markers under both
+  sync methods. Both live and scanner images match `09fa1f58`. All other
+  live captures matched `828364a4`. The paused scanner MIX captures
+  also changed at the beam (x=568–587, y=48–49), consistent with holding
+  the most recent fetch for the main ROM load.

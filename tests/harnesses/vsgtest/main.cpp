@@ -282,13 +282,14 @@ void fill_ram(MMU_IIe *mmu, uint32_t seed) {
     for (uint32_t i = 0; i < 0x20000; i++) ram[i] = (uint8_t)rng();
 }
 
-// The frozen byte renderer uses one offset for a whole line. Reposition
-// its raw dots by absolute column on mixed-width IIe lines only, then
+// The frozen byte renderer uses one line offset and one font per pair.
+// Adjust only the affected IIe dots in the unpacked reference, then
 // evaluate the NTSC window independently of the packed writer.
-void align_iie_reference(const ScanBuffer &samples, Frame560 &frame,
+void align_iie_reference(const ScanBuffer &samples, Frame560 &frame, const CharRom &rom, bool flash,
                          std::vector<RGBA_t> &ntsc, std::vector<RGBA_t> &mono) {
     unsigned y = 0, col = 0;
     bool early[40];
+    bool split_font = false;
     for (unsigned i = 0; i < samples.get_count() && y < 192; ++i) {
         const auto s = samples.get(i);
         if (s.mode == VM_VSYNC) break;
@@ -296,10 +297,19 @@ void align_iie_reference(const ScanBuffer &samples, Frame560 &frame,
         early[col++] = (s.flags & VS_FL_MIXED) && y >= 160
             ? (s.flags & VS_FL_80COL) != 0
             : s.mode == VM_TEXT80 || s.mode == VM_DLORES || s.mode == VM_DHIRES;
+        if (s.flags & VS_FL_AUX_ALT_DIFF) {
+            // The reference used the main font for both halves.
+            const auto glyph = rom.glyph_row(0, !(s.flags & VS_FL_ALTCHARSET), s.auxbyte, y & 7, flash);
+            const unsigned x = (35 + y) * W + 161 + (early[0] ? 0 : 7) + (col - 1) * 14;
+            for (unsigned d = 0; d < 7; ++d)
+                mono[x + d] = (glyph >> d) & 1 ? ref::white : ref::black;
+            split_font = true;
+        }
         if (col != 40) continue;
         col = 0;
         const unsigned row = (35 + y++) * W + 161;
-        if (std::all_of(early, early + 40, [&](bool e) { return e == early[0]; })) continue;
+        if (!split_font && std::all_of(early, early + 40, [&](bool e) { return e == early[0]; })) continue;
+        split_font = false;
         const auto mode = frame.get_color_mode(y - 1);
         const int start = early[0] ? 0 : 7;
         bool dots[567] = {};
@@ -388,7 +398,7 @@ void run_scenario(Context &ctx, const Scenario &sc, uint32_t seed,
         refc.generate_frame(bufRef.get(), refN.data(), W);
         rmono.render(refc.get_frame_byte(), refM.data(), W);
 
-        if (shift) align_iie_reference(*bufNew, *refc.get_frame_byte(), refN, refM);
+        if (shift) align_iie_reference(*bufNew, *refc.get_frame_byte(), *rom, ((f + 1) / 15) & 1, refN, refM);
         vsgc.generate_frame(bufNew.get());
         ctx.ntsc->render_lines(*capture.bits, newN.data(), W);
         ctx.mono->render_lines(*capture.bits, newM.data(), W);
@@ -596,28 +606,95 @@ void check_ii_softswitch_fetch(Context &ctx) {
     printf("%-44s %s\n", "II/II+: preserve emitted burst flags", ok ? "ok" : "FAIL");
 }
 
-// Adjacent IIe writes during visible text must first affect the next fetch.
-void check_iie_text_flags(Context &ctx) {
+// Enter each CPU phase with the current RAM pair latched but unpublished.
+void check_iie_pipeline(Context &ctx) {
     VideoScannerIIe scanner(ctx.mmu);
     scanner.initialize();
     scanner.set_video_mode();
     auto *stream = scanner.get_frame_scan();
-    for (int h = 0; h <= 25; ++h) scanner.video_cycle();
+    auto *ram = ctx.mmu->get_memory_base();
     bool ok = true;
-    auto check = [&](auto change, uint8_t expected) {
-        const auto index = stream->get_count() - 1;
-        const auto before = stream->get(index).flags;
-        (scanner.*change)();
-        scanner.video_cycle();
-        ok &= stream->get(index).flags == before && stream->get(index + 1).flags == expected;
-    };
-    check(&VideoScannerII::set_80col, VS_FL_80COL);
-    check(&VideoScannerII::set_altchrset, VS_FL_80COL | VS_FL_ALTCHARSET);
-    check(&VideoScannerII::reset_80col, VS_FL_ALTCHARSET);
-    check(&VideoScannerII::reset_altchrset, 0);
+    for (int h = 0; h < 25; ++h) scanner.video_cycle();
+    stream->clear();
+    for (int x = 0; x < 40; ++x) {
+        ram[0x400 + x] = 0x41;
+        ram[0x10400 + x] = 0x40;
+    }
+    scanner.video_cycle(); // H=25
+    ok &= stream->get_count() == 0 && ctx.mmu->floating_bus_read() == 0x41;
+    ram[0x400] = ram[0x10400] = 0;
+    scanner.set_altchrset();
+    scanner.video_cycle();
+    const auto first = stream->pull();
+    ok &= first.mode == VM_TEXT40 && first.mainbyte == 0x41 && first.auxbyte == 0x40
+       && first.flags == VS_FL_ALTCHARSET;
+    scanner.set_80col();
+    scanner.video_cycle();
+    ok &= stream->pull().mode == VM_TEXT40; // COL80 changes the next fetch
+    scanner.reset_altchrset();
+    scanner.video_cycle();
+    scanner.set_altchrset();
+    scanner.video_cycle();
+    ok &= stream->get_count() == 2;
+    const auto off = stream->get(0), on = stream->get(1);
+    ok &= off.mode == VM_TEXT80 && off.flags == (VS_FL_80COL | VS_FL_AUX_ALT_DIFF);
+    ok &= on.mode == VM_TEXT80 && on.flags == (VS_FL_80COL | VS_FL_ALTCHARSET | VS_FL_AUX_ALT_DIFF);
+
+    PackedOnly packed;
+    VideoScanGenerator_Comp comp(ctx.rom_iie);
+    comp.set_render(&packed);
+    stream->push({VM_HSYNC, 0, 0, 0, 0});
+    comp.generate_frame(stream);
+    const uint32_t dots = comp.get_frame_bits()->line(0)[0];
+    for (unsigned n = 0; n < 4; ++n) {
+        const auto expected = ctx.rom_iie->glyph_row(0, n == 0 || n == 3, 0x40 + (n & 1), 0, false);
+        ok &= ((dots >> (7 * n)) & 127) == (expected & 127);
+    }
+
+    // One-slot graphics pulse. The trailing write must not cancel the
+    // leading edge while it travels through the graphics latch.
+    scanner.reset_80col();
+    scanner.set_hires();
+    scanner.set_graf(); // H=29
+    ram[0x2006] = 0x96;
+    scanner.video_cycle();
+    scanner.set_text();
+    scanner.video_cycle();
+    ok &= ctx.mmu->floating_bus_read() == 0x96;
+    scanner.video_cycle();
+    scanner.video_cycle();
+    ok &= stream->get(1).mode == VM_TEXT40 && stream->get(2).mode == VM_HIRES
+       && stream->get(2).mainbyte == 0x96 && stream->get(3).mode == VM_TEXT40;
+
+    while (scanner.get_hcount() != 64) scanner.video_cycle();
+    stream->clear();
+    scanner.reset_altchrset();
+    scanner.video_cycle();
+    ok &= stream->get_count() == 2 && stream->get(0).mode == VM_TEXT40
+       && stream->get(0).flags == 0 && stream->get(1).mode == VM_BLANK;
+    for (int i = 0; i < 25; ++i) scanner.video_cycle();
+    scanner.reset();
+    scanner.video_cycle();
+    ok &= stream->get_count() == 1 && stream->peek().mode == VM_BLANK;
+
+    // At the mixed-mode boundary the fetched mode is still HGR, but
+    // the bottom text rows must use the two character ROM selections.
+    scanner.set_graf();
+    scanner.set_mixed();
+    scanner.set_80col();
+    ram[0x650] = 0x41;
+    ram[0x10650] = 0x40;
+    while (scanner.get_scan_cycle() != 160 * 65 + 25) scanner.video_cycle();
+    stream->clear();
+    scanner.set_altchrset();
+    scanner.video_cycle();
+    const auto bottom = stream->pull();
+    ok &= bottom.mode == VM_HIRES && bottom.mainbyte == 0x41 && bottom.auxbyte == 0x40
+       && bottom.flags == (VS_FL_MIXED | VS_FL_80COL | VS_FL_ALTCHARSET | VS_FL_AUX_ALT_DIFF);
     if (!ok) ++failures;
-    printf("%-44s %s\n", "IIe 80COL and ALTCHAR next fetch", ok ? "ok" : "FAIL");
+    printf("%-44s %s\n", "IIe RAM, character ROM and graphics latch", ok ? "ok" : "FAIL");
 }
+
 
 // BEAMPOS compares RDVBL to the HGR bytes on the last visible line.
 void check_iie_rdvbl(Context &ctx) {
@@ -916,7 +993,7 @@ void check_scanner_handoff(Context &ctx) {
 // debugger stopping after every command, even within a single SHR cycle.
 void check_incremental_rgb(Context &ctx) {
     fill_ram(ctx.mmu, 7);
-    auto run = [&](const char *name, VideoScannerII &scanner, bool gs = false) {
+    auto run = [&](const char *name, VideoScannerII &scanner, bool gs = false, bool pipelined = false) {
         FrameVSG whole, stepped;
         VideoScanGenerator_RGB ref(ctx.rom_iie, true, &whole), rgb(ctx.rom_iie, true, &stepped);
         ref.set_pll_enabled(gs, gs);
@@ -953,11 +1030,12 @@ void check_incremental_rgb(Context &ctx) {
                 ok &= !std::memcmp(a.shift, b.shift, sizeof(a.shift));
                 ++frames;
             }
-            // After the first HSYNC, the next slot tracks the physical cycle.
+            // The NTSC IIe holds one visible pair until the next main load.
+            const unsigned pending = pipelined && v < 192 && h >= 25;
             // PAL omits 50 extra blank lines from the display stream.
             if (i >= 12 && !(v >= 256 && v < 306 && scanner.get_frame_cycles() == 312 * 65))
-                ok &= rgb.get_h() == (h + 53) % 65;
-            if (frames && v == 0 && h == 25) ok &= rgb.get_v() == 35 && rgb.get_h() == 13;
+                ok &= rgb.get_h() == (h + 53 - pending) % 65;
+            if (frames && v == 0 && h == 25) ok &= rgb.get_v() == 35 && rgb.get_h() == 13 - pending;
             if (!ok) printf("FAIL %s at cycle %u (row %u slot %u)\n", name, i, rgb.get_v(), rgb.get_h());
         }
         ok &= frames == 3;
@@ -972,7 +1050,7 @@ void check_incremental_rgb(Context &ctx) {
     VideoScannerIIe iie(ctx.mmu);
     iie.initialize();
     iie.set_graf(); iie.set_hires(); iie.set_80col(); iie.set_dblres();
-    run("RGB: IIe DHGR single-command drains", iie);
+    run("RGB: IIe DHGR single-command drains", iie, false, true);
     VideoScannerIIePAL pal(ctx.mmu);
     pal.initialize();
     pal.set_text(); pal.set_80col();
@@ -2618,7 +2696,7 @@ int main(int argc, char **argv) {
     check_static_view(ctx);
     check_an3(ctx);
     check_ii_softswitch_fetch(ctx);
-    check_iie_text_flags(ctx);
+    check_iie_pipeline(ctx);
     check_phase0(ctx);
     check_iie_rdvbl(ctx);
     check_iigs_timing(ctx);

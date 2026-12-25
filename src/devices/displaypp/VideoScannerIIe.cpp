@@ -88,44 +88,46 @@ void VideoScannerIIe::init_video_addresses()
 
 void VideoScannerIIe::video_cycle()
 {
+    // Sather Fig. 8.7. The main ROM load for the preceding fetch comes
+    // after its CPU access. Its aux load used the earlier selection.
+    // Finish the pair before emitting any blanking or sync for this slot.
+    if (pending_visible) {
+        if ((pending.flags ^ mode_flags) & VS_FL_ALTCHARSET) {
+            pending.flags ^= VS_FL_ALTCHARSET;
+            if (pending.mode == VM_TEXT80 ||
+                ((pending.flags & (VS_FL_MIXED | VS_FL_80COL)) == (VS_FL_MIXED | VS_FL_80COL)
+                 && scan_index >= 160 * 65))
+                pending.flags |= VS_FL_AUX_ALT_DIFF;
+        }
+        frame_scan->push(pending);
+        pending_visible = false;
+    }
+
     begin_video_fetch();
 
-    scan_address_t &sa = video_addresses[scan_index];
-    uint16_t address = sa.addr;
+    // GR+1 selects the address before the scanner clock advances the
+    // latch. Carry that selection with the data to the GR+2 ROM stage.
+    // A CPU write in N clocks into GR+1 late in N+1 and selects fetch N+2.
+    const auto &fetch = mode_table[(vmode & ~graphics_mask) | gr1];
+    const auto &sa = fetch.vaddr[scan_index];
+    const uint8_t flags = (mode_flags & ~VS_FL_MIXED) | ((gr1 & F_MIXED) ? VS_FL_MIXED : 0);
+    gr1 = vmode & graphics_mask;
 
-    video_byte = ram[address];
+    video_byte = ram[sa.addr];
     mmu->set_floating_bus(video_byte);
 
-    Scan_t scan;
-    if (sa.flags & SA_FLAG_BLANK) {
-        scan.mode = (uint8_t)VM_BLANK;
-        scan.mainbyte = 0;
-        scan.flags = mode_flags;
-        tag_colorburst(scan);
-        frame_scan->push(scan);
-    } else {
-    //if (!(sa.flags & SA_FLAG_BLANK)) {
-        scan.mode = (uint8_t)video_mode;
-        scan.auxbyte = ram[address + 0x10000];
-        scan.mainbyte = video_byte;
-        scan.flags = mode_flags;
-        scan.shr_bytes = text_color;
-        frame_scan->push(scan);
+    if (!(sa.flags & SA_FLAG_BLANK)) {
+        pending = {fetch.mode, ram[sa.addr + 0x10000], video_byte, flags, text_color};
+        pending_visible = true;
+        return;
     }
-    if (sa.flags & SA_FLAG_VSYNC) {
-        scan.mode = (uint8_t)VM_VSYNC;
-        scan.mainbyte = 0;
-        scan.flags = mode_flags;
-        frame_scan->push(scan);
-    }
-    if (sa.flags & SA_FLAG_HSYNC) {
-        scan.mode = (uint8_t)VM_HSYNC;
-        scan.mainbyte = 0;
-        scan.flags = mode_flags;
-        frame_scan->push(scan);
-    }
-}
 
+    Scan_t blank{VM_BLANK, 0, 0, flags, 0};
+    tag_colorburst(blank, fetch.mode);
+    frame_scan->push(blank);
+    if (sa.flags & SA_FLAG_VSYNC) frame_scan->push({VM_VSYNC, 0, 0, flags, 0});
+    if (sa.flags & SA_FLAG_HSYNC) frame_scan->push({VM_HSYNC, 0, 0, flags, 0});
+}
 
 VideoScannerIIe::VideoScannerIIe(MMU_II *mmu) : VideoScannerII(mmu)
 {

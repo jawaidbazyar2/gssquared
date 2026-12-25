@@ -280,7 +280,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
 
                     uint8_t tchar = scan.auxbyte;
                     //char_rom->set_char_set(scan.flags & VS_FL_ALTCHARSET ? 1 : 0);
-                    char_rom->set_char_set(char_set, scan.flags & VS_FL_ALTCHARSET);
+                    char_rom->set_char_set(char_set, auxiliary_altchar(scan.flags));
                     uint8_t cdata = char_rom->get_char_scanline(tchar, vcount & 0b111);
     
                     if (char_rom->is_flash(tchar)) {
@@ -291,6 +291,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
                     cdata ^= invert;
                     uint32_t aux7 = cdata & 0x7F;
 
+                    char_rom->set_char_set(char_set, scan.flags & VS_FL_ALTCHARSET);
                     tchar = scan.mainbyte;
                     cdata = char_rom->get_char_scanline(tchar, vcount & 0b111);
                     if (char_rom->is_flash(tchar)) {

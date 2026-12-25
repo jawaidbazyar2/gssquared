@@ -70,6 +70,14 @@ constexpr const char *video_mode_names[] = {
 // Effective IIgs dot clock after the NEWVIDEO delay, including border and blanking.
 #define VS_FL_CLOCK16    0x20
 
+// IIe TEXT80 can load the auxiliary glyph before ALTCHAR changes.
+// Other scanners use the main selection for both halves.
+#define VS_FL_AUX_ALT_DIFF 0x40
+
+inline bool auxiliary_altchar(uint8_t flags) {
+    return bool(flags & VS_FL_ALTCHARSET) != bool(flags & VS_FL_AUX_ALT_DIFF);
+}
+
 #define SA_FLAG_HBL 0x01
 #define SA_FLAG_VBL 0x02
 #define SA_FLAG_BORDER 0x04
@@ -236,10 +244,14 @@ protected:
     // Horz cycle 0 is Sather clock 40, so the burst is horz cycles 13-16,
     // nine to twelve cycles before the first picture byte at horz 25.
     inline void tag_colorburst(Scan_t &scan) const {
+        tag_colorburst(scan, video_mode);
+    }
+
+    inline void tag_colorburst(Scan_t &scan, uint8_t mode) const {
         const uint16_t hc = static_cast<uint16_t>(scan_index % 65);
         if (hc < 13 || hc > 16) return;
         scan.flags = static_cast<uint8_t>(scan.flags | VS_FL_BURST_WIN);
-        if (video_mode != VM_TEXT40 && video_mode != VM_TEXT80)
+        if (mode != VM_TEXT40 && mode != VM_TEXT80)
             scan.flags = static_cast<uint8_t>(scan.flags | VS_FL_COLORBURST);
     }
 
