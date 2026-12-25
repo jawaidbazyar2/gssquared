@@ -1,0 +1,23 @@
+# Logical hex address or inclusive data range, then symbol
+47 layout_index
+1400 reset
+14DC interrupt
+16E7 adb_signal_sequence
+1B27-1B30 layout_selectors
+1B8E translate_key
+1C58 lookup_layout_byte
+1C93-1CA2 modifier_map
+1CA3-1CF2 keycode_map
+1CF3-1CFF apple_copyright
+1D00-1D34 layout_0
+1D35-1D69 layout_1
+1D6A-1D9E layout_2
+1D9F-1DD3 layout_3
+1DD4-1E08 layout_4
+1E09-1E92 extended_characters
+1EA1-1EA8 bit_masks
+1F15 keyglu_write
+1F24 keyglu_read_command
+1F2D keyglu_mask_status
+1F59 delay_x
+1F5D adb_long_pulse
