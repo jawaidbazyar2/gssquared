@@ -471,7 +471,7 @@ add_library(gs2_devices_cassette     src/devices/cassette/cassette.cpp )
 
 add_library(gs2_devices_vidhd     src/devices/vidhd/vidhd.cpp )
 
-add_library(gs2_devices_adb     src/devices/adb/keygloo.cpp )
+add_library(gs2_devices_adb     src/devices/adb/keygloo.cpp src/devices/adb/ADB_Bus.cpp src/cpus/m740/M5074x.cpp)
 
 # Host FST (GSPlus / Kelvin Sherlock) — Unix/macOS/Windows; stub on Emscripten
 set(GS2_HOSTFST_SOURCES

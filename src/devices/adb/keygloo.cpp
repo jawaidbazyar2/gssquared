@@ -1,4 +1,8 @@
 #include <SDL3/SDL.h>
+#include <cstdio>
+#include <memory>
+#include <stdexcept>
+#include "ADBFirmware.hpp"
 
 #include "computer.hpp"
 
@@ -143,6 +147,125 @@ DebugFormatter *debug_keygloo(keygloo_state_t *kb_state) {
     return df;
 }
 
+namespace {
+constexpr uint64_t firmware_event = 0x4144424D; // ADBM
+
+void trace_bus(uint64_t tick, ADBBus::Event event, const ADBBus::Packet &packet) {
+    using Event = ADBBus::Event;
+    const char *name = "";
+    switch (event) {
+        case Event::Low: name = "low"; break;
+        case Event::High: name = "high"; break;
+        case Event::GlobalReset: name = "global reset"; break;
+        case Event::DeviceReset: name = "device reset"; break;
+        case Event::Flush: name = "flush"; break;
+        case Event::Reserved: name = "reserved"; break;
+        case Event::Listen: name = "listen"; break;
+        case Event::Talk: name = "talk"; break;
+        case Event::Payload: name = "payload"; break;
+        case Event::NoResponse: name = "no response"; break;
+        case Event::Malformed: name = "malformed"; break;
+    }
+    std::fprintf(stderr, "ADB %llu %s", static_cast<unsigned long long>(tick), name);
+    if (event != Event::Low && event != Event::High && event != Event::GlobalReset &&
+        event != Event::Malformed) {
+        std::fprintf(stderr, " $%02X addr=%u", packet.command, packet.address());
+        if (event == Event::Talk || event == Event::Listen)
+            std::fprintf(stderr, " reg=%u", packet.reg());
+        if (event == Event::Payload)
+            for (unsigned i = 0; i < packet.size; ++i) std::fprintf(stderr, " $%02X", packet.data[i]);
+    }
+    std::fputc('\n', stderr);
+}
+
+struct FirmwareDevice {
+    keygloo_state_t *state;
+    ADBFirmware firmware;
+
+    NClock *clock() const { return state->computer->clock; }
+    void sync() {
+        auto *scanner = clock()->get_video_scanner();
+        firmware.set_vbl(scanner && scanner->is_vbl(), clock()->get_c14m());
+    }
+    void update_irq() {
+        const auto &glu = firmware.registers();
+        state->irq_control->set_irq(IRQ_ID_KEYGLOO, glu.input_irq());
+        state->irq_control->set_irq(IRQ_ID_ADB_DATAREG, glu.data_irq());
+    }
+    void schedule() {
+        clock()->c14m.schedule_after(C14mTicks{clock()->get_c14m_per_scanline()},
+            [](uint64_t, void *context) {
+                auto *device = static_cast<FirmwareDevice *>(context);
+                device->sync();
+                device->update_irq();
+                device->schedule();
+            }, firmware_event, this);
+    }
+    static uint8_t read(void *context, uint32_t address) {
+        auto *device = static_cast<FirmwareDevice *>(context);
+        device->sync();
+        auto value = device->firmware.read(address, device->clock()->get_c14m());
+        device->update_irq();
+        return value;
+    }
+    static void write(void *context, uint32_t address, uint8_t value) {
+        auto *device = static_cast<FirmwareDevice *>(context);
+        device->sync();
+        device->firmware.write(address, value, device->clock()->get_c14m());
+        device->update_irq();
+    }
+};
+
+void init_firmware(keygloo_state_t *state, bool rom03) {
+    ResourceFile file(rom03 ? "roms/cards/keyglu/rom03-adb-341s0632-2.bin"
+                            : "roms/cards/keyglu/rom01-adb-341s0345.bin", READ_ONLY);
+    std::unique_ptr<uint8_t[]> bytes(file.load());
+    auto *device = new FirmwareDevice{state, {}};
+    if (!device->firmware.load(bytes.get(), file.size(), device->clock()->get_c14m())) {
+        delete device;
+        throw std::runtime_error("Invalid ADB firmware size");
+    }
+
+    const char *trace = SDL_getenv("GS2_ADB_TRACE");
+    if (trace && SDL_strcmp(trace, "1") == 0) device->firmware.set_trace(trace_bus);
+
+    auto *computer = state->computer;
+    for (int i = 0xC000; i <= 0xC00F; ++i)
+        state->mmu->set_C0XX_read_handler(i, {FirmwareDevice::read, device});
+    for (auto addr : {0xC010, 0xC024, 0xC025, 0xC026, 0xC027})
+        state->mmu->set_C0XX_read_handler(addr, {FirmwareDevice::read, device});
+    for (auto addr : {0xC010, 0xC026, 0xC027})
+        state->mmu->set_C0XX_write_handler(addr, {FirmwareDevice::write, device});
+
+    computer->register_debug_display_handler("adb", DH_ADB, [device]() {
+        auto *df = new DebugFormatter();
+        const auto &cpu = device->firmware.controller();
+        const auto &r = cpu.regs();
+        df->addLine("M740 PC:%04X A:%02X X:%02X Y:%02X S:%02X P:%02X", r.pc, r.a, r.x, r.y, r.s, r.p);
+        df->addLine("Cycles: %llu  C027: %02X", (unsigned long long)cpu.cycles(), device->firmware.registers().status());
+        const auto &bus = device->firmware.adb_bus();
+        const auto &stats = bus.stats();
+        df->addLine("ADB line: %s  resets: %u  commands: %u  last: $%02X",
+                    bus.high() ? "high" : "low", stats.resets, stats.commands, stats.last_command);
+        df->addLine("No response: %u  malformed: %u", stats.timeouts, stats.errors);
+        return df;
+    });
+    computer->register_reset_handler([device](bool cold) {
+        device->firmware.reset(cold, device->clock()->get_c14m());
+        device->update_irq();
+        device->schedule();
+        return true;
+    });
+    computer->register_shutdown_handler([device]() {
+        device->clock()->c14m.cancel(firmware_event);
+        delete device->state;
+        delete device;
+        return true;
+    });
+    device->schedule();
+}
+} // namespace
+
 void init_slot_keygloo(computer_t *computer, SlotType_t slot) {
 
     keygloo_state_t *kb_state = new keygloo_state_t;
@@ -154,6 +277,12 @@ void init_slot_keygloo(computer_t *computer, SlotType_t slot) {
     kb_state->reset_control = computer->reset_control;
 
     bool rom03 = computer->platform->id == PLATFORM_APPLE_IIGS_ROM3;
+
+    const char *use_firmware = SDL_getenv("GS2_ADB_FIRMWARE");
+    if (use_firmware && SDL_strcmp(use_firmware, "1") == 0) {
+        init_firmware(kb_state, rom03);
+        return;
+    }
 
     KeyGloo *kg = new KeyGloo(kb_state->reset_control, rom03);
     kb_state->kg = kg;

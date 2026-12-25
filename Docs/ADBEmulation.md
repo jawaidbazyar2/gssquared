@@ -175,11 +175,11 @@ The [M5074x core](../src/cpus/m740/M5074x.cpp) shares its [opcode table](../src/
 | ROM 01 | `$140A` | `$1457` | `$146C` | 2,104,445 |
 | ROM 03 | `$F010` | `$F056` | `$F06C` | 2,104,523 |
 
-These are interpreter checkpoints starting at the reset vector with zeroed RAM and external input pins held low. Neither firmware receives a KeyGLU reply during this test. Both time out, set defaults and enter the main loop. The totals exclude reset entry cycles and are not hardware measurements.
+These are interpreter checkpoints starting at the reset vector with zeroed RAM and external input pins held low in the standalone core test. Neither firmware receives a KeyGLU reply during this test. Both time out, set defaults and enter the main loop. The totals exclude reset entry cycles and are not hardware measurements.
 
 ```sh
-cmake --build build --target m740test adb_layouts --parallel
-ctest --test-dir build -R '^(m740_|adb_layouts)' --output-on-failure
+cmake --build build --target m740test adb_layouts adb_firmware adb_bus --parallel
+ctest --test-dir build -R '^(m740_|adb_)' --output-on-failure
 python3 utils/adb-listings.py
 ```
 
@@ -192,9 +192,51 @@ The standalone [pin interface](../src/cpus/m740/M5074x.hpp) accepts P0–P3 inpu
 - The divider advances once per four MCU cycles and retains phase across batches. Timers 1 and 2 share a prescaler. Timer X supports internal clock, pulse output, rising-edge event counting and low-level width measurement. Prescalers divide by n+2. The timer requests service on the input pulse following zero, then reloads. The model treats the prohibited zero reload value as disabled.
 - Falling edges latch /INT and /CNTR requests even while masked. Software can clear requests. Acceptance clears the highest-priority enabled request, saves the PC and status with B clear, sets I and takes seven cycles. An immediately following BBC or BBS still sees a software-cleared request for one instruction.
 - STP freezes the oscillator. With interrupts enabled and Timer X counting permitted, an eligible interrupt restarts it. Timer X runs from the internal clock with prescaler `$FF` and count `$01` during startup. Use `run_until` to advance through this delay.
-- Instruction writes commit at completion. Callbacks use that timestamp, which can exceed a batch deadline by the remainder of one instruction. The future IIgs bridge must hold externally visible effects until their timestamps. Exact I/O bus phases and silicon timing remain unverified.
+- Instruction writes commit at completion. Callbacks use that timestamp, which can exceed a batch deadline by the remainder of one instruction. The Phase 3 bridge holds KeyGLU strobes until their timestamps. Exact I/O bus phases and silicon timing remain unverified.
 
-The synthetic test uses five distinct RTI handlers to check simultaneous requests. Each ROM test also shortens the watchdog period after main-loop entry and checks the interrupt stack. The handler writes KeyGLU register 7 and polls status. The fixture asserts P0 bit 5 after the write and verifies the return to reset code. This simulates a status response until Phase 3 supplies a KeyGLU device.
+The synthetic test uses five distinct RTI handlers to check simultaneous requests. Each ROM test also shortens the watchdog period after main-loop entry and checks the interrupt stack. The handler writes KeyGLU register 7 and polls status. The fixture asserts P0 bit 5 after the write and verifies the return to reset code. The standalone test supplies this status directly. The Phase 3 tests exercise the register interface.
+
+### Phase 3. Firmware and KeyGLU
+
+The firmware path is opt-in. Run either IIgs platform from the repository root after building GSSquared.
+
+```sh
+GS2_ADB_FIRMWARE=1 ./build/GSSquared -p 5  # ROM 01
+GS2_ADB_FIRMWARE=1 ./build/GSSquared -p 6  # ROM 03
+```
+
+Leave the variable unset for normal use. In firmware mode, the controller drives an ADB line with no responding peripherals and sees an inactive IIe keyboard connector. SDL keyboard, mouse, paste and control-panel shortcuts do not reach the firmware yet. The existing high-level input handlers and delayed keycode callback stay disabled. Use the `adb` debug display to inspect MCU registers, cycles and host status.
+
+[ADBFirmware](../src/devices/adb/ADBFirmware.hpp) samples P0 and the low four P2 bits on the falling edge of P2.4. A fully driven P0 writes the selected register. Otherwise the register supplies P0 input. A strobe beyond a host deadline is deferred until its completion time, including the side effects of a read. The [IIgs adapter](../src/devices/adb/keygloo.cpp) synchronizes on every MMU access and schedules background catch-up every 912 C14M ticks. VBL is sampled at those synchronization points, so asynchronous IRQ delivery can lag by roughly one scanline. The board does not yet drive host reset from P2.5.
+
+[KeyGLU](../src/devices/adb/KeyGLU.hpp) maintains separate command and response latches. The MCU acknowledges a command by reading status then command. The host acknowledges a response by reading `$C027` then `$C026`. A new byte cancels a previous acknowledgement sequence. Accessing `$C010` clears the key strobe. Mouse reads alternate X then Y, releasing the pair on Y. The model gates mouse IRQs with VBL. Warm reset clears the interface while preserving MCU execution and RAM. Cold reset restarts the MCU with a new clock epoch.
+
+The [bridge tests](../tests/harnesses/adbtest/firmware.cpp) run each firmware with 16-, 113- and 912-tick polling intervals. They exercise Sync, GetVersion, RAM and ROM reads, a write to RAM byte `$51`, SendInfo, IRQ acknowledgement and reset. The ROM 01 and ROM 03 GetVersion responses are `$F5` and `$F6` respectively. The same bytes were observed with a 65816 polling program in the emulator. Synthetic cases check deferred strobe timing, register mirrors, mouse ordering and VBL gating.
+
+### Phase 4. ADB line and packet capture
+
+[ADBBus](../src/devices/adb/ADB_Bus.hpp) resolves the active low drivers. A high output on P3.3 pulls ADB low through the board inverter. An input or low output releases it. Only changes in the resolved level propagate to P2.7 and /CNTR. Like KeyGLU transfers, a P3 change from an instruction that overshoots the host deadline waits until its completion timestamp.
+
+The [decoder](../src/devices/adb/ADB_Bus.cpp) measures absolute C14M timestamps using the nominal 14.31818 MHz clock. It follows [Apple IIgs Hardware Reference, chapter 6, table 6-8](https://www.applelogic.org/files/GSHARDWAREREF.pdf#page=80). It checks the low fraction of each complete bit cell with two MCU cycles of tolerance. It recognizes global reset after 2.8 ms low and allows 140–260 µs for turnaround. A Listen stop pulse resembles a zero data bit, so the decoder waits until the maximum 91 µs high interval has passed before reporting a complete 2–8 byte payload. Timeout timestamps are the first tick outside the window, independent of polling frequency.
+
+Enable the optional stderr trace with both environment variables. Use platform 6 for ROM 03.
+
+```sh
+GS2_ADB_FIRMWARE=1 GS2_ADB_TRACE=1 ./build/GSSquared -p 5 2>adb.log
+grep '^ADB ' adb.log | grep -vE ' (low|high)$'
+```
+
+Each line begins with `ADB` and an absolute C14M timestamp. Remove the second filter to see individual edges. The `adb` debug display also reports the current level, last command, and counts of resets, commands, missing responses and framing errors.
+
+| Both ROMs, no devices attached | Interpretation |
+|---|---|
+| Global reset | Host holds the line low for 4,380 MCU cycles, about 4.9 ms |
+| `$21` | Flush address 2 |
+| `$3B`, payload `$03 $00` | Listen to mouse register 3, bytes shown in transmission order |
+| `$2E` | Talk to keyboard register 2, then timeout |
+| Repeated `$2C` | Poll keyboard register 0, then timeout |
+
+[Bus tests](../tests/harnesses/adbtest/bus.cpp) compare the complete startup trace at 113-tick, 912-tick and single-batch synchronization. They also check overlapping drivers, deferred pin transitions, invalid packets, reset during a transfer and recovery. Phase 5 will supply peripheral responses and service requests. At this stage timeouts on an empty bus are expected.
 
 ### Emulation stages
 
