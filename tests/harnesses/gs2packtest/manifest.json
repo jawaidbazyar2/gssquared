@@ -1,0 +1,16 @@
+{
+  "id": "gs2packtest",
+  "suite": "application",
+  "tags": [
+    "native",
+    "config",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "gs2packtest": {"description": "GS2 package fixtures", "source": "CTest gs2packtest", "expected": true}
+  }
+}

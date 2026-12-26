@@ -1,0 +1,18 @@
+{
+  "2.4.3": {
+    "path": "AppleIIDisks/Prodos Various/ProDOS_2_4_3.po",
+    "sha256": "398d333cb2ab92df9f8bb2cf64b946f2567116910eb8359cf4bdee5d4194f0fa"
+  },
+  "1.1.1": {
+    "path": "AppleIIDisks/Prodos Various/ProDOS 1.1.1.dsk",
+    "sha256": "4478ea7c9461abea22b763f286eb8b8c78fe42cd467eafd355c92c4219852671"
+  },
+  "1.9": {
+    "path": "AppleIIDisks/Prodos Various/ProDOS 1.9.dsk",
+    "sha256": "c66a3ffe7fcb207327ea1aeaa5c0efab26c6fa67aa804eb5943c19f8de770c3d"
+  },
+  "2.0.3": {
+    "path": "AppleIIDisks/ProDOS on 800k images/ProDOS 2.0.3.po",
+    "sha256": "2fb3b9b16d3dda79d7cf5700b4177fd7d0df9dab7c1d5b53e799e4bf63f6c252"
+  }
+}

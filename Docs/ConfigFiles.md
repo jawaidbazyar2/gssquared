@@ -238,6 +238,12 @@ drive = 2
 image = "volumes/Games.po"
 ```
 
+### BazFast SmartPort units
+
+On machines with BazFast 3, open **F4 → Connections → BazFast 3 → SmartPort units**. The default is **32** on the IIgs and **8** on other machines. After changing the count, reboot the guest to rescan devices. Both GS/OS and ProDOS 8 see this count. With 8 selected, GS/OS discovers only the first eight BazFast units. On macOS, the stock IIgs running ProDOS 2.4.3 then has room for [`/HOST`](ProdosHostFiles.md) at slot 3, drive 1.
+
+The six mount positions stay the same. One mount can supply multiple units through a partitioned image or a `.pmap` file. Changing the advertised count leaves mounted media and existing guest mappings intact. Changing the selector saves one override for all machines in `system_settings.toml` under `[bazfast]` as `units_override = 32` or `units_override = 8`. To restore platform defaults, quit GSSquared and remove that key.
+
 ---
 
 ## Serial / parallel ports — `[[connections]]`
@@ -523,6 +529,6 @@ App settings and leftover PrefPath BRAM stay in the per-user prefs directory (`S
 ## Further reading
 
 - **[SystemConfigTOML.md](SystemConfigTOML.md)** — full schema, validation rules, connection port registry, load/save behavior, and design notes.
-- **Fixture examples in the repo** — `apps/systemconfigtest/fixtures/*.gs2` and `* Settings.txt` are real files GS2’s tests load successfully; useful as copy-paste starting points.
+- **Fixture examples in the repo** — `tests/harnesses/systemconfigtest/fixtures/*.gs2` and `* Settings.txt` are real files GS2’s tests load successfully; useful as copy-paste starting points.
 
 Devices keep their preferences in the `[devices.<name>]` app-settings tables. `[devices.second_sight]` stores `firmware` (`1.4`, `1.5` or `2.0`), `lattice_chip` (`original` or `v2.0`), `int0_pullup` (`false` for the stock card, `true` for the pull-up modification), `monitor` (`rgb`, `vga_crt` or `vga_lcd`) and `view` (`apple`, `card` or `both`).

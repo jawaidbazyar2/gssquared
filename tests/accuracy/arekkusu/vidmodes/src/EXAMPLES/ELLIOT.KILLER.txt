@@ -1,0 +1,17 @@
+ 5 D$ =  CHR$ (4): PRINT D$"BLOAD ELLIOT.KILLER.B"
+ 10  PRINT  CHR$ (21): HGR
+ 15  REM Draw vertical line to identify the sync column
+ 20  HCOLOR= 4: HPLOT 0,64 TO 0,191
+ 25  REM Draw a colorful cross to distinguish between text and graphics
+ 30  HCOLOR= 1: HPLOT 0,0 TO 279,139
+ 40  HCOLOR= 2: HPLOT 0,139 TO 279,0
+ 50  HOME
+ 60  VTAB 21: PRINT "COLOR IS ON": IF BW THEN  VTAB 21: PRINT "COLOR IS OFF"
+ 70  PRINT "PRESS A KEY TO TOGGLE COLOR KILLER"
+ 80  IF BW THEN  CALL 24579: GOTO 100
+ 85  POKE  - 16304,0: REM Graphics on again
+ 90  WAIT  - 16384,128: REM Wait for keypress
+ 100  GET A$
+ 110  IF A$ =  CHR$ (27) THEN  PRINT D$"- MENU
+ 120 BW =  NOT BW
+ 130  GOTO 50

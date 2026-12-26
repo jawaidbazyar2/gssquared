@@ -56,11 +56,14 @@ Import path: `clients/python/src` on `PYTHONPATH`, or `pip install -e clients/py
 | `get_regs()` → `bytes` | Live 40-byte CPU snapshot (same layout as stop/trace) |
 | `set_regs(mask, *, pc=…, a=…, …)` | Masked register write (`REG_PC`, `REG_A`, …) |
 | `find_mem(domain, address, length, pattern, *, mask=None, max_hits=16)` → `list[int]` | Pattern search; optional wildcard mask |
+| `video_png()` → `bytes` | Last rendered primary guest frame as a PNG |
 | `video_text(page=CURRENT, mode=CURRENT)` → `VideoText` | Linearized text page; `.page`/`.mode` resolved; `.as_lines()` |
 | `mount(slot, unit, path)` → `int` | Mount media (0-based `unit`); prefer absolute `path`; returns `MEDIA_*` |
-| `unmount(slot, unit)` → `int` | Unmount discard; returns `MEDIA_*` |
+| `unmount(slot, unit, *, save=False)` → `int` | Discard by default. Use `save=True` to write a floppy before ejecting. Save failure leaves it mounted. Returns `MEDIA_*`. |
+| `disk_save(slot, unit)` → `int` | Write a floppy back in place and keep it mounted. Returns `MEDIA_*`. |
 | `state_get(device_id)` → `bytes` | Device snapshot blob (`DEVICE_ID_ENSONIQ`, …) |
-| `bp_set(...)` → `id` | Create EXEC/DATA/IO breakpoint (see DebugProtocol.md) |
+| `bp_set(...)` → `id` | Create an execution, data, I/O or raster breakpoint (see [Debug Protocol](DebugProtocol.md)) |
+| `bp_raster(v, h=0)` → `id` | Stop after the instruction that crosses line `v` at horizontal position `h` (0–64). Use `v=None` for every line. Lines include blanking (0–261 NTSC, 0–311 PAL). |
 | `bp_clear(id)` / `bp_clear_all()` / `bp_enable(id, enabled)` / `bp_list()` | Breakpoint table |
 | `wait_event()` / `wait_stopped()` | Block for unsolicited EVENT / parse `EVT_STOPPED` |
 | `read_mem(domain, address, length)` → `bytes` | Peek (`MEM_MAIN` / `MEM_MAIN_RAW`; `MEM_MEGAII` / `MEM_MEGAII_RAW` on IIgs) |
@@ -70,6 +73,8 @@ Import path: `clients/python/src` on `PYTHONPATH`, or `pip install -e clients/py
 | `key_event(down, scancode, mod=0)` | One SDL key down/up |
 | `key_down` / `key_up` | Same, for modifiers |
 | `tap_key(scancode, mod=0, hold_s=0.02)` | Down, optional hold, then up |
+| `mouse_event(kind, x, y, button=1, *, space=MOUSE_SPACE_WINDOW)` | One SDL mouse event (`0` move, `1` down, `2` up). `space=MOUSE_SPACE_EM`: IIgs Event Manager pixels |
+| `mouse_move` / `mouse_down` / `mouse_up` | Same, by kind; pass `space=` |
 | `type_text(text, delay_s=0.05, hold_s=0.02)` | ASCII US layout KEYEVENT taps; `\n` → Return; `hold_s` between down/up; `delay_s` after each char (**3×** after Return) |
 | `paste_text(text)` | Fill IIe/IIgs paste buffer (`PASTE_TEXT`); one round-trip; guest paces drain. Prefer for long strings |
 | `request(type, payload)` | Raw framed call; raises `ProtocolError` on ERROR |
@@ -93,6 +98,7 @@ From `gs2debug` / `gs2debug.keys` / `gs2debug.types`:
 | `MEM_MAIN_RAW` | `4` — physical `cpu->mmu->get_memory_base()[addr]` (no MMU/bus) |
 | `MEM_MEGAII_RAW` | `5` — physical Mega II buffer; **IIgs only** |
 | `PLATFORM_APPLE_II` … `PLATFORM_APPLE_IIGS` | `0`…`5` — same as `-p` / `StatusInfo.platform_id` |
+| `MOUSE_SPACE_WINDOW` / `MOUSE_SPACE_EM` | `0` / `1` — `mouse_event(..., space=)` |
 | `SCANCODE_LCTRL`, `SCANCODE_F12`, `SCANCODE_RETURN`, … | SDL3 scancodes (see `keys.py`) |
 | `KMOD_LCTRL`, `KMOD_CTRL`, `KMOD_LSHIFT`, … | SDL keymod bits for the **event’s** `mod` field |
 | `ProtocolError.code` / `.message` | `E_*` from protocol (`E_BAD_LENGTH=2`, `E_INTERNAL=6`, …) |
@@ -138,6 +144,16 @@ hits = c.find_mem(MEM_MAIN, 0x0000, 0x1000, sig)
 assert 0x300 in hits
 # Wildcard: match GS2???? with mask clearing last 4 bytes
 hits = c.find_mem(MEM_MAIN, 0x0000, 0x1000, b"GS2XXXX", mask=b"\xff\xff\xff\x00\x00\x00\x00")
+```
+
+### Guest screenshot
+
+Wait for the guest to draw the desired screen before capturing it. This
+works in graphics and text modes and uses the primary Apple display.
+
+```python
+from pathlib import Path
+Path("result.png").write_bytes(c.video_png())
 ```
 
 ### Text screen snapshot
@@ -246,6 +262,7 @@ IIe-only soft-switch **status** reads (`$C01A` TEXT, `$C01D` HIRES, …) are inv
 | `examples/test_load_mem.py` | `LOADMEM` binary file load (whole file, slice, raw domain, error paths) |
 | `examples/test_video_text.py` | `VIDEO_TEXT` CURRENT + TEXT40/TEXT80 (IIe Enhanced `-p 3`) |
 | `examples/test_media_mount.py` | `MOUNT` / `UNMOUNT` Disk II slot 6 unit 0 (IIe Enhanced `-p 3`) |
+| `examples/test_mouse_event.py` | Checks `MOUSEEVENT` bounds. Use `--desktop` for window and Event Manager motion on a 640-column desktop or `--gallery` for mixed-mode tracking after clicking the right arrow in HyperCard's Color.Gallery. |
 
 All under `clients/python/`. Each file’s header has concrete Usage lines.
 

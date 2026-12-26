@@ -25,8 +25,6 @@ private:
     void build_patterns(bool delayEnabled);
     CharRom *char_rom = nullptr;
     uint16_t char_set = 0;
-    bool flash_state = false;
-    uint32_t flash_counter = 0;
 
     bool display_shift_enabled = true;
 
@@ -41,8 +39,6 @@ private:
 
     uint32_t hcount = 0;
     uint32_t vcount = 0;
-    uint32_t beam_h = 0;
-    uint32_t beam_v = 0;
     bool sawdata = false;
     uint16_t scanner_freq = 14;
 
@@ -59,6 +55,7 @@ private:
     FrameVSG *frame_vsg = nullptr;
     FrameBits *frame_bits = nullptr;
     Render *render = nullptr;
+    ScanResult consume(ScanBuffer *samples, ScanlineRenderer *preview);
 
     // Packed line writer. cur is null when vcount is past the visible lines.
     uint32_t *cur = nullptr;
@@ -89,8 +86,12 @@ private:
         }
     }
 
-    inline void flush_line() noexcept {
+    inline void publish_word() noexcept {
         if (nbits > 0 && word < FrameBits::DOT_WORDS) cur[word] = (uint32_t)acc;
+    }
+
+    inline void flush_line() noexcept {
+        publish_word();
         acc = 0; nbits = 0; word = FrameBits::DOT_WORDS;
     }
 
@@ -98,7 +99,8 @@ public:
     VideoScanGenerator_Comp(CharRom *charrom, bool border_enabled = false, FrameVSG *frame_vsg = nullptr);
     ~VideoScanGenerator_Comp() { delete frame_bits; }
 
-    virtual void generate_frame(ScanBuffer *frame_scan);
+    virtual ScanResult generate_frame(ScanBuffer *frame_scan);
+    bool generate_step(ScanBuffer *samples, ScanlineRenderer &decoder);
     virtual void set_display_shift(bool enable) { display_shift_enabled = enable; }
     virtual void set_dhgr_mono_mode(bool mono) { dhgr_mono_mode = mono; }
     virtual bool get_dhgr_mono_mode() const { return dhgr_mono_mode; }
@@ -108,6 +110,4 @@ public:
     virtual void set_render(Render *render) { this->render = render; }
     const FrameBits *get_frame_bits() const { return frame_bits; }
     virtual void setDumpNextFrame(bool dump) { dump_next_frame = dump; }
-    virtual uint32_t get_h() const { return beam_h; }
-    virtual uint32_t get_v() const { return beam_v; }
 };

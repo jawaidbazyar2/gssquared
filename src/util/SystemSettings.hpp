@@ -18,14 +18,20 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include "util/MonitorControls.hpp"
 
 struct RecentConfigEntry {
     std::string path;
     double score = 0.0;
     int64_t last_used = 0;  // unix seconds
 };
+
+enum class HostOS { GSOS, ProDOS8 };
+enum class HostAccess { Off, ReadOnly, ReadWrite };
 
 /** Kind of file dialog whose last path is tracked in SystemSettings. */
 enum class FileDialogKind { Config, Disk };
@@ -45,6 +51,9 @@ class SystemSettings {
     int joyport_select_ = 1;
     /** When true and Apple II is in full-screen TEXT, Second Sight renders A2 text via VGA text. */
     bool ss_text_mode_ = false;
+    /** Card picture (Videx, later SS/VOC) on its own window instead of the Apple window. */
+    std::string voc_input_;
+    bool card_monitor_separate_ = false;
     /** GPU monochrome phosphor persistence. */
     bool mono_persistence_ = true;
     /** Display scaling: false = smooth (linear), true = sharp (pixel art). */
@@ -61,7 +70,10 @@ class SystemSettings {
     /** Last disk-image open selection (full file path when known). */
     std::string last_disk_path_;
 
-    /** Host FST shared folder (empty = Documents). */
+    std::optional<int> bazfast_units_override_;
+    HostAccess gsos_access_ = HostAccess::ReadWrite;
+    HostAccess p8_access_ = HostAccess::ReadWrite;
+    /** Empty selects the dedicated GS2HostFiles directory. */
     std::string host_fst_dir_;
 
     /**
@@ -70,6 +82,9 @@ class SystemSettings {
      * command_open_apple, alt_open_apple, left_option_open_apple.
      */
     std::string apple_keys_;
+    bool delete_as_backspace_ = false;
+
+    MonitorControls monitor_;
 
     SystemSettings() = default;
 
@@ -118,6 +133,9 @@ public:
     bool disconnected_when_no_gamepad() const { return disconnected_when_no_gamepad_; }
     int joyport_select() const { return joyport_select_; }
     bool ss_text_mode() const { return ss_text_mode_; }
+    const std::string &voc_input() const { return voc_input_; }
+    void set_voc_input(const std::string &source);
+    bool card_monitor_separate() const { return card_monitor_separate_; }
     bool mono_persistence() const { return mono_persistence_; }
     bool scaling_sharp() const { return scaling_sharp_; }
     bool pause_when_minimized() const { return pause_when_minimized_; }
@@ -129,6 +147,7 @@ public:
     void set_disconnected_when_no_gamepad(bool enabled);
     void set_joyport_select(int select);
     void set_ss_text_mode(bool enabled);
+    void set_card_monitor_separate(bool separate);
     void set_mono_persistence(bool enabled);
     void set_scaling_sharp(bool sharp);
     void set_pause_when_minimized(bool enabled);
@@ -143,6 +162,10 @@ public:
     void toggle_cpu_trace();
     void toggle_save_trace_on_exit();
 
+    const MonitorControls &monitor_controls() const { return monitor_; }
+    /** RAM only. Caller persists with save() when Adjust Picture closes. */
+    void set_monitor_controls(const MonitorControls &c) { monitor_ = c; }
+
     const std::string& last_config_path() const { return last_config_path_; }
     const std::string& last_disk_path() const { return last_disk_path_; }
     const std::string& host_fst_dir() const { return host_fst_dir_; }
@@ -150,7 +173,19 @@ public:
 
     void set_last_config_path(const std::string& path);
     void set_last_disk_path(const std::string& path);
+    HostAccess host_access(HostOS os) const {
+        return os == HostOS::GSOS ? gsos_access_ : p8_access_;
+    }
+    void set_host_access(HostOS os, HostAccess access);
     void set_host_fst_dir(const std::string& path);
+
+    int bazfast_units(bool iigs) const {
+        return bazfast_units_override_.value_or(iigs ? 32 : 8);
+    }
+    void set_bazfast_units(int units);
+
+    bool delete_as_backspace() const { return delete_as_backspace_; }
+    void toggle_delete_as_backspace();
     void set_apple_keys(const std::string& id);
 
     /**

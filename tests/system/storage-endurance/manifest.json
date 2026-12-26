@@ -1,0 +1,84 @@
+{
+  "id": "storage-endurance",
+  "suite": "endurance",
+  "tags": [
+    "endurance",
+    "system",
+    "disk"
+  ],
+  "platforms": [
+    3
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 420,
+  "completion": "Four write, eject, cold reset and readback rounds in the same IIe session",
+  "inputs": {
+    "boot": {
+      "path": "../../accuracy/arekkusu/memstate/disks/MemState_260731.po",
+      "sha256": "dbe693179523790bf0995f14876d6aff80990298fba9b0763a75a144926dbecd"
+    }
+  },
+  "checks": {
+    "write-1": {
+      "expected": true,
+      "description": "Round 1 \u00b7 Guest writes and whole-image host comparison",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    },
+    "boot-1": {
+      "expected": true,
+      "description": "Round 1 \u00b7 Fresh startup after cold reset",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    },
+    "read-1": {
+      "expected": true,
+      "description": "Round 1 \u00b7 All written blocks match after remount",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    },
+    "write-2": {
+      "expected": true,
+      "description": "Round 2 \u00b7 Guest writes and whole-image host comparison",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    },
+    "boot-2": {
+      "expected": true,
+      "description": "Round 2 \u00b7 Fresh startup after cold reset",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    },
+    "read-2": {
+      "expected": true,
+      "description": "Round 2 \u00b7 All written blocks match after remount",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    },
+    "write-3": {
+      "expected": true,
+      "description": "Round 3 \u00b7 Guest writes and whole-image host comparison",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    },
+    "boot-3": {
+      "expected": true,
+      "description": "Round 3 \u00b7 Fresh startup after cold reset",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    },
+    "read-3": {
+      "expected": true,
+      "description": "Round 3 \u00b7 All written blocks match after remount",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    },
+    "write-4": {
+      "expected": true,
+      "description": "Round 4 \u00b7 Guest writes and whole-image host comparison",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    },
+    "boot-4": {
+      "expected": true,
+      "description": "Round 4 \u00b7 Fresh startup after cold reset",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    },
+    "read-4": {
+      "expected": true,
+      "description": "Round 4 \u00b7 All written blocks match after remount",
+      "source": "Slot 7 block driver status, scratch disk bytes and MemState startup menu"
+    }
+  }
+}

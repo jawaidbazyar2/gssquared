@@ -1,0 +1,16 @@
+{
+  "id": "ssgputexttest",
+  "suite": "video",
+  "tags": [
+    "native",
+    "video",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "ssgputexttest": {"description": "Second Sight GPU Text instructions", "source": "CTest ssgputexttest", "expected": true}
+  }
+}
