@@ -361,6 +361,14 @@ Shaders Galore to move a lot of rendering into GPU:
 
 [X] [Native GS/OS driver for BazFast](BazFastDriver.md)
 
+[ ] P8 /Host support on Windows and Linux
+
+[ ] //c System config
+
+[ ] Phasor card
+
+[ ] virtual memory 816 core
+
 ## V1.x Bug Fixes
 
 [X] debugger single-step video desynchronize
@@ -376,6 +384,8 @@ Shaders Galore to move a lot of rendering into GPU:
 [ ] pass Ensoniq test suite
 
 [ ] pass SWITCHES test suite
+
+[ ] pass Vidmodes and Vidsync test for all main platforms
 
 [X] don't drop trace files all the time
 
