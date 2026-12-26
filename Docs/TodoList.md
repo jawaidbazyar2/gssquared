@@ -16,10 +16,10 @@ From [Roadmap.md](Roadmap.md):
 - [X] Provide flexible AI-drivable binary protocol debugger interface
 
 ### Release 1.0
-- [ ] Fix all known / pending bugs
+- [X] Fix all known / pending bugs
 
 ### Post-1.0
-- [ ] Refactor Mockingboard to use new fixed-point synth
+- [X] Refactor Mockingboard to use new fixed-point synth
 - [ ] Optimize / cache UI elements
 
 ---
@@ -74,7 +74,7 @@ From [Documentation.md](Documentation.md), [AppleIIgs.md](AppleIIgs.md), [AppleI
 
 From [Documentation.md](Documentation.md), [Woz.md](Woz.md), [IWM.md](IWM.md), [DiskII.md](DiskII.md), [DevelopLog.md](DevelopLog.md):
 
-- [ ] WOZ 2.1 support
+- [x] WOZ 2.1 flux track playback (read-only)
 - [X] Respect WOZ bit-timing field (Border Zone disk 2 is very slow)
 - [ ] .nib 13-sector disks (size collision with DOS 3.3 .nib; need better detection)
 - [ ] DOS 3.2 Disk II ROM variant + import conversion for 116K images
@@ -117,9 +117,11 @@ From [DevelopLog.md](DevelopLog.md), [AppleIIgs.md](AppleIIgs.md), [Compatibilit
 - [ ] PAL //e broken (needs more scanlines; garbage/overrun)
 - [ ] Implement PAL timing on GS; re-run irqtest
 - [ ] Test RGB monitor colors
+- [ ] Profile IIgs RGB TEXT40 and TEXT80 against full-screen GR and HGR with mixed mode off. Measure `generate_frame()` separately from total frame time.
+- [ ] Benchmark a 128-entry glyph-row expansion table in `VideoScanGenerator_RGB` to avoid seven conditional foreground/background lookups per character. Verify identical pixels for both text widths, flash, inverse, and alternate characters.
 - [X] Lower Planes: right border offset by 1–2 scanlines ([CompatibilityGS.md](CompatibilityGS.md))
 - [ ] FTA XMAS: slight cycle timing defect on lower-right border
-- [ ] Phosphor persistence effect (multi-texture fade)
+- [X] Phosphor persistence effect (multi-texture fade)
 - [-] VideoScanner asserts so bad state can't crash
 - [X] Clean up leftover `set_full_frame_redraw()` once LS full-frame path is settled
 
@@ -131,16 +133,16 @@ From [Documentation.md](Documentation.md), [MockingboardBugAnalysis.md](Mockingb
 
 - [X] Finish Ensoniq fidelity (SenseiPlay / some demos still imperfect; see also Ensoniq notes)
 - [-] Mockingboard mixer AND-gate (tone+noise) if still using addition ([MockingboardBugAnalysis.md](MockingboardBugAnalysis.md) Bug 5)
-- [ ] Verify other MockingboardBugAnalysis findings are fixed in tree (bipolar mix, silent when both disabled, tone period/duty)
-- [ ] Noise vs tone amplitude balance on Mockingboard
+- [X] Verify other MockingboardBugAnalysis findings are fixed in tree (bipolar mix, silent when both disabled, tone period/duty)
+- [X] Noise vs tone amplitude balance on Mockingboard
 - [X] Mad Effects #2 still wrong (MB interrupt / VBL timing specifics)
 - [X] Speaker output delay
 - [-] Configurable speaker output rate
 - [ ] Mute / drain disk sound-effect queues in Ludicrous Speed (or on ctrl-reset)
-- [ ] Pause / mute audio when emulator window minimized
+- [X] Pause / mute audio when emulator window minimized
 - [X] Chiptunes (Skull Island, Crazy Cycles 2): stop unending warning/spam streams
 - [X] Add Mockingboard cycle hook into `NClockIIgs`
-- [-] Rescue Raiders speech synth (or don't advertise speech chip) ([Compatibility.md](Compatibility.md)) (works on Total Replay, may just be a bad crack)
+- [X] Rescue Raiders speech synth (or don't advertise speech chip) ([Compatibility.md](Compatibility.md)) (works on Total Replay, may just be a bad crack)
  
 ---
 
@@ -211,10 +213,10 @@ From [SCC8530_Serial.md](SCC8530_Serial.md), [Parallel.md](Parallel.md), [Imagew
 
 - [X] Incoming serial handshake (CD / CTS / DSR) — [SerialPortSpec.md](SerialPortSpec.md)
 - [ ] Outgoing DTR/RTS to the host UART (hang up a real modem by dropping DTR)
-- [ ] Clear SCC queues on reset
+- [X] Clear SCC queues on reset
 - [X] Implement "file" serial device (complete path)
 - [X] Print to clipboard serial/parallel device (#165)
-- [ ] ImageWriter II emulation
+- [X] ImageWriter II emulation
 - [X] OSD gizmo when a capture file finishes writing (path toast)
 - [X] Refactor parallel card onto threads; connect to file (ImageWriter later)
 - [X] Parallel: flush/close after inactivity; reopen on write; close on ctrl-reset (via FileDevice)
@@ -241,7 +243,7 @@ From [CPUs.md](CPUs.md), [DevelopLog.md](DevelopLog.md), [Documentation.md](Docu
 - [ ] Check 65c02 vs NMOS differences thoroughly
 - [ ] IIe reset conditions vs Understanding the Apple IIe tables 5.4 and 7.1
 - [X] Bank latch / direct bank `$E1` tests and analysis
-- [ ] MMU SoA + static aligned page table experiment (perf)
+- [X] MMU SoA + static aligned page table experiment (perf)
 - [ ] Address mask + debug OOB warnings on MMU
 - [X] Thunderclock: interrupts, writing clock, more testing
 - [X] Fast accesses for IIgs memory softswitches ([AppleIIgs-Memory.md](AppleIIgs-Memory.md))
@@ -315,7 +317,7 @@ When closing an item, prefer also updating the source doc checkbox (and closing 
 
 ## V1.x Features
 
-The goal of 1.X train features is: only one major feature per release. Slow the Releases to maybe 6 or 4 per year (maybe 4) so I can reduce the time I'm spending on the emulator.
+The goal of 1.X train features is: only one major feature per release. (ok, well I blew that up, lol) Slow the Releases to maybe 6 or 4 per year (maybe 4) so I can reduce the time I'm spending on the emulator.
 
 Shaders Galore to move a lot of rendering into GPU:
 
@@ -325,31 +327,31 @@ Shaders Galore to move a lot of rendering into GPU:
 
     [X] Switch monochrome render to shader and handle phosphor persistence on green/amber/white displays. Implemented as a single GPU history texture: each frame it is faded by a per-color factor (mono_persistence_table) and the new mono frame is max-blended in (PhosphorPersist).
 
-    [ ] SHR Shader to correctly render 14/16mhz pixel dot rate speed shifts
+    [X] SHR Shader to correctly render 14/16mhz pixel dot rate speed shifts
 
-    [ ] IIgs PAL timing mode (50Hz/60Hz switching)
+    [X] IIgs PAL timing mode (50Hz/60Hz switching)
 
     [ ] Bunch of postprocessor shaders (the ones I like!)
 
     [ ] Model unique shadow masks for Composite, RGB, and green screen
 
-[ ] ProDOS 8 host "FST".
+[X] Expose the shared host folder as an AppleShare-style `/HOST` volume in ProDOS 8 through [BazFast 3 MLI interception](ProdosHostFiles.md).
 
-[ ] Implement the new fixed-point mockingboard AY synths
+[X] Implement the new fixed-point mockingboard AY synths
 
-[ ] Auto Updating.
+[x] Auto Updating. Have a notifier that alerts users when there is a new version.
 
 [ ] Get added to AppImage directory with a "correct" ubuntu 22 build.
 
-[x] if debug build display that in title bar
+[X] if debug build display that in title bar
 
-[ ] Mockingboard Speech support
+[X] Mockingboard Speech support
 
 [ ] AppleTini card
 
 [ ] IIgs Virtual Memory: memory protection, paging
 
-[ ] IIgs other foreign language keyboard layouts
+[x] IIgs other foreign language keyboard layouts ([mapping and tests](KeyboardShortcuts.md#apple-iigs-adb))
 
 [ ] IIgs ADB - emulate the microcontroller itself
 
@@ -357,21 +359,25 @@ Shaders Galore to move a lot of rendering into GPU:
 
 [ ] Debug enhancements (see Debugger.md)
 
+[X] [Native GS/OS driver for BazFast](BazFastDriver.md)
+
 ## V1.x Bug Fixes
 
-[ ] debugger single-step video desynchronize
+[X] debugger single-step video desynchronize
 
 [ ] Eliminate some Code Smells (display could use some reorg)
 
-[ ] GS MMU performance improvement by using LUTs instead of tons of IFs.
+[X] GS MMU performance improvement by using LUTs instead of tons of IFs.
 
-[ ] correctly model colorburst change latency
+[X] correctly model colorburst change latency
 
-[ ] pass IWM test suite
+[X] pass IWM test suite (minus a few test cases that are done wrong by iwmtest)
+
+[ ] pass Ensoniq test suite
 
 [ ] pass SWITCHES test suite
 
-[ ] don't drop trace files all the time
+[X] don't drop trace files all the time
 
 ## V1.x Optimizations
 

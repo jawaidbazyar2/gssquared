@@ -2144,9 +2144,9 @@ class SecondSight {
                 if (!display_enabled) {
                     return true;
                 }
-                ensure_a2_text_vga_setup(ds->f_80col);
+                ensure_a2_text_vga_setup(ds->ss.col80);
                 const int text_pitch = fb_pitch > 0 ? fb_pitch
-                    : (ds->f_80col ? VGA_TEXT_FB_PITCH : VGA_TEXT_FB_PITCH_40);
+                    : (ds->ss.col80 ? VGA_TEXT_FB_PITCH : VGA_TEXT_FB_PITCH_40);
                 ss_sync_a2_text_to_vga(a2_ram, frame_buffer + screen_base_addr, text_pitch, ds);
                 render_vga_text_frame(true);
                 return true;
@@ -2304,11 +2304,11 @@ class SecondSight {
                 const bool a2_text = setting && ss_apple2_fullscreen_text(ds);
                 df->addLine("SS Text setting: %d  A2 TEXT gate: %d", setting ? 1 : 0, a2_text ? 1 : 0);
                 if (ds) {
-                    const bool store80 = ds->video_scanner && ds->video_scanner->is_80store();
+                    const bool store80 = ds->ss.store80;
                     const int page =
-                        (!store80 && ds->display_page_num == DISPLAY_PAGE_2) ? 2 : 1;
+                        (!store80 && ds->ss.page == DISPLAY_PAGE_2) ? 2 : 1;
                     df->addLine("A2 80col: %d  80store: %d  page: %d  flash: %d",
-                        ds->f_80col ? 1 : 0,
+                        ds->ss.col80 ? 1 : 0,
                         store80 ? 1 : 0,
                         page,
                         ds->flash_state ? 1 : 0);

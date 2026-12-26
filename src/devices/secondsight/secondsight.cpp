@@ -60,14 +60,17 @@ void init_secondsight(computer_t *computer, SlotType_t slot) {
     computer->mmu->set_C0XX_read_handler(slot_base+0x02, { secondsight_read_02, st });
     computer->mmu->set_C0XX_read_handler(slot_base+0x08, { secondsight_read_08, st });
 
-    computer->video_system->register_frame_processor(1, [st,computer](bool force_full_frame) -> bool {
-        bool ret = st->secondsight->frame();
-        if (ret) {
-            // TODO: clear the main video scan buffer. this is sort of ugly to have here.. big dependency.
-            computer->clock->get_video_scanner()->get_frame_scan()->clear();
-        }
-        return ret;
-    });
+    video_system_t *vs = computer->video_system;
+    if (!vs->outputs.empty() && vs->outputs[0]) {
+        vs->add_layer(*vs->outputs[0], video_layer_mode::exclusive, 1,
+            [st, computer](bool force_full_frame) -> bool {
+                bool ret = st->secondsight->frame();
+                if (ret && !force_full_frame) {
+                    computer->clock->get_video_scanner()->get_frame_scan()->clear();
+                }
+                return ret;
+            });
+    }
 
     computer->register_reset_handler([st](bool cold_start) {
         st->secondsight->reset();

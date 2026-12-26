@@ -28,6 +28,7 @@
 #include <SDL3/SDL_main.h>
 
 #include "gs2.hpp"
+#include "ui/osk/OnScreenKeyboardController.hpp"
 #include "platform-specific/menu.h"
 #include "Module_ID.hpp"
 #include "paths.hpp"
@@ -48,6 +49,7 @@
 #ifndef __EMSCRIPTEN__
 #include "ui/PackFetchModal.hpp"
 #include "platform-specific/HttpsGet.hpp"
+#include "util/UpdateCheck.hpp"
 #endif
 #if defined(__EMSCRIPTEN__)
 #include "platform-specific/emscripten/web_file_dialog.hpp"
@@ -120,12 +122,6 @@ OSD *osd = nullptr;
 void handle_disk_toggle(computer_t *computer, OSD *osd, storage_key_t key);
 
 void handle_single_event(computer_t *computer, cpu_state *cpu, SDL_Event &event) {
-    // Handle disk toggle from menu directly here where osd is accessible
-    if (event.type == gs2_app_values.menu_event_type && event.user.code == MENU_DISK_TOGGLE) {
-        storage_key_t key((uint64_t)(uintptr_t)event.user.data1);
-        handle_disk_toggle(computer, osd, key);
-        return;
-    }
     // check for system "pre" events
     if (computer->sys_event->dispatch(event)) {
         return;
@@ -196,50 +192,6 @@ void frame_appevent(computer_t *computer, cpu_state *cpu) {
     }
 }
 
-/*
- * Update window
- */
-void frame_video_update(computer_t *computer, bool force_full_frame = false) {
-    video_system_t *vs = computer->video_system;
-    display_state_t *ds = (display_state_t *)computer->cached_display_state;
-
-    // Step-into does not run a full frame of scanner ticks during CPU execution.
-    // Advance one video frame here so VBL / QTR / scanline IRQs still fire even if a
-    // higher-weight processor (Second Sight, Videx) skips Apple II rendering.
-    // Ludicrous (N×14M) keeps the scanner hooked and ticks it during execute.
-    if (force_full_frame && ds && ds->video_scanner) {
-        const int n = (int)computer->clock->get_vid_cycles_per_frame();
-        for (int i = 0; i < n; i++) {
-            ds->video_scanner->video_cycle();
-        }
-    }
-
-    vs->update_display(force_full_frame);
-
-    // If the CRT post-process shader is active, composite the offscreen scene
-    // onto the swapchain (through the shader) before the OSD is drawn on top.
-    vs->present_scene();
-
-    // The OSD and its modals/HUD are authored in window-point coordinates (the
-    // OSD lays out against SDL_GetWindowSize, which returns points). On a high-DPI
-    // backbuffer the renderer output is in real pixels, so render the UI through a
-    // points-sized logical presentation to keep its layout correct, then restore
-    // the emulator's "draw in real output pixels" convention (DISABLED).
-    //
-    // The logical size MUST match the point coordinate space the OSD uses; scaling
-    // it by the display scale here would desync the layout and make the UI render
-    // oversized (the STRETCH already maps points onto the full pixel backbuffer).
-    int points_w = 0, points_h = 0;
-    SDL_GetWindowSize(vs->window, &points_w, &points_h);
-    SDL_SetRenderLogicalPresentation(vs->renderer, points_w, points_h,
-        SDL_LOGICAL_PRESENTATION_STRETCH);
-    osd->render();
-    SDL_SetRenderLogicalPresentation(vs->renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
-
-    computer->debug_window->render();
-    vs->present();
-}
-
 #if defined(__EMSCRIPTEN__)
 // Keep SDL_AppIterate on requestAnimationFrame.
 //
@@ -292,14 +244,14 @@ static bool window_has_input_focus(SDL_Window *window) {
     return (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
 }
 
-// The user is still in this app if the emulation window or an open debugger
-// window has input focus. Same rule as display-sleep inhibition.
+// Focus in the keyboard, debugger or any video output counts as in-app focus.
 static bool emulator_or_debugger_focused(computer_t *computer) {
+    if (osk::OnScreenKeyboardController::hasFocus()) return true;
     if (computer == nullptr) {
         return false;
     }
     video_system_t *vs = computer->video_system;
-    if (vs != nullptr && window_has_input_focus(vs->window)) {
+    if (vs != nullptr && vs->any_video_output_focused()) {
         return true;
     }
     if (computer->debug_window != nullptr && computer->debug_window->window_open
@@ -428,6 +380,11 @@ bool run_one_frame(computer_t *computer) {
     }
 
     if (computer->execution_mode == EXEC_PAUSED) {
+#ifndef __EMSCRIPTEN__
+        // Yield between event and debugger polls. The browser already uses RAF.
+        SDL_Delay(16);
+        computer->last_cycle_time = SDL_GetTicksNS();
+#endif
         return true;
     }
 
@@ -454,6 +411,15 @@ bool run_one_frame(computer_t *computer) {
             clock->process_due();
             (cpu->cpun->execute_next)(cpu);
             computer->instructions_left--;
+
+            // A single STEP request may span many frames. Consume each real
+            // frame before the scanner's ring buffer wraps, even with a card
+            // claiming the window. Never present these intermediate frames.
+            if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
+                if (ds && clock->get_video_scanner()) drain_apple_video(ds);
+                clock->next_frame();
+                computer->set_frame_start_cycle();
+            }
         }
         if (had_work && computer->debug_protocol) {
             computer->debug_protocol->emit_stopped_step(computer);
@@ -470,27 +436,17 @@ bool run_one_frame(computer_t *computer) {
         /* Execute Device Frames - 60 fps */
         MEASURE(computer->device_times, computer->device_frame_dispatcher->dispatch());
 
-        /* Emit Video Frame */
-        // set flag to force full frame draw instead of cycle based draw.
-        MEASURE(computer->display_times, frame_video_update(computer, true));
+        // The Apple layer chooses a RAM snapshot or drains real scans up to this stop.
+        MEASURE(computer->display_times, computer->video_system->frame(true));
+        computer->debug_window->render();
 
-        // if we're in stepwise mode, we should increment these only if we got to end of frame.
-        if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
-            if (clock->get_video_scanner() != nullptr) {
-                computer->video_system->update_display(false); // set flag to false to draw with cycle based, and, gobble up frame data.
-            }
-
-            // update frame counters.
-            clock->next_frame();
-            // set next frame cycle time (used for mouse) is at top of frame.
-            computer->set_frame_start_cycle();
-        }
-
-        // sleep for 1/60th second ish, without updating frame counts etc.
+        // Pace debugger repaints without advancing the emulated clock.
         // On the web, RAF paces the loop; blocking here would hang the tab.
 #ifndef __EMSCRIPTEN__
-        uint64_t wakeup_time = computer->last_cycle_time + 16667000;
-        SDL_DelayPrecise(wakeup_time - SDL_GetTicksNS());
+        const uint64_t wakeup_time = computer->last_cycle_time + clock->get_us_per_frame_even();
+        const uint64_t now = SDL_GetTicksNS();
+        if (wakeup_time > now) SDL_DelayPrecise(wakeup_time - now);
+        computer->last_cycle_time = SDL_GetTicksNS();
 #endif
         
     } else if (computer->execution_mode == EXEC_NORMAL) {
@@ -551,9 +507,11 @@ bool run_one_frame(computer_t *computer) {
                     }
                 }
             } else {
+                constexpr int kCpuBatchMax = 128;
                 while (SDL_GetTicksNS() < deadline) {
                     clock->process_due();
-                    (cpu->cpun->execute_next)(cpu);
+                    const int batch = clock->max_safe_batch_insns(kCpuBatchMax);
+                    (cpu->cpun->execute_batch)(cpu, batch);
                     if (clock->get_c14m() >= clock->get_frame_end_c14M()) {
                         clock->next_frame();
                     }
@@ -583,7 +541,8 @@ bool run_one_frame(computer_t *computer) {
 
             /* Emit Video Frame */
             if (computer->execution_mode != EXEC_STEP_INTO) {
-                MEASURE(computer->display_times, frame_video_update(computer));
+                MEASURE(computer->display_times, computer->video_system->frame());
+                computer->debug_window->render();
             }
             computer->frame_status_update();
             computer->last_start_frame_c14m = clock->get_frame_start_c14M();
@@ -631,9 +590,11 @@ bool run_one_frame(computer_t *computer) {
 
             }
         } else { // skip all debug checks if debug window is not open - this may seem repetitious but it saves all kinds of cycles where every cycle counts 
+            constexpr int kCpuBatchMax = 128;
             while (clock->get_c14m() < clock->get_frame_end_c14M()) {
                 clock->process_due();
-                (cpu->cpun->execute_next)(cpu);
+                const int batch = clock->max_safe_batch_insns(kCpuBatchMax);
+                (cpu->cpun->execute_batch)(cpu, batch);
             }
         }
 
@@ -648,7 +609,8 @@ bool run_one_frame(computer_t *computer) {
 
         /* Emit Video Frame */
         if (computer->execution_mode != EXEC_STEP_INTO) {
-            MEASURE(computer->display_times, frame_video_update(computer));
+            MEASURE(computer->display_times, computer->video_system->frame());
+            computer->debug_window->render();
         }
         
         // calculate what sleep-until time should be.
@@ -711,6 +673,7 @@ enum AppPhase {
 
 /* This is "application state" as passed by SDL into the various AppCallbacks routines */
 struct GS2AppState {
+    osk::OnScreenKeyboardController keyboard;
     AppPhase phase = PHASE_SYSTEM_SELECT;
 
     // Parsed from command line (persistent across system-select cycles)
@@ -740,6 +703,7 @@ struct GS2AppState {
     modal_stack pack_fetch_stack;
     std::unique_ptr<PackFetchModal_t> pack_fetch;
     std::string pending_pack_url;
+    UpdateCheck update_check;
 #else
     /** Power-off of an auto-launched pack waits for the Collection PUT. */
     bool web_exit_after_save = false;
@@ -1123,6 +1087,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
         computer->begin_ludicrous_calibration();
     }
     getMenuInterface()->setComputer(computer);
+    state->keyboard.attach(*computer);
 
     //computer->set_cpu(new cpu_state(platform->cpu_type));
 
@@ -1282,6 +1247,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     computer->cpu->cpun = createCPU(platform->cpu_type, (NClock *)nclock);
 
     computer->cpu->core = computer->cpu->cpun.get(); // set the core. Probably need a better set cpu for cpu_state.
+    computer->cpu->trace = SystemSettings::instance().cpu_trace();
     //computer->cpu->core->set_clock(nclock);
 
     // Initialize the slot manager.
@@ -1337,7 +1303,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
         for (const auto& conn : state->loaded_config->connections()) {
             const connection_key_t key = normalize_connection_key(conn.slot, conn.port);
             const connection_device_type_t dtype = connection_device_type_from_string(conn.device);
-            if (!computer->connections->attach(key, dtype, conn.path)) {
+            if (!computer->connections->attach(key, dtype, conn.path, conn.host, conn.tcp_port)) {
                 printf("Warning: connection slot %d device=%s not applied (port not registered?)\n",
                        key.slot, conn.device.c_str());
             }
@@ -1346,6 +1312,11 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     computer->connections->apply_defaults();
 
     osd = new OSD(computer, vs->renderer, vs->window, computer->slot_manager, 1120, 768, state->aa);
+    vs->register_host_overlay([]() {
+        if (osd) {
+            osd->render();
+        }
+    });
 
     // TODO: this should be handled differently. have osd save/restore?
     int error = SDL_SetRenderTarget(vs->renderer, nullptr);
@@ -1354,8 +1325,6 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
         return(1);
     } */
     computer->video_system->set_window_title(system_config->name);
-    
-    computer->video_system->update_display(); // check for events 60 times per second.
 
     if (platform->mmu_type == MMU_MMU_IIGS) {
         //mmu_iigs->set_cpu(computer->cpu); // not needed any more, clock handles it.
@@ -1412,6 +1381,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     if (gs2_app_values.crt_shader_at_boot) {
         vs->set_crt_shader_enabled(true, true);
     }
+    vs->frame();
     state->phase = PHASE_EMULATION;
 }
 
@@ -1797,23 +1767,29 @@ static bool web_bram_dirty(const GS2AppState *state) {
 /*
  * Clean up emulation state and transition to system select or exit.
  */
-void transition_to_shutdown(GS2AppState *state) {
+bool transition_to_shutdown(GS2AppState *state) {
 #ifndef __EMSCRIPTEN__
     clear_pack_fetch(state);
 #endif
     finish_pack_session(state, state->computer);
     computer_t *computer = state->computer;
 
-    // save cpu trace buffer, then exit.
-    // TODO: move this to the trace buffer destructor.
-    std::string tracepath;
-    Paths::calc_docs(tracepath, "gssquared-trace.bin");
-    computer->cpu->trace_buffer->save_to_file(tracepath);
+    // save cpu trace buffer if enabled, then exit.
+    if (SystemSettings::instance().save_trace_on_exit()
+        && computer->cpu != nullptr && computer->cpu->trace_buffer != nullptr) {
+        std::string tracepath;
+        Paths::calc_docs(tracepath, "gssquared-trace.bin");
+        computer->cpu->trace_buffer->save_to_file(tracepath);
+    }
 
     // deallocate stuff.
+    if (computer && computer->video_system) {
+        computer->video_system->clear_host_overlays();
+    }
     delete osd;
     osd = nullptr;
 
+    state->keyboard.detach();
     platform_info *platform = computer->platform;
     getMenuInterface()->setComputer(nullptr);
     computer->set_system_config(nullptr);
@@ -1851,6 +1827,7 @@ void transition_to_shutdown(GS2AppState *state) {
 
     // Recreate AssetAtlas with the new renderer
     state->aa = new AssetAtlas_t(vs->renderer, "img/atlas.png");
+    if (!state->aa->is_valid()) return false;
     state->aa->set_elements(MainAtlas_count, asset_rects);
 
     state->select_system = new SelectSystem(vs, state->aa);
@@ -1869,6 +1846,7 @@ void transition_to_shutdown(GS2AppState *state) {
     state->persist_config.reset();
     state->disks_to_mount.clear();
     state->auto_launched = false;
+    return true;
 }
 
 #ifndef __EMSCRIPTEN__
@@ -1985,6 +1963,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_COPYRIGHT_STRING, "Copyright 2025-2026 by Jawaid Bazyar");
     SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_CREATOR_STRING, "Jawaid Bazyar");
     SDL_SetAppMetadataProperty(SDL_PROP_APP_METADATA_URL_STRING, "https://github.com/jawaidbazyar/gssquared");
+    // SDL_AppEvent handles the primary close explicitly, even with other
+    // windows open. Suppress SDL's second quit when it is the last window.
+    SDL_SetHintWithPriority(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0", SDL_HINT_OVERRIDE);
     // for the scrollback in the debugger.
     SDL_SetHint(SDL_HINT_MAC_SCROLL_MOMENTUM, "1");
 
@@ -2009,14 +1990,11 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     };
 
     if (isatty(fileno(stdin)) || argc > 1) {
-        // argc>1: scripted/CLI launch (often no TTY) still needs program-files
-        // resource paths (…/resources/) so fonts and ROMs resolve.
         gs2_app_values.console_mode = true;
     }
-    Paths::initialize(gs2_app_values.console_mode);
+    Paths::initialize();
 
-    gs2_app_values.base_path = get_base_path(gs2_app_values.console_mode);
-    printf("base_path: %s\n", gs2_app_values.base_path.c_str());
+    printf("base_path: %s\n", Paths::resource("").c_str());
     gs2_app_values.pref_path = get_pref_path();
     printf("pref_path: %s\n", gs2_app_values.pref_path.c_str());
 
@@ -2151,6 +2129,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     }
 
     gs2_app_values.menu_event_type = SDL_RegisterEvents(1);
+    osk::OnScreenKeyboardController::initialize();
 
     // Debug print mounted media
     std::cout << "Mounted Media (" << state->disks_to_mount.size() << " disks):" << std::endl;
@@ -2178,6 +2157,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
     initMenu(vs->window);
 
     state->aa = new AssetAtlas_t(vs->renderer, "img/atlas.png");
+    if (!state->aa->is_valid()) {
+        *appstate = state; // SDL_AppQuit releases the partially initialized application.
+        return SDL_APP_FAILURE;
+    }
     state->aa->set_elements(MainAtlas_count, asset_rects);
 
     state->select_system = new SelectSystem(vs, state->aa);
@@ -2243,6 +2226,27 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
 SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
     GS2AppState *state = (GS2AppState *)appstate;
 
+    // The primary window also hosts the selector and editor. Use each
+    // phase's normal quit flow and leave auxiliary closes to their owners.
+    SDL_Event quit;
+    if (event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && state && state->computer) {
+        auto *video = state->computer->video_system;
+        if (video && video->window && event->window.windowID == SDL_GetWindowID(video->window)) {
+            quit = {};
+            quit.type = SDL_EVENT_QUIT;
+            quit.quit.timestamp = event->window.timestamp;
+            event = &quit;
+        }
+    }
+
+    if (state && state->phase == PHASE_EMULATION) {
+        if (event->type == gs2_app_values.menu_event_type && event->user.code == MENU_TOGGLE_OSK) {
+            state->keyboard.toggle();
+            return SDL_APP_CONTINUE;
+        }
+        if (state->keyboard.handleEvent(*event)) return SDL_APP_CONTINUE;
+    }
+
     // Let the platform menu consume the event first (Linux hamburger/right-click)
     if (handleMenuEvent(event)) return SDL_APP_CONTINUE;
 
@@ -2250,6 +2254,13 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
         BlankDiskType blank_type;
         if (blank_disk_type_from_menu(event->user.code, &blank_type)) {
             begin_new_disk_image(state, blank_type);
+            return SDL_APP_CONTINUE;
+        }
+        if (event->user.code == MENU_DISK_TOGGLE) {
+            std::unique_ptr<storage_key_t> key(static_cast<storage_key_t *>(event->user.data1));
+            if (key && state->phase == PHASE_EMULATION && state->computer) {
+                handle_disk_toggle(state->computer, osd, *key);
+            }
             return SDL_APP_CONTINUE;
         }
     }
@@ -2316,10 +2327,6 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event) {
         }
         handle_single_event(computer, cpu, *event);
 
-        // handled in computer now
-        /* if (event->type == SDL_EVENT_QUIT) {
-            cpu->halt = HLT_USER;
-        } */
         return SDL_APP_CONTINUE;
     }
 
@@ -2439,7 +2446,7 @@ static void update_display_sleep(GS2AppState *state) {
 
 #ifndef __EMSCRIPTEN__
 // Freeze the guest while the main window is minimized when the user opted in.
-// A focused debugger window still counts as being in the app.
+// A focused secondary video output or debugger window still counts as being in the app.
 static bool should_pause_for_minimize(computer_t *computer) {
     if (computer == nullptr || !SystemSettings::instance().pause_when_minimized()) {
         return false;
@@ -2449,6 +2456,9 @@ static bool should_pause_for_minimize(computer_t *computer) {
         return false;
     }
     if ((SDL_GetWindowFlags(vs->window) & SDL_WINDOW_MINIMIZED) == 0) {
+        return false;
+    }
+    if (osk::OnScreenKeyboardController::hasFocus() || vs->any_video_output_focused()) {
         return false;
     }
     if (computer->debug_window != nullptr && computer->debug_window->window_open
@@ -2465,7 +2475,8 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
 #if defined(__EMSCRIPTEN__)
     poll_web_collection_put(state);
     if (state->web_exit_after_save && !web_collection_busy()) {
-        if (state->computer != nullptr && state->computer->cpu != nullptr
+        if (SystemSettings::instance().save_trace_on_exit()
+            && state->computer != nullptr && state->computer->cpu != nullptr
             && state->computer->cpu->trace_buffer != nullptr) {
             std::string tracepath;
             Paths::calc_docs(tracepath, "gssquared-trace.bin");
@@ -2512,6 +2523,11 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
                 finish_pack_fetch(state);
                 return SDL_APP_CONTINUE;
             }
+        }
+        state->update_check.start();
+        state->update_check.poll();
+        if (state->update_check.available()) {
+            state->select_system->set_update_visible(true);
         }
 #endif
         if (state->select_system->update()) {
@@ -2629,6 +2645,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
         computer_t *computer = state->computer;
 
 #ifndef __EMSCRIPTEN__
+        state->keyboard.refresh();
         // Opt-in: don't run the guest while minimized. SDL_AppIterate otherwise
         // spins, and a bare pause return would peg a core. Leave execution_mode
         // alone so a manual pause or debugger step is still there on restore.
@@ -2667,7 +2684,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
                 const std::string path = std::move(state->pending_config_path);
                 state->pending_config_path.clear();
                 state->switch_after_halt = false;
-                transition_to_shutdown(state);
+                if (!transition_to_shutdown(state)) return SDL_APP_FAILURE;
                 std::string error;
                 if (!launch_config_and_emulate(state, path, true, error)) {
                     std::string diag = "Failed to load system config '" + path + "':\n" + error;
@@ -2689,12 +2706,15 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
                     return SDL_APP_CONTINUE;
                 }
 #endif
-                std::string tracepath;
-                Paths::calc_docs(tracepath, "gssquared-trace.bin");
-                computer->cpu->trace_buffer->save_to_file(tracepath);
+                if (SystemSettings::instance().save_trace_on_exit()
+                    && computer->cpu != nullptr && computer->cpu->trace_buffer != nullptr) {
+                    std::string tracepath;
+                    Paths::calc_docs(tracepath, "gssquared-trace.bin");
+                    computer->cpu->trace_buffer->save_to_file(tracepath);
+                }
                 return SDL_APP_SUCCESS;
             }
-            transition_to_shutdown(state);
+            if (!transition_to_shutdown(state)) return SDL_APP_FAILURE;
         }
         return SDL_APP_CONTINUE;
     }
@@ -2710,6 +2730,7 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result) {
 #endif
     if (!state) return;
 
+    state->keyboard.detach();
     // Stop the debug protocol thread before tearing down computer/SDL objects;
     // otherwise the bridge thread can race AppQuit and trip SDL object asserts.
     if (state->debug_protocol) {
@@ -2723,6 +2744,9 @@ void SDL_AppQuit(void *appstate, SDL_AppResult result) {
 #ifndef __EMSCRIPTEN__
     clear_pack_fetch(state);
 #endif
+    if (state->computer && state->computer->video_system) {
+        state->computer->video_system->clear_host_overlays();
+    }
     if (osd) {
         delete osd;
         osd = nullptr;

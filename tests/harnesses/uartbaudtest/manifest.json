@@ -1,0 +1,17 @@
+{
+  "id": "uartbaudtest",
+  "suite": "devices",
+  "tags": [
+    "native",
+    "devices",
+    "timing",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "uartbaudtest": {"description": "SCC and ACIA receive pacing", "source": "CTest uartbaudtest", "expected": true}
+  }
+}

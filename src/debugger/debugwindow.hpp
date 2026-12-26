@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 
+class Button_t;
 struct computer_t;
 struct video_system_t;
 
@@ -51,7 +52,9 @@ struct debug_window_t {
     UIContext ui_ctx;
     int font_line_height = 14;
     std::vector<Container_t *> containers;
-    Container_t *tab_container, *step_container;
+    Container_t *tab_container;
+    WrapContainer_t *step_container;
+    Button_t *scanner_button = nullptr;
     WrapContainer_t *debug_display_container = nullptr;
     WrapContainer_t *video_preset_container_ = nullptr;
     Container_t *video_controls_container_ = nullptr;

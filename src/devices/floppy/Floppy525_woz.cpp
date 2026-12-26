@@ -46,9 +46,8 @@ bool Floppy525_woz::mount(uint64_t key, media_descriptor *media) {
     }
 
     int hi_quarter = -1;
-    const uint8_t *tmap = woz.image().tmap;
     for (int q = 0; q < 160; ++q) {
-        if (tmap[q] != 0xFF) {
+        if (woz.image().track_index(q) != 0xFF) {
             hi_quarter = q;
         }
     }
@@ -144,7 +143,7 @@ constexpr int8_t kDetentFromPhases[16] = {
 } // namespace
 
 void Floppy525_woz::update_track() {
-    int8_t cur_track = track;
+    int16_t cur_track = track;
     int8_t cur_phase = (cur_track % 8);
 
     const unsigned phase_bits =
@@ -184,14 +183,10 @@ Woz_Nibblizer* Floppy525_woz::make_nibblizer(media_descriptor *media) {
     return new Woz_Nibblizer_525();
 }
 
-// Fallback if the image has no allocated tracks yet. 51150 bits is a
-// typical 5.25" revolution (~4 µs cells at a slightly under-300 RPM spin).
-static constexpr uint32_t kTypical525BitsAt300Rpm = 51150;
-
 // Use the longer of the nearest allocated tracks on either side of `quarter`
 // so a newly written half-track matches the source disk's revolution length
-// instead of the 51150-bit fallback.
-static uint32_t bit_count_from_nearest_tracks(const woz_image_t &img, int quarter) {
+// when possible.
+static uint32_t bit_count_from_nearest_tracks(const woz_image_t &img, int quarter, uint64_t base_rate) {
     uint32_t left_bits = 0;
     uint32_t right_bits = 0;
     for (int q = quarter - 1; q >= 0; --q) {
@@ -207,7 +202,9 @@ static uint32_t bit_count_from_nearest_tracks(const woz_image_t &img, int quarte
         break;
     }
     const uint32_t bits = std::max(left_bits, right_bits);
-    return bits ? bits : kTypical525BitsAt300Rpm;
+    // A blank disk has no recorded bit timing yet. At 300 RPM the
+    // synchronous writer shifts one cell per four base cycles for 1/5 s.
+    return bits ? bits : (base_rate + 10) / 20;
 }
 
 void Floppy525_woz::write_pulse(uint8_t bit) {
@@ -215,7 +212,7 @@ void Floppy525_woz::write_pulse(uint8_t bit) {
         woz_image_t &img = woz.image();
         if (track >= 0 && track < 160 && img.tracks.size() < 160) {
             woz_track_t trk;
-            trk.bit_count = bit_count_from_nearest_tracks(img, track);
+            trk.bit_count = bit_count_from_nearest_tracks(img, track, clock->get_vid_cycles_per_second());
             trk.bits.assign((trk.bit_count + 7) / 8, 0);
             img.tmap[track] = static_cast<uint8_t>(img.tracks.size());
             img.tracks.push_back(std::move(trk));

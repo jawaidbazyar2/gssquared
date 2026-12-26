@@ -19,8 +19,8 @@ engines) in two phases:
   phase 2 (web build, hosts without Metal / D3D12 / Vulkan, software rendering).
 - **Phase 2: GPU decoder.** A fragment shader replaces `NTSC560::render` and
   `Monochrome560::render` when the SDL GPU renderer is active. The phase 1
-  buffer is uploaded as-is (~15 KB) instead of the full 910×263 RGBA texture
-  (957 KB).
+  buffer is uploaded as-is (~15 KB) instead of the full 1040×263 RGBA texture
+  (1.09 MB).
 
 Phase 1 stands on its own and is a prerequisite for phase 2. The packed layout
 and the display geometry below are shared by both.
@@ -36,7 +36,7 @@ they write colors straight into `frame_vsg`.
    That is a 560×192 bitstream, one byte (0/1) per dot, plus a per-line
    `color_mode_t` (colorburst, phase_offset). Mixed mode is already resolved here.
 3. `NTSC560::render()` (or `Monochrome560::render()`) converts each line to RGBA
-   and writes it into `frame_vsg`, a 910×263 streaming `SDL_Texture`, at row
+   and writes it into `frame_vsg`, a 1040×263 streaming `SDL_Texture`, at row
    `y+35`, starting at column `168 - 7*shift_enabled`. `NTSC560` rebuilds a
    15-bit window from the bytes with a shift register and looks it up in `g_hgr_LUT`.
 4. `update_display_apple2_cycle()` locks and unlocks `frame_vsg` around step 2-3.
@@ -55,6 +55,10 @@ memory bandwidth is not the cost. The cost is instruction count: 14 stores per
 screen byte in step 2, then one load and a shift-register step per dot in step 3.
 
 ## Display geometry (shared)
+
+`FrameVSG` reserves 65 cycles × 16 dots = 1040 pixels per row, including
+blanking. A legacy line still uses 65 × 14 = 910 pixels. The extra storage
+keeps a full IIgs SHR line within its row without changing the visible crop.
 
 Each line is 560 dots, but the visible display area is not always 560 dots
 wide. It depends on the platform:
@@ -81,7 +85,7 @@ Both phases work in **display coordinates**, with one per-platform value `shift`
 | IIgs | 0 | 168..727 | 560 |
 
 - Region: columns `[168 - shift, 168 + 560)`, rows `[35, 35+192)` of the
-  910×263 frame texture. Display column `c` is 0-based within the region.
+  1040×263 frame texture. Display column `c` is 0-based within the region.
 - Each line occupies dots `[line_start, line_start + 560)`, where
   `line_start = (shift == 7 && phase_offset == 0) ? 7 : 0`. On the IIe,
   40-column lines start at 7 and 80-column lines at 0. On II Plus and IIgs every
@@ -239,7 +243,7 @@ generator already clears colorburst for those lines.
 
 - **Old vs new output:** render the same scan streams through the current
   pipeline (byte frame → `NTSC560` / `Monochrome560`) and the new one, and
-  compare the full 910×263 output. They must be identical. Cover every mode
+  compare the full 1040×263 output. They must be identical. Cover every mode
   (TEXT40 with flash and inverse, TEXT80, LORES, LORES_7M, DLORES, HIRES with
   and without the delay bit, HIRES_NOSHIFT, DHIRES), mixed mode, and IIe screens
   mixing 40- and 80-column lines. Run both engines.
@@ -265,11 +269,11 @@ the phase 1 CPU decoders.
 - **Shader source and build.** `assets/shaders/ntsc.frag.hlsl` is SDL3-convention
   HLSL (same register spaces and PSInput as `crt.frag.hlsl`).
   `scripts/compile_shaders_macos.sh` compiles it HLSL → SPIR-V (glslang) → MSL
-  (spirv-cross) and writes the committed `ntsc.frag.metal`. That is the only
-  backend built today. DXIL and SPIR-V will also come from the HLSL (DXC or a
-  shader cross-compiler service), not from GLSL as the deliverables list below
-  says. Without `ntsc.frag.dxil` / `.spv`, Windows and Linux fall back to the
-  CPU decoders automatically.
+  (spirv-cross) and writes the committed `ntsc.frag.metal`. `scripts/compile_crt_shader.sh`
+  compiles the same HLSL to `ntsc.frag.dxil` and `ntsc.frag.spv` (and the same
+  for `gscomposite`). The HLSL already uses the post-shadercross interpolant
+  semantics, so the script calls DXC directly. Without those blobs, Windows and
+  Linux fall back to the CPU decoders automatically.
 - **YIQ weights plus matrix, not `Wrgb`.** The uniforms are the YIQ weights
   `w[phase][tap]` (60 `float4`) and the decoder matrix rows `m[3]`. The shader
   sums YIQ over the lit taps in the same order as the CPU, then applies `m`,
@@ -291,7 +295,7 @@ the phase 1 CPU decoders.
   the integration below in `decode()`. `video_system_t` creates it at startup
   (`get_ntsc_gpu()` is null when unavailable). The generator's renderer on the
   GPU path is `PackedOnly`, a no-op `Render`. `display_state_t::frame_ntsc` is
-  the 910×263 target.
+  the 1040×263 target.
 - **Override.** `--ntsc-cpu` forces the CPU decoders even when the shader is available.
 - **IIgs composite border.** `frame_ntsc` is cleared to black outside the
   decoded region every frame, so the IIgs border is black in the composite and
@@ -429,7 +433,7 @@ New pieces:
 
 - **`video_system_t`**: `ntsc_shader` / `ntsc_state`, created next to `crt_state`
   in the same way: `SDL_CreateGPURenderState` with the fragment shader and one
-  uniform slot. Also `ntsc_bits` (19×192 streaming) and `frame_ntsc` (910×263,
+  uniform slot. Also `ntsc_bits` (19×192 streaming) and `frame_ntsc` (1040×263,
   `SDL_TEXTUREACCESS_TARGET`, blend mode none).
 - **`NTSC560GPU : Render`**: replaces both `NTSC560` and `Monochrome560` on the
   GPU path. `render()` does no decoding: it hands the packed frame to the upload
@@ -446,7 +450,7 @@ GPU path available:
 1. Select `NTSC560GPU` as the renderer, with `force_mono` off for
    `DM_ENGINE_NTSC` and on for `DM_ENGINE_MONO`.
 2. **Do not** `frame_vsg->open()/close()`. `VideoScanGenerator_Comp` only touches
-   `frame_vsg` through `render`, so skipping the lock removes the 957 KB upload.
+   `frame_vsg` through `render`, so skipping the lock removes the 1.09 MB upload.
 3. `generate_frame(scanbuf)`, which fills the packed frame.
 4. `SDL_UpdateTexture(ntsc_bits, …)` from the packed frame; update `ntsc_state`
    uniforms (`Wrgb`, region origin, `black_padding`, `force_mono`).
@@ -799,7 +803,7 @@ history + glow × 0.15. The result smeared text vertically:
 ### Design
 
 - **Persistence stays at source resolution.** It is a temporal effect, one value
-  per phosphor dot, so it belongs on the 910x263 texture (`PhosphorPersist`).
+  per phosphor dot, so it belongs on the 1040×263 texture (`PhosphorPersist`).
 - **Glow runs in screen space, after scaling.** Halation is light scattering in
   the faceplate glass, with a fixed physical radius, so define the radius in
   output pixels (for example, a fraction of the output height). It also comes

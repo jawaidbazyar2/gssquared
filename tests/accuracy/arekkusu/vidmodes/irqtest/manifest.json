@@ -1,0 +1,61 @@
+{
+  "id": "irqtest",
+  "suite": "arekkusu",
+  "version": "260421",
+  "scoring": "1",
+  "tags": [
+    "vidmodes",
+    "accuracy",
+    "irqtest"
+  ],
+  "platforms": [
+    5,
+    6
+  ],
+  "timeout": 150,
+  "completion": "IRQTEST displays all verdicts and returns to BASIC",
+  "inputs": {
+    "boot": {
+      "path": "../disks/VidModes_260421.po",
+      "sha256": "c71c5e0cff2708c804580404ab6b1b981b90f91c4b0d107f54544a138a844bba",
+      "writable": false
+    }
+  },
+  "checks": {
+    "softswitches": {
+      "description": "Interrupt softswitches",
+      "source": "IRQTEST BASIC lines 35–83",
+      "expected": "PASS"
+    },
+    "counters": {
+      "description": "Mega II counters",
+      "source": "IRQTEST BASIC lines 35–83",
+      "expected": "PASS"
+    },
+    "interact": {
+      "description": "Interrupt interactions",
+      "source": "IRQTEST BASIC lines 35–83",
+      "expected": "PASS"
+    },
+    "scb": {
+      "description": "Scan line interrupts",
+      "source": "IRQTEST BASIC lines 35–83",
+      "expected": "PASS"
+    },
+    "vbl": {
+      "description": "Vertical blank interrupts",
+      "source": "IRQTEST BASIC lines 35–83",
+      "expected": "PASS"
+    },
+    "qtr": {
+      "description": "Quarter-second interrupts",
+      "source": "IRQTEST BASIC lines 35–83",
+      "expected": "PASS"
+    },
+    "sec": {
+      "description": "One-second interrupts",
+      "source": "IRQTEST BASIC lines 35–83",
+      "expected": "PASS"
+    }
+  }
+}

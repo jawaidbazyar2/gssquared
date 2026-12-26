@@ -12837,3 +12837,133 @@ B) write to E1/2001, notice bank latch is off, redirect to E0/, not linearize
 The HWRef doesn't say, but the hardware actually does B)
 
 ok, double checked and we already work that way.
+
+## Nov 17, 2026
+
+well wow a lot has happened. the mmu refactors were done, test cleanly. There are outstanding IWM and Ensoniq tests failing, that need fixin. I guess I can do that last bit before the 1.1 release.
+
+I don't know if I want to bundle gs2print in the main package. it's easy enough to grab and install if someone's using KEGS etc. Link to it? Unsure! Stew on this.
+
+## Nov 25, 2026
+
+I took a stab at attempting to walk memory management data structures as a way of finding out when programs write outside their own memory.
+It's slow, really slow. the Walks are probably really complex. And I was not able to see ssview write over GS/OS (viewing JPG seems fine, but GIF is broken and tends to break the system and cause the open file dialog to no longer work, message checker to flash purple border, or worse). I think a similar idea works better in goldengate because he is not doing that, he's just checking guard areas around the code; and, most of the meat of that OS is in C paravirtual and the only thing running in the emulator is the user's relatively simple shell programs.
+
+So, failure #1! There is rarely success before you've failed a few times.
+
+This is in branch 1.2/debugmemory
+
+I also did a lot of work on the proper paging/vm mmu.
+
+## Nov 27, 2026
+
+The memory test stuff is so very slow. Aside from the fact that it isn't super useful right now.
+
+OK, so what if we partially paravirtualize the memory manager. Instead of walking the tree in-memory (which is the really, really slow part), we modify it so register via PV each memory allocation/modification. We'd have to note allocate, deallocate, and change size (which might cause moves!)
+
+BST (Balanced Search Tree) is the typical choice for non-overlapping ranges, since for each ADDR there will only be 0 or 1 nodes that match. Then search time will average O(log n) which should be way better. It will also not be reading individual bytes and nonsense all the time from inside the VM.
+
+So let's say we have an init that on startup, reads and posts all existing MM handles. Then going forward we track changes.
+
+We'll LDA/LDX the handle's address, then WDM $F0. Then the PV routine will read the handle structure and store it in the tree. For update handle, same thing, LDA/LDX and WDM $F1. To delete a handle, LDA/LDX WDM $F2. Then these will NOP.
+
+I'll need both the tree-by-address, and also a tree-by-handle?
+
+A further optimization: keep track of the "last opcode" node, and "last data" node. if the next opcode is in the same range as the previous opcode, we'll have a gigantic performance win here. (And of course this will almost always be the case). Same with the data.
+Does MM keep free blocks in its list too? or is it just gaps. if it's gaps, record a fake gap record for this check.
+
+handle - this is the unique ID
+start
+end
+ownerid
+
+NewHandle
+ReAllocHandle
+RestoreHandle
+DisposeHandle
+PurgeHandle
+PurgeAll
+SetHandleSize
+
+What if one mode is flag access to unowned memory.
+
+## Nov 28, 2026
+
+ahh. a much more effective means presented itself.
+1. PV - we detect whenever a memory manager call is made, and when that happens, we walk and cache the whole memory manager in-memory data.
+2. Then we can walk it super-fast. Loses no performance up to at least 7mhz.
+
+## Dec 4, 2026
+
+lots of CPU optimizations! This wasn't really my plan, but, there is this crazy 2 line applesoft program that draws a thanksgiving turkey in hires (how???? no clue!) and it's very slow with tons of math. KEGS runs it at around 850MHz which was about 6x what GS2 was doing. So I got mad and started thinking about how to optimize the CPU.
+
+The method has been to have Clod dump the assembly output of the compiler; make an improvement, then iterate to next thing that seems to cause a lot of ASM instructions.
+
+--
+detailed summary:
+
+On 1.2/cpuperf (14 commits vs main), the CPU core was rewritten so it can run many instructions without bouncing through virtual calls and memory. The five biggest wins:
+
+1. Batched execution instead of one instruction per virtual call
+
+The old path paid two virtual dispatches plus an E/M/X mode check on every instruction. execute_batch_core now runs a while (rem > 0) loop inside one core, and the 65816 dispatcher only re-indexes the five E/M/X cores on an actual mode change. The emulator loop in gs2.cpp feeds that with max_safe_batch_insns (up to 128), so video/clock events still fire on time without one-instruction round trips.
+
+2. Architectural registers live in host registers for the batch
+
+A/X/Y/PC/P/SP/D/DB/PB are snapshotted into a local Regs struct at batch entry and written back on exit. Combined with a const BusCtx* that never aliases those fields, the compiler can keep guest state in host registers across instructions instead of reloading cpu_state* after every mmu->read() / clock->incr_cycles(). Later work specialized Registers_M8_X8 vs M16_X16 so unused high bytes do not occupy extra registers, and packed P as a byte with bitwise ops after C++ bitfield unions blocked that.
+
+3. Two-slot contiguous range cache for fetch and data reads
+
+fetch_pc and bus_read no longer call virtual mmu->read() on the hit path. They subtract against a cached guest range and load from a host pointer (off = addr - base; if (off < len) return ptr[off]). Two slots avoid ping-pong between RAM and ROM / bank 0 and bank 2. An MMU epoch invalidates the cache on map changes. IIgs shadowed RAM banks now return real host pointers, so typical IIgs code actually hits. Misses and I/O are GS2_COLD so they stay out of the inlined hot path.
+
+4. Local cycle down-counter and lazy IRQ pipe
+
+Every bus cycle used to do a virtual clock->incr_cycles() plus an irq_pipe shift. The hot path is now --r.fast_cycles_rem, with a rare slow tick only on wrap or $Cxxx I/O. The two-cycle IRQ pipeline is materialized at instruction boundaries (or when I / irq_asserted changes), not on every cycle. NClock keeps that down-counter next to the CPU rail to cut register pressure.
+
+5. Compile-time specialization of the hot path
+
+The five 65816 cores are selected by an E/M/X index instead of branching on flags. e_mode is if constexpr, so emulation vs native wrapping is compiled out per core. TraceTraits compiles TRACE stores out of the web/perf cores so disabled tracing is not still writing trace_entry every instruction. Together with the packed P and per-width Regs layouts, the inner loop loses a lot of runtime branches and extra stores.
+
+Supporting work on the branch (harness, run-cpu-tests, core-size reporting) did not itself make the CPU faster; it made these changes measurable. One experiment — inlining the clock increment into the core — blew the inlining budget and was walked back. Ludicrous-speed calibration now hunts a higher cpu_per_14m (cap raised to 50) so the core wins show up as higher free-run MHz.
+--
+
+I removed the IRQ pipe thing, which did get us up to 650MHz, because while it was quite effective at removing code and shrinking the core sizes, it was ugly. It was an uncharacteristic miss by Neon.
+
+So other things that still need to be investigated:
+
+irqpipe - the key insight was we were updating this thing all the time even though it is rarely checked. So change the recording to be much cheaper - by storing cycle-of-irq-status-change 
+
+try a cycle-by-cycle switch. Instead of switch (opcode), do switch (opcode<<3+instruction_cycle). (This is in a super-simplified test harness on lappy where I'm experimenting with different architectures).
+
+"write caching" - cache 2 mmu ranges like we do for read/fetch.
+
+regarding the caching: the overall algorithm is good. on GS, however, it needs to allow ROM caching (right now it does not). check to see if it is also
+
+## Dec 13, 2026
+
+So, I just did some timing/clocking fixes to make colorsbydeluxe work. This causes kernkompetenz to fail - overall some code is a little slower than it used to be, hence KK issue. However, KK uses 50Hz so we need to implement PAL timing on the GS.
+
+Did that. Arekkusu IRQTest passes one more test, the QTR second, which used to fail before due to missing PAL. It's still failing the one sec interrupt.
+
+[ ] there's a weird bug where when we set higher gs cpu speeds the ensoniq filtering seems to change!
+
+fixed a bug where pause mode would burn 100% cpu.
+
+[ ] debugger bug:
+```
+The debugger has a separate execution path in run_one_frame() when execution_mode == EXEC_STEP_INTO.
+Even when no instructions are requested, it repeatedly:
+Processes events and device frame handlers.
+Generates an entire video frame.
+Renders the emulator and debugger windows.
+Attempts to sleep until the next frame deadline.
+The problem is that the deadline never advances.
+```
+
+[ ] implement the GS RGB monitor PLL 14<->16 shift shader. That may be some work ;-)
+
+Time to fix the single-step debug thing - we do NOT want to consume frames via the video scanner in debugger.
+
+[ ] implement a GS shader to smooth 640-mode dithering. could be a post-process?
+
+[ ] ensoniq bug fixes and particularly the volume levels fix

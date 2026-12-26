@@ -1,0 +1,284 @@
+{
+  "woz-01": {
+    "title": "Blazing Paddles (Baudville)",
+    "milestone": "Blazing Paddles input device selector. Pressing Return in a separate run reached the drawing tools.",
+    "sha256": "5652d2a7e1a25804b6dc949c4f5b7c99b6f567f4836c12dc7dbd83045bd5121c"
+  },
+  "woz-02": {
+    "title": "Bouncing Kamungas - Disk 1, Side A",
+    "milestone": "Bouncing Kamungas animated title and Penguin Software logo.",
+    "sha256": "cf9c397a45115aaa4852f9c82e6b045b3631ec554947bec554f7212bc8fbb87a"
+  },
+  "woz-03": {
+    "title": "Commando - Disk 1, Side A",
+    "milestone": "Commando joystick or keyboard selection.",
+    "sha256": "00e8d97ae6ed6d0d7ce5e71fedca26fc5d5a7ab6097110d0542eafb88c350707"
+  },
+  "woz-04": {
+    "title": "Crisis Mountain - Disk 1, Side A",
+    "milestone": "Crisis Mountain credits followed by the animated title.",
+    "sha256": "e3a51d61fbe80bb1600639cbf089faf216c8ad37d98918d6016412925ca5868e"
+  },
+  "woz-05": {
+    "title": "DOS 3.2 System Master",
+    "milestone": "Apple ][ banner with the drive still reading track 0 after roughly 48 seconds. In a separate run, BRUN BOOT13 from the matching DOS 3.3 System Master loaded DOS 3.2 and reached the > prompt.",
+    "sha256": "8b585d76a575ad3819963f2852653fc1ae8413d576b5bce30b37020393ebe225"
+  },
+  "woz-06": {
+    "title": "DOS 3.3 System Master",
+    "milestone": "DOS 3.3 System Master loaded Integer BASIC and reached the ] prompt.",
+    "sha256": "41e04a262f26246878d6c7b440cdd0a37323c41e3515da846966bc982d4398df"
+  },
+  "woz-07": {
+    "title": "Dino Eggs - Disk 1, Side A",
+    "milestone": "Dino Eggs title and high scores.",
+    "sha256": "01bd621db074db8062072ead5e5742e038e4bb3530caf362e61a15b4685e7b20"
+  },
+  "woz-08": {
+    "title": "First Math Adventures - Understanding Word Problems",
+    "milestone": "First Math Adventures title with Understanding Word Problems subtitle.",
+    "sha256": "81120e8346a2bd863407028ddae74c5014bf5a9c784459b597aefa1147a88ff4"
+  },
+  "woz-09": {
+    "title": "Hard Hat Mack - Disk 1, Side A",
+    "milestone": "Hard Hat Mack title and character lineup.",
+    "sha256": "056d3c12c572be11f82cdec2121ec6778776bd027e531aa50943457843bd7839"
+  },
+  "woz-10": {
+    "title": "Miner 2049er II - Disk 1, Side A",
+    "milestone": "Miner II title and credits.",
+    "sha256": "dc50302ad2a81278f420011243915e0b3ea9fb3b425a064737c0149f60bee926"
+  },
+  "woz-11": {
+    "title": "Planetfall - Disk 1, Side A",
+    "milestone": "Planetfall asks whether to use an 80-column display.",
+    "sha256": "e0105c40bfd50d901178844689a44cfb16f56d3430bda36ceefab80dde60f899"
+  },
+  "woz-12": {
+    "title": "Rescue Raiders - Disk 1, Side B",
+    "milestone": "Rescue Raiders title on Side B.",
+    "sha256": "f752be06069033679d594bddfbcbb0d55d243f47894ed7d67b9ef2bc87482655"
+  },
+  "woz-13": {
+    "title": "Sammy Lightfoot - Disk 1, Side A",
+    "milestone": "Sammy Lightfoot title and \u201cPress any key to begin.\u201d",
+    "sha256": "56dbc616fa82ea8887e7e710518b54b28c3beb017290072ff794ea370b0f3a0e"
+  },
+  "woz-14": {
+    "title": "Stargate - Disk 1, Side A",
+    "milestone": "Stargate gameplay demonstration. The second capture was still black.",
+    "sha256": "6f52967502a64cbfe8de91d4767bf57263de0395e80475bc3d1e2a55027cfe7f"
+  },
+  "woz-15": {
+    "title": "Stickybear Town Builder - Disk 1, Side A",
+    "milestone": "Stickybear animated car scene with Optimum Resource copyright.",
+    "sha256": "b5b45ef5059184503bdb81fce5c0a24d9412aad87f7215256c6c1faf86df62d9"
+  },
+  "woz-16": {
+    "title": "Take 1 (Baudville)",
+    "milestone": "Take 1 Deluxe program menu.",
+    "sha256": "316089a6ed49e3dd42cd3a29fe94da89b8ad97a9a994b64da32efe5fb8b83fc6"
+  },
+  "woz-17": {
+    "title": "The Apple at Play",
+    "milestone": "The Apple at Play menu with eight options.",
+    "sha256": "bae52546c3286e326424f22559d010aa67466c5662466e95948a2d8fd32cab94"
+  },
+  "woz-18": {
+    "title": "The Bilestoad - Disk 1, Side A",
+    "milestone": "The Bilestoad title and 1983 Datamost credit.",
+    "sha256": "e0f04d96ec6d806491b62b443c399dcd52656a4946887ad0984aca9f6f385c79"
+  },
+  "woz-19": {
+    "title": "The Print Shop Companion - Disk 1, Side A",
+    "milestone": "The Print Shop Companion main menu with Graphic Editor highlighted.",
+    "sha256": "10c162b2f6b3aaf7e1fbc3ab83858fe08b2871717dd11354607c7248a372cd65"
+  },
+  "woz-20": {
+    "title": "Wings of Fury - Disk 1, Side A",
+    "milestone": "Wings of Fury title screen with aircraft and carrier.",
+    "sha256": "ff9fddf61fe8079a44158be720d88f555b136f4d885beec5ee6fa7bf1207c270"
+  },
+  "woz-21": {
+    "title": "Wings of Fury - Disk 1, Side B",
+    "milestone": "Apple ][ banner and continued track 0 reads for roughly 48 seconds when started independently. Booting the matching Side A and swapping to Side B at the prompt reached Select Rank.",
+    "sha256": "5f998e1cb30cb4f0f0c74f0f278f027419d0d841465e6387c33329f3841a00d2"
+  },
+  "woz-22": {
+    "title": "Blazing Paddles (Baudville)",
+    "milestone": "Blazing Paddles input device selector. Pressing Return in a separate run reached the drawing tools.",
+    "sha256": "4c0ba96e8a51f3f331b638bef9261d8763732f42dddcd38f573af9b40339f55d"
+  },
+  "woz-23": {
+    "title": "Border Zone - Disk 1, Side A",
+    "milestone": "Border Zone reached the request to insert Side 2 of the Story disk and press Return.",
+    "sha256": "7b0af3a06c0a8cfd82c3f6384f396755ed3ff2a384470d68a4b5f7ee16c0643f"
+  },
+  "woz-24": {
+    "title": "Border Zone - Disk 1, Side B",
+    "milestone": "Apple ][ banner and continued track 0 reads for roughly 48 seconds when started independently. Loading Side A first and swapping to Side B at the prompt reached the chapter menu. Selecting 1 opened Your Compartment.",
+    "sha256": "46cea63f61c5847a2e1d7b8528da3d2af93ddb2322f11c93eb88b362872995bd"
+  },
+  "woz-25": {
+    "title": "Bouncing Kamungas - Disk 1, Side A",
+    "milestone": "Bouncing Kamungas animated title and Penguin Software logo.",
+    "sha256": "55bafe3e2e24c353b62e8dfc3782a71de481c116e8b9a1c41140f6bec56c1c8d"
+  },
+  "woz-26": {
+    "title": "Commando - Disk 1, Side A",
+    "milestone": "Commando joystick or keyboard selection.",
+    "sha256": "d1cbbe169c6098aa05c832c8f74e898b64598ba259b699bfa40d4e2ac705a3ce"
+  },
+  "woz-27": {
+    "title": "Crisis Mountain - Disk 1, Side A",
+    "milestone": "Crisis Mountain credits followed by the animated title.",
+    "sha256": "7ead5ab56f486731413991642637d89a6df8fa8a8ae547f3943eebf6179b40a7"
+  },
+  "woz-28": {
+    "title": "DOS 3.2 System Master",
+    "milestone": "Apple ][ banner with the drive still reading track 0 after roughly 48 seconds. In a separate run, BRUN BOOT13 from the matching DOS 3.3 System Master loaded DOS 3.2 and reached the > prompt.",
+    "sha256": "aae07a4477e8c7a273fc1ca435bf31f3c87ca3fb9927c46922cd8e07c8a0ee33"
+  },
+  "woz-29": {
+    "title": "DOS 3.3 System Master",
+    "milestone": "DOS 3.3 System Master loaded Integer BASIC and reached the ] prompt.",
+    "sha256": "17507a18412ce0991b751b2ae0ec288775e1f349f4944e1bb614e848a845d0f6"
+  },
+  "woz-30": {
+    "title": "Dino Eggs - Disk 1, Side A",
+    "milestone": "Dino Eggs title and high scores.",
+    "sha256": "61fe51e72b34ecf39d292e01906248bdcd1ec0149df534a3d2757cb93e2aa2ff"
+  },
+  "woz-31": {
+    "title": "First Math Adventures - Understanding Word Problems",
+    "milestone": "First Math Adventures title with Understanding Word Problems subtitle.",
+    "sha256": "860dc0047486506e005b1d43f77c95e4c840e64bdff4e45df0494d093205766d"
+  },
+  "woz-32": {
+    "title": "Hard Hat Mack - Disk 1, Side A",
+    "milestone": "Hard Hat Mack title and character lineup.",
+    "sha256": "138144c1ddc45e9a93cf0f2b1b238cdc8892f49153c13bb3080364e8dae198e6"
+  },
+  "woz-33": {
+    "title": "Miner 2049er II - Disk 1, Side A",
+    "milestone": "Miner II title and credits.",
+    "sha256": "669971a76c9ea2439de7e44e28295600d4bf5e80118c3e05dc0b6761be296788"
+  },
+  "woz-34": {
+    "title": "Planetfall - Disk 1, Side A",
+    "milestone": "Planetfall reached the 80-column prompt, then Deck Nine and a command prompt.",
+    "sha256": "a9dc73a340a6359450a726823fd7ba9fe13e53dd531d72e9dbb8d5322114c6ad"
+  },
+  "woz-35": {
+    "title": "Rescue Raiders - Disk 1, Side B",
+    "milestone": "Rescue Raiders title on Side B.",
+    "sha256": "edf6ddf0679cd7ecf87ec6d97510ea4096be4cd744eb24965edfe5522eedcde1"
+  },
+  "woz-36": {
+    "title": "Sammy Lightfoot - Disk 1, Side A",
+    "milestone": "Sammy Lightfoot title and \u201cPress any key to begin.\u201d",
+    "sha256": "75339d92434ce581d360916267945d9cbdbdab22c8c45811176c74b838687b39"
+  },
+  "woz-37": {
+    "title": "Stargate - Disk 1, Side A",
+    "milestone": "Stargate gameplay demonstration. The second capture was still black.",
+    "sha256": "9463330112426c0d33071b06f709b9aa7cb3dd196a11952a5a181a3ae2c88049"
+  },
+  "woz-38": {
+    "title": "Stickybear Town Builder - Disk 1, Side A",
+    "milestone": "Stickybear animated car scene with Optimum Resource copyright.",
+    "sha256": "37639c5da133255f2fc6f646494e8e2549fb016cfdb3707c58fb623ac35c67ef"
+  },
+  "woz-39": {
+    "title": "Take 1 (Baudville)",
+    "milestone": "Take 1 Deluxe program menu.",
+    "sha256": "ecef8642ded39bc8b7009cb650f166c1dd266cdeebe88194307e4a3f18b614af"
+  },
+  "woz-40": {
+    "title": "The Apple at Play",
+    "milestone": "The Apple at Play menu with eight options.",
+    "sha256": "3cea218cedbc27ce5448691df3c7f91a12a3785a66095a61c1bd78ee68112b43"
+  },
+  "woz-41": {
+    "title": "The Bilestoad - Disk 1, Side A",
+    "milestone": "The Bilestoad title and 1983 Datamost credit.",
+    "sha256": "3e9f73ecd82a427b9c2b4a34923cd0dadc5b978a1bc3dc219b7f7ffd134f4617"
+  },
+  "woz-42": {
+    "title": "The Print Shop Companion - Disk 1, Side A",
+    "milestone": "The Print Shop Companion main menu with Graphic Editor highlighted.",
+    "sha256": "8fba3eec8a27bd4b1f66f5eca4f2b690b49256d46b258c399f67a95d5934b8e6"
+  },
+  "woz-43": {
+    "title": "Wings of Fury - Disk 1, Side A",
+    "milestone": "Wings of Fury title screen with aircraft and carrier.",
+    "sha256": "81d3560a74d6deae35b0e30bb0e069d00bf035a2c458d67e31d26368bfef9c35"
+  },
+  "woz-44": {
+    "title": "Wings of Fury - Disk 1, Side B",
+    "milestone": "Apple ][ banner and continued track 0 reads for roughly 48 seconds when started independently. Booting the matching Side A and swapping to Side B at the prompt reached Select Rank.",
+    "sha256": "f210d2f6ae6f964d3ffa97f0eedfd4e62bb1ab037761d494720b6e936a895f7d"
+  },
+  "woz-45": {
+    "title": "ProDOS User's Disk - Disk 1, Side A",
+    "milestone": "ProDOS User\u2019s Disk menu without UNABLE TO LOAD PRODOS. Verify the 15360-byte PRODOS payload separately.",
+    "sha256": "64b64e590c8ece98e5ce25d13484f20ff20f4037d15f4a1ee7bd368e1e65447c"
+  },
+  "textfunk": {
+    "title": "Textfunk",
+    "milestone": "Review displayed pictures and border coloring.",
+    "sha256": "fc0c6d5c52511369fa1f1b8ae2db27b3d57c61a6803fba3bb9a83cf226a9f958",
+    "path": "AppleIIDisks/textfunk.po",
+    "platforms": [
+      5,
+      6
+    ],
+    "slot": 5
+  },
+  "crazy-cycles": {
+    "title": "Crazy Cycles",
+    "milestone": "Inspect bar widths and colorburst changes.",
+    "path": "AppleIIDisks/French Touch/Crazy Cycles Demo.dsk",
+    "slot": 6,
+    "platforms": [
+      3,
+      5,
+      6
+    ],
+    "sha256": "5fe80c7cfbb1b9b7865c04b425df167728ddd31b7e1dccf8fb339c5b0b1be9ff"
+  },
+  "crazy-cycles-2": {
+    "title": "Crazy Cycles II",
+    "milestone": "Inspect mode transitions and colorburst handling.",
+    "path": "AppleIIDisks/French Touch/Crazy Cycles 2.dsk",
+    "slot": 6,
+    "platforms": [
+      3,
+      5,
+      6
+    ],
+    "sha256": "b990a0ff53c4242a1dee88bd3e024cb740fc0dc39dc69ff62c2f1526416761aa"
+  },
+  "xmas-demo": {
+    "title": "FTA XMAS Demo",
+    "milestone": "Inspect the lower-right border and pixel clock transitions.",
+    "path": "IIgsDisks/XMASDEMO.2MG",
+    "slot": 5,
+    "platforms": [
+      5,
+      6
+    ],
+    "sha256": "b034194f5f48c0d580395eccf075e6bbbe9797eecd174f131109274c74f93d81"
+  },
+  "truegs": {
+    "title": "truegs 2021.07.29",
+    "milestone": "Review SHR linearization and Tech Note 201 output.",
+    "path": "AppleIIDisks/Tests/truegs-2021.07.29.po",
+    "slot": 5,
+    "platforms": [
+      5,
+      6
+    ],
+    "sha256": "1a550a1003f9212cfff67aa2042605fc4daaed262eee832e6ccd4a73f2455d66"
+  }
+}

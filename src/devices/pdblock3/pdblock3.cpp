@@ -15,9 +15,11 @@
  *   along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-//#include <stdio.h>
+#include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -29,7 +31,12 @@
 #include "util/media.hpp"
 #include "util/ResourceFile.hpp"
 #include "util/mount.hpp"
+#include "util/SystemSettings.hpp"
 
+
+#ifdef __APPLE__
+#include "devices/hostfst/p8/p8host.hpp"
+#endif
 
 class PDBlock3; // forward declaration
 
@@ -49,10 +56,14 @@ class PDBlock3 : public StorageDevice {
 
 private:
     MMU *mmu;
-    pdblock_cmd_buffer cmd_buffer;
+    pdblock_cmd_buffer cmd_buffer{};
+    bool overflow = false;
+    bool executing = false;
+    uint8_t transfer_buffer[64 * 1024];
     bool disk_switched[PDB3_MAX_UNITS];
     media_t drives[PDB3_MAX_UNITS];
     uint8_t _slot;
+    const bool iigs_;
 
     std::unordered_map<storage_key_t, key_info_t> key_info;
 
@@ -91,7 +102,7 @@ private:
     }
 
 public:
-    PDBlock3(uint8_t slot, MMU *mmu) : _slot(slot), mmu(mmu) {
+    PDBlock3(uint8_t slot, MMU *mmu, bool iigs) : mmu(mmu), _slot(slot), iigs_(iigs) {
         for (int j = 0; j < PDB3_MAX_UNITS; j++) {
             drives[j].file = nullptr;
             drives[j].media = nullptr;
@@ -103,12 +114,7 @@ public:
             key.drive = j;
             key.slot = _slot;
             key_info[key] = {std::vector<std::string>(), -1};
-            // TODO: key_info[key].last_active_unit = XXXX in read and write below.
         }
-        cmd_buffer.index = 0;
-        cmd_buffer.error = 0x00;
-        cmd_buffer.status1 = 0x00;
-        cmd_buffer.status2 = 0x00;
     }
 
     ~PDBlock3() {
@@ -141,87 +147,108 @@ public:
     }
 
 
-    /**
-    * These two routines read and write a block to the media.
-    * They take into account the media descriptor and the data offset.
-    * They read and write memory to the MMU using the MMU functions
-    * that take into account the memory map, so, we can write data into
-    * any bank selected as the CPU (or a 'DMA' device like us) would see it.
-    * slot and drive here might be virtual as one physical slot can map drives
-    * to a different virtual slot.
-    */
-    // drive is unit 0-based
+    // One seek per request. APM units can share an open stream, but each has
+    // its own byte offset and bound. Keep MMU mapping and video shadowing.
+    uint8_t transfer(uint8_t drive, uint32_t block, uint32_t addr, uint32_t count,
+                     bool writing, bool native, uint16_t& completed) {
+        if (!check_valid_unit(drive)) return cmd_buffer.error;
+        if (native && disk_switched[drive]) return 0x2e;
+        if (!check_online(drive)) return cmd_buffer.error;
+        auto& unit = drives[drive];
+        const auto& media = *unit.media;
+        if (media.block_size != 512) return PD_ERROR_IO;
+        if (writing && media.write_protected) return PD_ERROR_WRITE_PROTECTED;
+        if (count % 512) return 0x2c;
+        if (native && (addr >= 0x1000000 || count > 0x1000000 - addr)) return 0x22;
+        if (!count) return 0;
+        const uint32_t capacity = native ? visible_blocks(media) : media.block_count;
+        if (block >= capacity || count / 512 > capacity - block)
+            return native ? PD_ERROR_BADBLOCK : PD_ERROR_IO;
+
+        FILE *fp = unit.file;
+        const uint64_t offset = media.data_offset + uint64_t(block) * 512;
+#ifdef _WIN32
+        if (_fseeki64(fp, offset, SEEK_SET) != 0) return PD_ERROR_IO;
+#else
+        if (fseeko(fp, offset, SEEK_SET) != 0) return PD_ERROR_IO;
+#endif
+        key_info[unit.key].last_active_unit = drive;
+        while (count) {
+            const uint32_t bytes = std::min<uint32_t>(count, sizeof(transfer_buffer));
+            size_t blocks;
+            if (writing) {
+                for (uint32_t i = 0; i < bytes; ++i)
+                    transfer_buffer[i] = mmu->read(addr + i);
+                blocks = fwrite(transfer_buffer, 512, bytes / 512, fp);
+                if (native && fflush(fp) != 0) return PD_ERROR_IO;
+            } else {
+                blocks = fread(transfer_buffer, 512, bytes / 512, fp);
+                for (uint32_t i = 0; i < blocks * 512; ++i)
+                    mmu->write(addr + i, transfer_buffer[i]);
+            }
+            completed += blocks;
+            if (blocks) {
+                unit.last_block_accessed = block + completed - 1;
+                unit.last_block_access_time = SDL_GetTicksNS();
+            }
+            if (blocks != bytes / 512) return PD_ERROR_IO;
+            addr += bytes;
+            count -= bytes;
+        }
+        return 0;
+    }
+
     void read_block(uint8_t drive, uint32_t block, uint32_t addr) {
-        uint8_t block_buffer[512];
-        if (!check_valid_unit(drive)) return;
-        if (!check_online(drive)) return;
-
-        key_info[drives[drive].key].last_active_unit = drive; // mark this as the last active unit for this key
-
-        FILE *fp = drives[drive].file;
-        media_descriptor *media = drives[drive].media;
-
-        if (media->block_size == 0 || media->block_size > 512) {
-            cmd_buffer.error = PD_ERROR_IO;
-            return;
-        }
-        if (block >= media->block_count) {
-            cmd_buffer.error = PD_ERROR_IO;
-            return;
-        }
-        if (fseek(fp, media->data_offset + (block * media->block_size), SEEK_SET) < 0) {
-            cmd_buffer.error = PD_ERROR_IO;
-        }
-        size_t bytes_read = fread(block_buffer, 1, media->block_size, fp);
-        if (bytes_read != media->block_size) {
-            cmd_buffer.error = PD_ERROR_IO;
-        }
-        for (int i = 0; i < media->block_size; i++) {
-            mmu->write(addr + i, block_buffer[i]); 
-        }
-        drives[drive].last_block_accessed = block;
-        drives[drive].last_block_access_time = SDL_GetTicksNS();
+        uint16_t completed = 0;
+        cmd_buffer.error = transfer(drive, block, addr, 512, false, false, completed);
     }
 
     void write_block(uint8_t drive, uint32_t block, uint32_t addr) {
+        uint16_t completed = 0;
+        cmd_buffer.error = transfer(drive, block, addr, 512, true, false, completed);
+    }
 
-        uint8_t block_buffer[512];
-        if (!check_valid_unit(drive)) return;
-        if (!check_online(drive)) return;
-
-        key_info[drives[drive].key].last_active_unit = drive; // mark this as the last active unit for this key
-
-        FILE *fp = drives[drive].file;
-        media_descriptor *media = drives[drive].media;
-
-        if (media->block_size == 0 || media->block_size > 512) {
-            cmd_buffer.error = PD_ERROR_IO;
+    void native_execute() {
+        // Wire format in Docs/BazFastDriver.md. Packed fields decode little endian.
+        struct Request {
+            uint8_t version, command;
+            packed16 unit;
+            packed32 addr, block, count;
+        } request;
+        static_assert(sizeof(request) == MAX_PD_BUFFER_SIZE);
+        cmd_buffer.status1 = cmd_buffer.status2 = 0;
+        if (overflow || cmd_buffer.index != sizeof(request)) {
+            cmd_buffer.error = 0x22;
             return;
         }
-
-        if (block >= media->block_count) {
-            cmd_buffer.error = PD_ERROR_IO;
+        std::memcpy(&request, cmd_buffer.cmd, sizeof(request));
+        if (request.command != PD_READ && request.command != PD_WRITE) {
+            cmd_buffer.error = 0x20;
             return;
         }
-        if (media->write_protected) {
-            cmd_buffer.error = PD_ERROR_WRITE_PROTECTED;
+        if (!request.unit || request.unit > PDB3_MAX_UNITS) {
+            cmd_buffer.error = PD_ERROR_NO_DEVICE;
             return;
         }
+        uint16_t completed = 0;
+        cmd_buffer.error = transfer(request.unit - 1, request.block, request.addr,
+                                    request.count, request.command == PD_WRITE, true, completed);
+        cmd_buffer.status1 = completed & 0xff;
+        cmd_buffer.status2 = completed >> 8;
+        if (DEBUG(DEBUG_PD_BLOCK))
+            printf("BazFast v3 cmd=%u unit=%u block=%u count=%u done=%u error=%02x\n",
+                   request.command, unsigned(request.unit), unsigned(request.block),
+                   unsigned(request.count), completed, cmd_buffer.error);
+    }
 
-        for (int i = 0; i < media->block_size; i++) {
-            block_buffer[i] = mmu->read(addr + i); 
-        }
-        fseek(fp, media->data_offset + (block * media->block_size), SEEK_SET);
-        fwrite(block_buffer, 1, media->block_size, fp);
-        drives[drive].last_block_accessed = block;
-        drives[drive].last_block_access_time = SDL_GetTicksNS();
+    static uint32_t visible_blocks(const media_descriptor& media) {
+        return media.block_count == 0x10000 ? 0xffff : media.block_count;
     }
 
     struct DriveInfo { uint8_t status; uint32_t blk_count; };
 
     DriveInfo get_drive_info(uint8_t unit_index) {
-        uint32_t blkcount = drives[unit_index].media->block_count;
-        if (blkcount == 0x1'0000) blkcount = 0xFFFF; // 32 MB quirk
+        uint32_t blkcount = visible_blocks(*drives[unit_index].media);
         bool wp = drives[unit_index].media->write_protected;
         uint8_t st = wp ? 0b1011'0100 : 0b1111'0000;
         if (disk_switched[unit_index]) {
@@ -270,7 +297,9 @@ public:
                     case 0x00: { // device status (pg 122)
                         if (cmdlist.unit == 0) { // SmartPort Driver Status (pg 125)
                             sp_cmd0_statcode_00_driver s;
-                            s.num_devices = PDB3_MAX_UNITS;
+                            // Change discovery only. Keep existing mappings and I/O intact
+                            // until the guest rebuilds its own device table.
+                            s.num_devices = SystemSettings::instance().bazfast_units(iigs_);
                             memset(s.reserved, 0x00, sizeof(s.reserved));
                             write_to_memory(slptr, (uint8_t *)&s, sizeof(s));
                             cmd_buffer.status1 = sizeof(s);
@@ -280,7 +309,8 @@ public:
                         } else if (drives[cmdlist.unit-1].media == nullptr) { // drive offline
                             /* GS/OS wants the full response back, not just an error */
                             Stat00 s;
-                            s.status    = 0b1110'0000; // device offline
+                            s.status = 0xe0 | disk_switched[cmdlist.unit - 1];
+                            disk_switched[cmdlist.unit - 1] = false;
                             s.blk_count = 0;
                             write_to_memory(slptr, (uint8_t *)&s, sizeof(s));
                             cmd_buffer.status1 = sizeof(s);
@@ -320,7 +350,7 @@ public:
                         s.device_type    = 0x02;        // hard disk — GS/OS treats $05 as SCSI and demands a SCSI driver
                         s.device_subtype = 0b1100'0000; // extended smartport + disk-switch errors
                         s.version_1      = 0x03;        // version 3
-                        s.version_0      = 0x00;        // .0
+                        s.version_0      = 0x01;        // 3.1: word FIFO and counted transfers
                         write_to_memory(slptr, (uint8_t *)&s, sizeof(s));
                         cmd_buffer.status1 = sizeof(s);
                         break;
@@ -352,12 +382,11 @@ public:
                 CmdControl cmdlist;
                 read_from_memory(clist_addr, (uint8_t *)&cmdlist, sizeof(cmdlist));
                 if (!check_unit_nonzero(cmdlist.unit)) break;
-                if (!check_valid_unit(cmdlist.unit)) break;
-                if (cmdlist.code == 0x04) {
-                    storage_key_t key;
-                    key.drive = cmdlist.unit - 1;
-                    key.slot  = _slot;
-                    unmount(key);
+                const uint8_t drive = cmdlist.unit - 1;
+                if (!check_valid_unit(drive)) break;
+                if (cmdlist.code == 0x04 && check_online(drive)) {
+                    // One icon may own multiple SmartPort units.
+                    unmount(drives[drive].key);
                 }
                 break;
             }
@@ -688,19 +717,23 @@ public:
     }
     
     void reset() {
+        overflow = false;
         cmd_buffer.index = 0;
     }
     void put(uint8_t data) {
         if (cmd_buffer.index < MAX_PD_BUFFER_SIZE) {
             cmd_buffer.cmd[cmd_buffer.index] = data;
             cmd_buffer.index++;
+        } else {
+            overflow = true;
         }
     }
 
     /* Execute command - inspect command buffer version and dispatch to appropriate handler */
 
     void execute() {
-        uint8_t version = cmd_buffer.cmd[0];
+        executing = true;
+        uint8_t version = cmd_buffer.index ? cmd_buffer.cmd[0] : 0;
         if (version == 0x01) {
             pd_execute();
         } else if (version == 0x02) {
@@ -709,13 +742,17 @@ public:
             uint8_t cmdnum = mmu->read(cb_addr);
             if (cmdnum & 0x40) sp_execute_extended(version, c, cmdnum, cb_addr);
             else sp_execute(version, c, cmdnum, cb_addr);
+        } else if (version == 0x03) {
+            native_execute();
         } else {
-            // TODO: return some kind of error
             if (DEBUG(DEBUG_PD_BLOCK)) std::cout << "pdblock3_execute: Version not supported" << std::endl;
             cmd_buffer.error = 0x01;
         }
         reset();
+        executing = false;
     }
+
+    bool busy() const { return executing; }
 
     /* Getters for command status */
     uint8_t get_error() {
@@ -734,10 +771,12 @@ void pdblock3_write_C0x0(void *context, uint32_t addr, uint8_t data) {
     pdblock3_data * pdblock_d = (pdblock3_data *)context;
     uint16_t adr = addr & 0xF;
 
+    // A mapped DMA destination can overlap this card's I/O page.
+    if (pdblock_d->pdb->busy()) return;
     if (adr == 0x00) {
         if (DEBUG(DEBUG_PD_BLOCK)) std::cout << "PD3_CMD_RESET: " << std::hex << (int)data << std::endl;
         pdblock_d->pdb->reset();
-    } else if (adr == 0x01) {
+    } else if (adr == 0x01 || adr == 0x06 || adr == 0x07) {
         if (DEBUG(DEBUG_PD_BLOCK)) std::cout << "PD3_CMD_PUT: " << std::hex << (int)data << std::endl;
         pdblock_d->pdb->put(data);
     } else if (adr == 0x02) {
@@ -793,16 +832,16 @@ void init_pdblock3(computer_t *computer, SlotType_t slot)
         std::cerr << "Failed to load pdblock3.rom" << std::endl;
         return;
     }
-    pdblock_d->rom->load();
-
-    // memory-map the page. Refactor to have a method to get and set memory map.
-    uint8_t *rom_data = (uint8_t *)(pdblock_d->rom->get_data());
+    uint8_t *rom_data = pdblock_d->rom->load();
+    if (pdblock_d->rom->size() != 2048) {
+        throw std::runtime_error("Expected a 2 KiB pdblock3.rom");
+    }
 
     // register slot ROM
     computer->mmu->set_slot_rom(slot, rom_data, "PDBLK_ROM");
 
     // register drives with mounts for status reporting
-    PDBlock3 *pd3 = new PDBlock3(slot, pdblock_d->mmu);
+    PDBlock3 *pd3 = new PDBlock3(slot, pdblock_d->mmu, platform_is_iigs(computer->platform->id));
     pdblock_d->pdb = pd3;
 
     storage_key_t key;
@@ -817,11 +856,16 @@ void init_pdblock3(computer_t *computer, SlotType_t slot)
     // register.. uh, registers.
     computer->mmu->set_C0XX_write_handler((slot * 0x10) + PD_CMD_RESET, { pdblock3_write_C0x0, pdblock_d });
     computer->mmu->set_C0XX_write_handler((slot * 0x10) + PD_CMD_PUT, { pdblock3_write_C0x0, pdblock_d });
+    computer->mmu->set_C0XX_write_handler((slot * 0x10) + PD_SP_CMD_LO, { pdblock3_write_C0x0, pdblock_d });
+    computer->mmu->set_C0XX_write_handler((slot * 0x10) + PD_SP_CMD_HI, { pdblock3_write_C0x0, pdblock_d });
     computer->mmu->set_C0XX_write_handler((slot * 0x10) + PD_CMD_EXECUTE, { pdblock3_write_C0x0, pdblock_d });
     computer->mmu->set_C0XX_read_handler((slot * 0x10) + PD_ERROR_GET, { pdblock3_read_C0x0, pdblock_d });
     computer->mmu->set_C0XX_read_handler((slot * 0x10) + PD_STATUS1_GET, { pdblock3_read_C0x0, pdblock_d });
     computer->mmu->set_C0XX_read_handler((slot * 0x10) + PD_STATUS2_GET, { pdblock3_read_C0x0, pdblock_d });
     
     computer->mmu->set_C8xx_handler(slot, map_rom_pdblock3, pdblock_d);
+#ifdef __APPLE__
+    init_p8_host(computer, slot, rom_data);
+#endif
 
 }

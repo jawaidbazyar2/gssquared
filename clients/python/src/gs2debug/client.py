@@ -23,6 +23,7 @@ from .types import (
     BP_KIND_DATA,
     BP_KIND_EXEC,
     BP_KIND_IO,
+    BP_KIND_RASTER,
     BP_LIST,
     BP_SET,
     CONTINUE,
@@ -40,6 +41,9 @@ from .types import (
     GET_TRACE,
     HELLO,
     KEYEVENT,
+    MOUSEEVENT,
+    MOUSE_SPACE_WINDOW,
+    LOADMEM,
     PASTE_TEXT,
     PAUSE,
     PING,
@@ -54,12 +58,15 @@ from .types import (
     STOP_BP_DATA,
     STOP_BP_EXEC,
     STOP_BP_IO,
+    STOP_BP_RASTER,
     STOP_PAUSE,
     STOP_STEP,
     MOUNT,
     UNMOUNT,
+    DISK_SAVE,
     VIDEO_MODE_CURRENT,
     VIDEO_PAGE_CURRENT,
+    VIDEO_PNG,
     VIDEO_TEXT,
     WRITEMEM,
 )
@@ -105,6 +112,9 @@ class StoppedEvent:
     kind: int
     execution_mode: int
     trace: bytes
+    h: int | None = None
+    v: int | None = None
+    c14m: int | None = None
 
 
 @dataclass(frozen=True)
@@ -368,6 +378,15 @@ class Client:
         (bp_id,) = struct.unpack("<I", reply)
         return bp_id
 
+    def bp_raster(
+        self, v: int | None, h: int = 0, *, flags: int = BP_FLAG_ENABLED, ignore_count: int = 0
+    ) -> int:
+        """Break at scanner line v and slot h. Use v=None for every line."""
+        if not 0 <= h < 65 or (v is not None and not 0 <= v < 312):
+            raise ValueError("invalid raster position")
+        address = ((0xFFFF if v is None else v) << 16) | h
+        return self.bp_set(kind=BP_KIND_RASTER, address=address, flags=flags, ignore_count=ignore_count)
+
     def bp_clear(self, bp_id: int) -> None:
         if not self._handshaked:
             raise RuntimeError("hello() required before bp_clear()")
@@ -459,7 +478,15 @@ class Client:
             reason, bp_id, pc, eaddr, value = struct.unpack_from("<IIIII", data, 0)
             access, kind = data[20], data[21]
             execution_mode, trace_size = struct.unpack_from("<II", data, 24)
-            trace = data[32 : 32 + trace_size] if trace_size else b""
+            end = 32 + trace_size
+            if len(data) < end or end < len(data) < end + 12:
+                raise ProtocolError(0, "EVT_STOPPED truncated trace or timing")
+            trace = data[32:end]
+            h = v = c14m = None
+            if len(data) >= end + 12:
+                h, v, c14m = struct.unpack_from("<HHQ", data, end)
+                if h == v == 0xFFFF:
+                    h = v = None
             return StoppedEvent(
                 reason=reason,
                 bp_id=bp_id,
@@ -470,6 +497,7 @@ class Client:
                 kind=kind,
                 execution_mode=execution_mode,
                 trace=trace,
+                h=h, v=v, c14m=c14m,
             )
 
     def read_mem(self, domain: int, address: int, length: int) -> bytes:
@@ -487,7 +515,7 @@ class Client:
 
     def write_mem(self, domain: int, address: int, data: bytes) -> None:
         """Send WRITEMEM; poke `data` at domain/address.
-        Domains: MAIN, MEGAII (IIgs), MAIN_RAW, MEGAII_RAW (IIgs)."""
+        Domains: MAIN, MEGAII (IIgs), ENSONIQ (IIgs), MAIN_RAW, MEGAII_RAW (IIgs)."""
         if not self._handshaked:
             raise RuntimeError("hello() required before write_mem()")
         if not data:
@@ -496,6 +524,37 @@ class Client:
         reply = self.request(WRITEMEM, payload)
         if reply:
             raise ProtocolError(0, f"WRITEMEM reply not empty ({len(reply)} bytes)")
+
+    def load_mem(
+        self,
+        domain: int,
+        address: int,
+        path: str | bytes,
+        *,
+        file_offset: int = 0,
+        max_length: int = 0,
+    ) -> int:
+        """Send LOADMEM; load binary file at ``path`` into domain/address.
+
+        ``file_offset`` skips leading bytes in the file (0 = start).
+        ``max_length`` caps bytes read (0 = load through EOF).
+        Prefer an absolute ``path``. Returns bytes loaded.
+        """
+        if not self._handshaked:
+            raise RuntimeError("hello() required before load_mem()")
+        if file_offset < 0:
+            raise ValueError("file_offset must be non-negative")
+        if max_length < 0:
+            raise ValueError("max_length must be non-negative")
+        path_b = path.encode("utf-8") if isinstance(path, str) else path
+        if not path_b:
+            raise ValueError("path must be non-empty")
+        payload = struct.pack("<IIII", domain, address, file_offset, max_length) + path_b
+        reply = self.request(LOADMEM, payload)
+        if len(reply) != 4:
+            raise ProtocolError(0, f"LOADMEM reply length {len(reply)}, expected 4")
+        (bytes_loaded,) = struct.unpack("<I", reply)
+        return bytes_loaded
 
     def mount(self, slot: int, unit: int, path: str | bytes) -> int:
         """MOUNT media at slot/unit (0-based). Prefer an absolute ``path``. Returns MEDIA_* status."""
@@ -510,17 +569,48 @@ class Client:
         (status,) = struct.unpack("<I", reply)
         return status
 
-    def unmount(self, slot: int, unit: int) -> int:
-        """UNMOUNT media at slot/unit (0-based), discard dirty. Returns MEDIA_* status."""
+    def disk_save(self, slot: int, unit: int) -> int:
+        """Save the mounted floppy in place, without ejecting it. Returns MEDIA_* status."""
+        if not self._handshaked:
+            raise RuntimeError("hello() required before disk_save()")
+        if not 0 <= slot <= 0xffff:
+            raise ValueError("slot must fit in 16 bits")
+        if unit < 0 or unit > 5:
+            raise ValueError("unit must be 0..5")
+        reply = self.request(DISK_SAVE, struct.pack("<II", slot, unit))
+        if len(reply) != 4:
+            raise ProtocolError(0, f"DISK_SAVE reply length {len(reply)}, expected 4")
+        (status,) = struct.unpack("<I", reply)
+        return status
+
+    def unmount(self, slot: int, unit: int, *, save: bool = False) -> int:
+        """Eject media. With save=True, write the floppy first and retain it on failure."""
         if not self._handshaked:
             raise RuntimeError("hello() required before unmount()")
         if unit < 0 or unit > 5:
             raise ValueError("unit must be 0..5")
-        reply = self.request(UNMOUNT, struct.pack("<II", slot, unit))
+        if not isinstance(save, bool):
+            raise TypeError("save must be a boolean")
+        if not 0 <= slot <= 0xffff:
+            raise ValueError("slot must fit in 16 bits")
+        # Old servers reject the extended payload rather than discard an unsaved disk.
+        payload = struct.pack("<III", slot, unit, 1) if save else struct.pack("<II", slot, unit)
+        reply = self.request(UNMOUNT, payload)
         if len(reply) != 4:
             raise ProtocolError(0, f"UNMOUNT reply length {len(reply)}, expected 4")
         (status,) = struct.unpack("<I", reply)
         return status
+
+    def video_png(self) -> bytes:
+        """Return the last rendered primary guest frame as a PNG."""
+        if not self._handshaked:
+            raise RuntimeError("hello() required before video_png()")
+        data = self.request(VIDEO_PNG, timeout=5.0)
+        if (len(data) < 57 or data[:16] != bytes.fromhex("89504e470d0a1a0a0000000d49484452")
+                or not data.endswith(bytes.fromhex("0000000049454e44ae426082"))
+                or not all(struct.unpack_from(">II", data, 16))):
+            raise ProtocolError(0, "invalid VIDEO_PNG reply")
+        return data
 
     def video_text(
         self,
@@ -607,6 +697,37 @@ class Client:
 
     def key_up(self, scancode: int, mod: int = 0) -> None:
         self.key_event(False, scancode, mod)
+
+    def mouse_event(
+        self,
+        kind: int,
+        x: float,
+        y: float,
+        button: int = 1,
+        *,
+        space: int = MOUSE_SPACE_WINDOW,
+    ) -> None:
+        """Send MOUSEEVENT: kind 0 = move, 1 = button down, 2 = button up.
+
+        space=MOUSE_SPACE_WINDOW (default): (x, y) are SDL window coordinates.
+        space=MOUSE_SPACE_EM: (x, y) are IIgs Event Manager / SHR pixels
+        (0..639 or 0..319 × 0..199); the emulator maps to window coordinates.
+        """
+        if not self._handshaked:
+            raise RuntimeError("hello() required before mouse_event()")
+        payload = struct.pack("<IffII", kind, float(x), float(y), button, space)
+        reply = self.request(MOUSEEVENT, payload)
+        if reply:
+            raise ProtocolError(0, f"MOUSEEVENT reply not empty ({len(reply)} bytes)")
+
+    def mouse_move(self, x: float, y: float, *, space: int = MOUSE_SPACE_WINDOW) -> None:
+        self.mouse_event(0, x, y, space=space)
+
+    def mouse_down(self, x: float, y: float, button: int = 1, *, space: int = MOUSE_SPACE_WINDOW) -> None:
+        self.mouse_event(1, x, y, button, space=space)
+
+    def mouse_up(self, x: float, y: float, button: int = 1, *, space: int = MOUSE_SPACE_WINDOW) -> None:
+        self.mouse_event(2, x, y, button, space=space)
 
     def tap_key(self, scancode: int, mod: int = 0, *, hold_s: float = 0.02) -> None:
         """Send keydown then keyup with the same scancode/mod."""

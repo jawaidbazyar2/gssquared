@@ -29,7 +29,7 @@ project(gssquared)
 
 # Define base version (major.minor)
 set(VERSION_MAJOR "1")
-set(VERSION_MINOR "0")
+set(VERSION_MINOR "2")
 
 # Get git commit count for patch version (auto-incrementing)
 find_package(Git QUIET)
@@ -225,6 +225,8 @@ function(configure_sdl_builds)
         set(SDLIMAGE_WEBP OFF)
         set(SDLIMAGE_JPG OFF)
         set(SDLIMAGE_BMP ON)
+        # VOC overlay uses SDL3 camera on native builds only.
+        set(SDL_CAMERA OFF)
     else()
         set(BUILD_SHARED_LIBS ON)
 
@@ -278,6 +280,36 @@ if(EMSCRIPTEN)
 endif()
 
 configure_sdl_builds()
+
+# SDL's CMake quietly turns features off when a system -dev package is missing,
+# and the build still succeeds. Read what the vendored SDL actually enabled and
+# say so loudly, so a release isn't shipped without them. Missing libdecor means
+# no title bar or border on GNOME/Wayland, so a Release build stops on it.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT EMSCRIPTEN)
+    option(GS2_ALLOW_MISSING_LIBDECOR "Allow a Linux Release build without libdecor (no title bar on GNOME/Wayland)" OFF)
+    set(_sdl_dir ${CMAKE_SOURCE_DIR}/vendored/SDL)
+    get_directory_property(_have_libdecor DIRECTORY ${_sdl_dir} DEFINITION HAVE_WAYLAND_LIBDECOR)
+    get_directory_property(_have_udev     DIRECTORY ${_sdl_dir} DEFINITION HAVE_LIBUDEV)
+    get_directory_property(_have_pipewire DIRECTORY ${_sdl_dir} DEFINITION HAVE_PIPEWIRE)
+
+    set(_apt_hint "On Ubuntu/Debian: sudo apt install libdecor-0-dev libudev-dev libpipewire-0.3-dev\nOn Fedora: sudo dnf install libdecor-devel systemd-devel pipewire-devel\nThen delete ${CMAKE_BINARY_DIR}/CMakeCache.txt and configure again.")
+
+    if(NOT _have_udev)
+        message(WARNING "SDL was configured without libudev (libudev dev package not found). Gamepad and joystick detection and hot-plugging will be less reliable.\n${_apt_hint}")
+    endif()
+    if(NOT _have_pipewire)
+        message(WARNING "SDL was configured without PipeWire (libpipewire-0.3 dev package not found). Audio will go through PipeWire's PulseAudio layer instead.\n${_apt_hint}")
+    endif()
+    # Last, so the warnings above still print when this one stops the configure.
+    if(NOT _have_libdecor)
+        set(_msg "SDL was configured without libdecor (libdecor-0 dev package not found). Windows will have no title bar or border on GNOME and other Wayland desktops without server-side decorations.\n${_apt_hint}\nTo build anyway, pass -DGS2_ALLOW_MISSING_LIBDECOR=ON.")
+        if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT GS2_ALLOW_MISSING_LIBDECOR)
+            message(FATAL_ERROR "${_msg}")
+        else()
+            message(WARNING "${_msg}")
+        endif()
+    endif()
+endif()
 
 # SDL target names differ between the shared (native) and static (Emscripten)
 # builds. Use these variables everywhere instead of hard-coding the suffix.
@@ -336,6 +368,15 @@ target_include_directories(gs2_headers
 target_compile_definitions(gs2_headers INTERFACE
     $<$<CONFIG:Debug>:GS2_DEBUG_BUILD>
 )
+# -DGS2_TRACE_REQUESTED=0 compiles CPU cores without TRACE() stores (perf).
+# Default is native on, Emscripten off (see TraceRequested in cpu_traits.hpp).
+if(DEFINED GS2_TRACE_REQUESTED)
+    target_compile_definitions(gs2_headers INTERFACE GS2_TRACE_REQUESTED=${GS2_TRACE_REQUESTED})
+endif()
+# -DGS2_FETCH_CACHE_MODE=0|1|2 selects FetchCacheNone / FetchCacheStatic / FetchCacheEpoch.
+if(DEFINED GS2_FETCH_CACHE_MODE)
+    target_compile_definitions(gs2_headers INTERFACE GS2_FETCH_CACHE_MODE=${GS2_FETCH_CACHE_MODE})
+endif()
 
 # all following targets will link to SDL3
 link_libraries(gs2_headers ${GS2_SDL3} ${GS2_SDL3_NET})
@@ -372,7 +413,21 @@ target_link_libraries(gs2_devices_parallel PUBLIC gs2_serial_devices)
 
 add_library(gs2_devices_videx     src/devices/videx/videx.cpp src/devices/videx/videx_80x24.cpp )
 
-add_library(gs2_devices_mockingboard     src/devices/mockingboard/mb2.cpp )
+add_library(gs2_devices_mockingboard
+    src/devices/mockingboard/mb2.cpp
+    src/devices/mockingboard/ssi263/ssi263.c
+    src/devices/mockingboard/ssi263/ssi263dsp.c
+)
+set_source_files_properties(
+    src/devices/mockingboard/ssi263/ssi263.c
+    src/devices/mockingboard/ssi263/ssi263dsp.c
+    PROPERTIES LANGUAGE C
+)
+target_include_directories(gs2_devices_mockingboard PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/devices/mockingboard
+)
+# Static link: don't dllexport/visibility-default the engine symbols.
+target_compile_definitions(gs2_devices_mockingboard PRIVATE SSI263_API=)
 
 # Apple Mouse III (PIA+6805 / Apple ROM). Former BazMouse sources remain under
 # src/devices/applemouseii/ but are not built.
@@ -442,6 +497,11 @@ endif()
 add_library(gs2_devices_hostfst ${GS2_HOSTFST_SOURCES})
 target_include_directories(gs2_devices_hostfst PRIVATE ${CMAKE_SOURCE_DIR}/src/devices/hostfst)
 target_link_libraries(gs2_devices_hostfst PUBLIC gs2_systemconfig gs2_paths gs2_cpu gs2_mmu)
+if(APPLE)
+    target_sources(gs2_devices_hostfst PRIVATE src/devices/hostfst/p8/p8host.cpp)
+    target_link_libraries(gs2_devices_pdblock3 PRIVATE gs2_devices_hostfst)
+endif()
+
 if(NOT EMSCRIPTEN)
     if(WIN32)
         set_source_files_properties(
@@ -511,8 +571,13 @@ else()
 endif()
 add_library(gs2_serial_devices
     src/serial_devices/SerialDevice.cpp
+    src/serial_devices/print/Gs2PrintSession.cpp
+    src/serial_devices/netprinter/NetPrinterDevice.cpp
     ${GS2_HOST_SERIAL_SRC}
 )
+if(WIN32)
+    target_link_libraries(gs2_serial_devices PUBLIC ws2_32 shell32)
+endif()
 add_library(gs2_util src/util/media.cpp src/util/apm.cpp src/util/ResourceFile.cpp src/util/dialog.cpp src/util/mount.cpp
     src/util/Connections.cpp
     #src/util/soundeffects.cpp 
@@ -522,12 +587,19 @@ add_library(gs2_util src/util/media.cpp src/util/apm.cpp src/util/ResourceFile.c
     src/util/MenuInterface.cpp src/util/BlankDisk.cpp src/util/ProDOSFormat.cpp
     src/util/CheckForUpdates.cpp)
 
+add_library(gs2_osk STATIC
+    src/ui/osk/IIgsKeyboard.cpp
+    src/ui/osk/OnScreenKeyboard.cpp
+    src/ui/osk/PhysicalHighlights.cpp
+)
+target_link_libraries(gs2_osk PUBLIC ${GS2_SDL3_TTF} PRIVATE gs2_paths)
+
 add_library(gs2_ui src/ui/AssetAtlas.cpp src/ui/Container.cpp src/ui/DiskII_Button.cpp src/ui/AppleDisk_525_Button.cpp src/ui/AppleDisk_35_Button.cpp src/ui/Unidisk_Button.cpp
     src/ui/MousePositionTile.cpp src/ui/OSD.cpp src/ui/Tile.cpp src/ui/Button.cpp src/ui/MainAtlas.cpp src/ui/ModalContainer.cpp
     src/ui/FadeButton.cpp src/ui/Clipboard.cpp src/ui/ScreenshotWriter.cpp src/ui/TextInput.cpp src/ui/SelectSystem.cpp src/ui/SystemButton.cpp
     src/ui/LabeledButton.cpp src/ui/FaceButton.cpp src/ui/FadeContainer.cpp src/ui/SlotButton.cpp src/ui/StatusMessage.cpp src/ui/DrivesHUD.cpp
-    src/ui/SpeedSelect.cpp src/ui/HoverControls.cpp src/ui/DisplaySelect.cpp src/ui/DrivesOSD.cpp src/ui/HD20SC_Button.cpp
-    src/ui/DirtyDiskSave.cpp src/ui/QuitModal.cpp src/ui/LaunchConfigModal.cpp src/ui/PackDiskBrowser.cpp src/ui/ScrollBar.cpp src/ui/WrapContainer.cpp
+    src/ui/SpeedSelect.cpp src/ui/HoverControls.cpp src/ui/DisplaySelect.cpp src/ui/AdjustPicture.cpp src/ui/DrivesOSD.cpp src/ui/HD20SC_Button.cpp
+    src/ui/DirtyDiskSave.cpp src/ui/QuitModal.cpp src/ui/LaunchConfigModal.cpp src/ui/PackDiskBrowser.cpp src/ui/ScrollBar.cpp src/ui/Slider.cpp src/ui/WrapContainer.cpp
     src/ui/StorageButtonFactory.cpp src/ui/SlotsPanel.cpp src/ui/SystemBadge.cpp src/ui/ConfigSelectors.cpp
     src/ui/EditSystem.cpp
     src/ui/SerialPortButton.cpp src/ui/SerialPortsOSD.cpp
@@ -546,10 +618,11 @@ add_library(gs2_ntsc
     src/display/shaders/GpuFragmentPass.cpp
     src/display/NtscGpu.cpp
     src/display/GsCompositeGpu.cpp
+    src/display/GsRgbGpu.cpp
     src/display/PhosphorPersist.cpp
 )
 
-target_link_libraries(gs2_displaypp PUBLIC gs2_ntsc)
+target_link_libraries(gs2_displaypp PUBLIC gs2_ntsc gs2_paths)
 
 #add_library(gs2_diskii src/devices/diskii/ndiskii.cpp)
 
@@ -613,6 +686,7 @@ add_library(gs2_device_info src/device_info.cpp)
 add_library(gs2_device_registry
     src/devices.cpp
     src/display/display.cpp
+    src/display/AppleVideo.cpp
 )
 target_link_libraries(gs2_device_registry PUBLIC ${GS2_DEVICE_REGISTRY_LIBS} gs2_ntsc gs2_device_info)
 
@@ -638,6 +712,8 @@ add_library(gs2_video_scanner
     src/devices/displaypp/VideoScannerIIe.cpp 
     src/devices/displaypp/VideoScannerIIePAL.cpp 
     src/devices/displaypp/VideoScannerIIgs.cpp
+    src/devices/displaypp/GsPll.cpp
+    src/devices/displaypp/GsRasterTiming.cpp
     src/devices/displaypp/VideoScanGenerator.cpp 
     src/devices/displaypp/VideoScanGenerator_Comp.cpp
     src/devices/displaypp/VideoScanGenerator_RGB.cpp
@@ -653,7 +729,7 @@ if(WIN32)
     target_link_libraries(gs2_debugger ws2_32)
 endif()
 # Connections.cpp constructs SerialDevice subclasses; link after gs2_util for GNU ld.
-target_link_libraries(gs2_util PUBLIC gs2_serial_devices ${GS2_SDL3} ${GS2_SDL3_TTF})
+target_link_libraries(gs2_util PUBLIC gs2_paths gs2_serial_devices ${GS2_SDL3} ${GS2_SDL3_TTF} gs2_toml)
 target_link_libraries(gs2_computer ${GS2_SDL3_TTF})
 target_link_libraries(gs2_cpu gs2_trace)
 target_link_libraries(gs2_mmu gs2_trace gs2_cpu)
@@ -683,6 +759,7 @@ if(WIN32)
 endif()
 add_executable(GSSquared src/gs2.cpp src/debug.cpp  src/opcodes.cpp 
     src/platforms.cpp
+    src/ui/osk/OnScreenKeyboardController.cpp
     src/slots.cpp src/systemconfig.cpp
     src/videosystem.cpp
     src/util/AudioSystem.cpp
@@ -704,6 +781,7 @@ if(WIN32)
 endif()
 target_link_libraries(GSSquared 
     PUBLIC
+    gs2_osk
     gs2_cpu_new
     gs2_computer
     gs2_mmu
@@ -753,69 +831,20 @@ target_link_libraries(GSSquared
 # Ensure building just GSSquared still triggers the resource assembly step.
 add_dependencies(GSSquared assemble_resources)
 
-# The auxiliary apps are developer tools and are not part of the web build.
+# Native developer tools and test harnesses are excluded from the web build.
 if(NOT EMSCRIPTEN)
     enable_testing()
 
-    add_subdirectory(apps/adbtest)
-
-    add_subdirectory(apps/mbtest)
-
-    #add_subdirectory(apps/nibblizer)
-    #add_subdirectory(apps/denibblizer)
-    add_subdirectory(apps/vgatext)
-
-    add_subdirectory(apps/ntsc1120)
-
-    add_subdirectory(apps/ssppu)
-
-    add_subdirectory(apps/diskid)
-
-    # Temporary disabled, need to refactor it to match new nibblizer API.
-    add_subdirectory(apps/wozutil)
-
-    #add_subdirectory(apps/speaker) # Temporarily remove until I make a "fake computer" interface.
-
-    add_subdirectory(apps/gstrace)
-
-    add_subdirectory(apps/iigsmmutest)
-
-    add_subdirectory(apps/mmutest)
-
-    # iiemmutest drove the removed iiememory device. The golden and oracle stay
-    # for iiemmu2test. Do not build apps/iiemmutest.
-    add_subdirectory(apps/iiemmu2test)
-
-    add_subdirectory(apps/cputest)
-
-    add_subdirectory(apps/montest)
-
-    add_subdirectory(apps/cycletest)
-
-    add_subdirectory(apps/uartbaudtest)
-
-    #add_subdirectory(apps/dpp)
-    add_subdirectory(apps/vpp)
-    add_subdirectory(apps/vsgtest)
-
-    add_subdirectory(apps/iieromcsum)
-
     add_subdirectory(apps/binprint)
-
-    add_subdirectory(apps/cpu816test)
-
+    add_subdirectory(apps/diskid)
+    add_subdirectory(apps/gstrace)
+    add_subdirectory(apps/iieromcsum)
+    add_subdirectory(apps/ntsc1120)
     add_subdirectory(apps/ui)
-
-    add_subdirectory(apps/rtctest)
-
-    add_subdirectory(apps/doc)
-
-    add_subdirectory(apps/mousebugtest)
-
-    add_subdirectory(apps/systemconfigtest)
-    add_subdirectory(apps/gs2packtest)
-
-    add_subdirectory(apps/ssgputexttest)
+    add_subdirectory(apps/vgatext)
+    add_subdirectory(apps/vpp)
+    add_subdirectory(apps/wozutil)
+    add_subdirectory(tests)
 endif()
 
 ################################################################################
@@ -907,7 +936,7 @@ endif()
 
 if(NOT EMSCRIPTEN)
     cmake_policy(SET CMP0079 NEW)
-    target_sources(GSSquared PRIVATE src/ui/PackFetchModal.cpp)
+    target_sources(GSSquared PRIVATE src/ui/PackFetchModal.cpp src/util/UpdateCheck.cpp)
     target_link_libraries(gs2packtest PRIVATE platform_specific)
     if(APPLE)
         target_link_libraries(gs2packtest PRIVATE "-framework Foundation" "-framework Cocoa")
@@ -1235,6 +1264,8 @@ if((UNIX) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT EMSCRIPTEN)
         set(GS2_GNU_INSTALL_DIRS ON)
         include(GNUInstallDirs)
         set(GS2_INSTALL_DATADIR "${CMAKE_INSTALL_DATADIR}/GSSquared")
+        file(RELATIVE_PATH GS2_RELATIVE_DATADIR "${CMAKE_INSTALL_FULL_BINDIR}"
+            "${CMAKE_INSTALL_FULL_DATADIR}/GSSquared")
         install(TARGETS GSSquared
             TYPE RUNTIME
             COMPONENT Runtime
@@ -1439,6 +1470,9 @@ if((UNIX) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT EMSCRIPTEN)
             list(APPEND APPIMAGE_DEPENDS ${LINUXDEPLOY_APPIMAGE})
         endif()
 
+        # Match CPack names on the other platforms: gssquared-<version>-<system>.<ext>
+        set(GS2_APPIMAGE_FILENAME "gssquared-${PROJECT_VERSION}-${CMAKE_SYSTEM_NAME}.AppImage")
+
         # Create AppImage target
         add_custom_target(appimage
             # Clean and create AppDir
@@ -1458,17 +1492,22 @@ if((UNIX) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT EMSCRIPTEN)
             # Use PNG icon (256x256) for better file manager support
             # LD_LIBRARY_PATH must include build lib dir and AppDir lib dir so linuxdeploy
             # can resolve vendored SDL3 dependencies (libSDL3_ttf -> libSDL3) when running ldd
+            # LDAI_OUTPUT / LINUXDEPLOY_OUTPUT_* set the package filename (not GSSquared-x86_64.AppImage)
             COMMAND ${CMAKE_COMMAND} -E env
                     LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/lib:${APPIMAGE_APPDIR}/usr/${CMAKE_INSTALL_LIBDIR}:$ENV{LD_LIBRARY_PATH}
+                    LINUXDEPLOY_OUTPUT_APP_NAME=gssquared
+                    LINUXDEPLOY_OUTPUT_VERSION=${PROJECT_VERSION}
+                    LDAI_OUTPUT=${GS2_APPIMAGE_FILENAME}
                     ${LINUXDEPLOY_EXECUTABLE}
                     --appdir ${APPIMAGE_APPDIR}
                     --executable ${APPIMAGE_APPDIR}/usr/bin/GSSquared
                     --desktop-file ${APPIMAGE_APPDIR}/usr/share/applications/GSSquared.desktop
                     --icon-file ${APPIMAGE_APPDIR}/usr/share/icons/hicolor/256x256/apps/GSSquared.png
                     --output appimage
+            COMMAND ${CMAKE_COMMAND} -E rm -f ${CMAKE_BINARY_DIR}/GSSquared-x86_64.AppImage
             WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
             DEPENDS ${APPIMAGE_DEPENDS}
-            COMMENT "Creating AppImage with linuxdeploy"
+            COMMENT "Creating AppImage ${GS2_APPIMAGE_FILENAME}"
         )
 
         message(STATUS "AppImage target available: cmake --build build --target appimage")

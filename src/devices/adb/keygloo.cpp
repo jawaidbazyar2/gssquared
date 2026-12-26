@@ -5,6 +5,7 @@
 #include "devices/adb/keygloo.hpp"
 #include "devices/adb/ADB_Micro.hpp"
 #include "util/DebugHandlerIDs.hpp"
+#include "util/applekeys.hpp"
 
 void keygloo_update_interrupt_status(keygloo_state_t *kb_state, KeyGloo *kg ) {
     // TODO: check if mouse interrupt is enabled, and if so, assert it.
@@ -29,13 +30,16 @@ uint8_t keygloo_read_C000(void *context, uint32_t address) {
 uint8_t keygloo_read_C010(void *context, uint32_t address) {
     keygloo_state_t *kb_state = (keygloo_state_t *)context;
     KeyGloo *kg = kb_state->kg;
-    return kg->read_key_strobe();
+    uint8_t value = kg->read_key_strobe();
+    keygloo_update_interrupt_status(kb_state, kg);
+    return value;
 }
 
 void keygloo_write_C010(void *context, uint32_t address, uint8_t value) {
     keygloo_state_t *kb_state = (keygloo_state_t *)context;
     KeyGloo *kg = kb_state->kg;
     kg->write_key_strobe(value);
+    keygloo_update_interrupt_status(kb_state, kg);
 }
 
 uint8_t keygloo_read_C025(void *context, uint32_t address) {
@@ -61,10 +65,27 @@ uint8_t keygloo_read_C026(void *context, uint32_t address) {
     return data;
 }
 
+// SendInfo returns before the microcontroller updates $C000/$C025.
+// Half a millisecond is an approximation between the immediate and
+// settled probe samples. Use the peripheral clock even at boosted speeds.
+static void schedule_keycode(keygloo_state_t *state) {
+    auto *clock = state->computer->clock;
+    constexpr uint64_t key_event = 0x41444211; // ADB $11
+    clock->c14m.schedule_after(C14mTicks{clock->get_c14m_per_second() / 2000},
+        [](uint64_t, void *context) {
+            auto *state = static_cast<keygloo_state_t *>(context);
+            state->kg->deliver_keycode();
+            keygloo_update_interrupt_status(state, state->kg);
+            if (state->kg->keycode_pending()) schedule_keycode(state);
+        }, key_event, state);
+}
+
 void keygloo_write_C026(void *context, uint32_t address, uint8_t value) {
     keygloo_state_t *kb_state = (keygloo_state_t *)context;
     KeyGloo *kg = kb_state->kg;
+    const bool pending = kg->keycode_pending();
     kg->write_cmd_register(value);
+    if (!pending && kg->keycode_pending()) schedule_keycode(kb_state);
     keygloo_update_interrupt_status(kb_state, kg); // could have IRQ after event..
 }
 
@@ -87,6 +108,27 @@ bool keygloo_process_event(keygloo_state_t *kb_state, const SDL_Event &event) {
     kg->process_event(event_copy);
     keygloo_update_interrupt_status(kb_state, kg); // could have IRQ after event..
     return true;
+}
+
+void keygloo_send_control_panel(keygloo_state_t *kb_state) {
+    if (!kb_state || !kb_state->kg) return;
+
+    const auto held = kb_state->kg->live_modifiers();
+    const auto open_apple = (open_apple_mod() & SDL_KMOD_LGUI) ? SDL_SCANCODE_LGUI : SDL_SCANCODE_LALT;
+    auto send = [kb_state](SDL_Scancode scancode, bool down) {
+        SDL_Event event = {};
+        event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        event.key.scancode = scancode;
+        event.key.down = down;
+        keygloo_process_event(kb_state, event);
+    };
+
+    if (!held.ctrl) send(SDL_SCANCODE_LCTRL, true);
+    if (!held.open) send(open_apple, true);
+    send(SDL_SCANCODE_ESCAPE, true);
+    send(SDL_SCANCODE_ESCAPE, false);
+    if (!held.open) send(open_apple, false);
+    if (!held.ctrl) send(SDL_SCANCODE_LCTRL, false);
 }
 
 void keygloo_start_paste(keygloo_state_t *kb_state, const std::string &text) {
@@ -116,7 +158,10 @@ void init_slot_keygloo(computer_t *computer, SlotType_t slot) {
     KeyGloo *kg = new KeyGloo(kb_state->reset_control, rom03);
     kb_state->kg = kg;
     kg->set_host_context(kb_state);
-
+    computer->mbus->send(&kg->keyboard_state);
+    keyboard_events::listen(*computer->dispatch, [kb_state](const SDL_Event &event) {
+        return keygloo_process_event(kb_state, event);
+    });
     computer->dispatch->registerHandler(SDL_EVENT_KEY_DOWN, [kb_state](const SDL_Event &event) {
         if (event.key.key == SDLK_INSERT && event.key.mod & SDL_KMOD_SHIFT) {
             char *text = SDL_GetClipboardText();
@@ -166,11 +211,18 @@ void init_slot_keygloo(computer_t *computer, SlotType_t slot) {
         }
     );
 
+    computer->register_shutdown_handler([kb_state]() {
+        delete kb_state->kg;
+        delete kb_state;
+        return true;
+    });
+
     computer->register_reset_handler([kb_state](bool cold_start) {
         if (cold_start) {
             kb_state->kg->zero_0x51();
         }
         kb_state->kg->reset();
+        keygloo_update_interrupt_status(kb_state, kb_state->kg);
         return true;
     });
 

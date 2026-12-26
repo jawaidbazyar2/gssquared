@@ -1,0 +1,22 @@
+{
+  "id": "cpuperftest",
+  "suite": "cpu",
+  "tags": [
+    "native",
+    "cpu",
+    "performance"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "inputs": {
+    "payload": {
+      "path": "payload/cputest-perf.sfc",
+      "sha256": "cf3300011d468bf80a724a178fa20ff58c71bc4fdb9aaa5b6baa246c6f1e7bc8"
+    }
+  },
+  "checks": {
+    "parity": {"description": "Trace variants end on the same test and cycle count", "source": "cpuperftest summary", "expected": true}
+  }
+}

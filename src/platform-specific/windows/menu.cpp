@@ -23,9 +23,12 @@
 #define IDM_SETTINGS_RMB_ACCEL    804
 #define IDM_FILE_OPEN_CONFIG      805
 #define IDM_SETTINGS_PAUSE_MINIMIZED 806
+#define IDM_SETTINGS_CPU_TRACE       807
+#define IDM_SETTINGS_SAVE_TRACE_EXIT 808
 #define IDM_HELP_OPEN_DOCS        900
 #define IDM_HELP_DONATE           901
 #define IDM_HELP_CHECK_UPDATES    902
+#define IDM_HELP_FIND_SOFTWARE    903
 // Device menu choices: IDs [IDM_DEVICE_MENU_FIRST, IDM_DEVICE_MENU_FIRST + N)
 #define IDM_DEVICE_MENU_FIRST     1000
 
@@ -41,10 +44,14 @@ static HMENU g_settingsPopup  = NULL;
 static HMENU g_speedMenu      = NULL;
 static HMENU g_controllerMenu = NULL;
 static HMENU g_joyportSelectMenu = NULL;
-static HMENU g_appleKeysMenu = NULL;
+static HMENU g_keyboardMenu = NULL;
+static HMENU g_debugMenu     = NULL;
+static HMENU g_mockingboardMenu = NULL;
+static HMENU g_ayWaveformMenu = NULL;
 static HMENU g_monitorMenu    = NULL;
 static HMENU g_hudMenu        = NULL;
 static HMENU g_scalingMenu    = NULL;
+static HMENU g_cardMonitorMenu = NULL;
 static HMENU g_displayPopup   = NULL;
 static HMENU g_helpPopup      = NULL;
 static std::vector<storage_key_t> g_driveKeys;
@@ -265,14 +272,70 @@ static void updatePopupState(HMENU popup)
         return;
     }
 
-    if (popup == g_appleKeysMenu) {
+    if (popup == g_keyboardMenu) {
         int current = mi->getAppleKeyLayout();
-        int n = GetMenuItemCount(g_appleKeysMenu);
+        int n = GetMenuItemCount(g_keyboardMenu);
         for (int i = 0; i < n; ++i) {
-            int id = static_cast<int>(getItemId(g_appleKeysMenu, i));
+            int id = static_cast<int>(getItemId(g_keyboardMenu, i));
+            if (id == MENU_TOGGLE_OSK) {
+                setItemCheck(g_keyboardMenu, i, mi->keyboardWindowOpen());
+                setItemEnable(g_keyboardMenu, i, mi->canShowKeyboardWindow());
+                continue;
+            }
+            if (id == MENU_DELETE_AS_BACKSPACE) {
+                setItemCheck(g_keyboardMenu, i, mi->getDeleteAsBackspace());
+                setItemEnable(g_keyboardMenu, i, mi->canToggleDeleteAsBackspace());
+                continue;
+            }
+            if (id < MENU_APPLE_KEYS_COMMAND || id > MENU_APPLE_KEYS_LEFT_OPTION) continue;
             int layout = id - static_cast<int>(MENU_APPLE_KEYS_COMMAND);
-            setItemCheck(g_appleKeysMenu, i, layout == current);
-            setItemEnable(g_appleKeysMenu, i, true);
+            setItemCheck(g_keyboardMenu, i, layout == current);
+            setItemEnable(g_keyboardMenu, i, true);
+        }
+        return;
+    }
+
+    if (popup == g_debugMenu) {
+        int n = GetMenuItemCount(g_debugMenu);
+        for (int i = 0; i < n; ++i) {
+            UINT id = getItemId(g_debugMenu, i);
+            if (id == IDM_SETTINGS_CPU_TRACE) {
+                setItemCheck(g_debugMenu, i, mi->getCpuTrace());
+                setItemEnable(g_debugMenu, i, true);
+            } else if (id == IDM_SETTINGS_SAVE_TRACE_EXIT) {
+                setItemCheck(g_debugMenu, i, mi->getSaveTraceOnExit());
+                setItemEnable(g_debugMenu, i, true);
+            }
+        }
+        return;
+    }
+
+    if (popup == g_mockingboardMenu) {
+        bool decorr_on = mi->getAudioDecorrelation();
+        int n = GetMenuItemCount(g_mockingboardMenu);
+        for (int i = 0; i < n; ++i) {
+            MENUITEMINFOW mii = {};
+            mii.cbSize = sizeof(mii);
+            mii.fMask  = MIIM_ID | MIIM_SUBMENU;
+            GetMenuItemInfoW(g_mockingboardMenu, static_cast<UINT>(i), TRUE, &mii);
+            if (mii.hSubMenu) {
+                setItemEnable(g_mockingboardMenu, i, running);
+            } else if (mii.wID == IDM_SETTINGS_AUDIO_DECORR) {
+                setItemCheck(g_mockingboardMenu,  i, decorr_on);
+                setItemEnable(g_mockingboardMenu, i, running);
+            }
+        }
+        return;
+    }
+
+    if (popup == g_ayWaveformMenu) {
+        int current = mi->getAyWaveform();
+        int n = GetMenuItemCount(g_ayWaveformMenu);
+        for (int i = 0; i < n; ++i) {
+            int id = static_cast<int>(getItemId(g_ayWaveformMenu, i));
+            int wf = id - static_cast<int>(MENU_AY_WAVEFORM_SQUARE);
+            setItemCheck(g_ayWaveformMenu, i, wf == current);
+            setItemEnable(g_ayWaveformMenu, i, running);
         }
         return;
     }
@@ -286,6 +349,20 @@ static void updatePopupState(HMENU popup)
             int select = id - static_cast<int>(MENU_CONTROLLER_JOYPORT_LEFT);
             setItemCheck(g_joyportSelectMenu,  i, select == current);
             setItemEnable(g_joyportSelectMenu, i, running && joyport_on);
+        }
+        return;
+    }
+
+    // ── Card Monitor ────────────────────────────────────────────────────────
+    if (popup == g_cardMonitorMenu) {
+        bool separate = mi->getCardMonitorSeparate();
+        bool has_card = mi->hasCardOutput();
+        int n = GetMenuItemCount(g_cardMonitorMenu);
+        for (int i = 0; i < n; ++i) {
+            UINT id = getItemId(g_cardMonitorMenu, i);
+            setItemCheck(g_cardMonitorMenu, i,
+                         (id == static_cast<UINT>(MENU_DISPLAY_CARD_MONITOR_SEPARATE)) == separate);
+            setItemEnable(g_cardMonitorMenu, i, running && has_card);
         }
         return;
     }
@@ -325,7 +402,6 @@ static void updatePopupState(HMENU popup)
     if (popup == g_settingsPopup) {
         rebuildDeviceMenus(g_settingsPopup, g_settingsOwnItems, DEVICE_MENU_SETTINGS);
         bool sleeping   = mi->getSleepMode();
-        bool decorr_on  = mi->getAudioDecorrelation();
         bool rmb_accel  = mi->getRightMouseAccel();
         // The device menu entries after the popup's own items keep their state.
         int n = g_settingsOwnItems;
@@ -337,9 +413,6 @@ static void updatePopupState(HMENU popup)
             } else if (id == IDM_SETTINGS_PAUSE_MINIMIZED) {
                 setItemCheck(g_settingsPopup, i, mi->getPauseWhenMinimized());
                 setItemEnable(g_settingsPopup, i, true);
-            } else if (id == IDM_SETTINGS_AUDIO_DECORR) {
-                setItemCheck(g_settingsPopup,  i, decorr_on);
-                setItemEnable(g_settingsPopup, i, running);
             } else if (id == IDM_SETTINGS_RMB_ACCEL) {
                 setItemCheck(g_settingsPopup,  i, rmb_accel);
                 setItemEnable(g_settingsPopup, i, running);
@@ -348,8 +421,8 @@ static void updatePopupState(HMENU popup)
                 mii.cbSize = sizeof(mii);
                 mii.fMask  = MIIM_SUBMENU;
                 GetMenuItemInfoW(g_settingsPopup, static_cast<UINT>(i), TRUE, &mii);
-                // Apple Keys is a host preference; Speed and Game Controller need a machine.
-                bool enable = running || (mii.hSubMenu == g_appleKeysMenu);
+                // Keyboard and Debug are host preferences; Speed, Game Controller, and Mockingboard need a machine.
+                bool enable = running || (mii.hSubMenu == g_keyboardMenu) || (mii.hSubMenu == g_debugMenu);
                 setItemEnable(g_settingsPopup, i, enable);
             }
         }
@@ -364,8 +437,14 @@ static void updatePopupState(HMENU popup)
         // The device menu entries after the popup's own items keep their state.
         int n = g_displayOwnItems;
         for (int i = 0; i < n; ++i) {
-            UINT id = getItemId(g_displayPopup, i);
-            if (id == static_cast<UINT>(MENU_DISPLAY_SS_TEXT)) {
+            MENUITEMINFOW mii = {};
+            mii.cbSize = sizeof(mii);
+            mii.fMask  = MIIM_ID | MIIM_SUBMENU;
+            GetMenuItemInfoW(g_displayPopup, static_cast<UINT>(i), TRUE, &mii);
+            UINT id = mii.wID;
+            if (mii.hSubMenu == g_cardMonitorMenu) {
+                setItemEnable(g_displayPopup, i, running && mi->hasCardOutput());
+            } else if (id == static_cast<UINT>(MENU_DISPLAY_SS_TEXT)) {
                 setItemCheck(g_displayPopup, i, ss_text_on);
                 setItemEnable(g_displayPopup, i, running && has_ss);
             } else if (id == static_cast<UINT>(MENU_DISPLAY_CRT_SHADER)) {
@@ -374,7 +453,8 @@ static void updatePopupState(HMENU popup)
             } else if (id == static_cast<UINT>(MENU_DISPLAY_PERSISTENCE)) {
                 setItemCheck(g_displayPopup, i, mi->getMonoPersistence());
                 setItemEnable(g_displayPopup, i, running && mi->getMonoPersistenceAvailable());
-            } else if (id == static_cast<UINT>(MENU_DISPLAY_FULLSCREEN)) {
+            } else if (id == static_cast<UINT>(MENU_DISPLAY_FULLSCREEN)
+                       || id == static_cast<UINT>(MENU_DISPLAY_ADJUST_PICTURE)) {
                 setItemEnable(g_displayPopup, i, running);
             } else {
                 // Monitor / Scaling / HUD submenu parents
@@ -402,10 +482,10 @@ static void updatePopupState(HMENU popup)
     for (int i = 0; i < n; ++i) {
         MENUITEMINFOW mii = {};
         mii.cbSize = sizeof(mii);
-        mii.fMask  = MIIM_FTYPE;
+        mii.fMask  = MIIM_FTYPE | MIIM_ID;
         GetMenuItemInfoW(popup, static_cast<UINT>(i), TRUE, &mii);
         if (mii.fType & MFT_SEPARATOR) continue;
-        setItemEnable(popup, i, running);
+        setItemEnable(popup, i, mii.wID == MENU_MACHINE_CONTROL_PANEL ? mi->canOpenControlPanel() : running);
     }
 }
 
@@ -443,6 +523,7 @@ static void dispatchCommand(UINT id)
 
     // Machine
     case MENU_MACHINE_RESET:         mi->machineReset();        return;
+    case MENU_MACHINE_CONTROL_PANEL: mi->machineControlPanel(); return;
     case MENU_MACHINE_RESTART:       mi->machineRestart();      return;
     case MENU_MACHINE_PAUSE_RESUME:  mi->machinePauseResume();  return;
     case MENU_MACHINE_CAPTURE_MOUSE: mi->machineCaptureMouse(); return;
@@ -463,8 +544,11 @@ static void dispatchCommand(UINT id)
 
     // Display
     case MENU_DISPLAY_FULLSCREEN: mi->displayFullScreen(); return;
+    case MENU_DISPLAY_ADJUST_PICTURE: mi->toggleAdjustPicture(); return;
     case MENU_HUD_STATS:          mi->toggleHudStats();    return;
     case MENU_HUD_DRIVES:         mi->toggleHudDrives();   return;
+    case MENU_DISPLAY_CARD_MONITOR_PRIMARY:  mi->setCardMonitorSeparate(false); return;
+    case MENU_DISPLAY_CARD_MONITOR_SEPARATE: mi->setCardMonitorSeparate(true);  return;
     case MENU_DISPLAY_SS_TEXT:    mi->toggleSsTextMode();  return;
     case MENU_DISPLAY_CRT_SHADER: mi->toggleCrtShader();   return;
     case MENU_DISPLAY_PERSISTENCE:  mi->toggleMonoPersistence(); return;
@@ -489,6 +573,8 @@ static void dispatchCommand(UINT id)
     // Settings
     case IDM_SETTINGS_SLEEP:        mi->toggleSleepMode();         return;
     case IDM_SETTINGS_PAUSE_MINIMIZED: mi->togglePauseWhenMinimized(); return;
+    case IDM_SETTINGS_CPU_TRACE:    mi->toggleCpuTrace();          return;
+    case IDM_SETTINGS_SAVE_TRACE_EXIT: mi->toggleSaveTraceOnExit(); return;
     case IDM_SETTINGS_AUDIO_DECORR: mi->toggleAudioDecorrelation(); return;
     case IDM_SETTINGS_RMB_ACCEL:    mi->toggleRightMouseAccel();    return;
 
@@ -498,6 +584,9 @@ static void dispatchCommand(UINT id)
         return;
     case IDM_HELP_OPEN_DOCS:
         SDL_OpenURL("https://jawaidbazyar2.github.io/gssquared/");
+        return;
+    case IDM_HELP_FIND_SOFTWARE:
+        SDL_OpenURL("https://arqyv.net");
         return;
     case IDM_HELP_DONATE:
         SDL_OpenURL("https://gssquared.net/support");
@@ -512,9 +601,17 @@ static void dispatchCommand(UINT id)
     case MENU_CONTROLLER_JOYPORT_CENTER: mi->setJoyportSelect(1); return;
     case MENU_CONTROLLER_JOYPORT_RIGHT:  mi->setJoyportSelect(2); return;
 
+    case MENU_TOGGLE_OSK:             mi->toggleKeyboardWindow(); return;
+    case MENU_DELETE_AS_BACKSPACE:    mi->toggleDeleteAsBackspace(); return;
     case MENU_APPLE_KEYS_COMMAND:     mi->setAppleKeyLayout(0); return;
     case MENU_APPLE_KEYS_ALT:         mi->setAppleKeyLayout(1); return;
     case MENU_APPLE_KEYS_LEFT_OPTION: mi->setAppleKeyLayout(2); return;
+
+    case MENU_AY_WAVEFORM_SQUARE:      mi->setAyWaveform(0); return;
+    case MENU_AY_WAVEFORM_SOFT_SQUARE: mi->setAyWaveform(1); return;
+    case MENU_AY_WAVEFORM_WARM_SINE:   mi->setAyWaveform(2); return;
+    case MENU_AY_WAVEFORM_ORGAN:       mi->setAyWaveform(3); return;
+    case MENU_AY_WAVEFORM_SAWTOOTH:    mi->setAyWaveform(4); return;
 
     default:
         // Drive toggle: IDs [MENU_DISK_TOGGLE, MENU_DISK_TOGGLE + N)
@@ -632,6 +729,7 @@ static void setupMenus()
     AppendMenuW(machinePopup, MF_STRING, MENU_MACHINE_RESET,         L"Reset");
     AppendMenuW(machinePopup, MF_STRING, MENU_MACHINE_RESTART,       L"Restart");
     AppendMenuW(machinePopup, MF_STRING, MENU_MACHINE_PAUSE_RESUME,  L"Pause / Resume");
+    AppendMenuW(machinePopup, MF_STRING, MENU_MACHINE_CONTROL_PANEL, L"Control Panel (Ctrl-Open Apple-Esc)");
     AppendMenuW(machinePopup, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(machinePopup, MF_STRING, MENU_MACHINE_CAPTURE_MOUSE, L"Capture Mouse");
     AppendMenuW(g_menuBar, MF_STRING | MF_POPUP,
@@ -665,16 +763,39 @@ static void setupMenus()
     AppendMenuW(g_settingsPopup, MF_STRING | MF_POPUP,
                 reinterpret_cast<UINT_PTR>(g_controllerMenu), L"Game Controller");
 
-    g_appleKeysMenu = CreatePopupMenu();
-    AppendMenuW(g_appleKeysMenu, MF_STRING, MENU_APPLE_KEYS_COMMAND,     L"Command = Open Apple");
-    AppendMenuW(g_appleKeysMenu, MF_STRING, MENU_APPLE_KEYS_ALT,         L"Alt = Open Apple");
-    AppendMenuW(g_appleKeysMenu, MF_STRING, MENU_APPLE_KEYS_LEFT_OPTION, L"Left Option = Open Apple");
+    g_mockingboardMenu = CreatePopupMenu();
+    AppendMenuW(g_mockingboardMenu, MF_STRING, IDM_SETTINGS_AUDIO_DECORR, L"Mono Helper");
+
+    g_ayWaveformMenu = CreatePopupMenu();
+    AppendMenuW(g_ayWaveformMenu, MF_STRING, MENU_AY_WAVEFORM_SQUARE,      L"Square");
+    AppendMenuW(g_ayWaveformMenu, MF_STRING, MENU_AY_WAVEFORM_SOFT_SQUARE, L"Soft Square");
+    AppendMenuW(g_ayWaveformMenu, MF_STRING, MENU_AY_WAVEFORM_WARM_SINE,   L"Warm Sine");
+    AppendMenuW(g_ayWaveformMenu, MF_STRING, MENU_AY_WAVEFORM_ORGAN,       L"Organ");
+    AppendMenuW(g_ayWaveformMenu, MF_STRING, MENU_AY_WAVEFORM_SAWTOOTH,    L"Sawtooth");
+    AppendMenuW(g_mockingboardMenu, MF_STRING | MF_POPUP,
+                reinterpret_cast<UINT_PTR>(g_ayWaveformMenu), L"Timbre");
+
     AppendMenuW(g_settingsPopup, MF_STRING | MF_POPUP,
-                reinterpret_cast<UINT_PTR>(g_appleKeysMenu), L"Apple Keys");
+                reinterpret_cast<UINT_PTR>(g_mockingboardMenu), L"Mockingboard");
+
+    g_keyboardMenu = CreatePopupMenu();
+    AppendMenuW(g_keyboardMenu, MF_STRING, MENU_APPLE_KEYS_COMMAND,     L"Command = Open Apple");
+    AppendMenuW(g_keyboardMenu, MF_STRING, MENU_APPLE_KEYS_ALT,         L"Alt = Open Apple");
+    AppendMenuW(g_keyboardMenu, MF_STRING, MENU_APPLE_KEYS_LEFT_OPTION, L"Left Option = Open Apple");
+    AppendMenuW(g_keyboardMenu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(g_keyboardMenu, MF_STRING, MENU_DELETE_AS_BACKSPACE, L"Delete as Backspace");
+    AppendMenuW(g_keyboardMenu, MF_STRING, MENU_TOGGLE_OSK, L"Show IIgs Keyboard");
+    AppendMenuW(g_settingsPopup, MF_STRING | MF_POPUP,
+                reinterpret_cast<UINT_PTR>(g_keyboardMenu), L"Keyboard");
+
+    g_debugMenu = CreatePopupMenu();
+    AppendMenuW(g_debugMenu, MF_STRING, IDM_SETTINGS_CPU_TRACE,       L"CPU Trace");
+    AppendMenuW(g_debugMenu, MF_STRING, IDM_SETTINGS_SAVE_TRACE_EXIT, L"Write Trace File on Exit");
+    AppendMenuW(g_settingsPopup, MF_STRING | MF_POPUP,
+                reinterpret_cast<UINT_PTR>(g_debugMenu), L"Debug");
 
     AppendMenuW(g_settingsPopup, MF_STRING, IDM_SETTINGS_SLEEP,        L"Sleep / Busy Wait");
     AppendMenuW(g_settingsPopup, MF_STRING, IDM_SETTINGS_PAUSE_MINIMIZED, L"Pause when Minimized");
-    AppendMenuW(g_settingsPopup, MF_STRING, IDM_SETTINGS_AUDIO_DECORR, L"Mono Helper");
     AppendMenuW(g_settingsPopup, MF_STRING, IDM_SETTINGS_RMB_ACCEL,    L"Right Mouse Button Accelerate");
 
     AppendMenuW(g_menuBar, MF_STRING | MF_POPUP,
@@ -706,6 +827,12 @@ static void setupMenus()
                 reinterpret_cast<UINT_PTR>(g_hudMenu), L"HUD");
 
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_FULLSCREEN, L"Full Screen");
+    AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_ADJUST_PICTURE, L"Adjust Picture...");
+    g_cardMonitorMenu = CreatePopupMenu();
+    AppendMenuW(g_cardMonitorMenu, MF_STRING, MENU_DISPLAY_CARD_MONITOR_PRIMARY,  L"Primary");
+    AppendMenuW(g_cardMonitorMenu, MF_STRING, MENU_DISPLAY_CARD_MONITOR_SEPARATE, L"Separate");
+    AppendMenuW(g_displayPopup, MF_STRING | MF_POPUP,
+                reinterpret_cast<UINT_PTR>(g_cardMonitorMenu), L"Card Monitor");
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_SS_TEXT, L"Second Sight Text");
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_CRT_SHADER, L"Shadow Mask");
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_PERSISTENCE, L"Phosphor Persistence");
@@ -716,6 +843,7 @@ static void setupMenus()
     g_helpPopup = CreatePopupMenu();
     AppendMenuW(g_helpPopup, MF_STRING, IDM_HELP_CHECK_UPDATES, L"Check For Updates");
     AppendMenuW(g_helpPopup, MF_STRING, IDM_HELP_OPEN_DOCS, L"Online Documentation");
+    AppendMenuW(g_helpPopup, MF_STRING, IDM_HELP_FIND_SOFTWARE, L"Find Apple II Software");
     AppendMenuW(g_helpPopup, MF_STRING, IDM_HELP_DONATE, L"Donate");
     AppendMenuW(g_menuBar, MF_STRING | MF_POPUP,
                 reinterpret_cast<UINT_PTR>(g_helpPopup), L"Docs");
@@ -751,6 +879,8 @@ void initMenu(SDL_Window *window)
     g_settingsPopup  = NULL;
     g_speedMenu      = NULL;
     g_controllerMenu = NULL;
+    g_keyboardMenu  = NULL;
+    g_debugMenu      = NULL;
     g_monitorMenu    = NULL;
     g_helpPopup      = NULL;
     g_driveKeys.clear();

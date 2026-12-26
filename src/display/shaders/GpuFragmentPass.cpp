@@ -37,8 +37,7 @@ bool GpuFragmentPass::create(SDL_Renderer *renderer, SDL_GPUDevice *device, cons
         return false;
     }
 
-    SDL_GPURenderStateDesc desc;
-    SDL_INIT_INTERFACE(&desc);
+    SDL_GPURenderStateCreateInfo desc{};
     desc.fragment_shader = shader;
     state = SDL_CreateGPURenderState(renderer, &desc);
     if (!state) {
