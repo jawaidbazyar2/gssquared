@@ -123,6 +123,11 @@ protected:
     SDL_Window *window = nullptr;
     int window_w = 0;
     int window_h = 0;
+    // Where the control panel goes when open, in window points. It shrinks to fit
+    // a window smaller than window_w x window_h.
+    SDL_FRect panel_rect() const;
+    // The event with its pointer position in control panel coordinates.
+    SDL_Event to_panel(const SDL_Event &event) const;
     TextRenderer *text_render = nullptr;
     TextRenderer *title_trender = nullptr;
     UIContext ui_ctx;

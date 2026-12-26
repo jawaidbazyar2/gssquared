@@ -15,6 +15,7 @@
  *   along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -674,6 +675,40 @@ void OSD::set_heads_up_message(const std::string &text, int /*count*/) {
     status_message->trigger(text);
 }
 
+SDL_FRect OSD::panel_rect() const {
+    int width = 0, height = 0;
+    SDL_GetWindowSize(window, &width, &height);
+    if (width <= 0 || height <= 0) return {0, 0, (float)window_w, (float)window_h};
+    const float scale = std::min({1.0f, (float)width / window_w, (float)height / window_h});
+    SDL_FRect panel = {0, 0, window_w * scale, window_h * scale};
+    // The menu bar is above the picture, or on its top edge when there is no room
+    // above. Start the panel below the bar; its top 50 points are empty.
+    if (const float menu = menuBarHeight(); menu > 0) {
+        const float picture_y = computer->video_system->target_rect_in_window_points().y;
+        const float menu_bottom = picture_y >= menu ? picture_y : picture_y + menu;
+        panel.y = std::max(0.0f, std::min(menu_bottom - 50 * scale, height - panel.h));
+    }
+    return panel;
+}
+
+SDL_Event OSD::to_panel(const SDL_Event &event) const {
+    SDL_Event ev = event;
+    const SDL_FRect panel = panel_rect();
+    const float scale = panel.w / window_w;
+    auto convert = [&](float &x, float &y) {
+        x = (x - panel.x) / scale;
+        y = (y - panel.y) / scale;
+    };
+    switch (ev.type) {
+        case SDL_EVENT_MOUSE_MOTION: convert(ev.motion.x, ev.motion.y); break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP: convert(ev.button.x, ev.button.y); break;
+        case SDL_EVENT_MOUSE_WHEEL: convert(ev.wheel.mouse_x, ev.wheel.mouse_y); break;
+        case SDL_EVENT_DROP_POSITION: convert(ev.drop.x, ev.drop.y); break;
+    }
+    return ev;
+}
+
 /** Draw the control panel (if visible) */
 void OSD::render() {
     int window_width, window_height;
@@ -709,13 +744,6 @@ void OSD::render() {
 
         /* ----- */
 
-        SDL_FRect cpTargetRect = {
-            (float)slidePosition,
-            (float)0, // no vertical offset
-            (float)window_w+slidePosition, 
-            (float)window_h
-        };
-
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 
         system_badge->render();
@@ -740,6 +768,12 @@ void OSD::render() {
         }
 
         SDL_SetRenderTarget(renderer, nullptr);
+
+        // panel_rect() needs the window as the render target.
+        SDL_FRect cpTargetRect = panel_rect();
+        const float slide = slidePosition * cpTargetRect.w / window_w;
+        cpTargetRect.x += slide;
+        cpTargetRect.w += slide;
 
         // now render the cpTexture into window
         SDL_RenderTexture(renderer, cpTexture, NULL, &cpTargetRect);
@@ -885,16 +919,17 @@ bool OSD::event(const SDL_Event &event) {
     }
 
     if (active && serial_ports_container && serial_ports_container->has_overlay()) {
-        if (serial_ports_container->handle_overlay_event(event)) {
+        if (serial_ports_container->handle_overlay_event(to_panel(event))) {
             return true;
         }
     }
 
     if (active) {
-        close_btn->handle_mouse_event(event);
+        const SDL_Event panel_event = to_panel(event);
+        close_btn->handle_mouse_event(panel_event);
         // Let containers have a stab at the event
         for (Container_t* container : containers) {
-            if (container->handle_mouse_event(event)) break;
+            if (container->handle_mouse_event(panel_event)) break;
         }
     } else {
         if (open_btn->handle_mouse_event(event)) {
@@ -949,8 +984,9 @@ bool OSD::event(const SDL_Event &event) {
                 }
 #endif
                 // the specific buttons that can drag/drop need to handle this event.
+                const SDL_Event panel_event = to_panel(event);
                 for (Container_t* container : containers) {
-                    container->handle_mouse_event(event);
+                    container->handle_mouse_event(panel_event);
                 }
             }
             break;

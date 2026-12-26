@@ -92,8 +92,10 @@
       border: 0 none;
       padding: 0;
       margin: 0;
-      width: 100%;
-      height: 100%;
+      /* On a high-density screen SDL gives the canvas a fixed inline size when it
+         recreates the window. Keep it at the size of #app. */
+      width: 100% !important;
+      height: 100% !important;
       background: #000;
     }
     #overlay {
