@@ -148,6 +148,9 @@ constexpr uint32_t kMaxMediaUnit       = 5;
 constexpr uint32_t kMemMain    = 0;
 constexpr uint32_t kMemMegaII  = 1;
 constexpr uint32_t kMemEnsoniq = 2;
+
+static_assert(DEVICE_ID_DISK_II == 9 && DEVICE_ID_MOUSE == 16 && DEVICE_ID_ENSONIQ == 21,
+              "Keep STATE_GET and STATE_SET device IDs stable");
 constexpr uint32_t kMemAdbMicro = 3;
 constexpr uint32_t kMemMainRaw = 4;
 constexpr uint32_t kMemMegaIIRaw = 5;

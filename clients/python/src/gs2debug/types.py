@@ -68,8 +68,8 @@ MEM_MEGAII_RAW = 5
 
 # device_id (src/Device_ID.hpp) — values used by STATE_GET / STATE_SET
 DEVICE_ID_DISK_II = 9
-DEVICE_ID_MOUSE = 17
-DEVICE_ID_ENSONIQ = 22
+DEVICE_ID_MOUSE = 16
+DEVICE_ID_ENSONIQ = 21
 # Deprecated alias — same as DEVICE_ID_MOUSE (Apple Mouse III implementation).
 DEVICE_ID_APPLEMOUSEIII = DEVICE_ID_MOUSE
 
