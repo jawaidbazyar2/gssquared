@@ -97,6 +97,22 @@ class MMU_IIgs : public MMU {
 
         //cpu_state *cpu = nullptr;
         NClock *clock = nullptr;
+        // Only the outstanding CPU write owns these strobes. A null RAM
+        // destination means use the ordinary selected Mega II bus decoder.
+        uint8_t *held_write_destination = nullptr;
+        uint16_t held_write_address = 0;
+        uint8_t held_write_data = 0;
+        bool held_write_active = false;
+        // M2B0 is on slots 1-6 of a ROM 03 board and only on slot 3 of a
+        // ROM 01 board (Apple IIgs Technical Note 68). Slot 7 has the color
+        // reference on that pin.
+        bool slot_has_m2b0(SlotType_t slot) const {
+            return is_rom03 ? slot >= SLOT_1 && slot <= SLOT_6 : slot == SLOT_3;
+        }
+        // Both need an installed observer. The callers check for one inline,
+        // so an access with no card costs one test.
+        bool observe_megaii_access(uint32_t address, uint8_t &value, bool read);
+        void held_megaii_write(uint32_t address, uint8_t value, uint8_t *destination);
 
     public:
         MMU_IIe2 *megaii = nullptr;
@@ -258,17 +274,47 @@ class MMU_IIgs : public MMU {
             else return megaii->read(address & 0xFFFF);
         } */
 
-        inline void megaiiWrite(uint32_t address, uint8_t value) { 
+        void advance_bus_hold(uint64_t ticks) override;
+
+        // A read on the Mega II bus. The observer sees the original CPU
+        // address first and may supply the byte.
+        uint8_t megaii_bus_read(uint32_t address) {
+            if (bus_observer) {
+                uint8_t value = megaii->floating_bus_read();
+                if (observe_megaii_access(address, value, true)) return value;
+            }
+            return megaii->read(address & 0xffff);
+        }
+        // A write on the Mega II bus. The observer sees it, and may hold it
+        // with RDY, before it completes. destination is the RAM byte of a
+        // write that bypasses the Mega II decode; null uses that decode.
+        void megaii_bus_write(uint32_t address, uint8_t value, uint8_t *destination = nullptr) {
+            if (bus_observer) held_megaii_write(address, value, destination);
+            else if (destination) *destination = value;
+            else megaii->write(address & 0xffff, value);
+        }
+        // An access that changes no Mega II state, but still shows on the bus.
+        void megaii_bus_idle(uint32_t address, uint8_t value, bool read) {
+            if (bus_observer) observe_megaii_access(address, value, read);
+        }
+
+        // A shadow copy also reaches the observer. m2b0 is the original CPU
+        // bank bit, saved before soft switches redirected the RAM destination
+        // (Apple IIgs Technical Note 68, "The Mega II Bank 0 Signal").
+        inline void megaiiWrite(uint32_t address, uint8_t value, bool m2b0) {
+            // Select the bus cycle before the observer runs: the periods of
+            // an RDY hold are slow cycles too.
+            set_next_cycle_type(CYCLE_TYPE_SYNC);
+            const uint32_t original = (address & 0xffff) | (uint32_t(m2b0) << 16);
             if ((address & 0x1'0000) && g_bank_latch) {
                 uint32_t idx = address & 0x1'FFFF;
                 if (is_aux_linear()) {
                     idx = 0x1'0000 | iigs_aux_linear_to_phys((uint16_t)idx);
                 }
-                megaii->get_memory_base()[idx] = value;
+                megaii_bus_write(original, value, megaii->get_memory_base() + idx);
             } else {
-                megaii->write(address & 0xFFFF, value);
+                megaii_bus_write(original, value);
             }
-            set_next_cycle_type(CYCLE_TYPE_SYNC);
         }
 
         void megaii_compose_map();
