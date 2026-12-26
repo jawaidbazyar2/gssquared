@@ -197,7 +197,7 @@ Native menus: [Menus.md](Menus.md). Control Panel / hover strip / drives: [OSD.m
 | `workflow.osd.mount-drive` | Mount/unmount via drive icons | Complete | all | — | Picker; dirty save prompt | both | `MOUNT` / `UNMOUNT` |
 | `workflow.osd.drag-drop-disk` | Drag disk image onto window | Complete | all | — | Panel opens; drop on drive | manual | |
 | `workflow.osd.serial-buttons` | Serial/parallel attachment UI | Complete | all | Ports present | File/Printer/modem/clipboard/serial/netprinter | manual | [SerialConnections.md](SerialConnections.md) |
-| `workflow.osd.host-folder` | Host Folder card (Host FST) | Complete | macOS, win, linux | IIgs running | `:Host` path changes | manual | Pencil on connections row; not on web |
+| `workflow.osd.host-folder` | Host Folder card (Host FST) | Complete | macOS, win, linux | IIgs running | `:Host` path changes | manual | [F4 → Connections → Host Folder](HostFST.md) |
 | `workflow.osd.slot-view` | Slot card display | Complete | all | — | Cards listed | manual | Editable when configuring |
 
 ### Docs menu
@@ -236,7 +236,7 @@ Native menus: [Menus.md](Menus.md). Control Panel / hover strip / drives: [OSD.m
 | `storage.smartport-panel` | BazFast / SmartPort drive panel | Complete | all | bazfast3 card | Six drive icons | manual | “Hard drive” CP |
 | `storage.iso-apm` | ISO with APM → multiple units | Complete | all | ISO + APM | Partitions mount | manual | Read-only ISO |
 | `storage.pmap` | Partition map sidecar mount | Complete | all | `.pmap` | Multiple HD images | manual | [Storage.md](Storage.md) |
-| `storage.format.woz21` | WOZ 2.1 images | Planned | all | — | — | — | [Storage.md](Storage.md) |
+| `storage.format.woz21` | WOZ 2.1 flux playback | Complete | all | Mixed or all-flux WOZ | Read-only playback | both | [Storage.md](Storage.md) |
 
 ### Supported image formats (summary)
 
@@ -245,6 +245,7 @@ Native menus: [Menus.md](Menus.md). Control Panel / hover strip / drives: [OSD.m
 | `.do` / `.dsk` | RW | 140K | `storage.format.dsk` | |
 | `.po` | RW | 140K | `storage.format.po` | |
 | `.nib` | RO | 140K | `storage.format.nib` | No safe write path |
+| `.woz` 2.1 with flux | RO | 140K/800K | `storage.format.woz21` | Entire image write-protected |
 | `.woz` 1.0/2.0 | RW | 140K/800K | `storage.format.woz` | Copy protection, half/quarter tracks |
 | `.2mg` | RW | varies | `storage.format.2mg` | |
 | `.hdv` / `.img` / `.hda` | RW | any | `storage.format.block` | Block devices |
@@ -366,7 +367,7 @@ DMA SmartPort-style block storage (up to six drives).
 
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
 |------|---------|--------|-------|---------------|--------|------------|-------|
-| `device.bazfast.multi-drive` | Up to six SmartPort units | Complete | all | Card | CP shows 6 icons | manual | |
+| `device.bazfast.multi-drive` | Six mount icons, 8 or 32 advertised SmartPort units | Complete | all | Card | F4 → Connections → BazFast 3 | manual | [Storage](Storage.md) |
 | `device.bazfast.block-images` | HDV/IMG/HDA/2MG | Complete | all | — | Format/partition | both | |
 | `device.bazfast.mount-drivers-vol` | `/GS2.DRIVERS` RO volume | Complete | all | Free drive | Installer runs | manual | File → Mount Drivers |
 
@@ -460,6 +461,7 @@ See [Cards_Parallel.md](Cards_Parallel.md).
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
 |------|---------|--------|-------|---------------|--------|------------|-------|
 | `device.voc.interlace` | 640×400 SHR interlace | Complete | all | IIgs slot 3 | Desktop patterns | manual | [Cards_VOC.md](Cards_VOC.md) |
+| `device.voc.input` | Choose a live overlay input or turn it off | Complete | desktop | IIgs slot 3 | F4 → Connections → Video Overlay Card | `vocinputtest` for picker, manual for live video | [Cards_VOC.md](Cards_VOC.md) |
 
 ### Second Sight (`second_sight`)
 
@@ -483,7 +485,8 @@ Share host folder as GS/OS `:Host`.
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
 |------|---------|--------|-------|---------------|--------|------------|-------|
 | `device.hostfst.install` | Install FST from `/GS2.DRIVERS` | Complete | macOS, win, linux | GS/OS + BazFast | Installer | manual | One-time per boot volume |
-| `device.hostfst.pick-folder` | Host Folder card | Complete | macOS, win, linux | IIgs running | Finder shows `:Host` | manual | Pencil on Control Panel connections row; default: Documents |
+| `device.hostfst.pick-folder` | Host Folder card | Complete | macOS, win, linux | IIgs running | Finder shows `:Host` | manual | Click the path, default `Documents/GS2HostFiles` |
+| `device.hostfst.prodos8` | ProDOS 8 host folder | Complete | macOS | Enhanced IIe or IIgs, BazFast 3 in slot 7, supported kernel | `CATALOG /HOST` | both | [ProDOS 8 host files](ProdosHostFiles.md) |
 | `device.hostfst.windows-ads` | NTFS ADS metadata on Windows | Complete | win | NTFS folder | Forks preserved | manual | [HostFST.md](HostFST.md) |
 
 ### Motherboard: display (`display`)
@@ -594,7 +597,6 @@ Rows flagged during catalog authoring — reconcile in [Documentation.md](Docume
 | Topic | Catalog says | Other doc / note |
 |-------|----------------|------------------|
 | IWM 3.5″ | Complete in catalog | Documentation.md still lists “3.5 Pending” — reconcile when convenient |
-| WOZ 2.1 | Planned | Documentation.md ❌ |
 | 5.25 half/quarter track | Partial limit | Documentation.md footnote |
 | SystemConfigTOML header | Implemented schema | Banner updated to match shipped `.gs2` / editor |
 | Save states | Planned | ControlOverlay.md mentions save state; no implementation in tree |

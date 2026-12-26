@@ -21,6 +21,7 @@
 #include <iostream>
 
 #include "Floppy_woz.hpp"
+#include "util/DebugFormatter.hpp"
 //#include "devices/diskii/diskii_fmt.hpp"
 #include "util/SoundEffectKeys.hpp"
 #include "util/woz_nibblizer.hpp"
@@ -52,20 +53,21 @@ bool Floppy_woz::mount(uint64_t key, media_descriptor *media_in) {
     read_position = 0;
     head_position = 0;
     last_cycle    = get_current_time();
-    // Force update_track_ptr() to treat this as a fresh track (old_bits == 0
-    // skips the angular-rescale path so we start at position 0).
+    last_c14m = clock->get_c14m();
+    write_remainder = 0;
+    pending_flux = 0;
+    flux_remainder = bitstream_remainder = 0;
     cur_track_ptr = nullptr;
 
     update_track_ptr();
 
+    if (woz.image().has_flux) media_in->write_protected = true;
     write_protect = media_in->write_protected;
     is_mounted    = true;
     media_d       = media_in;
     modified      = false;
 
     play_sound(SE_SHUGART_CLOSE);
-
-    advance_per_cycle = head_advance_per_cycle();
 
     std::cout << "Floppy_woz: mounted " << media_in->filestub << std::endl;
     return true;
@@ -80,10 +82,7 @@ bool Floppy_woz::unmount(uint64_t key) {
     read_position = 0;
     head_position = 0;
     last_cycle    = 0;
-    // Recomputed lazily by fast_forward() against the now-blank Woz (whose
-    // optimal_bit_timing is the standard default), so an empty spinning
-    // drive keeps clocking noise bits at a sane rate.
-    advance_per_cycle = 0;
+    flux_remainder = bitstream_remainder = 0;
 
     is_mounted = false;
     media_d    = nullptr;
@@ -94,7 +93,7 @@ bool Floppy_woz::unmount(uint64_t key) {
 }
 
 bool Floppy_woz::writeback() {
-    if (!media_d) return false;
+    if (!media_d || woz.image().has_flux) return false;
 
     // MEDIA_NYBBLE means the mount source was a 143K block image
     // (.do/.po/.dsk): decode the in-memory WOZ bit stream back into a raw
@@ -104,10 +103,9 @@ bool Floppy_woz::writeback() {
     std::cout << "Floppy_woz: writing back disk image " << media_d->filename
               << " (media_type=" << media_d->media_type << ")" << std::endl;
 
-    auto nibblizer = make_nibblizer(media_d);
-    if (!nibblizer) return false;
-
     if ((media_d->media_type == MEDIA_NYBBLE) || (media_d->media_type == MEDIA_BLK)) {
+        auto nibblizer = make_nibblizer(media_d);
+        if (!nibblizer) return false;
         std::cout << "Floppy_woz: writing back block disk image" << std::endl;
         int rc = nibblizer->export_block_image(woz, media_d);
         if (rc != 0) {
@@ -162,67 +160,120 @@ void Floppy_woz::reset() {
 // ───────────────────────────── track / bit stream helpers ────────────────────
 
 void Floppy_woz::update_track_ptr() {
-    const uint64_t old_bits = cur_track_ptr ? cur_track_ptr->bit_count : 0;
-    cur_track_ptr = woz.get_track_ptr(current_tmap_index());
-    const uint64_t new_bits = cur_track_ptr ? cur_track_ptr->bit_count : 0;
+    auto *next = woz.get_track_ptr(current_tmap_index());
+    if (next == cur_track_ptr) return;
 
-    // Preserve angular position across a track change. 5.25 tracks are all
-    // near-equal length so the old/new ratio is ~1 and this degenerates to
-    // a plain modulus; 3.5 tracks vary by zone and the scale is essential.
-    if (new_bits && old_bits) {
-        // 128-bit intermediate to avoid overflow on the multiply.
-        head_position = static_cast<uint64_t>(
-            ((__uint128_t)head_position * new_bits) / old_bits);
-    }
-    if (new_bits) {
-        head_position %= new_bits * POSITION_FP_MUL;
-    }
+    // Preserve the revolution fraction even when the position units change.
+    auto length = [](const woz_track_t *track) -> uint64_t {
+        if (track && track->is_flux()) return track->transitions.back();
+        return (track && track->bit_count ? track->bit_count : 51200) * POSITION_FP_MUL;
+    };
+    const uint64_t old_length = length(cur_track_ptr);
+    head_position = (__uint128_t(head_position % old_length) * length(next)) / old_length;
+    cur_track_ptr = next;
     read_position = head_position;
+    pending_flux = 0;
 }
 
-uint64_t Floppy_woz::fast_forward(/* uint64_t now */) {
+unsigned Floppy_woz::advance_flux(uint64_t elapsed) {
+    const auto &times = cur_track_ptr->transitions;
+    const uint32_t revolution = times.back();
+    const uint32_t nominal = woz.image().info.optimal_bit_timing;
+    // Flux intervals are measured in 125 ns ticks. Use the machine's
+    // base rate even on the CPU rail so accelerated 5.25" drives still
+    // follow CPU speed. Carry the fraction across polls and revolutions.
+    constexpr uint64_t ticks_per_second = 8'000'000;
+    const uint64_t rate = clock->get_vid_cycles_per_second();
+    const uint64_t scaled = elapsed * ticks_per_second + flux_remainder;
+    const uint64_t ticks = scaled / rate;
+    flux_remainder = scaled % rate;
+    head_position = (head_position + ticks) % revolution;
+    pending_flux = 0;
+    if (!ticks) return 0;
+
+    // Work backwards from the head, keeping only the newest 32 samples.
+    // This bounds catch-up even after many rotations or inside a long gap.
+    uint32_t cursor = head_position ? head_position : revolution;
+    auto end = std::lower_bound(times.begin(), times.end(), cursor);
+    uint64_t age = 0;
+    while (age < ticks) {
+        const uint32_t start = end == times.begin() ? 0 : end[-1];
+        const uint32_t gap = *end - start;
+        const uint32_t cells = std::max<uint64_t>(1, (uint64_t(gap) + nominal / 2) / nominal);
+        const uint32_t width = gap / cells;
+        const uint32_t extra = gap % cells;
+        // The first 'extra' cells get one more tick. The last sample
+        // coincides with the transition, including at the index hole.
+        const uint32_t offset = cursor - start;
+        const uint32_t completed = offset < extra * (width + 1)
+            ? offset / (width + 1) : (offset - extra) / width;
+        for (uint32_t i = completed; i; --i) {
+            const uint32_t sample = start + i * width + std::min(i, extra);
+            if (age + cursor - sample >= ticks) return pending_flux;
+            flux_samples[pending_flux++] = {sample == revolution ? 0u : sample, uint8_t(i == cells)};
+            if (pending_flux == MAX_BITS_TO_SIM) return pending_flux;
+        }
+        age += cursor - start;
+        cursor = start ? start : revolution;
+        if (end == times.begin()) end = times.end();
+        --end;
+    }
+    return pending_flux;
+}
+
+void Floppy_woz::debug_position(DebugFormatter *f) {
+    if (on_flux()) {
+        f->addLine("Flux ticks: Head %llu  Read %llu  Revolution %u",
+                   (unsigned long long)head_position, (unsigned long long)read_position,
+                   cur_track_ptr->transitions.back());
+        return;
+    }
+    f->addLine("Track Bits: %u", cur_track_ptr ? cur_track_ptr->bit_count : 0);
+    Position head = get_pos_head(), read = get_pos_read();
+    f->addLine("Head Position: %llu.%llu", head.pos, head.fract);
+    f->addLine("Read Position: %llu.%llu", read.pos, read.fract);
+}
+
+uint64_t Floppy_woz::fast_forward(bool sync_write, unsigned write_cell_ticks) {
     uint64_t now = get_current_time(); // use our own clock.
     uint64_t elapsed = now - last_cycle;
+    const auto c14m = clock->get_c14m();
+    const auto ticks = c14m - last_c14m;
+    last_c14m = c14m;
     last_cycle = now;
 
     if (!lss_disk_spinning()) {
         return 0;  // disk is not spinning
     }
 
-    // Bound LSS catch-up work. While the motor is on but no IWM register
-    // accesses are happening, head_position keeps advancing but read_position
-    // is frozen (only read_pulse/write_pulse move it). When the CPU finally
-    // pokes the IWM, the lag can be tens of thousands of bits, and we'd
-    // burn that many LSS iterations on output nobody will ever see. The
-    // LSS only has a few bits of effective state (data_register=8,
-    // internal_data_register=8, sequencer_state=1, windowBits' 4-zero
-    // detector=4, async_shift_reg=8); once we've fed it more than ~16
-    // bits, all prior history is gone. So when the lag exceeds this cap
-    // we snap read_position forward to leave a warm-up window in front
-    // of the head and discard the rest. The IWM2 fast_forward_impl loop
-    // drives one bit per iteration, so after MAX_BITS_TO_SIM iterations
-    // read_position lands exactly on (head_position >> 3).
-    constexpr uint64_t MAX_BITS_TO_SIM = 32;
+    if (on_flux()) return advance_flux(elapsed);
 
-    // advance_per_cycle is normally (re)computed at mount time, but a drive
-    // can spin with NO media mounted — a real spindle turns regardless, and
-    // the read chain sees noise (the no-track branch below synthesizes
-    // random bits). Left at its initial 0, an empty drive's head would never
-    // advance, the LSS would never clock, and firmware that runs the IWM
-    // write-handshake protocol against an empty drive (the IIgs ROM03 POST
-    // disk self-test does exactly this) polls a handshake bit that can never
-    // update. A fresh/blank Woz's optimal_bit_timing defaults to the
-    // standard 5.25 value (32), so the subclass hook is safe to call while
-    // unmounted.
-    if (advance_per_cycle == 0) {
-        advance_per_cycle = head_advance_per_cycle();
+    // Async writes need the full interval, even over multiple revolutions.
+    // The serializer emits any queued bytes at the start, then skips empty
+    // cells while preserving the phase of the next byte transfer.
+    if (write_cell_ticks) {
+        const auto previous_cell = head_position >> POSITION_FP_SHIFT;
+        const uint64_t scaled = ticks * POSITION_FP_MUL + write_remainder;
+        head_position += scaled / write_cell_ticks;
+        write_remainder = scaled % write_cell_ticks;
+        return (head_position >> POSITION_FP_SHIFT) - previous_cell;
     }
 
-    // Always advance head_position so angular position stays consistent,
-    // including across no-track periods. update_track_ptr() rescales /
-    // modulos head_position when a track later becomes available.
-    head_position += (elapsed * advance_per_cycle);
+    if (sync_write) {
+        // Disk II and synchronous IWM writes shift one bit per four
+        // CPU cycles. A slower playback clock would drop the last bit
+        // whenever a new byte arrives after exactly 32 cycles.
+        head_position += elapsed * (POSITION_FP_MUL / 4);
+    } else {
+        constexpr uint64_t units_per_second = 8'000'000 * POSITION_FP_MUL;
+        const uint64_t divisor = clock->get_vid_cycles_per_second() * woz.image().info.optimal_bit_timing;
+        const __uint128_t scaled = __uint128_t(elapsed) * units_per_second + bitstream_remainder;
+        head_position += scaled / divisor;
+        bitstream_remainder = scaled % divisor;
+    }
 
+    // Reads and synchronous writes retain the existing bounded catch-up
+    // window. Only simulate enough recent cells to warm up the sequencer.
     if (!cur_track_ptr || cur_track_ptr->bit_count == 0) {
         // No track under the head: read_pulse() will synthesize random
         // bits for the LSS. read_position doesn't wrap in this state
@@ -265,6 +316,8 @@ uint8_t Floppy_woz::read_pulse() {
     uint8_t bit;
     if (!lss_disk_spinning() || !cur_track_ptr || cur_track_ptr->bit_count == 0) {
         bit = 0;  // Randomized below via the 4-zero-bit window check.
+    } else if (on_flux()) {
+        bit = pending_flux ? flux_samples[pending_flux - 1].bit : 0;
     } else {
         uint64_t track_bits  = cur_track_ptr->bit_count;
         uint64_t bi          = (read_position >> POSITION_FP_SHIFT) % track_bits;
@@ -286,15 +339,12 @@ uint8_t Floppy_woz::read_pulse() {
         // Four consecutive zeros: hand the LSS a random fake bit.
         bit = get_random_bit();
     }
-    read_position += POSITION_FP_MUL;
-    if (cur_track_ptr && cur_track_ptr->bit_count > 0) {
-        read_position %= cur_track_ptr->bit_count * POSITION_FP_MUL;
-    }
+    tick_no_write();
     return bit;
 }
 
 void Floppy_woz::write_pulse(uint8_t bit) {
-    if (lss_disk_spinning() && cur_track_ptr && cur_track_ptr->bit_count > 0) {
+    if (!write_protect && lss_disk_spinning() && cur_track_ptr && cur_track_ptr->bit_count > 0) {
         uint64_t track_bits  = cur_track_ptr->bit_count;
         uint64_t bi          = (read_position >> POSITION_FP_SHIFT) % track_bits;
         uint64_t byte_idx    = bi >> 3;
@@ -309,10 +359,7 @@ void Floppy_woz::write_pulse(uint8_t bit) {
             modified = true;
         }
     }
-    read_position += POSITION_FP_MUL;
-    if (cur_track_ptr && cur_track_ptr->bit_count > 0) {
-        read_position %= cur_track_ptr->bit_count * POSITION_FP_MUL;
-    }
+    tick_no_write();
 }
 
 // ───────────────────────────── unused cmd shims ──────────────────────────────

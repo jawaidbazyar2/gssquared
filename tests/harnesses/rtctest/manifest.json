@@ -1,0 +1,16 @@
+{
+  "id": "rtctest",
+  "suite": "devices",
+  "tags": [
+    "native",
+    "devices",
+    "rtc"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "bram": {"description": "BRAM $4D readback", "source": "RTC write $BE", "expected": 190}
+  }
+}

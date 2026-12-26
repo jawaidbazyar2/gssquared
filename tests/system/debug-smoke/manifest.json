@@ -1,0 +1,14 @@
+{
+  "id": "debug-smoke",
+  "suite": "debug",
+  "version": "1",
+  "scoring": "1",
+  "tags": ["protocol", "system"],
+  "platforms": [3, 5],
+  "timeout": 25,
+  "completion": "HELLO, GET_STATUS, PING, then QUIT and clean process exit",
+  "checks": {
+    "platform": {"description": "Selected platform reported", "source": "GET_STATUS", "expected": true},
+    "ping": {"description": "Empty PING response", "source": "Docs/DebugProtocol.md", "expected": true}
+  }
+}

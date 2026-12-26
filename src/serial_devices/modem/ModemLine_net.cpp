@@ -95,7 +95,7 @@ std::unique_ptr<ModemLine> modem_dial_tcp(const std::string &host, int port) {
     }
 
     // Create client socket (starts connection asynchronously)
-    NET_StreamSocket *socket = NET_CreateClient(addr, port);
+    NET_StreamSocket *socket = NET_CreateClient(addr, port, 0);
     NET_UnrefAddress(addr);
 
     if (!socket) {
@@ -125,7 +125,7 @@ std::unique_ptr<ModemListener> modem_listen_tcp(uint16_t port) {
         printf("ModemDevice: Failed to initialize SDL_net: %s\n", SDL_GetError());
         return nullptr;
     }
-    NET_Server *server = NET_CreateServer(nullptr, port);
+    NET_Server *server = NET_CreateServer(nullptr, port, 0);
     if (!server) {
         printf("ModemDevice: listen %u failed: %s (outbound only)\n",
                static_cast<unsigned>(port), SDL_GetError());

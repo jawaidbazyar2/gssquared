@@ -1,0 +1,16 @@
+{
+  "id": "diskid",
+  "suite": "storage",
+  "tags": [
+    "native",
+    "disk",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "diskid_apm": {"description": "Apple partition map identification", "source": "CTest diskid_apm", "expected": true}
+  }
+}

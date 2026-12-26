@@ -1,0 +1,22 @@
+{
+  "id": "cpu816test",
+  "suite": "cpu",
+  "tags": [
+    "native",
+    "cpu",
+    "accuracy"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "inputs": {
+    "full": {
+      "path": "../../external/snes-tests/cputest-full.sfc",
+      "sha256": "8ee9213aa19604ec9a0ca3bc6fddc3f68426ce63cf2ca466abd556d3582c3438"
+    }
+  },
+  "checks": {
+    "full": {"description": "65816 full instruction suite", "source": "snes-tests success loop $00:81A2", "expected": true}
+  }
+}

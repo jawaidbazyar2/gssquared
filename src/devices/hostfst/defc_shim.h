@@ -51,6 +51,8 @@ void set_memory24_c(word32 addr, word32 val, int cycs);
 void set_memory32_c(word32 addr, word32 val, int cycs);
 
 void host_fst(void);
+int host_fst_busy(int writers_only);
+void host_fst_close_all(void);
 
 /** Re-bind host_root to g_cfg_host_path; close host-side open files/cookies. */
 void host_fst_remount(void);

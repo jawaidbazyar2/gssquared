@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+Covers commits after `v1.1.0` through `0dd4b52` (2026-12-22).
+
+### Features
+
+- **Two monitors.** Choose **Display → Card Monitor → Separate** to put Videx or Video Overlay Card output in its own window while the main window shows the Apple display. Screen copy also works in the extra window. (`ab538c7`, `24c813e`, `8817515`)
+- **Video Overlay Card.** On desktop, IIgs software can now use the card’s chroma key to overlay Apple graphics on live video from a camera or capture device. The GPU mixes the two pictures. The card’s 640×400 mode remains separate from camera overlay. (`df1d506`, `dc20ce1`, `e77fa8e`)
+- **Camera selection.** In **F4 → Connections → Video Overlay Card**, choose a camera, use **Automatic** for the first available device, or select **Off** to stop capture. GSSquared remembers your choice and waits for a missing camera to reconnect. Scroll the Connections panel with the mouse wheel when controls extend below the window. (`0dd4b52`)
+- **Adjust Picture.** **Display → Adjust Picture…** offers horizontal and vertical size and position sliders on all monitors, plus hue and saturation on composite monitors. Settings persist across launches. (`9eeb795`, `0d1015f`)
+- **IIgs PAL timing.** Software can switch between 50 Hz and 60 Hz through the LANGSEL register at `$C02B`. (`e3da1b5`)
+- **International IIgs keyboards (#140).** Host key mappings follow the keyboard language selected in the IIgs Control Panel. **Settings → Keyboard → Show IIgs Keyboard** opens a clickable original IIgs layout. Physical keystrokes light up the corresponding keys. Click a modifier to latch it or hold a key to repeat. (`9d0f3e3`)
+- **Keyboard shortcuts (#250, #255).** The IIgs **Control Panel** menu command sends Control–Open Apple–Escape even when the host intercepts it. On the IIe, **Settings → Keyboard → Delete as Backspace** sends `$08` (Left Arrow) instead of `$7F`. (`f4d598d`, `1684f19`)
+- **ProDOS 8 host files on macOS.** On an enhanced IIe or IIgs with BazFast 3 in slot 7, supported ProDOS 8 versions can access the shared folder as `/HOST`. **F4 → Connections → Host Folder** controls ProDOS 8 and GS/OS access independently. Both default to read/write, so guest programs can change or delete host files. (`77a4470`, `ab1bf99`)
+- **BazFast 3.** Select 8 or 32 SmartPort units in **F4 → Connections**. On desktop, select several images for one empty BazFast icon to mount them in filename order and eject them as a group. For faster multi-block transfers under GS/OS, install `BAZFAST.DRIVER` from `GS2.Drivers` and restart. (`77a4470`, `83ff37a`, `20aac87`)
+- **WOZ 2.1 flux tracks (#197).** Disk II and IWM can play WOZ images with flux tracks, including disks that mix flux and bitstream tracks. Images containing flux are read-only. (`9fc8ac5`)
+- **Find Apple II Software (#214).** The new menu item opens [arQyv](https://arqyv.net). (`35c4d57`)
+
+### Bug Fixes
+
+- **IIgs video (#225).** Midline mode changes emit the correct pixel count. Mixed Super Hi-Res and legacy lines account for the 16 MHz and 14 MHz dot clocks without spilling into the next line. Blanking clears stray border pixels. (`c8da7b9`, `2578abb`, `a3b8911`, `0d1015f`)
+- **IIgs timing.** Corrected RAM refresh near the end of a scanline and scanner counter reads at `$C02E/$C02F` when a slow cycle is pending. The CPU now tracks the interrupt line directly. (`a3d2e93`, `0dbd8fa`)
+- **Videx.** Changing the monitor color repaints the entire screen immediately. (`f2f3023`)
+- **IIgs mouse and keyboard (#125, #269).** Mouse tracking follows QuickDraw’s screen width on mixed 320/640 displays such as HyperCard’s Color.Gallery. ADB-injected key releases and modifiers preserve the character latch, preventing prolonged floppy polling on return to Finder. (`b8d91ac`, `c5249da`)
+- **Ensoniq stereo.** A brief rest on one side no longer pulls the mix to the center. Mono mirroring resumes after five emulated seconds without stereo activity. (`41a9b06`)
+- **5.25" disks (#267, #268).** WOZ playback honors recorded bit timing and retains fractional rotation between polls. This fixes the Beach-Head II loader timing check while preserving synchronous writes for Copy II Plus. NIB images now map all quarter-tracks. (`24d8f5b`, `ac43b35`)
+- **IWM and 3.5" drives.** Modeled the tachometer, motor speed detection, spindle coast and restart, head stepping, track-zero timing and eject latch. The IWM now distinguishes motor holdover from switching drives and keeps the asynchronous write clock running through underruns. (`1854aab`, `b56ce9d`, `5bbeade`, `d22f7ce`, `fe180ab`)
+- **Disk mounting and saving (#265).** Drive menu actions run through the main event loop. File pickers remember the last image across drives. Floppy saves report write and close errors, and incomplete block image exports fail. (`51e6c21`, `83ff37a`, `5cfc3f9`)
+- **Startup and shutdown (#266).** Packaged and standalone builds locate resources consistently. Configuration errors distinguish invalid TOML from operating system failures. Closing the debugger releases its video textures before destroying the renderer. (`80f103a`, `43d61f4`, `6b5c7d4`)
+
+### Debugger and Automation
+
+- **Single-step video.** The default view shows RAM changes immediately without advancing the scanner. Turn on **Scanner** in the Trace toolbar to watch the current scan replace a dimmed previous frame. Border markers show the next scan position. (`095463d`, `5187079`)
+- **Raster breakpoints (#162).** The monitor and debug protocol can stop at the instruction boundary after the scanner crosses a target. Stops report horizontal and vertical position and the 14 MHz clock count. Fixed execution breakpoint handling on resume. (`4368d64`)
+- **Debug protocol and Python client.** Inject mouse motion and clicks in window or IIgs Event Manager coordinates with `MOUSEEVENT`, capture guest video with `VIDEO_PNG`, and save floppies with `DISK_SAVE` or on eject. A failed save leaves the disk mounted. (`e4a8f63`, `8088fa7`, `a88f645`)
+
+### Performance, Builds and Tests
+
+- **Video windows.** The video system now manages multiple windows and composites card output in layers. (`110262d`, `e456a37`, `ca6d453`, `f63e356`)
+- **CPU and video.** Batched instruction execution, specialized 65816 cores, cached memory mappings and a faster video scan loop reduce emulation overhead. Ludicrous speed adapts its multiplier, and pausing no longer busy-waits. (`ffea3e9`, `fc0e76e`, `a7cfe8e`, `71f986c`, `9777187`, `a6d3519`, `964a803`, `85f3e8f`, `c02ec8b`, `e170686`)
+- **Desktop and web builds.** Updated SDL to the 3.4 release line. Linux AppImages build on Ubuntu 22.04 for compatibility. Release builds check for libdecor to keep window borders and title bars on GNOME/Wayland. Web builds omit CPU tracing and unsupported networking code. (`fcfd023`, `7490d3c`, `d1fba40`, `913140d`, `ef6db41`, `8b89e4d`)
+- **Testing.** Added CPU benchmarks, a combined CPU test runner with quiet mode, video test patterns and IIgs hardware probes. Consolidated emulator tests under `tests/` with automated scoring, evidence collection, regression reports and a static dashboard. (`ffea3e9`, `6bafbe8`, `d11f72a`, `a853526`, `095bf32`, `d22f7ce`, `2de179f`)
+
 ## 1.0 (2026-09-29)
 
 Covers commits since the v0.11.0 release through 2026-09-29.

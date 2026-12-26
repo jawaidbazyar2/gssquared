@@ -1,5 +1,7 @@
 #include "devices/displaypp/generate/AppleII.hpp"
 
+#include <algorithm>
+
 #include "devices/displaypp/AppleIIgsColors.hpp"
 #include "devices/displaypp/generate/AppleIIgs.hpp"
 #include "devices/displaypp/render/GSRGB_LUT.hpp"
@@ -52,7 +54,7 @@ static bool ntsc_colorburst(video_decode_mode_t mode) {
     return mode != video_decode_mode_t::TEXT40 && mode != video_decode_mode_t::TEXT80;
 }
 
-static bool gsrgb_hires(video_decode_mode_t mode) {
+static bool is_hires(video_decode_mode_t mode) {
     return mode == video_decode_mode_t::HIRES || mode == video_decode_mode_t::HIRES_NOSHIFT ||
            mode == video_decode_mode_t::DHGR;
 }
@@ -60,6 +62,7 @@ static bool gsrgb_hires(video_decode_mode_t mode) {
 struct AppleII_Context {
     CharRom *char_rom = nullptr;
     bool flash_state = false;
+    uint8_t flash_counter = 0;
     uint16_t char_set = 0;
     bool normal_alt = false;
     uint8_t text_fg = 0x0F;
@@ -79,26 +82,8 @@ struct AppleII_Context {
         }
     }
 
-    void set_char_set(uint16_t set) {
-        char_set = set;
-        if (char_rom) {
-            char_rom->set_char_set(char_set, normal_alt);
-        }
-    }
-
-    void set_normal_alt(bool alt) {
-        normal_alt = alt;
-        if (char_rom) {
-            char_rom->set_char_set(char_set, normal_alt);
-        }
-    }
-
-    uint8_t char_scanline(uint8_t tchar, uint16_t y) const {
-        uint8_t cdata = char_rom->get_char_scanline(tchar, y);
-        if (char_rom->is_flash(tchar) && flash_state) {
-            cdata ^= 0xFF;
-        }
-        return cdata;
+    uint8_t char_scanline(uint8_t tchar, uint8_t y) const {
+        return char_rom->glyph_row(char_set, normal_alt, tchar, y, flash_state);
     }
 
     void expand_text40(const uint8_t *page, uint16_t linegroup, uint16_t y, uint8_t *dots) const {
@@ -173,7 +158,8 @@ struct AppleII_Context {
         }
     }
 
-    void expand_lores40(const uint8_t *textpage, uint16_t linegroup, uint16_t y, uint8_t *dots) const {
+    void expand_lores40(const uint8_t *textpage, uint16_t linegroup, uint16_t y,
+                        bool seven_mhz, uint8_t *dots) const {
         uint16_t char_addr = kTextMap[linegroup];
         uint8_t *p = dots;
         for (uint16_t x = 0; x < 40; x++) {
@@ -182,11 +168,14 @@ struct AppleII_Context {
                 tchar = tchar >> 4;
             }
             uint8_t color = tchar & 0x0F;
-            uint16_t pixeloff = (x * 14) % 4;
+            const int phase = (x & 1) * 2;
+            // 7 MHz doubles each composite dot. RGB decodes the first pair
+            // with opposite phase on odd cells, as in VideoScanGenerator_RGB.
+            static constexpr uint8_t rgb7[2][4] = {{0, 3, 12, 15}, {0, 12, 3, 15}};
+            const uint8_t rgb = seven_mhz ? rgb7[x & 1][(color >> phase) & 3] : color;
             for (int bits = 0; bits < 14; bits++) {
-                uint8_t bit = (color >> pixeloff) & 0x01;
-                *p++ = static_cast<uint8_t>((color << 4) | bit);
-                pixeloff = (pixeloff + 1) % 4;
+                const int offset = (phase + (seven_mhz ? bits / 2 : bits)) & 3;
+                *p++ = static_cast<uint8_t>((rgb << 4) | ((color >> offset) & 1));
             }
             char_addr++;
         }
@@ -237,7 +226,8 @@ struct AppleII_Context {
                 expand_text80(main, aux, linegroup, y, dots);
                 break;
             case video_decode_mode_t::LORES40:
-                expand_lores40(main, linegroup, y, dots);
+            case video_decode_mode_t::LORES_7M:
+                expand_lores40(main, linegroup, y, mode == video_decode_mode_t::LORES_7M, dots);
                 break;
             case video_decode_mode_t::LORES80:
                 expand_lores80(main, aux, linegroup, y, dots);
@@ -257,44 +247,17 @@ struct AppleII_Context {
     }
 };
 
-static void pad_line(Frame560RGBA *out, RGBA_t color, int n) { out->push_n(color, n); }
-
-static void fill_black(Frame560RGBA *out) {
-    for (uint16_t y = 0; y < kLines; y++) {
-        out->set_line(y);
-        out->push_n(kBlack, 567);
-    }
-}
-
 class AppleII_Composite {
-    AppleII_Context &ctx_;
 
-    static void ensure_ntsc() {
-        static bool ready = false;
-        if (!ready) {
-            setupConfig();
-            generate_filters(NUM_TAPS);
-            init_hgr_LUT();
-            ready = true;
-        }
-    }
-
-    void emit_mono(Frame560RGBA *out, const uint8_t *dots, uint8_t phase_offset, RGBA_t on) {
-        if (phase_offset == 0) {
-            pad_line(out, kBlack, 7);
-        }
+    template<typename FrameT>
+    void emit_mono(FrameT *out, const uint8_t *dots, RGBA_t on) {
         for (int i = 0; i < kDots; i++) {
             out->push((dots[i] & 1) ? on : kBlack);
         }
-        if (phase_offset == 1) {
-            pad_line(out, kBlack, 7);
-        }
     }
 
-    void emit_ntsc_color(Frame560RGBA *out, const uint8_t *dots, uint8_t phase_offset) {
-        if (phase_offset == 0) {
-            pad_line(out, kBlack, 7);
-        }
+    template<typename FrameT>
+    void emit_ntsc_color(FrameT *out, const uint8_t *dots, uint8_t phase_offset) {
         uint32_t bits = 0;
         for (uint16_t i = 0; i < NUM_TAPS; i++) {
             bits >>= 1;
@@ -310,50 +273,36 @@ class AppleII_Composite {
             uint32_t phase = (phase_offset + x) % 4;
             out->push(g_hgr_LUT[phase][bits]);
         }
-        if (phase_offset == 1) {
-            pad_line(out, kBlack, 7);
-        }
     }
 
 public:
-    explicit AppleII_Composite(AppleII_Context &ctx) : ctx_(ctx) { ensure_ntsc(); }
-
-    void generate(video_decode_mode_t mode, bool ntsc, const uint8_t *main, const uint8_t *aux,
-                  Frame560RGBA *out) {
-        if (!main || !out) {
-            return;
+    AppleII_Composite() {
+        // Standalone views need defaults. In the emulator NTSC560 has already
+        // initialized the shared decoder and the user may have adjusted it.
+        if (config.width == 0) {
+            setupConfig();
+            generate_filters(NUM_TAPS);
+            init_hgr_LUT();
         }
-        if (mode_needs_aux(mode) && !aux) {
-            fill_black(out);
-            return;
-        }
+    }
 
-        const uint8_t phase = phase_offset_for(mode);
-        const bool color = ntsc && ntsc_colorburst(mode);
-        const RGBA_t on = ntsc ? kWhite : kGreen;
-
-        uint8_t dots[kDots];
-        for (uint16_t lg = 0; lg < 24; lg++) {
-            for (uint16_t y = 0; y < 8; y++) {
-                ctx_.expand_line(mode, main, aux, lg, y, dots);
-                out->set_line(lg * 8 + y);
-                if (color) {
-                    emit_ntsc_color(out, dots, phase);
-                } else {
-                    emit_mono(out, dots, phase, on);
-                }
-            }
-        }
+    template<typename FrameT>
+    void emit(FrameT *out, const uint8_t *dots, video_decode_mode_t mode, bool ntsc, bool force_mono,
+              RGBA_t mono_color) {
+        if (ntsc && ntsc_colorburst(mode) && !force_mono)
+            emit_ntsc_color(out, dots, phase_offset_for(mode));
+        else
+            emit_mono(out, dots, ntsc ? kWhite : mono_color);
     }
 };
 
 class AppleII_GSRGB {
-    AppleII_Context &ctx_;
     const uint16_t *lut_ = HiresColorTable;
     RGBA_t hgr_lut_[16];
     RGBA_t txt_lut_[16];
 
-    void emit_hires_pixels(uint32_t shiftreg, Frame560RGBA *out) {
+    template<typename FrameT>
+    void emit_hires_pixels(uint32_t shiftreg, FrameT *out) {
         uint16_t pixels = lut_[shiftreg & 0x7FF];
         out->push(hgr_lut_[(pixels >> 12) & 0xF]);
         out->push(hgr_lut_[(pixels >> 8) & 0xF]);
@@ -361,10 +310,8 @@ class AppleII_GSRGB {
         out->push(hgr_lut_[pixels & 0xF]);
     }
 
-    void emit_hires_line(Frame560RGBA *out, const uint8_t *dots, uint8_t phase_offset) {
-        if (phase_offset == 0) {
-            pad_line(out, kPadRgb, 7);
-        }
+    template<typename FrameT>
+    void emit_hires_line(FrameT *out, const uint8_t *dots, uint8_t phase_offset) {
         uint32_t shiftreg = 0;
         uint16_t remaining = kDots;
         uint16_t idx = 0;
@@ -387,25 +334,17 @@ class AppleII_GSRGB {
             shiftreg = (shiftreg << 1) | 0;
         }
         emit_hires_pixels(shiftreg, out);
-        if (phase_offset == 1) {
-            pad_line(out, kPadRgb, 7);
-        }
     }
 
-    void emit_text_line(Frame560RGBA *out, const uint8_t *dots, uint8_t phase_offset) {
-        if (phase_offset == 0) {
-            pad_line(out, kPadRgb, 7);
-        }
+    template<typename FrameT>
+    void emit_text_line(FrameT *out, const uint8_t *dots) {
         for (int i = 0; i < kDots; i++) {
             out->push(txt_lut_[dots[i] >> 4]);
-        }
-        if (phase_offset == 1) {
-            pad_line(out, kPadRgb, 7);
         }
     }
 
 public:
-    explicit AppleII_GSRGB(AppleII_Context &ctx) : ctx_(ctx) {
+    AppleII_GSRGB() {
         for (int i = 0; i < 16; i++) {
             hgr_lut_[i] = RGBA_t::make(GSHGRColors[i].r >> 8, GSHGRColors[i].g >> 8,
                                        GSHGRColors[i].b >> 8, 0xFF);
@@ -413,30 +352,12 @@ public:
         }
     }
 
-    void generate(video_decode_mode_t mode, const uint8_t *main, const uint8_t *aux,
-                  Frame560RGBA *out) {
-        if (!main || !out) {
-            return;
-        }
-        if (mode_needs_aux(mode) && !aux) {
-            fill_black(out);
-            return;
-        }
-
-        const uint8_t phase = phase_offset_for(mode);
-        const bool hires = gsrgb_hires(mode);
-        uint8_t dots[kDots];
-        for (uint16_t lg = 0; lg < 24; lg++) {
-            for (uint16_t y = 0; y < 8; y++) {
-                ctx_.expand_line(mode, main, aux, lg, y, dots);
-                out->set_line(lg * 8 + y);
-                if (hires) {
-                    emit_hires_line(out, dots, phase);
-                } else {
-                    emit_text_line(out, dots, phase);
-                }
-            }
-        }
+    template<typename FrameT>
+    void emit(FrameT *out, const uint8_t *dots, video_decode_mode_t mode) {
+        if (is_hires(mode))
+            emit_hires_line(out, dots, phase_offset_for(mode));
+        else
+            emit_text_line(out, dots);
     }
 };
 
@@ -459,11 +380,12 @@ static SHRColor shr_palette_color(const uint8_t *base2000, uint8_t pal, uint8_t 
 
 template<typename FrameT>
 static void generate_shr_line(const uint8_t *base2000, bool interleave, FrameT *f,
-                              uint16_t src_line, uint16_t dst_line) {
+                              uint16_t src_line, uint16_t dst_line, int left = 0) {
     SHRMode mode;
     mode.v = shr_at(base2000, static_cast<uint16_t>(0x7D00 + src_line), interleave);
     uint8_t p_num = mode.p;
     f->set_line(dst_line);
+    f->advance(left);
     if (mode.mode640) {
         for (int x = 0; x < 160; x++) {
             uint8_t pval = shr_at(base2000, static_cast<uint16_t>(src_line * 160 + x), interleave);
@@ -528,18 +450,37 @@ struct AppleII_View::Impl {
     AppleII_Composite composite;
     AppleII_GSRGB gsrgb;
 
-    explicit Impl(CharRom *rom) : ctx(rom), composite(ctx), gsrgb(ctx) {}
+    const PlatformId_t platform;
+
+    Impl(CharRom *rom, PlatformId_t id) : ctx(rom), platform(id) {}
+
+    template<typename FrameT>
+    void emit_line(FrameT *out, video_decode_mode_t mode, video_render_mode_t render,
+                   const uint8_t *main, const uint8_t *aux, int y, bool dhgr_mono = false,
+                   RGBA_t mono_color = kGreen) {
+        uint8_t dots[kDots];
+        ctx.expand_line(mode, main, aux, y / 8, y % 8, dots);
+        const bool mono = dhgr_mono && mode == video_decode_mode_t::DHGR;
+        if (render == video_render_mode_t::RGB && !mono)
+            gsrgb.emit(out, dots, mode);
+        else
+            composite.emit(out, dots, mode, render != video_render_mode_t::MONO, mono, mono_color);
+    }
 };
 
-AppleII_View::AppleII_View(CharRom *char_rom) : impl_(std::make_unique<Impl>(char_rom)) {}
+AppleII_View::AppleII_View(CharRom *char_rom, PlatformId_t platform)
+    : impl_(std::make_unique<Impl>(char_rom, platform)) {}
 
 AppleII_View::~AppleII_View() = default;
 
-void AppleII_View::set_char_set(uint16_t char_set) { impl_->ctx.set_char_set(char_set); }
+void AppleII_View::set_char_set(uint16_t char_set) { impl_->ctx.char_set = char_set; }
 
-void AppleII_View::set_normal_alt(bool normal_alt) { impl_->ctx.set_normal_alt(normal_alt); }
+void AppleII_View::set_normal_alt(bool normal_alt) { impl_->ctx.normal_alt = normal_alt; }
 
-void AppleII_View::set_flash_state(bool flash_state) { impl_->ctx.flash_state = flash_state; }
+void AppleII_View::set_flash_state(bool flash_state) {
+    impl_->ctx.flash_state = flash_state;
+    impl_->ctx.flash_counter = 0;
+}
 
 void AppleII_View::set_text_fg(uint8_t fg) { impl_->ctx.text_fg = fg & 0x0F; }
 
@@ -558,11 +499,99 @@ void AppleII_View::generate(video_decode_mode_t decode, video_render_mode_t rend
     if (mode_needs_aux(decode) && !aux) {
         return;
     }
-    if (render == video_render_mode_t::RGB) {
-        impl_->gsrgb.generate(decode, main, aux, out560);
-    } else {
-        impl_->composite.generate(decode, render == video_render_mode_t::NTSC, main, aux, out560);
+    if (render == video_render_mode_t::NTSC) ensure_hgr_LUT();
+    const RGBA_t pad = render == video_render_mode_t::RGB ? kPadRgb : kBlack;
+    const bool early = phase_offset_for(decode);
+    for (int y = 0; y < kLines; ++y) {
+        out560->set_line(y);
+        if (!early) out560->push_n(pad, 7);
+        impl_->emit_line(out560, decode, render, main, aux, y);
+        if (early) out560->push_n(pad, 7);
     }
+}
+
+static video_decode_mode_t legacy_mode(const VideoSoftSwitches &ss, video_scanner_t scanner) {
+    using Mode = video_decode_mode_t;
+    if (ss.mode == TEXT_MODE)
+        return ss.col80 ? Mode::TEXT80 : Mode::TEXT40;
+
+    const bool dbl = scanner != Scanner_AppleII && !ss.an3;
+    if (ss.graphics == HIRES_MODE) {
+        if (!dbl) return Mode::HIRES;
+        return ss.col80 ? Mode::DHGR : Mode::HIRES_NOSHIFT;
+    }
+    if (!dbl) return Mode::LORES40;
+    return ss.col80 ? Mode::LORES80 : Mode::LORES_7M;
+}
+
+bool AppleII_View::generate_frame(const VideoSoftSwitches &ss, video_scanner_t scanner,
+                                  video_render_mode_t render, const uint8_t *main,
+                                  const uint8_t *aux, FrameVSG &out) {
+    using Mode = video_decode_mode_t;
+    const bool shift_80col = has_80col_shift(scanner, impl_->platform);
+    const bool gs = scanner == Scanner_AppleIIgs;
+    const bool shr = gs && (ss.new_video & 0x80);
+    const bool mixed = ss.mode == GRAPHICS_MODE && ss.split == SPLIT_SCREEN;
+    const Mode mode = legacy_mode(ss, scanner);
+    const Mode text = ss.col80 ? Mode::TEXT80 : Mode::TEXT40;
+    if (shr) {
+        if (!aux) return false;
+    } else {
+        if (!main) return false;
+        if ((mixed || ss.mode == TEXT_MODE) &&
+            (!impl_->ctx.char_rom || !impl_->ctx.char_rom->is_valid())) return false;
+        if (!aux && (mode_needs_aux(mode) || (mixed && ss.col80))) return false;
+        if (render == video_render_mode_t::NTSC) ensure_hgr_LUT();
+    }
+
+    // FrameVSG coordinates allow the normal display crop and monitor adjustments.
+    constexpr int top = 35;
+    const int left = shr ? 192 : 168;
+    const int width = shr ? 640 : kDots;
+    const int height = shr ? 200 : kLines;
+    const bool gray = ss.monochrome || (shr && render == video_render_mode_t::MONO);
+    RGBA_t border = gs ? AppleIIgs::TEXT_COLORS[ss.border_color & 15] : kBlack;
+    if (gray || render == video_render_mode_t::MONO) border = convert24bitColorToMono(border);
+    for (unsigned y = 0; y < out.max_height(); ++y)
+        std::fill_n(out.line(y), out.max_width(), border);
+
+    set_char_set(gs ? ss.langsel >> 5 : 0);
+    set_normal_alt(scanner != Scanner_AppleII && ss.altcharset);
+    set_text_fg(ss.text_color >> 4);
+    set_text_bg(ss.text_color);
+
+    // 80STORE leaves PAGE2 available for CPU bank selection but pins display to page 1.
+    const bool page2 = ss.page == DISPLAY_PAGE_2 && !ss.store80;
+    const int text_base = page2 ? 0x800 : 0x400;
+    const int graphics_base = is_hires(mode) ? (page2 ? 0x4000 : 0x2000) : text_base;
+    for (int y = 0; y < height; ++y) {
+        int x = left;
+        if (shr) {
+            generate_shr_line(aux + 0x2000, true, &out, y, top + y, left);
+        } else {
+            // The bottom four rows retain their absolute text-page row numbers.
+            const bool footer = mixed && y >= 160;
+            const Mode line_mode = footer ? text : mode;
+            const int base = footer ? text_base : graphics_base;
+            out.set_line(top + y);
+            if (shift_80col && phase_offset_for(line_mode)) x -= 7;
+            out.advance(x);
+            // White dots take the selected monitor tint at presentation.
+            impl_->emit_line(&out, line_mode, render, main + base, aux ? aux + base : nullptr,
+                             y, ss.new_video & 0x20, kWhite);
+        }
+        if (gray) {
+            auto *pixels = out.line(top + y) + x;
+            std::transform(pixels, pixels + width, pixels, convert24bitColorToMono);
+        }
+    }
+    // Static debugger repaints continue while the emulated clock is stopped.
+    // Only completed snapshots advance this view's phase. Page decodes stay fixed.
+    if (++impl_->ctx.flash_counter == 15) {
+        impl_->ctx.flash_counter = 0;
+        impl_->ctx.flash_state = !impl_->ctx.flash_state;
+    }
+    return true;
 }
 
 void AppleII_View::generate_voc400(const uint8_t *e1_2000, const uint8_t *e0_2000,
