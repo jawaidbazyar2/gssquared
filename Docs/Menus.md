@@ -174,7 +174,7 @@ Both are useful when recording video and you want a clean picture. Preferences a
 **Scaling → Smooth / Sharp** is how Apple II dots are upscaled to the window (**F5** toggles). Smooth is a little more analog; Sharp is square pixels.
 
 **Second Sight Text** (IIgs with the simulated Second Sight card) renders Apple II 40/80-column text through the card’s VGA path. Grayed out if the current machine has no Second Sight. See [Second Sight](Cards_SecondSight.md) and [Displays](Displays.md).  
-**Shadow Mask** applies a GPU CRT effect. Shortcut: **F7**. Available on macOS, Windows, and Linux. Same as the [`-g`](CommandLine.md) flag at boot. With **Second Sight (with Z180)** it also adds scanlines to the card's picture, in the web build too.  
+**Shadow Mask** applies a GPU CRT effect. Shortcut: **F7**. Available on macOS, Windows, and Linux. Same as the [`-g`](CommandLine.md) flag at boot.  
 **Phosphor Persistence** keeps a short glow on green / amber / white monitors. On by default when the GPU decoder is available. See [Displays](Displays.md).
 
 **Second Sight → Monitor → VGA CRT / VGA LCD / AppleColor RGB** selects the monitor attached to **Second Sight (with Z180)**. AppleColor RGB is the default. VGA LCD is a current LCD monitor on the VGA cable; the web build shows it only with a hardware GPU. The ROM reads the monitor sense at each card mode change. A change of cable takes effect at the next card mode change; **Machine → Restart** shows it at once.

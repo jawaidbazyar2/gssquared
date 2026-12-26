@@ -4,11 +4,12 @@
  *   display shows something different. SSCard offers a stopped scan;
  *   video_system_t then calls this adapter to upload and draw it.
  *
- *   SDL is the host window/graphics library. The application owns this
- *   adapter and all SDL windows/textures. All methods run on the main thread;
- *   render owns stopped Oak state before reading it, or reuses its last texture.
- *   Native builds can use two windows; browser builds place both monitors on
- *   one canvas. Input from either monitor feeds the same emulated Apple.
+ *   video_system_t owns the windows and presents them. This adapter is the
+ *   card picture that Display > Card Monitor places in the main window or in
+ *   a second one. A browser has one canvas, so it shows both side by side.
+ *   All methods run on the main thread; render owns stopped Oak state before
+ *   reading it, or reuses its last texture. Input from either monitor feeds
+ *   the same emulated Apple.
  *   Source: Second Sight manual, monitor installation; Oak OTI-087 databook
  *   pp. 39-40 describes the screen timing extensions. Window layout and input mapping
  *   are application choices, not card registers.
@@ -20,6 +21,8 @@
 #include "oti087.hpp"
 #include "computer.hpp"
 #include "videosystem.hpp"
+#include "display/display.hpp"
+#include "platform-specific/menu.h"
 #include "util/TextRenderer.hpp"
 #include <algorithm>
 #include <cmath>
@@ -30,10 +33,8 @@
 // Attach card rendering and input routing to the existing video system.
 SecondSightDisplay::SecondSightDisplay(computer_t *computer, SSCard &card, SSSettings &settings)
     : computer(computer), card(card), settings(settings), video(card.video()) {
-    auto &monitor = computer->video_system->card_monitor;
-    monitor.place = [this] { return place(); };
-    monitor.draw = [this](const SDL_FRect *area) { return render(area); };
-    monitor.event = [this](const SDL_Event &event) { return handle_event(event); };
+    computer->video_system->register_card_picture(1, "GSSquared - Second Sight",
+        [this](bool force_full_frame) { return render(force_full_frame); });
     // F11 cycles the views: Apple, card, both. Eat the key-down so the Apple
     // keyboard does not get it.
     computer->sys_event->registerHandler(SDL_EVENT_KEY_DOWN, [](const SDL_Event &event) {
@@ -42,82 +43,30 @@ SecondSightDisplay::SecondSightDisplay(computer_t *computer, SSCard &card, SSSet
     computer->sys_event->registerHandler(SDL_EVENT_KEY_UP, [this](const SDL_Event &event) {
         if (event.key.key != SDLK_F11) return false;
         // The constructor's argument hides the member of the same name.
-        this->settings.set_view((this->settings.view + 1) % SSSettings::VIEW_COUNT);
+        this->settings.set_view((this->settings.view() + 1) % SSSettings::VIEW_COUNT);
         return true;
     });
+    computer->sys_event->registerHandler(
+        {SDL_EVENT_MOUSE_MOTION, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP},
+        [this](const SDL_Event &event) { return handle_mouse(event); });
 }
 
-// The native build shows both monitors in two windows; a browser has one canvas.
-monitor_place SecondSightDisplay::place() const {
-    switch (settings.view) {
-    case SSSettings::VIEW_CARD:
-        return monitor_place::replace;
-#if defined(__EMSCRIPTEN__)
-    case SSSettings::VIEW_BOTH:
-        return monitor_place::beside;
-#endif
-    default:
-        return monitor_place::separate;
-    }
-}
-
-// Detach host callbacks before releasing textures and the optional monitor window.
+// The video system closes a second window with its renderer and textures.
 SecondSightDisplay::~SecondSightDisplay() {
     auto *vs = computer->video_system;
-    vs->card_monitor = {};
-    // A screenshot can borrow either retained field of the main card picture.
-    if (vs->last_texture == main_texture.value || vs->last_texture == main_texture.odd) vs->last_texture = nullptr;
-    if (main_texture.value) SDL_DestroyTexture(main_texture.value);
-    if (window_texture.value) SDL_DestroyTexture(window_texture.value);
-    // Field textures belong to their respective renderer, like the main image.
-    if (main_texture.odd) SDL_DestroyTexture(main_texture.odd);
-    if (window_texture.odd) SDL_DestroyTexture(window_texture.odd);
-    if (main_texture.lcd_source) SDL_DestroyTexture(main_texture.lcd_source);
-    if (window_texture.lcd_source) SDL_DestroyTexture(window_texture.lcd_source);
+    vs->unregister_card_picture();
+    release(main_texture);
     lcd_gpu.shutdown(vs->gpu_device);
-    // Each text engine belongs to its renderer; release it first.
-    window_text.reset();
-    main_text.reset();
-    if (renderer) SDL_DestroyRenderer(renderer);
-    if (window) SDL_DestroyWindow(window);
 }
 
-// Create the native card monitor lazily. Browsers share the main canvas
-// because an SDL secondary window is not a separate browser monitor.
-bool SecondSightDisplay::open_window() {
-#if !defined(__EMSCRIPTEN__)
-    // Do not retry a failed window allocation every frame. Keep the machine
-    // usable with its existing window and report the first SDL error.
-    if (window_failed) return false;
-    if (window) return true;
-    const auto title = gs2_window_title("GSSquared - Second Sight monitor");
-    window = SDL_CreateWindow(title.c_str(), 640, 480,
-        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
-    if (window) renderer = SDL_CreateRenderer(window, nullptr);
-    if (!renderer) {
-        window_failed = true;
-        fprintf(stderr, "Second Sight monitor: %s\n", SDL_GetError());
-        if (window) SDL_DestroyWindow(window);
-        window = nullptr;
-        return false;
-    }
-    computer->video_system->card_monitor.window = window;
-    int x, y, w, h;
-    SDL_GetWindowPosition(computer->video_system->window, &x, &y);
-    SDL_GetWindowSize(computer->video_system->window, &w, &h);
-    SDL_Rect bounds;
-    // Place the new monitor beside the Apple window and clamp it to the
-    // usable desktop, so its title bar stays reachable on small displays.
-    if (SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(computer->video_system->window), &bounds)) {
-        x = std::max(bounds.x, std::min(x + w, bounds.x + bounds.w - 640));
-        y = std::max(bounds.y, std::min(y, bounds.y + bounds.h - 480));
-        SDL_SetWindowPosition(window, x, y);
-    }
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
-    return true;
-#else
-    return false;
-#endif
+// Destroy the textures of the main window's renderer. A screenshot can borrow
+// the shown one.
+void SecondSightDisplay::release(Texture &texture) {
+    auto &out = *computer->video_system->outputs[0];
+    if (out.last_texture && out.last_texture == texture.value) out.last_texture = nullptr;
+    if (texture.value) SDL_DestroyTexture(texture.value);
+    if (texture.lcd_source) SDL_DestroyTexture(texture.lcd_source);
+    texture = Texture();
 }
 
 // Recreate the texture when Oak changes geometry; force a full upload when
@@ -135,7 +84,7 @@ SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &te
     texture.timing = timing;
     if (timing.width < 1 || timing.height < 1 || timing.width > OTI087::MAX_FRAME_DIMENSION || timing.height > OTI087::MAX_FRAME_DIMENSION)
         return nullptr;
-    bool full = last_renderer != dest;
+    bool full = shown_texture != &texture;
     // The web build shows the LCD only with its GPU filter; the CPU filter is
     // too slow for a browser.
     bool on_lcd = video.vga_monitor() && settings.monitor == SSSettings::MONITOR_VGA_LCD && ss_lcd_offered();
@@ -221,11 +170,9 @@ SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &te
         show_notice(notice);
     }
     const auto &horizontal = scan.horizontal, &vertical = scan.vertical;
-    // An LCD has no scan lines and shows the fields of an interlaced signal woven.
-    const bool filtered = !on_lcd && computer->video_system->get_crt_shader_enabled();
     const int phase = timing.interlaced ? video.odd_field_sync_phase() : 0;
     const bool odd = timing.interlaced && video.vpos() >= timing.total_height / 2;
-    texture.crt.configure(horizontal, vertical, filtered, timing.interlaced, video.border_color().value, !out_of_range,
+    texture.crt.configure(horizontal, vertical, false, timing.interlaced, video.border_color().value, !out_of_range,
         phase, int(timing.total_width), odd, timing.interlaced && !on_lcd);
     // On the LCD the texture holds the panel's picture at the size it is
     // shown, or at the panel's own size when it is shown larger, filtered from
@@ -265,9 +212,9 @@ SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &te
     if (width < 1 || height < 1 || width > OTI087::MAX_FRAME_DIMENSION * 2 || height > OTI087::MAX_FRAME_DIMENSION * 2)
         return nullptr;
     if (!texture.value || texture.width != width || texture.height != height || texture.lcd_gpu != gpu) {
+        for (auto &out : computer->video_system->outputs)
+            if (out->last_texture == texture.value) out->last_texture = nullptr;
         if (texture.value) SDL_DestroyTexture(texture.value);
-        if (texture.odd) SDL_DestroyTexture(texture.odd);
-        texture.odd = nullptr;
         texture.width = width;
         texture.height = height;
         texture.lcd_gpu = gpu;
@@ -278,30 +225,15 @@ SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &te
         SDL_SetTextureBlendMode(texture.value, SDL_BLENDMODE_NONE);
         full = true;
     }
-    // A changed filter can retain dimensions (interlace); force both uploads.
-    if (texture.filtered != filtered) { texture.filtered = filtered; full = true; }
-    if (filtered && texture.crt.fields() && !texture.odd) {
-        texture.odd = SDL_CreateTexture(dest, SDL_PIXELFORMAT_XRGB8888,
-            SDL_TEXTUREACCESS_STREAMING, texture.width, texture.height);
-        if (!texture.odd) return nullptr;
-        SDL_SetTextureBlendMode(texture.odd, SDL_BLENDMODE_NONE);
-        full = true;
-    }
     SDL_SetTextureScaleMode(texture.value, computer->video_system->display_pixel_mode == DM_PIXEL_FUZZ
         ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART);
-    if (texture.odd) SDL_SetTextureScaleMode(texture.odd, computer->video_system->display_pixel_mode == DM_PIXEL_FUZZ
-        ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_PIXELART);
-    if (!video.upload_frame(texture.value, full, &texture.crt, texture.odd)) return nullptr;
+    if (!video.upload_frame(texture.value, full, &texture.crt)) return nullptr;
     if (gpu && texture.lcd_samples_changed) {
         texture.lcd_samples_changed = false;
         if (!lcd_gpu.run(texture.lcd_source, texture.value, {texture.crt.height(), width, height})) return nullptr;
     }
-    last_renderer = dest;
-    // The existing Oak beam includes both fields. Select its current parity,
-    // not a wall-clock counter, so pause and replay retain the same picture.
-    texture.shown = filtered && texture.crt.fields() && video.vpos() >= timing.total_height / 2
-        ? texture.odd : texture.value;
-    return texture.shown;
+    shown_texture = &texture;
+    return texture.shown = texture.value;
 }
 
 // The GPU filter works on the main window's renderer. Set it up on first use.
@@ -349,162 +281,116 @@ bool SecondSightDisplay::prepare_lcd_source(SDL_Renderer *dest, Texture &texture
     return true;
 }
 
-// Present the selected monitor(s) without altering card timing. area is the
-// card's part of the main window, or null when it shows only in its own
-// window. Return true when area shows the card picture.
-bool SecondSightDisplay::render(const SDL_FRect *area) {
+// Draw the card's monitor on the output that the video system composes. Return
+// false to leave the main window to the Apple's own picture.
+bool SecondSightDisplay::render(bool force_full_frame) {
     // Claim the requested scan without joining its host-frame deadline. A
     // paused machine, the first texture and a missed whole frame still fence.
     // Every return releases ownership, including a hidden/failed monitor.
     struct Release {
         SSCard &card;
         ~Release() { card.end_presentation(); }
-    } release{card};
+    } release_scan{card};
+    auto *vs = computer->video_system;
+    video_output_t &out = *vs->active_compose_output();
+    const SDL_WindowID id = SDL_GetWindowID(out.window);
+    // A closed window took its textures with it.
+    if (!out.primary && window_id != id) window_texture = Texture();
+    window_id = out.primary ? 0 : id;
+    const int view = settings.view();
+    if (view == SSSettings::VIEW_APPLE) return false;
+
+    Texture &texture = out.primary ? main_texture : window_texture;
     // A stopped card sends no picture; its monitor goes black and says why.
     if (card.failed()) {
-        main_texture.shown = window_texture.shown = nullptr;
+        texture.shown = nullptr;
         if (!failure_shown) {
             failure_shown = true;
             steady_message = "Second Sight stopped: " + card.failure() + ". Start the machine again.";
         }
     }
-    auto *vs = computer->video_system;
-    const int view = settings.view;
-    const uint64_t ticks = computer->clock->get_c14m();
+    const bool exact = !texture.value || missed_frame || computer->execution_mode != EXEC_NORMAL;
+    const bool refresh = card.begin_presentation(computer->clock->get_c14m(), exact);
+    missed_frame = !refresh;
+
+    SDL_FRect area = out.target;
+#if defined(__linux__) || defined(__EMSCRIPTEN__)
+    // The menu bar is part of the main window; keep the picture below it.
+    const float menu = menuBarHeight() * SDL_GetWindowPixelDensity(vs->window);
+    if (out.primary && area.y < menu)
+        area = frame_rect({area.x, menu, area.w, area.y + area.h - menu}, area.w / area.h);
+#endif
+    beside = false;
 #if defined(__EMSCRIPTEN__)
-    const bool missing_texture = !main_texture.value;
-#else
-    const bool missing_texture = view == SSSettings::VIEW_BOTH ? !window_texture.value : !main_texture.value;
-#endif
-    const bool exact = missing_texture || missed_frame || computer->execution_mode != EXEC_NORMAL;
-    const bool refresh = view != SSSettings::VIEW_APPLE && card.begin_presentation(ticks, exact);
-    missed_frame = view != SSSettings::VIEW_APPLE && !refresh;
-#if !defined(__EMSCRIPTEN__)
-    // A native second window has its own renderer and mouse-capture setting.
-    // Use the programmed CRT geometry, shared with the main/browser view;
-    // texture dimensions describe samples, not the physical pixel aspect.
-    if (view == SSSettings::VIEW_BOTH && open_window()) {
-        if (!visible) { vs->show(window); visible = true; }
-        if (mouse_captured != vs->mouse_captured) {
-            mouse_captured = vs->mouse_captured;
-            SDL_SetWindowRelativeMouseMode(window, mouse_captured);
-        }
-        SDL_RenderClear(renderer);
-        int w, h;
-        SDL_GetRenderOutputSize(renderer, &w, &h);
-        const SDL_FRect frame = frame_rect({0, 0, float(w), float(h)}, ss_lcd::aspect);
-        if (auto *texture = prepare_texture(renderer, window_texture, refresh, {frame.w, frame.h})) {
-            const SDL_FRect dest = frame_rect({0, 0, float(w), float(h)},
-                window_texture.aspect > 0 ? window_texture.aspect : vs->aspect_ratio);
-            card_content = dest;
-            SDL_RenderTexture(renderer, texture, nullptr, &dest);
-        }
-        draw_screen_messages(renderer, window_text, {0, 0, float(w), float(h)});
-        SDL_RenderPresent(renderer);
-    } else if (visible) {
-        vs->hide(window);
-        visible = false;
+    // A browser has no second window: the Apple's own picture gets the left
+    // half of the area, and the card's monitor the right half.
+    if (view == SSSettings::VIEW_BOTH) {
+        beside = true;
+        const SDL_FRect full = out.target;
+        area = {full.x, full.y + full.h * 0.25f, full.w * 0.5f, full.h * 0.5f};
+        out.target = vs->target = area;
+        render_apple_video((display_state_t *)computer->get_module_state(MODULE_DISPLAY), force_full_frame);
+        out.target = vs->target = full;
+        area.x += area.w;
     }
 #endif
-    if (!area) return false;
     // Only card pixels go in this monitor, even before its firmware sets a mode.
-    Uint8 r, g, b, a;
-    SDL_BlendMode blend;
-    SDL_GetRenderDrawColor(vs->renderer, &r, &g, &b, &a);
-    SDL_GetRenderDrawBlendMode(vs->renderer, &blend);
-    SDL_SetRenderDrawColor(vs->renderer, 0, 0, 0, 255);
-    SDL_SetRenderDrawBlendMode(vs->renderer, SDL_BLENDMODE_NONE);
-    bool shown = false;
-    const SDL_FRect frame = frame_rect(*area, ss_lcd::aspect);
-    if (auto *texture = prepare_texture(vs->renderer, main_texture, refresh, {frame.w, frame.h})) {
-        SDL_FRect source = {0, 0, float(main_texture.width), float(main_texture.height)};
-        // The texture contains active pixels and overscan at one sample scale.
-        // Only blank/retrace space outside this complete visible scan is black.
-        // update_display already fitted this viewport with the Apple aspect.
-        // The opaque complete scan covers it; avoid a redundant fill beneath
-        // every browser frame. A missing card signal still clears it below.
+    card_content = {};
+    if (auto *picture = prepare_texture(out.renderer, texture, refresh, {area.w, area.h})) {
         // An LCD panel shows its picture at its own aspect, with black edges.
-        if (main_texture.aspect > 0) {
-            SDL_RenderFillRect(vs->renderer, area);
-            const SDL_FRect panel = frame_rect(*area, main_texture.aspect);
-            SDL_FRect inset = {0, 0, (area->w - panel.w) * 0.5f * source.w / area->w,
-                               (area->h - panel.h) * 0.5f * source.h / area->h};
-            vs->render_frame(texture, &source, &inset);
-        } else {
-            vs->render_frame(texture, &source, nullptr);
+        card_content = texture.aspect > 0 ? frame_rect(area, texture.aspect) : area;
+        const SDL_FRect source = {0, 0, float(texture.width), float(texture.height)};
+        SDL_RenderTexture(out.renderer, picture, &source, &card_content);
+        if (!beside) {
+            // The video system's Shadow Mask and screen copy use these.
+            out.last_texture = picture;
+            out.last_srcrect = source;
+            out.last_dstrect = card_content;
+            out.double_scanlines = false;
+            out.content = card_content;
+            if (out.primary) vs->content = card_content;
         }
-        // render_frame receives no content inset; its content is the exact
-        // SDL_RenderTexture destination.
-        card_content = vs->content;
-        shown = true;
-    } else {
-        SDL_RenderFillRect(vs->renderer, area);
     }
-    draw_screen_messages(vs->renderer, main_text, *area);
-    SDL_SetRenderDrawColor(vs->renderer, r, g, b, a);
-    SDL_SetRenderDrawBlendMode(vs->renderer, blend);
-    return shown;
+    draw_screen_messages(out.renderer, area);
+    if (!out.primary || beside) return true;
+    // The Apple's own picture is not drawn, so nothing else empties its scan.
+    if (!force_full_frame) computer->clock->get_video_scanner()->get_frame_scan()->clear();
+    return true;
 }
 
-// Map card-monitor input to the existing Apple input path; closing the native
-// monitor changes the view preference rather than removing the card.
-bool SecondSightDisplay::handle_event(const SDL_Event &event) {
+// Give a pointer event on the card's own picture to the Apple mouse, which
+// knows only the Apple picture's area of the main window.
+bool SecondSightDisplay::handle_mouse(const SDL_Event &event) {
     auto *vs = computer->video_system;
 #if defined(__EMSCRIPTEN__)
-    if (settings.view != SSSettings::VIEW_BOTH || SDL_GetWindowFromEvent(&event) != vs->window)
-        return false;
-    auto *source_window = vs->window;
-    auto *source_renderer = vs->renderer;
+    if (!beside) return false;
 #else
-    if (!window || SDL_GetWindowFromEvent(&event) != window) return false;
-    auto *source_window = window;
-    auto *source_renderer = renderer;
-    if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-        settings.set_view(SSSettings::VIEW_APPLE);
-        return true;
-    }
+    if (!window_id || event.window.windowID != window_id) return false;
 #endif
+    SDL_Window *source = SDL_GetWindowFromEvent(&event);
+    int w, h, pw, ph;
+    if (!source || card_content.w <= 0 || card_content.h <= 0 || !SDL_GetWindowSize(source, &w, &h) ||
+        !SDL_GetWindowSizeInPixels(source, &pw, &ph) || w < 1 || h < 1)
+        return false;
     SDL_Event guest = event;
     const bool motion = event.type == SDL_EVENT_MOUSE_MOTION;
-    const bool button = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP;
-    if (motion || button) {
-        int w, h, pw, ph;
-        SDL_GetWindowSize(source_window, &w, &h);
-        SDL_GetRenderOutputSize(source_renderer, &pw, &ph);
-        if (w < 1 || h < 1 || card_content.w <= 0 || card_content.h <= 0) return false;
-        // SDL events use window units; rendering uses physical pixels on high-
-        // density screens. Convert to pixels before testing the card rectangle.
-        float x = (motion ? event.motion.x : event.button.x) * pw / w;
-        float y = (motion ? event.motion.y : event.button.y) * ph / h;
+    float &x = motion ? guest.motion.x : guest.button.x;
+    float &y = motion ? guest.motion.y : guest.button.y;
+    // SDL events use window units; rendering uses physical pixels on high-
+    // density screens. Convert to pixels before testing the card rectangle.
+    const SDL_FPoint point = {x * pw / w, y * ph / h};
 #if defined(__EMSCRIPTEN__)
-        const bool inside = x >= card_content.x && x < card_content.x + card_content.w &&
-                            y >= card_content.y && y < card_content.y + card_content.h;
-        // Once a drag starts in the card image, deliver its release there
-        // even if the pointer leaves it. Otherwise the guest button sticks.
-        if (!inside && !card_mouse_down) return false;
+    // Once a drag starts in the card image, deliver its release there even if
+    // the pointer leaves it. Otherwise the guest button sticks.
+    if (!SDL_PointInRectFloat(&point, &card_content) && !card_mouse_down) return false;
 #endif
-        // The Apple mouse handler maps main-window content coordinates to guest
-        // coordinates. Give either monitor the same mapping, without changing it.
-        x = vs->content.x + (x - card_content.x) * vs->content.w / card_content.w;
-        y = vs->content.y + (y - card_content.y) * vs->content.h / card_content.h;
-        SDL_GetWindowSize(vs->window, &w, &h);
-        SDL_GetRenderOutputSize(vs->renderer, &pw, &ph);
-        if (pw < 1 || ph < 1) return false;
-        if (motion) { guest.motion.x = x * w / pw; guest.motion.y = y * h / ph; }
-        else {
-            guest.button.x = x * w / pw; guest.button.y = y * h / ph;
-            card_mouse_down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-        }
-        computer->dispatch->dispatch(guest);
-        return true;
-    }
-#if defined(__EMSCRIPTEN__)
-    return false;
-#else
-    if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_TEXT_INPUT)
-        computer->dispatch->dispatch(guest);
+    if (!motion) card_mouse_down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+    if (!SDL_GetWindowSize(vs->window, &w, &h) || !SDL_GetWindowSizeInPixels(vs->window, &pw, &ph) || pw < 1 || ph < 1)
+        return false;
+    x = (vs->content.x + (point.x - card_content.x) * vs->content.w / card_content.w) * w / pw;
+    y = (vs->content.y + (point.y - card_content.y) * vs->content.h / card_content.h) * h / ph;
+    computer->dispatch->dispatch(guest);
     return true;
-#endif
 }
 
 // A notice lasts 4 s, over the picture or over a steady message.
@@ -516,13 +402,12 @@ void SecondSightDisplay::show_notice(const std::string &text) {
 // The steady message is centered: the monitor has no picture then. A notice
 // sits near the top, over a picture. The font follows the monitor height in
 // output pixels.
-void SecondSightDisplay::draw_screen_messages(SDL_Renderer *dest, std::unique_ptr<TextRenderer> &text,
-                                              const SDL_FRect &area) {
+void SecondSightDisplay::draw_screen_messages(SDL_Renderer *dest, const SDL_FRect &area) {
     if (!notice.empty() && SDL_GetTicksNS() >= notice_until) notice.clear();
     if ((steady_message.empty() && notice.empty()) || area.w < 1 || area.h < 1) return;
     const float size = std::clamp(std::round(area.h / 22.0f), 12.0f, 44.0f);
     if (!text) {
-        text = std::make_unique<TextRenderer>(dest, "fonts/OpenSans-Regular.ttf", size);
+        text = std::make_unique<TextRenderer>(computer->video_system->renderer, "fonts/OpenSans-Regular.ttf", size);
         text->font_size = size;
     } else if (text->font && text->font_size != size && TTF_SetFontSize(text->font, size)) {
         text->font_size = size;
@@ -533,20 +418,20 @@ void SecondSightDisplay::draw_screen_messages(SDL_Renderer *dest, std::unique_pt
     SDL_GetRenderDrawColor(dest, &r, &g, &b, &a);
     SDL_GetRenderDrawBlendMode(dest, &blend);
     SDL_SetRenderDrawBlendMode(dest, SDL_BLENDMODE_BLEND);
-    if (!steady_message.empty()) draw_message_box(*text, dest, steady_message, area, true);
-    if (!notice.empty()) draw_message_box(*text, dest, notice, area, false);
+    if (!steady_message.empty()) draw_message_box(dest, steady_message, area, true);
+    if (!notice.empty()) draw_message_box(dest, notice, area, false);
     SDL_SetRenderDrawColor(dest, r, g, b, a);
     SDL_SetRenderDrawBlendMode(dest, blend);
 }
 
 // One message in a dark box. A message wider than 90% of the monitor breaks
 // after its first colon (monitor name, then the problem), then at spaces.
-void SecondSightDisplay::draw_message_box(TextRenderer &text, SDL_Renderer *dest, const std::string &message,
-                                          const SDL_FRect &area, bool centered) {
+void SecondSightDisplay::draw_message_box(SDL_Renderer *dest, const std::string &message, const SDL_FRect &area,
+                                          bool centered) {
     const float limit = area.w * 0.9f;
     std::vector<std::string> parts{message}, lines;
     const size_t colon = message.find(": ");
-    if (colon != std::string::npos && text.string_width(message) > limit)
+    if (colon != std::string::npos && text->string_width(message) > limit)
         parts = {message.substr(0, colon + 1), message.substr(colon + 2)};
     for (const auto &part : parts) {
         std::string line;
@@ -556,7 +441,7 @@ void SecondSightDisplay::draw_message_box(TextRenderer &text, SDL_Renderer *dest
             if (end == std::string::npos) end = part.size();
             const std::string word = part.substr(start, end - start);
             const std::string wider = line.empty() ? word : line + " " + word;
-            if (!line.empty() && text.string_width(wider) > limit) {
+            if (!line.empty() && text->string_width(wider) > limit) {
                 lines.push_back(line);
                 line = word;
             } else {
@@ -567,14 +452,23 @@ void SecondSightDisplay::draw_message_box(TextRenderer &text, SDL_Renderer *dest
         if (!line.empty()) lines.push_back(line);
     }
     float width = 0;
-    for (const auto &l : lines) width = std::max(width, float(text.string_width(l)));
-    const float pad = std::round(text.font_size * 0.6f), line_height = float(text.get_font_line_height());
+    for (const auto &l : lines) width = std::max(width, float(text->string_width(l)));
+    const float pad = std::round(text->font_size * 0.6f), line_height = float(text->get_font_line_height());
     SDL_FRect box = {std::round(area.x + (area.w - width) * 0.5f - pad), 0, width + 2 * pad,
                      lines.size() * line_height + 2 * pad};
     box.y = std::round(centered ? area.y + (area.h - box.h) * 0.5f : area.y + area.h * 0.06f);
     SDL_SetRenderDrawColor(dest, 0, 0, 0, 200);
     SDL_RenderFillRect(dest, &box);
-    text.set_color(0xff, 0xff, 0xff, 0xff);
-    for (size_t i = 0; i < lines.size(); ++i)
-        text.render(lines[i], int(area.x + area.w * 0.5f), int(box.y + pad + i * line_height), TEXT_ALIGN_CENTER);
+    // The font's own renderer is the main window's; a surface draws on each.
+    for (size_t i = 0; i < lines.size(); ++i) {
+        SDL_Surface *surface = TTF_RenderText_Blended(text->font, lines[i].c_str(), 0, {255, 255, 255, 255});
+        SDL_Texture *line = surface ? SDL_CreateTextureFromSurface(dest, surface) : nullptr;
+        if (line) {
+            const SDL_FRect at = {std::round(area.x + (area.w - surface->w) * 0.5f),
+                                  std::round(box.y + pad + i * line_height), float(surface->w), float(surface->h)};
+            SDL_RenderTexture(dest, line, nullptr, &at);
+        }
+        SDL_DestroyTexture(line);
+        SDL_DestroySurface(surface);
+    }
 }

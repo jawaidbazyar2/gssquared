@@ -24,9 +24,9 @@ bool SecondSightLcdGpu::run(SDL_Texture *source, SDL_Texture *target, const Geom
     SDL_SetGPURenderStateFragmentUniforms(pass_.state, 0, tables, sizeof tables);
     SDL_Texture *saved = SDL_GetRenderTarget(renderer_);
     const SDL_FRect area = {0, 0, float(geometry.out_width), float(geometry.out_height)};
-    bool ok = SDL_SetRenderTarget(renderer_, target) && SDL_SetRenderGPUState(renderer_, pass_.state);
+    bool ok = SDL_SetRenderTarget(renderer_, target) && SDL_SetGPURenderState(renderer_, pass_.state);
     ok = ok && SDL_RenderTexture(renderer_, source, nullptr, &area);
-    SDL_SetRenderGPUState(renderer_, nullptr);
+    SDL_SetGPURenderState(renderer_, nullptr);
     SDL_SetRenderTarget(renderer_, saved);
     return ok;
 }

@@ -184,7 +184,7 @@ static void secondsight_z180_menus(computer_t *computer, secondsight_z180_state_
         }, [=] { settings->set_monitor(value); });
     };
     auto view = [&](const char *label, int value) {
-        return choice(label, [=] { return settings->view == value; }, [=] { settings->set_view(value); }, "F11");
+        return choice(label, [=] { return settings->view() == value; }, [=] { settings->set_view(value); }, "F11");
     };
     std::vector<device_menu_entry_t> monitors = {monitor("VGA CRT", SSSettings::MONITOR_VGA_CRT)};
     if (lcd) monitors.push_back(monitor("VGA LCD", SSSettings::MONITOR_VGA_LCD));

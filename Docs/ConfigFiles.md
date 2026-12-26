@@ -531,4 +531,4 @@ App settings and leftover PrefPath BRAM stay in the per-user prefs directory (`S
 - **[SystemConfigTOML.md](SystemConfigTOML.md)** — full schema, validation rules, connection port registry, load/save behavior, and design notes.
 - **Fixture examples in the repo** — `tests/harnesses/systemconfigtest/fixtures/*.gs2` and `* Settings.txt` are real files GS2’s tests load successfully; useful as copy-paste starting points.
 
-Devices keep their preferences in the `[devices.<name>]` app-settings tables. `[devices.second_sight]` stores `firmware` (`1.4`, `1.5` or `2.0`), `lattice_chip` (`original` or `v2.0`), `int0_pullup` (`false` for the stock card, `true` for the pull-up modification), `monitor` (`rgb`, `vga_crt` or `vga_lcd`) and `view` (`apple`, `card` or `both`).
+Devices keep their preferences in the `[devices.<name>]` app-settings tables. `[devices.second_sight]` stores `firmware` (`1.4`, `1.5` or `2.0`), `lattice_chip` (`original` or `v2.0`), `int0_pullup` (`false` for the stock card, `true` for the pull-up modification), `monitor` (`rgb`, `vga_crt` or `vga_lcd`) and `card_shown` (`false` for the Apple's own output only).

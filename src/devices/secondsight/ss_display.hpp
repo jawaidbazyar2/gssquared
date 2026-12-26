@@ -4,11 +4,12 @@
  *   display shows something different. SSCard offers a stopped scan;
  *   video_system_t then calls this adapter to upload and draw it.
  *
- *   SDL is the host window/graphics library. The application owns this
- *   adapter and all SDL windows/textures. All methods run on the main thread;
- *   render owns stopped Oak state before reading it, or reuses its last texture.
- *   Native builds can use two windows; browser builds place both monitors on
- *   one canvas. Input from either monitor feeds the same emulated Apple.
+ *   video_system_t owns the windows and presents them. This adapter is the
+ *   card picture that Display > Card Monitor places in the main window or in
+ *   a second one. A browser has one canvas, so it shows both side by side.
+ *   All methods run on the main thread; render owns stopped Oak state before
+ *   reading it, or reuses its last texture. Input from either monitor feeds
+ *   the same emulated Apple.
  *   Source: Second Sight manual, monitor installation; Oak OTI-087 databook
  *   pp. 39-40 describes the screen timing extensions. Window layout and input mapping
  *   are application choices, not card registers.
@@ -28,7 +29,7 @@
 struct computer_t;
 class SSCard;
 struct TextRenderer;
-enum class monitor_place;
+struct video_output_t;
 
 // Host-side monitor/window adapter; consumes Oak pixels without owning
 // Z180 time or changing video registers.
@@ -37,7 +38,7 @@ public:
     // Borrow computer, card and settings; install main-thread render and
     // input callbacks.
     SecondSightDisplay(computer_t *computer, SSCard &card, SSSettings &settings);
-    // Detach callbacks, then release the owned textures and secondary window.
+    // Detach the card picture, then release the main window's textures.
     ~SecondSightDisplay();
     // Show text on the card monitor for a few seconds, over its picture.
     void show_notice(const std::string &text);
@@ -57,11 +58,7 @@ private:
     struct Texture {
         SDL_Texture *value = nullptr;
         int width = 0, height = 0;
-        // Retain the other field on the GPU; unchanged interlaced frames then
-        // alternate textures without copying or filtering their pixels again.
-        SDL_Texture *odd = nullptr;
         SecondSightCrt crt;
-        bool filtered = false;
         // These belong to the uploaded texture, so a missed worker handoff
         // can draw it without reading any live Oak or interlace state.
         SDL_Texture *shown = nullptr;
@@ -85,21 +82,24 @@ private:
     SSCard &card;
     SSSettings &settings;
     OTI087 &video;
-    SDL_Window *window = nullptr;
-    SDL_Renderer *renderer = nullptr;
-    SDL_Renderer *last_renderer = nullptr;
+    // The main window's texture and the second window's. A renderer cannot use
+    // the other's texture.
     Texture main_texture, window_texture;
+    // The one that was drawn last; the other is behind and needs a full upload.
+    const Texture *shown_texture = nullptr;
+    // The second window, or 0 while the card has none.
+    SDL_WindowID window_id = 0;
     // The LCD filter on the GPU, for the main window's renderer only. A
     // native card window, or a renderer without the pass, filters on the CPU.
     SecondSightLcdGpu lcd_gpu;
     bool lcd_gpu_tried = false;
     bool use_lcd_gpu(SDL_Renderer *dest);
     bool prepare_lcd_source(SDL_Renderer *dest, Texture &texture, bool &full);
+    // Where the card's picture shows, in pixels of its window.
     SDL_FRect card_content = {};
     bool card_mouse_down = false;
-    bool mouse_captured = false;
-    bool visible = false;
-    bool window_failed = false;
+    // The browser shows both monitors on its one canvas.
+    bool beside = false;
     // The monitor cannot lock to the current signal and shows no picture.
     // A changed lock takes effect after its timing holds for a whole card
     // frame: lock_since is the card frame of the change.
@@ -110,12 +110,10 @@ private:
     // one stays while its condition lasts; a notice ends at notice_until (ns).
     std::string steady_message, notice;
     uint64_t notice_until = 0;
-    // Text for each renderer that shows the card; fonts follow the picture size.
-    std::unique_ptr<TextRenderer> window_text, main_text;
+    std::unique_ptr<TextRenderer> text; // its font follows the picture size
     bool failure_shown = false;
-    void draw_screen_messages(SDL_Renderer *dest, std::unique_ptr<TextRenderer> &text, const SDL_FRect &area);
-    void draw_message_box(TextRenderer &text, SDL_Renderer *dest, const std::string &message, const SDL_FRect &area,
-                          bool centered);
+    void draw_screen_messages(SDL_Renderer *dest, const SDL_FRect &area);
+    void draw_message_box(SDL_Renderer *dest, const std::string &message, const SDL_FRect &area, bool centered);
     // A mode that needs a back-panel control turned gets one short notice:
     // hold_line and hold_field are its rates, 0 for no such mode.
     double hold_line = 0, hold_field = 0;
@@ -127,15 +125,11 @@ private:
 
     bool missed_frame = false;
 
-    // Where the card monitor shows in the main window, from the view setting.
-    monitor_place place() const;
-    // Draw the selected monitor layout from the synchronized card frame.
-    bool render(const SDL_FRect *area);
-    // Route one SDL event; return true if consumed or handled for the card window.
-    bool handle_event(const SDL_Event &event);
+    // Draw the card's monitor; false leaves the window to the Apple.
+    bool render(bool force_full_frame);
+    bool handle_mouse(const SDL_Event &event);
+    void release(Texture &texture);
     // Update texture for dest; return it or null if geometry/upload/allocation fails.
     // shown is the size in output pixels of the 4:3 area an LCD panel fills.
     SDL_Texture *prepare_texture(SDL_Renderer *dest, Texture &texture, bool refresh, SDL_FPoint shown);
-    // Lazily open the second monitor; return false on failure or in a browser.
-    bool open_window();
 };
