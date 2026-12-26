@@ -3,6 +3,7 @@
 #include "devices/languagecard/languagecard.hpp"
 #include "mmus/mmu.hpp"
 #include "memoryspecs.hpp"
+
 #include <cstring>
 
 // A slot card can watch the slow Apple II bus supplied by the Mega II chip.
@@ -25,35 +26,11 @@ bool MMU_IIgs::observe_megaii_access(uint32_t address, uint8_t &value, bool read
     if (a == 0xc035 || a == 0xc036 || a == 0xc037) return false;
     if (read && (a == 0xc02d || a == 0xc068 || (a >= 0xc071 && a <= 0xc07f))) return false;
     slot_bus_transfer_t transfer;
-    if (debug_access) {
-        // The debugger's access never reaches the card's bus pins. Leave the
-        // clock untouched and hold nothing; a paused machine stays put.
-        // A read may still show what the card would drive.
-        if (!read) return false;
-        transfer.address = address;
-        transfer.data = value;
-        transfer.m2b0 = ((address >> 16) & 1) && slot_has_m2b0(bus_observer_slot);
-        transfer.inspect = true;
-        bus_observer(transfer);
-        value = transfer.data;
-        return transfer.driven;
-    }
-    // The bus record names the PH0 fall that ends this cycle, rather than
-    // the instruction's request time. The CPU's own clock step goes there.
-    transfer.ticks = clock ? slot_bus_cycle_end(clock->get_c14m()) : 0;
     transfer.address = address;
-    transfer.data = value;
-    transfer.read = read;
     // The observer gets the CPU bank bit (M2B0), before soft switches choose
-    // main or auxiliary RAM. A soft switch is an address that controls a
-    // hardware setting. Technical Note 68 explicitly distinguishes bank and RAM selection.
+    // main or auxiliary RAM. Technical Note 68 distinguishes the two.
     transfer.m2b0 = ((address >> 16) & 1) && slot_has_m2b0(bus_observer_slot);
-    uint64_t held_ticks = bus_observer(transfer);
-    // A card RDY hold postpones completion of this Apple access, so the
-    // Apple spends those bus periods before the card's data returns.
-    if (clock && held_ticks) advance_bus_hold(transfer.ticks + held_ticks);
-    value = transfer.data;
-    return transfer.driven;
+    return observe(transfer, value, read, clock ? clock->get_c14m() : 0);
 }
 
 // ticks is the absolute 14.31818 MHz time through which RDY stays low.
@@ -79,7 +56,7 @@ void MMU_IIgs::advance_bus_hold(uint64_t ticks) {
 // Keep the original write byte and physical RAM destination across a card
 // wait. Null destination selects ordinary Mega II decoding. The write at
 // function return is the one of the last bus period.
-void MMU_IIgs::write_megaii_observed_access(uint32_t address, uint8_t value, uint8_t *destination) {
+void MMU_IIgs::held_megaii_write(uint32_t address, uint8_t value, uint8_t *destination) {
     held_write_active = true;
     held_write_destination = destination;
     held_write_address = address;
@@ -172,14 +149,12 @@ inline uint8_t bank_e1_read(void *context, uint32_t address) {
     mmu_iigs->set_next_cycle_type(CYCLE_TYPE_SYNC);
 
     if (!mmu_iigs->is_bank_latch()) {
-        // The observer sees this slow-bus read with the original bank address.
         return mmu_iigs->megaii_bus_read(address);
     } else 
     {
-        uint8_t value = 0;
-        // This auxiliary-RAM path bypasses Mega II decode, but a slot card
-        // still sees the physical bus access and may hold RDY before it ends.
-        mmu_iigs->observe_megaii(address, value, true);
+        // This auxiliary RAM read bypasses the Mega II decode, but a slot
+        // card still sees the bus access.
+        mmu_iigs->megaii_bus_idle(address, 0, true);
         uint16_t a16 = (uint16_t)address;
         /* $FF ROM overlays the LC window here just as it does in bank $E0; verified
            against a real ROM 01. Cycle type stays SYNC - whether the FPI serves this
@@ -198,19 +173,16 @@ inline void bank_e1_write(void *context, uint32_t address, uint8_t value) {
     mmu_iigs->set_next_cycle_type(CYCLE_TYPE_SYNC);
 
     if (!mmu_iigs->is_bank_latch()) {
-        // The observer must see this write before normal slow-bus storage changes.
         mmu_iigs->megaii_bus_write(address, value);
     } else 
     {
-        // This auxiliary-RAM path bypasses Mega II decode, but a slot card
-        // still sees the physical bus access and may hold RDY before it ends.
         uint16_t a16 = (uint16_t)address;
         if (a16 >= 0xD000 && !mmu_iigs->is_lc_write_enable()) {
-            mmu_iigs->observe_megaii(address, value, false);
+            mmu_iigs->megaii_bus_idle(address, value, false);
             return; // LC write protected
         }
         uint8_t *ram = mmu_iigs->megaii->get_memory_base();
-        mmu_iigs->write_megaii_observed(address, value, ram + mmu_iigs->e1_aux_index(a16));
+        mmu_iigs->megaii_bus_write(address, value, ram + mmu_iigs->e1_aux_index(a16));
     }
 }
 
@@ -749,9 +721,7 @@ void bank_shadow_write(void *context, uint32_t address, uint8_t value) {
 
     if ( mmu_iigs->shadow_is_enabled(address)) {
         // Shadowed
-        // Shadowing copies fast RAM writes onto the slow bus. The observer
-        // needs that bus copy, including writes made through bank $01.
-        mmu_iigs->megaiiWrite(address & 0x1'FFFF, value, m2b0);
+        mmu_iigs->megaiiWrite(address & 0x1'FFFF, value, m2b0); // this will cover case of writing to bank 01 -> shadow to E1
     }
     if (DEBUG(DEBUG_MMUGS)) printf("Write: Effective address: %06X\n", address);
     // Unpopulated banks: Mega II shadow already applied; discard RAM store.

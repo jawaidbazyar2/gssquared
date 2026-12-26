@@ -109,10 +109,10 @@ class MMU_IIgs : public MMU {
         bool slot_has_m2b0(SlotType_t slot) const {
             return is_rom03 ? slot >= SLOT_1 && slot <= SLOT_6 : slot == SLOT_3;
         }
-        // Called only with an installed observer; the check for one stays
-        // inline so ordinary Apple accesses need no callback or transfer record.
+        // Both need an installed observer. The callers check for one inline,
+        // so an access with no card costs one test.
         bool observe_megaii_access(uint32_t address, uint8_t &value, bool read);
-        void write_megaii_observed_access(uint32_t address, uint8_t value, uint8_t *destination);
+        void held_megaii_write(uint32_t address, uint8_t value, uint8_t *destination);
 
     public:
         MMU_IIe2 *megaii = nullptr;
@@ -274,25 +274,10 @@ class MMU_IIgs : public MMU {
             else return megaii->read(address & 0xFFFF);
         } */
 
-        // Called on the thread that runs the CPU, never on a card's own
-        // thread. Only the current retained access may advance motherboard
-        // time while RDY holds it.
         void advance_bus_hold(uint64_t ticks) override;
-        // Perform a write with a retained physical destination across RDY.
-        inline void write_megaii_observed(uint32_t address, uint8_t value, uint8_t *destination = nullptr) {
-            // Keep the ordinary store inline when no card observes the bus.
-            if (bus_observer) write_megaii_observed_access(address, value, destination);
-            else if (destination) *destination = value;
-            else megaii->write(address & 0xffff, value);
-        }
 
-        // Report an original CPU address before completion; true means the card
-        // supplied value for a read. Any card delay advances the host clock.
-        bool observe_megaii(uint32_t address, uint8_t &value, bool read) {
-            return bus_observer && observe_megaii_access(address, value, read);
-        }
-        // Fetch the retained bus byte only when a card can answer. Without
-        // a card, use ordinary Mega II decode directly.
+        // A read on the Mega II bus. The observer sees the original CPU
+        // address first and may supply the byte.
         uint8_t megaii_bus_read(uint32_t address) {
             if (bus_observer) {
                 uint8_t value = megaii->floating_bus_read();
@@ -300,9 +285,17 @@ class MMU_IIgs : public MMU {
             }
             return megaii->read(address & 0xffff);
         }
-        // Capture and finish an RDY hold before the ordinary write completes.
-        void megaii_bus_write(uint32_t address, uint8_t value) {
-            write_megaii_observed(address, value);
+        // A write on the Mega II bus. The observer sees it, and may hold it
+        // with RDY, before it completes. destination is the RAM byte of a
+        // write that bypasses the Mega II decode; null uses that decode.
+        void megaii_bus_write(uint32_t address, uint8_t value, uint8_t *destination = nullptr) {
+            if (bus_observer) held_megaii_write(address, value, destination);
+            else if (destination) *destination = value;
+            else megaii->write(address & 0xffff, value);
+        }
+        // An access that changes no Mega II state, but still shows on the bus.
+        void megaii_bus_idle(uint32_t address, uint8_t value, bool read) {
+            if (bus_observer) observe_megaii_access(address, value, read);
         }
 
         // A shadow copy also reaches the observer. m2b0 is the original CPU
@@ -318,9 +311,9 @@ class MMU_IIgs : public MMU {
                 if (is_aux_linear()) {
                     idx = 0x1'0000 | iigs_aux_linear_to_phys((uint16_t)idx);
                 }
-                write_megaii_observed(original, value, megaii->get_memory_base() + idx);
+                megaii_bus_write(original, value, megaii->get_memory_base() + idx);
             } else {
-                write_megaii_observed(original, value);
+                megaii_bus_write(original, value);
             }
         }
 

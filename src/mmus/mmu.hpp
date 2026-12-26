@@ -130,6 +130,30 @@ class MMU {
         // An observer asks for Apple time to pass while it holds the current
         // access with RDY. ticks is an absolute 14.31818 MHz time.
         virtual void advance_bus_hold(uint64_t ticks) {}
+        // Report one access to the observer before the access completes.
+        // The caller fills in the address pins; now is the 14.31818 MHz time
+        // at which the CPU starts the cycle. True means the card supplied
+        // value for a read.
+        bool observe(slot_bus_transfer_t &transfer, uint8_t &value, bool read, uint64_t now) {
+            transfer.data = value;
+            if (debug_access) {
+                // The debugger's access is not a bus cycle: no time passes
+                // and nothing is held. A read may still show what the card
+                // would drive.
+                if (!read) return false;
+                transfer.inspect = true;
+                bus_observer(transfer);
+            } else {
+                // The CPU's own clock step, which follows the access, ends
+                // this cycle.
+                transfer.ticks = slot_bus_cycle_end(now);
+                transfer.read = read;
+                const uint64_t held_ticks = bus_observer(transfer);
+                if (held_ticks) advance_bus_hold(transfer.ticks + held_ticks);
+            }
+            value = transfer.data;
+            return transfer.driven;
+        }
 
         MMU(page_t num_pages, uint32_t page_size) {
             this->num_pages = num_pages;
