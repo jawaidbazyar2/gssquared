@@ -12967,3 +12967,18 @@ Time to fix the single-step debug thing - we do NOT want to consume frames via t
 [ ] implement a GS shader to smooth 640-mode dithering. could be a post-process?
 
 [ ] ensoniq bug fixes and particularly the volume levels fix
+
+## Dec 26, 2026
+
+well I once again published a release and immedately started adding new stuff. So much for "slower release cadence" lol.
+
+notable: 1.3/adbmicro, which is a full emulation of the adb microcontroller. This does have some (minor) ludicrous speed performance impact. I will probably revisit. But it does demonstrate a shape for other coprocessors e.g. SecondSight, Softcard, PC Transporter. I'm not sure why someone would want to emulate a PC Transporter vs just running a DOS emulator.
+
+In particular, SecondSight using this technique is probably in better shape than before.
+
+Second big chunk of work is redoing the video timing. This involves a variety of work: changing how we charge and split up video cycles, reordering CPU bus access so video comes first like in the real machine. This fixes the remaining issues in Arekkusu VIDMODES and VIDSYNC up through IIe. More work remains to be done here.
+
+I should probably do a 1.3/main and attempt to merge these now.
+
+1.3/retinashader - this is writing shaders to model actual period monitor shadow masks. So far doing the Apple Retina. Key challenge we've come against is lower intensity due to fewer LCD pixels being turned on. The only cure to this is going to be an ultra-bright monitor e.g. 1200 nits (my laptop is 500 nits). It's not as bad on laptop as on desktop, but still an issue. Like, it's really cool, and it looks amazing, but doesn't have the punch it should without the extra intensity.
+
