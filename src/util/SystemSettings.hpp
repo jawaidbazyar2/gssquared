@@ -18,6 +18,7 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -85,6 +86,9 @@ class SystemSettings {
     bool delete_as_backspace_ = false;
 
     MonitorControls monitor_;
+
+    /** Preferences that devices keep, one table per device name. */
+    std::map<std::string, std::map<std::string, std::string>> device_settings_;
 
     SystemSettings() = default;
 
@@ -187,6 +191,12 @@ public:
     bool delete_as_backspace() const { return delete_as_backspace_; }
     void toggle_delete_as_backspace();
     void set_apple_keys(const std::string& id);
+
+    /** A device's own preference, or fallback when none is stored. */
+    std::string device_setting(const std::string& device, const std::string& key,
+                               const std::string& fallback) const;
+    void set_device_setting(const std::string& device, const std::string& key,
+                            const std::string& value);
 
     /**
      * Platform-adjusted default_location for SDL open dialogs.

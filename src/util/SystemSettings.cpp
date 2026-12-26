@@ -140,6 +140,7 @@ bool SystemSettings::load() {
     apple_keys_ = apple_key_layout_id(default_apple_key_layout());
     delete_as_backspace_ = false;
     monitor_ = MonitorControls{};
+    device_settings_.clear();
 
     const std::string path = settings_path();
     if (!file_exists(path)) {
@@ -245,6 +246,19 @@ bool SystemSettings::load() {
             monitor_.hsize = (*mon)["hsize"].value_or(0);
             monitor_.vsize = (*mon)["vsize"].value_or(0);
         }
+        if (const auto* devices = table["devices"].as_table()) {
+            for (const auto& [device, node] : *devices) {
+                const auto* settings = node.as_table();
+                if (!settings) {
+                    continue;
+                }
+                for (const auto& [key, value] : *settings) {
+                    if (const auto text = value.value<std::string>()) {
+                        device_settings_[std::string(device.str())][std::string(key.str())] = *text;
+                    }
+                }
+            }
+        }
     } catch (const toml::parse_error& err) {
         std::cerr << "Failed to parse system_settings.toml: " << err.what() << std::endl;
         recent_.clear();
@@ -336,6 +350,18 @@ bool SystemSettings::save() const {
                                       : apple_keys_);
     keyboard.insert("delete_as_backspace", delete_as_backspace_);
     table.insert("keyboard", std::move(keyboard));
+
+    toml::table devices;
+    for (const auto& [device, settings] : device_settings_) {
+        toml::table entry;
+        for (const auto& [key, value] : settings) {
+            entry.insert(key, value);
+        }
+        devices.insert(device, std::move(entry));
+    }
+    if (!devices.empty()) {
+        table.insert("devices", std::move(devices));
+    }
 
     const std::string path = settings_path();
     try {
@@ -545,6 +571,26 @@ void SystemSettings::set_host_fst_dir(const std::string& path) {
         return;
     }
     host_fst_dir_ = normalized;
+    save();
+}
+
+std::string SystemSettings::device_setting(const std::string& device, const std::string& key,
+                                           const std::string& fallback) const {
+    const auto settings = device_settings_.find(device);
+    if (settings == device_settings_.end()) {
+        return fallback;
+    }
+    const auto value = settings->second.find(key);
+    return value == settings->second.end() ? fallback : value->second;
+}
+
+void SystemSettings::set_device_setting(const std::string& device, const std::string& key,
+                                        const std::string& value) {
+    std::string& stored = device_settings_[device][key];
+    if (stored == value) {
+        return;
+    }
+    stored = value;
     save();
 }
 
