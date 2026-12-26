@@ -48,8 +48,7 @@ static void device_menu_entries(const std::vector<device_menu_entry_t> &entries)
                 end_menu();
             }
         } else if (entry.select) {
-            const char *shortcut = entry.shortcut.empty() ? nullptr : entry.shortcut.c_str();
-            if (ImGui::MenuItem(entry.label.c_str(), shortcut, entry.checked && entry.checked()))
+            if (ImGui::MenuItem(entry.label.c_str(), nullptr, entry.checked && entry.checked()))
                 entry.select();
         } else {
             ImGui::MenuItem(entry.label.c_str(), nullptr, false, false);

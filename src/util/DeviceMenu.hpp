@@ -20,6 +20,4 @@ struct device_menu_entry_t {
     std::function<void()> select;
     std::function<bool()> checked;
     std::vector<device_menu_entry_t> entries;
-    // Key shown beside a choice that also has a keyboard shortcut.
-    std::string shortcut;
 };

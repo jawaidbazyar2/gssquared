@@ -121,8 +121,7 @@ static void rebuildDrivesMenu()
 static void appendDeviceMenuEntries(HMENU menu, const std::vector<device_menu_entry_t> &entries)
 {
     for (const device_menu_entry_t &entry : entries) {
-        std::wstring label = toWide(entry.shortcut.empty() ? entry.label
-                                                             : entry.label + "\t" + entry.shortcut);
+        std::wstring label = toWide(entry.label);
         if (!entry.entries.empty()) {
             HMENU submenu = CreatePopupMenu();
             g_deviceSubmenus.push_back(submenu);
