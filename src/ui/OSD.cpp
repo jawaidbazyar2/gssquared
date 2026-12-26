@@ -67,9 +67,7 @@
 #include "serial_devices/SerialDevice.hpp"
 #include "serial_devices/host/HostSerial.hpp"
 #include "serial_devices/host/SerialPortManager.hpp"
-#if !defined(__EMSCRIPTEN__)
 #include "serial_devices/modem/ModemDevice.hpp"
-#endif
 #include "serial_devices/netprinter/NetPrinterDevice.hpp"
 #include "StorageButtonFactory.hpp"
 #include "version.h"
@@ -311,7 +309,6 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
                                                     : std::make_pair(std::string("Idle"), false);
                     }
                 }
-#if !defined(__EMSCRIPTEN__)
                 if (device == connection_device_type_t::MODEM) {
                     if (auto *md = dynamic_cast<ModemDevice *>(this->computer->connections->device(key))) {
                         if (md->is_online()) return {"Online", true};
@@ -320,7 +317,6 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
                         return {"Outbound", false};
                     }
                 }
-#endif
             }
             return {"", false};
         });
