@@ -10,7 +10,7 @@ GS2 supports the following virtual disk media formats:
 | .2mg | 140K, 800K | 5.25 and 3.5 |
 | .woz 1.0 | 140K, 800K | 5.25 and 3.5 |
 | .woz 2.0 | 140K, 800K | 5.25 and 3.5 |
-| .woz 2.1 | — | Not supported yet |
+| .woz 2.1 | 140K, 800K | Images containing flux tracks mount read-only, including their bitstream tracks. Bitstream-only images retain normal write support. |
 | .hdv, .img, .hda | any | Can be any size, raw block device. * |
 | .iso | any | CD-ROM dump: raw 512-byte blocks, always write-protected * |
 | .pmap | any .2mg, .hdv, .img, .hda, .po, .iso | "Partition Map" to mount multiple hard drive images at once |
@@ -48,7 +48,9 @@ Click a disk drive that you want to mount a disk on. If a disk is already mounte
 
 If the disk is a 5.25 and has been modified, you will be asked if you want to Save or Discard changes, or Cancel the unmount.
 
-Clicking on an unmounted drive, will present your system's file picker, and you can then select a disk image.
+Click an empty drive to open the file picker. GSSquared remembers the last image across drives. Your operating system determines whether the picker highlights that file.
+
+On macOS, Windows, and Linux, you can select several images at once for an empty BazFast icon. GSSquared mounts them in alphabetical order by filename, ignoring case. Each image gets its own SmartPort unit, and clicking the icon again ejects the whole group. Partition maps keep their internal order.
 
 If the disk image is not compatible with that drive, you will see an error at the top of the screen.
 
@@ -68,7 +70,7 @@ In the [browser build](Web.md), mounts use a file picker or drag-drop into an in
 
 **File → Mount Drivers** mounts GSSquared’s built-in drivers disk (`/GS2.DRIVERS`) onto an empty BazFast drive. Check the menu item to mount; uncheck it to unmount that same drive.
 
-The image is write-protected. Run the installer on that volume; it has options to install **Host FST**, **Marinetti**, and **Uthernet II**. See [Host FST](HostFST.md) and [Uthernet II](Cards_UthernetII.md). The menu item is grayed out if the current machine has no BazFast card, or if emulation is not running. If all six BazFast icons already have media mounted, Mount Drivers does nothing until you free a drive.
+The image is write-protected. Run the installer on that volume; it has options to install **[BazFast Driver](BazFastDriver.md)**, **Host FST**, **Marinetti**, and **Uthernet II**. See [Host FST](HostFST.md) and [Uthernet II](Cards_UthernetII.md). The menu item is grayed out if the current machine has no BazFast card, or if emulation is not running. If all six BazFast icons already have media mounted, Mount Drivers does nothing until you free a drive.
 
 ## Controllers
 
@@ -85,6 +87,20 @@ You can mount any exactly 140K disk image to a 5.25" drive. Changes written to t
 
 Because .nib format loses information about which FF nybbles are 10-bit sync bytes and which are regular data bytes, it is not possible to safely/accurately convert .nib to .woz. We can load them, however, we cannot write them. So they are mounted readonly (write protected).
 
+Bare read-only NIB images also lack a physical track map. For compatibility
+with AppleWin, GSSquared reads the nearest whole track, choosing the lower
+track on an exact half-track tie. Quarter-track index `q` maps to
+`(q + 1) / 4` using integer division while the result is in 0–34.
+This convention applies only to bare NIB imports. Native WOZ maps, including
+empty positions, remain authoritative.
+
+In [#268](https://github.com/jawaidbazyar2/gssquared/issues/268), the F-15
+Strike Eagle NIB loader read the latch 2,636 times at 33.5 before failing
+on an empty position. Mapping 33.5 to track 33 let it continue to 34.
+The [Arqyv rev. 1 WOZ](https://arqyv.net/titles/f-15-strike-eagle) leaves
+33.5 empty and its loader crosses that position without polling the latch.
+The two images exercise different boot sequences.
+
 * 3.5" Drives
 
 You can mount any 800K image onto a 3.5 drive. As with a 5.25 floppy, changes are held in memory until you unmount, and you'll be asked then if you want to save changes back to the original disk image file.
@@ -94,11 +110,14 @@ You can mount any 800K image onto a 3.5 drive. As with a 5.25 floppy, changes ar
 
 BazFast is a SmartPort hard drive device — mount 512-byte block images **800K or larger**. 140K images are refused (ProDOS treats that size as a Disk II); put those on a 5.25" drive. The same host file cannot be mounted twice.
 
-BazFast transfers data into the emulated machine using a kind of "Super DMA" that takes no processor cycles. It's about as fast as it can get.
+BazFast transfers data into the emulated machine using a kind of "Super DMA" that takes no processor cycles. The optional GS/OS driver batches contiguous reads and writes into one card request. Install it with **File → Mount Drivers** and restart GS/OS.
 
-You can have up to 32 media mounted on BazFast. The upper limit on volume size under ProDOS 8 is 32M. The limit on GS/OS is 2 GiB.
+BazFast has six drive icons. Each mounted image or recognized partition gets its own SmartPort unit number, up to 32 units across the six icons. The maximum volume size is 32 MB under ProDOS 8 and 2 GiB under GS/OS.
 
-BazFast presents as six hard disk icons in the Control Panel. Each one of these icons can mount any number of images, up to the limit of 32 total across all six icons. This lets each device operate similarly to a single hard disk with partitions. Each "partition" or image gets a unique SmartPort unit number.
+Choose **F4 → Connections → BazFast 3 → SmartPort units** and reboot the guest to rescan devices. The default is **32** on the IIgs and **8** elsewhere. Choosing a value [overrides the default for all machines](ConfigFiles.md#bazfast-smartport-units).
+
+* Choose **32** for GS/OS to see units beyond the first eight.
+* On macOS, choose **8** to leave room for a `/HOST` slot and drive on a stock IIgs running ProDOS 2.4.3. This keeps all images mounted but limits discovery to the first eight units.
 
 Unlike the other drive types that *replace* any existing image when mounting a new one, BazFast is additive - if you drag a new image over a device that has a mount, the new image is ADDED to the images there.
 
@@ -121,9 +140,15 @@ If you mount this pmap on a BazFast device, all 7 images will be mounted at once
 
 BazFast also understands **Apple Partition Map** (APM) images — the on-disk partition scheme used on many 1990s Macintosh / Apple IIgs CD-ROMs and some hard disks such as BlueSCSI images. Mounting an APM `.iso` (or an APM `.hdv` / `.img` / `.hda`) on a BazFast icon expands each `Apple_PRODOS` and `Apple_HFS` partition into its own SmartPort unit, the same way a `.pmap` expands a list of files. Driver, free-space, and partition-map entries are skipped. `.iso` images are always mounted write-protected. They are identified as CD-ROM on the host, but BazFast still reports SmartPort device type `$02` (hard disk) - and GS/OS shows the hard drive icon. This is a GS/OS-SmartPort limitation. A plain ISO 9660 disc with no APM is mounted as a single block device (GS/OS already has an ISO 9660 FST). An APM image that contains no ProDOS or HFS partitions is refused.
 
+## ProDOS 8 host files
+
+**macOS only.** Windows and Linux support [GS/OS Host FST](HostFST.md) on the IIgs. ProDOS 8 cannot access the shared folder on those platforms, even when launched from GS/OS.
+
+On macOS with an enhanced IIe or IIgs and BazFast 3 in slot 7, open **F4 → Connections → Host Folder**. Check the path and access mode before starting guest software. **Read/Write** lets programs change or delete host files. Choose **Read Only** to protect them. Boot a [supported ProDOS 8 version](ProdosHostFiles.md#kernel-recognition) and type `CATALOG /HOST` in BASIC.SYSTEM. See [ProDOS 8 host files](ProdosHostFiles.md) for examples.
+
 ## Host FST
 
-Host FST shares a folder on your real computer with GS/OS as the **`:Host`** volume. Full setup (Mount Drivers, run the installer and choose **Host FST**, and **Host Folder…**) is in [Host FST](HostFST.md).
+Host FST shares a folder on your real computer with GS/OS as the **`:Host`** volume. Full setup (Mount Drivers, run the installer and choose **Host FST**, and the Control Panel Connections **Host Folder** section) is in [Host FST](HostFST.md).
 
 ## Write-protection
 

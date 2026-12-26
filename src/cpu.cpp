@@ -21,7 +21,7 @@
 
 #include "cpu.hpp"
 
-cpu_state::cpu_state(processor_type cpu_type) {
+cpu_state::cpu_state(processor_type cpu_type, size_t trace_capacity) {
     full_db = 0;
     full_pc = 0; // was 0x400 from original tests, ha!
     //sp = rand() & 0xFF; // simulate a random stack pointer
@@ -34,7 +34,7 @@ cpu_state::cpu_state(processor_type cpu_type) {
     /* cycles = 0; */ // moved to clock.
     
     trace = true;
-    trace_buffer = new system_trace_buffer(100000, cpu_type);
+    trace_buffer = new system_trace_buffer(trace_capacity, cpu_type);
 }
 
 void cpu_state::set_processor(processor_type new_cpu_type) {
@@ -45,6 +45,7 @@ void cpu_state::set_processor(processor_type new_cpu_type) {
 void cpu_state::reset() {
     halt = 0; // if we were STPed etc.
     clock_stopped = false;
+    const bool old_i = (p & FLAG_I) != 0;
     I = 1; // set interrupt flag.
     //skip_next_irq_check = 0;
     //ICHANGE = false;
@@ -52,6 +53,8 @@ void cpu_state::reset() {
     rdy = false;
     //pc = read_word(RESET_VECTOR);
     core->reset(this);
+    if (core)
+        core->note_i_changed(this, old_i);
 }
 
 void cpu_state::set_wdm_handler(uint8_t operand, wdm_handler_t handler) {

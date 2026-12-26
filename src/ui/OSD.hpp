@@ -18,6 +18,7 @@
 
 #include <vector>
 #include <map>
+#include <memory>
 #include <functional>
 #include <string>
 
@@ -32,6 +33,7 @@
 #include "ModalContainer.hpp"
 #include "MousePositionTile.hpp"
 #include "HoverControls.hpp"
+#include "AdjustPicture.hpp"
 #include "UIContext.hpp"
 #include "util/TextRenderer.hpp"
 #include "FadeButton.hpp"
@@ -42,6 +44,7 @@
 #include "SerialPortsOSD.hpp"
 #include "SlotsPanel.hpp"
 #include "SystemBadge.hpp"
+#include "TextInput.hpp"
 
 #define SLIDE_IN 1
 #define SLIDE_OUT 2
@@ -78,10 +81,6 @@ protected:
     //Container_t *drive_container = nullptr;
     DrivesOSD_t *drive_container = nullptr;
     SerialPortsOSD_t *serial_ports_container = nullptr;
-    Container_t *connection_picker = nullptr;
-    connection_key_t picking_connection_key_{};
-    connection_port_kind_t picking_connection_kind_ = connection_port_kind_t::SERIAL;
-    uint64_t picker_generation_ = 0;
 
     Container_t *speed_con = nullptr;
     SelectButton_t *speed_btn_10 = nullptr;
@@ -91,9 +90,6 @@ protected:
     SelectButton_t *speed_btn_14 = nullptr;
 
     Container_t *mon_color_con = nullptr;
-
-    Container_t *host_fst_con = nullptr;
-    Button_t *host_fst_btn = nullptr;
 
     Button_t *save_btn = nullptr;
     Button_t *save_as_btn = nullptr;
@@ -118,6 +114,7 @@ protected:
     //ModalContainer_t *activeModal = nullptr;
 
     HoverControls_t *hover_controls_con = nullptr;
+    AdjustPicture *adjust_picture_ = nullptr;
     
     MousePositionTile_t* mouse_pos = nullptr;
     AssetAtlas_t *aa = nullptr;
@@ -160,6 +157,7 @@ protected:
     }; */
 
     Style_t ModalStyle = dialog_panel_style();
+    std::shared_ptr<int> dialog_lifetime_ = std::make_shared<int>(0);
     
 public:
     /**
@@ -201,10 +199,7 @@ public:
     /** Host file picker. In a pack session this does not copy the file into the pack. */
     void open_local_file_dialog(storage_key_t key);
     void open_host_fst_folder_dialog();
-    void refresh_host_fst_button();
 
-    void show_connection_picker(connection_key_t key, connection_port_kind_t kind);
-    void dismiss_connection_picker();
     void refresh_serial_ports();
 
     void show_diskii_modal(storage_key_t key, uint64_t data);
@@ -229,7 +224,8 @@ public:
     }
 
     bool requires_host_cursor() const {
-        return is_control_panel_active() || !mstack.stack.empty();
+        return is_control_panel_active() || !mstack.stack.empty()
+            || (adjust_picture_ && adjust_picture_->is_open());
     }
 
     void set_clock(NClock *clock) { this->clock = clock; }

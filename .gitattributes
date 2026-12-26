@@ -1,0 +1,8 @@
+*.dxil binary
+*.spv binary
+/tests/external/**/*.bin binary
+/tests/external/**/*.sfc binary
+/tests/accuracy/iwmtest/disks/iwmtest.po binary
+/tests/accuracy/arekkusu/**/disks/*.po binary
+/tests/accuracy/arekkusu/**/src/*.S -text
+/tests/accuracy/arekkusu/**/Read_me.txt -text

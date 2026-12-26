@@ -1,0 +1,105 @@
+{
+  "id": "disk-save-35",
+  "suite": "floppy",
+  "version": "2",
+  "scoring": "1",
+  "platforms": [
+    5,
+    6
+  ],
+  "tags": [
+    "disk",
+    "system"
+  ],
+  "timeout": 120,
+  "completion": "Read back a ProDOS block from the saved floppy after remount",
+  "inputs": {
+    "boot": {
+      "path": "AppleIIDisks/Prodos Various/ProDOS_2_4_3.po",
+      "sha256": "398d333cb2ab92df9f8bb2cf64b946f2567116910eb8359cf4bdee5d4194f0fa"
+    }
+  },
+  "checks": {
+    "absent": {
+      "description": "Reject absent drive",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md DISK_SAVE"
+    },
+    "empty": {
+      "description": "Reject empty drive",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md DISK_SAVE"
+    },
+    "short": {
+      "description": "Reject truncated request",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md DISK_SAVE"
+    },
+    "unit": {
+      "description": "Reject invalid unit",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md DISK_SAVE"
+    },
+    "alias": {
+      "description": "Reject truncated slot alias",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md DISK_SAVE"
+    },
+    "discard": {
+      "description": "Discard unsaved block on eject",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md DISK_SAVE"
+    },
+    "save": {
+      "description": "Save dirty floppy",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md DISK_SAVE"
+    },
+    "mounted": {
+      "description": "Save again without remount",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md DISK_SAVE"
+    },
+    "file": {
+      "description": "Match all 1600 blocks of saved PO",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md DISK_SAVE"
+    },
+    "read": {
+      "description": "Read saved block through ProDOS after remount",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md DISK_SAVE"
+    },
+    "flag": {
+      "description": "Reject unknown save flags",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md UNMOUNT"
+    },
+    "failed": {
+      "description": "Report forced save failure",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md UNMOUNT"
+    },
+    "retry": {
+      "description": "Retry save and eject without remount",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md UNMOUNT"
+    },
+    "ejected": {
+      "description": "Confirm drive empty after save and eject",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md UNMOUNT"
+    },
+    "saved-file": {
+      "description": "Compare all blocks after save and eject",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md UNMOUNT"
+    },
+    "saved-read": {
+      "description": "Read back retried write in ProDOS",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md UNMOUNT"
+    }
+  },
+  "collector": "disk-save.py"
+}

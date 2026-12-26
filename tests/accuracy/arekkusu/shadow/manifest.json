@@ -1,0 +1,46 @@
+{
+  "id": "shadow",
+  "suite": "arekkusu",
+  "version": "260731",
+  "scoring": "1",
+  "tags": [
+    "accuracy",
+    "iigs",
+    "shadowing"
+  ],
+  "platforms": [
+    5,
+    6
+  ],
+  "timeout": 180,
+  "completion": "SHADOW displays results and returns to BASIC",
+  "inputs": {
+    "boot": {
+      "path": "../memstate/disks/MemState_260731.po",
+      "sha256": "dbe693179523790bf0995f14876d6aff80990298fba9b0763a75a144926dbecd",
+      "writable": false
+    }
+  },
+  "checks": {
+    "matrix": {
+      "description": "Shadowing across both bank matrices",
+      "source": "SHADOW BASIC lines 80–92",
+      "expected": true
+    },
+    "banks": {
+      "description": "All-bank shadow selection",
+      "source": "SHADOW BASIC lines 30–35",
+      "expected": true
+    },
+    "linear": {
+      "description": "C029 linearization reads and writes",
+      "source": "SHADOW BASIC lines 40–45",
+      "expected": true
+    },
+    "iolc": {
+      "description": "I/O and language card mapping",
+      "source": "SHADOW BASIC lines 50–55",
+      "expected": true
+    }
+  }
+}

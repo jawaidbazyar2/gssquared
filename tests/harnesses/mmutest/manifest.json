@@ -1,0 +1,15 @@
+{
+  "id": "mmutest",
+  "suite": "mmu",
+  "tags": [
+    "native",
+    "mmu"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "ram": {"description": "48 KiB RAM write and readback", "source": "MMU_II address pattern", "expected": true}
+  }
+}

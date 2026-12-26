@@ -1,0 +1,12 @@
+{
+    "mcpServers": {
+      "gs2-debug": {
+        "command": "/Users/bazyar/bin/gs2-mcp",
+        "args": [
+          "--gs2-bin",
+          "/Users/bazyar/src/gssquared/build/GSSquared"
+        ]
+      }
+    }
+}
+  

@@ -19,6 +19,7 @@
  * "Game Controller" or "Game Input"
  * 
  */
+#include "util/KeyboardEvents.hpp"
 #include <cmath>
 #include <algorithm>
 
@@ -207,10 +208,14 @@ uint8_t strobe_game_inputs(void *context, uint32_t address) {
     gamec_state_t *ds = (gamec_state_t *)context;
 
     if (ds->joystick_mode == JOYSTICK_APPLE_MOUSE) {
-        float mouse_x, mouse_y;
-        SDL_GetMouseState(&mouse_x, &mouse_y);
-        int x = std::clamp(static_cast<int>(std::round(float(mouse_x) / WINDOW_WIDTH * 255)), 0, 255);
-        int y = std::clamp(static_cast<int>(std::round(float(mouse_y) / WINDOW_HEIGHT * 255)), 0, 255);
+        // Keep the last guest position while the pointer is over the OSK.
+        if (!keyboard_events::has_mouse_focus()) {
+            float mouse_x, mouse_y;
+            SDL_GetMouseState(&mouse_x, &mouse_y);
+            ds->mouse_paddle_x = std::clamp(static_cast<int>(std::round(mouse_x / WINDOW_WIDTH * 255)), 0, 255);
+            ds->mouse_paddle_y = std::clamp(static_cast<int>(std::round(mouse_y / WINDOW_HEIGHT * 255)), 0, 255);
+        }
+        int x = ds->mouse_paddle_x, y = ds->mouse_paddle_y;
         if (ds->paddle_flip_01) {
             arm_paddle_axis(ds, 0, paddle_trigger_at(ds, 255 - y));
             arm_paddle_axis(ds, 1, paddle_trigger_at(ds, 255 - x));
@@ -218,7 +223,7 @@ uint8_t strobe_game_inputs(void *context, uint32_t address) {
             arm_paddle_axis(ds, 0, paddle_trigger_at(ds, x));
             arm_paddle_axis(ds, 1, paddle_trigger_at(ds, y));
         }
-        if (DEBUG(DEBUG_GAME)) fprintf(stdout, "Strobe game inputs: %f, %f: %llu, %llu\n", mouse_x, mouse_y, u64_t(ds->game_input_trigger[0]), u64_t(ds->game_input_trigger[1]));
+        if (DEBUG(DEBUG_GAME)) fprintf(stdout, "Strobe game inputs: %d, %d: %llu, %llu\n", x, y, u64_t(ds->game_input_trigger[0]), u64_t(ds->game_input_trigger[1]));
     } else if (ds->joystick_mode == JOYSTICK_APPLE_GAMEPAD /* ds->gps[0].game_type == GAME_INPUT_TYPE_GAMEPAD */) {
         JoystickValues jv;
         if (ds->gps[0].gamepad == nullptr) {
@@ -260,6 +265,16 @@ uint8_t read_game_input(void *context, uint32_t address) {
         || ds->game_input_trigger[n] > ds->clock->get_c14m());
 }
 
+// IIgs firmware samples the Apple keys through the game port during reset.
+// SDL_GetModState only includes physical host modifiers.
+static bool apple_pressed(gamec_state_t *ds, uint8_t code) {
+    if (SDL_GetModState() & (code == ADB_COMMAND ? open_apple_mod() : closed_apple_mod())) return true;
+    if (!keyboard_events::source) return false;
+    auto *message = static_cast<KeyboardStateMessage *>(
+        ds->computer->mbus->read(MESSAGE_TYPE_KEYBOARD_STATE));
+    return message && message->snapshot().onscreen[code];
+}
+
 uint8_t read_game_switch_0(void *context, uint32_t address) {
     gamec_state_t *ds = (gamec_state_t *)context;
     
@@ -273,12 +288,12 @@ uint8_t read_game_switch_0(void *context, uint32_t address) {
         ds->game_switch[0] = sample_apple_gamepad_switch(
             ds, 0, kApplePadButtons0, ds->is_ii_or_iiplus);
     } else if (ds->joystick_mode == JOYSTICK_APPLE_MOUSE) {
-        ds->game_switch[0] = (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_MASK(SDL_BUTTON_LEFT)) != 0;
+        ds->game_switch[0] = !keyboard_events::has_mouse_focus() && (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_MASK(SDL_BUTTON_LEFT)) != 0;
     } else {
         ds->game_switch[0] = 0;
     }
 
-    if (SDL_GetModState() & open_apple_mod()) { // TODO: restrict to Apple IIe and up
+    if (apple_pressed(ds, ADB_COMMAND)) { // TODO: restrict to Apple IIe and up
         ds->game_switch[0] = 1;
     }
     return bit7_with_float(ds, ds->game_switch[0]);
@@ -299,7 +314,7 @@ uint8_t read_game_switch_1(void *context, uint32_t address) {
                 val = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
             }
         }
-        if (SDL_GetModState() & closed_apple_mod()) { // TODO: restrict to Apple IIe
+        if (apple_pressed(ds, ADB_OPTION)) { // TODO: restrict to Apple IIe
             val = true;
         }
         return bit7_with_float(ds, !val);
@@ -307,12 +322,12 @@ uint8_t read_game_switch_1(void *context, uint32_t address) {
         ds->game_switch[1] = sample_apple_gamepad_switch(
             ds, 0, kApplePadButtons1, ds->is_ii_or_iiplus);
     } else if (ds->joystick_mode == JOYSTICK_APPLE_MOUSE) {
-        ds->game_switch[1] = (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_MASK(SDL_BUTTON_RIGHT)) != 0;
+        ds->game_switch[1] = !keyboard_events::has_mouse_focus() && (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_MASK(SDL_BUTTON_RIGHT)) != 0;
     } else {
         ds->game_switch[1] = 0;
     }
     
-    if (SDL_GetModState() & closed_apple_mod()) { // TODO: restrict to Apple IIe
+    if (apple_pressed(ds, ADB_OPTION)) { // TODO: restrict to Apple IIe
         ds->game_switch[1] = 1;
     }
     return bit7_with_float(ds, ds->game_switch[1]);
@@ -339,7 +354,7 @@ uint8_t read_game_switch_2(void *context, uint32_t address) {
         ds->game_switch[2] = sample_apple_gamepad_switch(
             ds, 1, kApplePadButtons0, 1);
     } else if (ds->joystick_mode == JOYSTICK_APPLE_MOUSE) {
-        ds->game_switch[2] = (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_MASK(SDL_BUTTON_RIGHT)) != 0;
+        ds->game_switch[2] = !keyboard_events::has_mouse_focus() && (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_MASK(SDL_BUTTON_RIGHT)) != 0;
     } else {
         ds->game_switch[2] = 0;
     }
@@ -483,7 +498,7 @@ DebugFormatter *debug_gamecontroller(gamec_state_t *ds) {
     df->addLine("Last Read");
     df->addLine("  Button 0: %d  Button 1: %d  Button 2: %d", ds->game_switch[0], ds->game_switch[1], ds->game_switch[2]);
     df->addLine("  Values  : %d, %d", ds->last_jv.x, ds->last_jv.y);
-    df->addLine("OpenApple: %d  ClosedApple: %d", (SDL_GetModState() & open_apple_mod()) != 0, (SDL_GetModState() & closed_apple_mod()) != 0);
+    df->addLine("OpenApple: %d  ClosedApple: %d", apple_pressed(ds, ADB_COMMAND), apple_pressed(ds, ADB_OPTION));
      
     for (int i = 0; i < MAX_GAMEPAD_COUNT; i++) {
         if (ds->gps[i].id == -1) {

@@ -1,5 +1,22 @@
 # IIgs PAL Video Scanner
 
+## Implementation
+
+`VideoScannerIIgs` shares a 312-line address table per video mode. At the
+`$1FF` rollover NTSC adds 50 lines to the **lookup offset**, not to the
+scan index. This keeps the beam position and delayed mode queue continuous.
+The extra PAL counter states `$C8`–`$F9` still drive the floating bus, but
+do not emit samples or HSYNCs into the fixed-size RGB and composite raster.
+The exact PAL border and sync phases have not been verified on hardware.
+
+`$C02B` bit 4 selects PAL when set. The IIgs keeps its 14.31818 MHz clock.
+`NClockIIgs` updates the current deadline on an early write, or the next
+frame's deadline if the preset has already loaded. The speaker uses that
+frame's duration. `vsgtest` covers the transitions and counter readback.
+See [Apple IIgs Technical Note #39](https://apple2.gs/technotes/tn-iigs-039/).
+
+## Original design proposal
+
 Specification for adding 50 Hz (PAL) video timing to the IIgs video scanner,
 with runtime switching between NTSC and PAL under software control.
 

@@ -1,0 +1,32 @@
+{
+  "id": "cputest",
+  "suite": "cpu",
+  "tags": [
+    "native",
+    "cpu",
+    "accuracy"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 360,
+  "completion": "One explicit verdict per declared check",
+  "inputs": {
+    "functional": {
+      "path": "../../external/klaus/6502_functional_test.bin",
+      "sha256": "ab2140361f82e83b88868181b93993c2c586efd61dde1b40a3d457525288d8c7"
+    },
+    "extended": {
+      "path": "../../external/klaus/65C02_extended_opcodes_test.bin",
+      "sha256": "28da494dc85fbe65b45430b02439bf15e766a4ee6f1cd11e1fbebe7cec5b6749"
+    },
+    "decimal": {
+      "path": "../../external/klaus/6502_decimal_test.bin",
+      "sha256": "b6bf3c9929102c83e9f12ca68468f0d1af87d2f4a8af16dbc0dd2614e6e54991"
+    }
+  },
+  "checks": {
+    "functional": {"description": "6502 functional test", "source": "Klaus functional success loop $3469", "expected": true},
+    "extended": {"description": "65C02 extended opcodes", "source": "Klaus extended success loop $23BC", "expected": true},
+    "decimal": {"description": "6502 decimal arithmetic", "source": "Bruce Clark DONE $044B and ERROR $000B zero", "expected": true}
+  }
+}

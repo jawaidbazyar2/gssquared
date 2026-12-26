@@ -1,6 +1,6 @@
 # Arqyv Integration
 
-[arQyv](https://arqyv.net) is a library of Apple II titles. From your Collection there, **Play** opens that title in desktop GSSquared. When cloud storage is on for your account, you can save the title back to your Collection.
+Choose **Docs → Find Apple II Software** to browse the [arQyv](https://arqyv.net) library in your browser. From your Collection there, **Play** opens that title in desktop GSSquared. When cloud storage is on for your account, you can save the title back to your Collection.
 
 The file arQyv sends is a [GS2 pack](Gs2Pack.md): a machine configuration and the disk images it uses. This page is how you play and save one. The desktop app and the browser build at [gssquared.net/live](https://gssquared.net/live) both do this. The browser copy lives only in that tab: reload or crash drops unsaved changes.
 

@@ -20,12 +20,10 @@
 #include <string>
 #include <string_view>
 
-const std::string& get_base_path(bool console_mode);
 const std::string& get_pref_path(void);
 
 
 class Paths {
-    static std::string base_path;
     static std::string pref_path;
     static std::string docs_folder;
     static std::string home_folder;
@@ -33,7 +31,9 @@ class Paths {
     static std::string user_systems_path;
 
     public:
-        static void initialize(bool console_mode);
+        static void initialize();
+        /** Resolve a shipped resource stub such as "img/atlas.png". Works before initialize(). */
+        static std::string resource(const std::string& stub);
         static void calc_base(std::string& return_path, std::string file) ;
         static void calc_pref(std::string& return_path, std::string file) ;
         static void calc_docs(std::string& return_path, std::string file) ;
@@ -46,8 +46,8 @@ class Paths {
         /**
          * Platform-adjusted default_location for SDL open dialogs given a stored
          * last path (file or directory). Empty input → empty output.
-         * Windows: full file path when known; directory with trailing sep otherwise.
-         * macOS/Linux: directory only.
+         * Keep an existing filename, otherwise return the closest existing
+         * directory with a trailing separator for SDL.
          */
         static std::string adapt_open_dialog_location(const std::string& stored_path);
 

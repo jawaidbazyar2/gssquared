@@ -1,5 +1,6 @@
 #include "DisplaySelect.hpp"
 #include "SelectButton.hpp"
+#include "FaceButton.hpp"
 #include "MainAtlas.hpp"
 
 DisplaySelect::DisplaySelect(UIContext *ctx, const Style_t& initial_style) : Container_t(ctx, initial_style) {
@@ -12,7 +13,7 @@ DisplaySelect::DisplaySelect(UIContext *ctx, const Style_t& initial_style) : Con
     };
 
     // don't set position yet, we'll do that when we open the submenu.
-    size(360, 65);
+    size(430, 65);
     SelectButton_t *mc1 = new SelectButton_t(ctx, ColorDisplayButton, CB, MONITOR_COMPOSITE);
     SelectButton_t *mc2 = new SelectButton_t(ctx, RGBDisplayButton, CB, MONITOR_GS_RGB);
     SelectButton_t *mc3 = new SelectButton_t(ctx, GreenDisplayButton, CB, MONITOR_MONO_GREEN);
@@ -23,12 +24,24 @@ DisplaySelect::DisplaySelect(UIContext *ctx, const Style_t& initial_style) : Con
     add(mc3);
     add(mc4);
     add(mc5);
+    FaceButton *adjust = new FaceButton(ctx, "Adjust", CB);
+    adjust->set_accent(0xC6A05CFF);
+    adjust->size(60, 60);
+    adjust->on_click([this](const SDL_Event &) -> bool {
+        getMenuInterface()->toggleAdjustPicture();
+        this->set_visible(false);
+        return true;
+    });
+    add(adjust);
     layout();
     set_visible(false);
 
-    // iterate tiles and set onclick for each
+    // iterate tiles and set onclick for each monitor button
     for (size_t i = 0; i < tiles.size(); i++) {
         Tile_t *tile = tiles[i];
+        if (tile->value() == 0) {
+            continue;
+        }
         tile->on_click([this,tile](const SDL_Event& event) -> bool {
             this->selected_value(tile->value());
             getMenuInterface()->setMonitor(tile->value());

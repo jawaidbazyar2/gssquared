@@ -17,6 +17,9 @@
 
 #include <unordered_map>
 #include <iostream>
+#include <filesystem>
+#include <memory>
+#include <SDL3/SDL_stdinc.h>
 #include <algorithm>
 #include <vector>
 #include <cstring>
@@ -31,108 +34,74 @@
 // this and umount should work on the basis of a disk device registering callbacks for mount, unmount, status, whatever else.
 
 bool Mounts::mount_media(disk_mount_t disk_mount, bool force_write_protected) {
-    //uint64_t key = (disk_mount.slot << 8) | disk_mount.drive;
     storage_key_t key;
     key.slot = disk_mount.slot;
     key.drive = disk_mount.drive;
-    key.partition = 0;
-    key.subunit = 0;
-    
+    return mount_selection(key, {disk_mount.filename}, force_write_protected);
+}
+
+bool Mounts::mount_selection(storage_key_t key, std::vector<std::string> paths,
+                             bool force_write_protected) {
     auto it = storage_devices.find(key);
     if (it == storage_devices.end()) {
         std::cerr << "No drive registered at " << key << std::endl;
         return false;
     }
-    
-    std::vector<media_descriptor *> media_list;
+    if (paths.size() > 1) {
+        if (it->second.drive_type != DRIVE_TYPE_PRODOS_BLOCK) return false;
+        // Native pickers can return files in click order. Keep map entries and
+        // partitions in their original order within each selected file.
+        std::sort(paths.begin(), paths.end(), [](const std::string &a, const std::string &b) {
+            const auto left = std::filesystem::path(a).filename().string();
+            const auto right = std::filesystem::path(b).filename().string();
+            int order = SDL_strcasecmp(left.c_str(), right.c_str());
+            return order ? order < 0 : a < b;
+        });
+    }
 
-    bool is_dir = false;
-    is_dir = Paths::is_directory(disk_mount.filename);
-
-    // if filename is a directory; or if it is a *.pmap file; treat as a list of filenames.
-    if (Paths::ends_with(disk_mount.filename, ".pmap")) {
-        // it's a pmap file, read the file and get all the filenames.
-        PMap pmap(disk_mount.filename);
-        std::vector<std::string> filenames = pmap.get_filenames();
-        
-        for (const std::string &filename : filenames) {
-            printf("mounting %s\n", filename.c_str());
-            media_descriptor *media = new media_descriptor();
-            media->filename = filename;
-            if (identify_media(*media) != 0) {
-                delete media;
-                continue;
-                //return false;
-            }
-            if (force_write_protected) media->write_protected = true;
-            if (media->media_type == MEDIA_BLK && media->block_size == 512) {
-                std::vector<media_descriptor> parts;
-                if (probe_apm(*media, parts)) {
-                    delete media;
-                    for (const media_descriptor &part : parts) {
-                        printf("mounting APM partition %s (%u blocks)\n",
-                               part.filestub.c_str(), part.block_count);
-                        media_list.push_back(new media_descriptor(part));
-                    }
-                    continue;
-                }
-            }
-            media_list.push_back(media);
-        }
-        if (media_list.empty()) {
-            return false;
-        }
-        if (!it->second.device->mount(key, media_list)) {
-            for (media_descriptor *media : media_list) {
-                delete media;
-            }
-            return false;
-        }
-
-    } else {
-        // it's a single file, identify it and add to the list.
-        media_descriptor *media = new media_descriptor();
-        media->filename = disk_mount.filename;
-        if (identify_media(*media) != 0) {
-            delete media;
-            return false;
-        }
+    std::vector<std::unique_ptr<media_descriptor>> pending;
+    auto append_image = [&](const std::string &filename) {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(filename, ec)) return false;
+        auto media = std::make_unique<media_descriptor>();
+        media->filename = filename;
+        if (identify_media(*media) != 0) return false;
         if (force_write_protected) media->write_protected = true;
 
-        if (media->media_type == MEDIA_BLK && media->block_size == 512) {
-            std::vector<media_descriptor> parts;
-            if (probe_apm(*media, parts)) {
-                if (parts.empty()) {
-                    std::cerr << "APM image has no mountable ProDOS/HFS partitions: "
-                              << media->filename << std::endl;
-                    delete media;
-                    return false;
-                }
-                for (const media_descriptor &part : parts) {
-                    printf("mounting APM partition %s (%u blocks)\n",
-                           part.filestub.c_str(), part.block_count);
-                    media_list.push_back(new media_descriptor(part));
-                }
-                delete media;
-                if (!it->second.device->mount(key, media_list)) {
-                    for (media_descriptor *m : media_list) {
-                        delete m;
-                    }
-                    return false;
-                }
-                return true;
+        std::vector<media_descriptor> parts;
+        if (media->media_type == MEDIA_BLK && media->block_size == 512 &&
+            probe_apm(*media, parts)) {
+            if (parts.empty()) {
+                std::cerr << "APM image has no mountable ProDOS/HFS partitions: "
+                          << filename << std::endl;
+                return false;
             }
+            for (const auto &part : parts) {
+                pending.push_back(std::make_unique<media_descriptor>(part));
+            }
+        } else {
+            pending.push_back(std::move(media));
         }
+        return true;
+    };
 
-        if (!it->second.device->mount(key, {media})) {
-            delete media;
+    for (const auto &path : paths) {
+        if (Paths::ends_with_icase(path, ".pmap")) {
+            // Preserve the existing .pmap behavior of skipping unusable entries.
+            const auto before = pending.size();
+            for (const auto &entry : PMap(path).get_filenames()) append_image(entry);
+            if (pending.size() == before) return false;
+        } else if (!append_image(path)) {
             return false;
         }
-        media_list.push_back(media);
     }
-    
-    // TODO: needs to be an array, fix
-    //mounted_media[key] = media;
+    if (pending.empty()) return false;
+
+    // BazFast validates and assigns the entire group in a single mount call.
+    std::vector<media_descriptor *> media_list;
+    for (const auto &media : pending) media_list.push_back(media.get());
+    if (!it->second.device->mount(key, media_list)) return false;
+    for (auto &media : pending) media.release();
     return true;
 }
 
@@ -142,6 +111,16 @@ bool Mounts::writeback_media(storage_key_t key) {
         return false;
     }
     return it->second.device->writeback(key);
+}
+
+bool Mounts::save_floppy(storage_key_t key) {
+    auto it = storage_devices.find(key);
+    if (it == storage_devices.end() || it->second.drive_type == DRIVE_TYPE_PRODOS_BLOCK)
+        return false;
+    const auto status = media_status(key);
+    if (!status.is_mounted || status.is_write_protected) return false;
+    // Avoid re-encoding an untouched disk, especially a copy-protected image.
+    return !status.is_modified || writeback_media(key);
 }
 
 bool Mounts::unmount_media(storage_key_t key, unmount_action_t action) {

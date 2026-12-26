@@ -22,15 +22,20 @@ nav:
     - Displays: Displays.md
     - Storage & Disks: Storage.md
     - Blank Disk Images: BlankFloppy.md
+    - BazFast Driver: BazFastDriver.md
+    - ProDOS 8 Host Files: ProdosHostFiles.md
     - Host FST: HostFST.md
     - Serial & Parallel: SerialConnections.md
     - Serial / Modem: Serial_Modem.md
     - Play in the Browser: Web.md
     - Config Editor: ConfigEditor.md
     - Writing Config Files: ConfigFiles.md
+    - arQyv Integration: Arqyv.md
     - GS2 Packs: Gs2Pack.md
     - File Types & URLs: ProtocolHandlers.md
     - Using the Debugger: UsingTheDebugger.md
+    - Python Client: gs2debug.md
+    - Debug Protocol: DebugProtocol.md
 
   - Supported Systems:
     - Apple IIe: AppleIIe.md
@@ -69,6 +74,7 @@ nav:
     - Video Term: VideoTerm.md
     - Epson MX-80: EpsonMX80.md
     - Imagewriter: Imagewriter.md
+    - Printer emulation: PrinterEmulation.md
     - ADB: ADB.md
     - Joyport: Joyport.md
     - WDM: WDM.md

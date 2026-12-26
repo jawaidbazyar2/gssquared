@@ -1,0 +1,10 @@
+{
+  "id":"truegs-check","suite":"truegs","version":"2021.07.29","scoring":"1",
+  "tags":["accuracy","memory","video"],"platforms":[5,6],"timeout":150,
+  "inputs":{"boot":{"path":"../Downloads/truegs-2021.07.29.po","sha256":"1a550a1003f9212cfff67aa2042605fc4daaed262eee832e6ccd4a73f2455d66"}},
+  "completion":"TrueGS quick-mode final counters and result line",
+  "checks":{
+    "tn201":{"description":"Tech Note #201","source":"TrueGS quick mode, TN201 fail counter zero","expected":true},
+    "linear":{"description":"SHR linearization","source":"TrueGS quick mode, LINEAR fail counter zero","expected":true}
+  }
+}

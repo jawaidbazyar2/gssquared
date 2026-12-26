@@ -9,15 +9,14 @@
 CharRom::CharRom(const char *filename) {
     data = new(std::align_val_t(64)) uint8_t[16386]; // max char rom size
 
-    std::string fullfilename;
-    fullfilename.assign(get_base_path(false));
-    fullfilename.append(filename);
+    const auto fullfilename = Paths::resource(filename);
 
     FILE *f = fopen(fullfilename.c_str(), "rb");
     if (!f) {
         printf("Failed to open char rom file: %s\n", fullfilename.c_str());
         valid = false;
         ::operator delete[](data, std::align_val_t(64));
+        data = nullptr;
         return;
     }
 
@@ -27,6 +26,7 @@ CharRom::CharRom(const char *filename) {
         printf("Invalid char rom file: %s\n", filename);
         valid = false;
         ::operator delete[](data, std::align_val_t(64));
+        data = nullptr;
         return;
     }
 
@@ -92,7 +92,9 @@ CharRom::CharRom(const char *filename) {
 }
 
 CharRom::~CharRom() {
+    if (!data) return;
     ::operator delete[](data, std::align_val_t(64));
+    data = nullptr;
 }
 
 uint8_t CharRom::reverse_bits(uint8_t b) {

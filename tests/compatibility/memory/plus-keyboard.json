@@ -1,0 +1,39 @@
+{
+  "id": "plus-keyboard",
+  "suite": "diagnostics",
+  "version": "652-0334",
+  "scoring": "1",
+  "platforms": [
+    1
+  ],
+  "tags": [
+    "accuracy",
+    "diagnostics",
+    "keyboard"
+  ],
+  "timeout": 125,
+  "completion": "Exercise 86 II Plus keyboard indicators on text page two",
+  "inputs": {
+    "boot": {
+      "path": "AppleIIDisks/Apple II+ Products diagnostic 652-0334.dsk",
+      "sha256": "fe54e25b29b1c6d70aa2671fa4628725ddc9839fd45dffe57c8d2ecff580133f"
+    }
+  },
+  "checks": {
+    "printable": {
+      "description": "59 printable characters",
+      "expected": true,
+      "source": "II Plus dealer disk keyboard chart clears the requested character"
+    },
+    "control": {
+      "description": "23 inverse control codes",
+      "expected": true,
+      "source": "II Plus dealer disk keyboard chart clears the requested character"
+    },
+    "special": {
+      "description": "Escape, Return and two arrows",
+      "expected": true,
+      "source": "II Plus dealer disk keyboard chart clears the requested character"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "id":"boot-storage", "suite":"endurance", "tags":["endurance","system","disk"],
+  "platforms":[3], "version":"1", "scoring":"1", "timeout":180,
+  "completion":"Boot ProDOS, verify block persistence after eject and remount, then cold boot again",
+  "inputs":{"boot":{"path":"../../accuracy/arekkusu/memstate/disks/MemState_260731.po",
+    "sha256":"dbe693179523790bf0995f14876d6aff80990298fba9b0763a75a144926dbecd"}},
+  "checks":{
+    "boot":{"description":"IIe Enhanced boots to the MemState menu","source":"STARTUP system ID and menu","expected":true},
+    "write":{"description":"Slot 7 block write survives unmount","source":"Host readback of scratch image","expected":true},
+    "read":{"description":"Slot 7 guest reads the saved data after remount","source":"ProDOS driver readback","expected":true},
+    "reset":{"description":"Cold reset boots to the menu again","source":"Fresh STARTUP screen after RESET","expected":true}
+  }
+}

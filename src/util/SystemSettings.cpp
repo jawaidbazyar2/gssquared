@@ -125,13 +125,21 @@ bool SystemSettings::load() {
     disconnected_when_no_gamepad_ = false;
     joyport_select_ = 1; // center
     ss_text_mode_ = false;
+    voc_input_.clear();
+    card_monitor_separate_ = false;
     mono_persistence_ = true;
     scaling_sharp_ = false;
     pause_when_minimized_ = false;
+    cpu_trace_ = true;
+    save_trace_on_exit_ = false;
     last_config_path_.clear();
     last_disk_path_.clear();
     host_fst_dir_.clear();
+    bazfast_units_override_.reset();
+    gsos_access_ = p8_access_ = HostAccess::ReadWrite;
     apple_keys_ = apple_key_layout_id(default_apple_key_layout());
+    delete_as_backspace_ = false;
+    monitor_ = MonitorControls{};
     device_settings_.clear();
 
     const std::string path = settings_path();
@@ -186,6 +194,8 @@ bool SystemSettings::load() {
         }
         if (const auto* display = table["display"].as_table()) {
             ss_text_mode_ = (*display)["ss_text_mode"].value_or(false);
+            voc_input_ = (*display)["voc_input"].value_or("");
+            card_monitor_separate_ = (*display)["card_monitor_separate"].value_or(false);
             mono_persistence_ = (*display)["mono_persistence"].value_or(true);
             if (const auto s = (*display)["scaling"].value<std::string>()) {
                 scaling_sharp_ = (*s == "sharp");
@@ -199,7 +209,18 @@ bool SystemSettings::load() {
                 last_disk_path_ = *p;
             }
         }
+        const auto units = table["bazfast"]["units_override"].value<int>();
+        if (units == 8 || units == 32) bazfast_units_override_ = units;
         if (const auto* hf = table["host_fst"].as_table()) {
+            auto access = [&](const char *key) {
+                if (!hf->contains(key)) return HostAccess::ReadWrite;
+                const auto mode = (*hf)[key].value_or(std::string("off"));
+                if (mode == "rw") return HostAccess::ReadWrite;
+                if (mode == "ro") return HostAccess::ReadOnly;
+                return HostAccess::Off;
+            };
+            gsos_access_ = access("gsos");
+            p8_access_ = access("prodos8");
             if (const auto p = (*hf)["dir"].value<std::string>()) {
                 host_fst_dir_ = *p;
             }
@@ -207,10 +228,23 @@ bool SystemSettings::load() {
         if (const auto* emulation = table["emulation"].as_table()) {
             pause_when_minimized_ = (*emulation)["pause_when_minimized"].value_or(false);
         }
+        if (const auto* debug = table["debug"].as_table()) {
+            cpu_trace_ = (*debug)["cpu_trace"].value_or(true);
+            save_trace_on_exit_ = (*debug)["save_trace_on_exit"].value_or(false);
+        }
         if (const auto* kb = table["keyboard"].as_table()) {
+            delete_as_backspace_ = (*kb)["delete_as_backspace"].value_or(false);
             if (const auto id = (*kb)["apple_keys"].value<std::string>()) {
                 apple_keys_ = apple_key_layout_id(apple_key_layout_from_id(*id));
             }
+        }
+        if (const auto* mon = table["monitor"].as_table()) {
+            monitor_.hue = static_cast<float>((*mon)["hue"].value_or(static_cast<double>(MonitorControls::kHueReset)));
+            monitor_.saturation = static_cast<float>((*mon)["saturation"].value_or(static_cast<double>(MonitorControls::kSatReset)));
+            monitor_.hpos = (*mon)["hpos"].value_or(0);
+            monitor_.vpos = (*mon)["vpos"].value_or(0);
+            monitor_.hsize = (*mon)["hsize"].value_or(0);
+            monitor_.vsize = (*mon)["vsize"].value_or(0);
         }
         if (const auto* devices = table["devices"].as_table()) {
             for (const auto& [device, node] : *devices) {
@@ -267,6 +301,8 @@ bool SystemSettings::save() const {
 
     toml::table display;
     display.insert("ss_text_mode", ss_text_mode_);
+    display.insert("voc_input", voc_input_);
+    display.insert("card_monitor_separate", card_monitor_separate_);
     display.insert("mono_persistence", mono_persistence_);
     display.insert("scaling", scaling_sharp_ ? "sharp" : "smooth");
     table.insert("display", std::move(display));
@@ -276,18 +312,43 @@ bool SystemSettings::save() const {
     file_dialogs.insert("last_disk_path", last_disk_path_);
     table.insert("file_dialogs", std::move(file_dialogs));
 
+    // Saving unrelated preferences must leave platform defaults in effect.
+    if (bazfast_units_override_) {
+        table.insert("bazfast", toml::table{{"units_override", *bazfast_units_override_}});
+    }
+
     toml::table host_fst;
     host_fst.insert("dir", host_fst_dir_);
+    auto mode = [](HostAccess access) {
+        return access == HostAccess::ReadWrite ? "rw" : access == HostAccess::ReadOnly ? "ro" : "off";
+    };
+    host_fst.insert("gsos", mode(gsos_access_));
+    host_fst.insert("prodos8", mode(p8_access_));
     table.insert("host_fst", std::move(host_fst));
 
     toml::table emulation;
     emulation.insert("pause_when_minimized", pause_when_minimized_);
     table.insert("emulation", std::move(emulation));
 
+    toml::table debug;
+    debug.insert("cpu_trace", cpu_trace_);
+    debug.insert("save_trace_on_exit", save_trace_on_exit_);
+    table.insert("debug", std::move(debug));
+
+    toml::table monitor;
+    monitor.insert("hue", static_cast<double>(monitor_.hue));
+    monitor.insert("saturation", static_cast<double>(monitor_.saturation));
+    monitor.insert("hpos", monitor_.hpos);
+    monitor.insert("vpos", monitor_.vpos);
+    monitor.insert("hsize", monitor_.hsize);
+    monitor.insert("vsize", monitor_.vsize);
+    table.insert("monitor", std::move(monitor));
+
     toml::table keyboard;
     keyboard.insert("apple_keys", apple_keys_.empty()
                                       ? apple_key_layout_id(default_apple_key_layout())
                                       : apple_keys_);
+    keyboard.insert("delete_as_backspace", delete_as_backspace_);
     table.insert("keyboard", std::move(keyboard));
 
     toml::table devices;
@@ -377,6 +438,20 @@ void SystemSettings::set_ss_text_mode(bool enabled) {
     save();
 }
 
+void SystemSettings::set_voc_input(const std::string &source) {
+    if (voc_input_ == source) return;
+    voc_input_ = source;
+    save();
+}
+
+void SystemSettings::set_card_monitor_separate(bool separate) {
+    if (card_monitor_separate_ == separate) {
+        return;
+    }
+    card_monitor_separate_ = separate;
+    save();
+}
+
 void SystemSettings::set_mono_persistence(bool enabled) {
     if (mono_persistence_ == enabled) {
         return;
@@ -411,6 +486,32 @@ void SystemSettings::toggle_pause_when_minimized() {
     save();
 }
 
+void SystemSettings::set_cpu_trace(bool enabled) {
+    if (cpu_trace_ == enabled) {
+        return;
+    }
+    cpu_trace_ = enabled;
+    save();
+}
+
+void SystemSettings::set_save_trace_on_exit(bool enabled) {
+    if (save_trace_on_exit_ == enabled) {
+        return;
+    }
+    save_trace_on_exit_ = enabled;
+    save();
+}
+
+void SystemSettings::toggle_cpu_trace() {
+    cpu_trace_ = !cpu_trace_;
+    save();
+}
+
+void SystemSettings::toggle_save_trace_on_exit() {
+    save_trace_on_exit_ = !save_trace_on_exit_;
+    save();
+}
+
 void SystemSettings::set_last_config_path(const std::string& path) {
     const std::string normalized = normalize_path(path);
     if (normalized.empty() || last_config_path_ == normalized) {
@@ -429,12 +530,30 @@ void SystemSettings::set_last_disk_path(const std::string& path) {
     save();
 }
 
+void SystemSettings::toggle_delete_as_backspace() {
+    delete_as_backspace_ = !delete_as_backspace_;
+    save();
+}
+
 void SystemSettings::set_apple_keys(const std::string& id) {
     const std::string canonical = apple_key_layout_id(apple_key_layout_from_id(id));
     if (apple_keys_ == canonical) {
         return;
     }
     apple_keys_ = canonical;
+    save();
+}
+
+void SystemSettings::set_bazfast_units(int units) {
+    if ((units != 8 && units != 32) || bazfast_units_override_ == units) return;
+    bazfast_units_override_ = units;
+    save();
+}
+
+void SystemSettings::set_host_access(HostOS os, HostAccess access) {
+    auto &current = os == HostOS::GSOS ? gsos_access_ : p8_access_;
+    if (current == access) return;
+    current = access;
     save();
 }
 
@@ -684,7 +803,7 @@ std::vector<RecentConfigEntry> SystemSettings::display_entries() const {
         });
 
     std::vector<RecentConfigEntry> out;
-    out.reserve(static_cast<size_t>(kMaxDisplay));
+    out.reserve(candidates.size());
     out.push_back(*mru_it);
 
     std::vector<RecentConfigEntry> others;
@@ -703,9 +822,6 @@ std::vector<RecentConfigEntry> SystemSettings::display_entries() const {
               });
 
     for (const auto& e : others) {
-        if (static_cast<int>(out.size()) >= kMaxDisplay) {
-            break;
-        }
         out.push_back(e);
     }
     return out;

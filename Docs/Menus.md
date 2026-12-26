@@ -31,7 +31,7 @@ On Linux, several File items appear only when they apply: **Launch Config…** a
 
 **Drives** is a dynamic per-drive list. Choose a drive to mount or unmount an image the same way as the Control Panel. See [Storage](Storage.md).
 
-**Mount Drivers** is a checkable item that mounts or unmounts the built-in `/GS2.DRIVERS` volume on BazFast (write-protected). Grayed out when BazFast is not in the current machine. The installer on that disk has options to install **Host FST**, **Marinetti**, and **Uthernet II**. See [Host FST](HostFST.md) and [Uthernet II](Cards_UthernetII.md).
+**Mount Drivers** is a checkable item that mounts or unmounts the built-in `/GS2.DRIVERS` volume on BazFast (write-protected). Grayed out when BazFast is not in the current machine. The installer on that disk has options to install the [BazFast driver](BazFastDriver.md), **Host FST**, **Marinetti**, and **Uthernet II**. See [Host FST](HostFST.md) and [Uthernet II](Cards_UthernetII.md).
 
 **Save to Collection** rewrites the running `.gs2pack` and uploads that file to arQyv. It is available only while a Collection title that can be saved is running. The machine keeps running. See [Arqyv Integration](Arqyv.md).
 
@@ -52,12 +52,16 @@ Paste Text pastes text from your computer’s clipboard into the emulated Apple,
 ### Machine
   * Reset
   * Restart
+  * Control Panel (Ctrl-Open Apple-Esc)
   * Pause / Resume
   * ---
   * Capture Mouse
 
 Reset issues a Ctrl-RESET to the Apple.
 Restart issues a Ctrl-OA-RESET to the Apple (also works on II+, even though a real II+ has no Open-Apple on the game port).
+
+On the IIgs, **Machine → Control Panel** sends **Control–Open Apple–Escape** even if your computer intercepts that shortcut. **F4** opens GSSquared’s own [Control Panel](OSD.md).
+
 Pause / Resume will pause the emulator, and then resume it.
 Capture Mouse - see [Using a Mouse](Mouse.md)
 
@@ -76,12 +80,25 @@ Capture Mouse - see [Using a Mouse](Mouse.md)
       * Center
       * Right
     * Disconnected When No Gamepad
-  * Apple Keys
+  * Mockingboard
+    * Mono Helper
+    * Timbre
+      * Square
+      * Soft Square
+      * Warm Sine
+      * Organ
+      * Sawtooth
+  * Keyboard
     * Command = Open Apple
     * Alt = Open Apple
     * Left Option = Open Apple
+    * Delete as Backspace
+    * Show IIgs Keyboard
+  * Debug
+    * CPU Trace
+    * Write Trace File on Exit
   * Sleep / Busy Wait
-  * Mono Helper
+  * Pause when Minimized
   * Right Mouse Button Accelerate
 
 **Speed** sets the host CPU throttle. **Ludicrous / Unlimited** (video still runs at about 1 MHz so speaker, Ensoniq, and disks keep working) is not in this submenu — use **F9**, the Control Panel speed row, or the hover speed button. See [On-Screen Display](OSD.md) and [Command Line](CommandLine.md).
@@ -90,11 +107,17 @@ Capture Mouse - see [Using a Mouse](Mouse.md)
 
 **Disconnected When No Gamepad** — when checked, paddle/button lines float as if no joystick were plugged in. When unchecked (default), an absent gamepad still reports a centered stick so software like Total Replay keeps joystick titles visible. See [Joysticks](Joysticks.md).
 
-**Apple Keys** chooses the host keys for Open Apple and Closed Apple. Available whether or not a machine is running. See [Using a Keyboard](KeyboardShortcuts.md).
+**Mockingboard** is available while a machine is running. **Mono Helper** decorrelates the right channel so certain Mockingboard sounds don't interfere with each other. **Timbre** chooses the "voice": **Square** is the default; the others (Soft Square, Warm Sine, Organ, Sawtooth) are "reimaginings" of Mockingboard sound. See [Mockingboard](Cards_Mockingboard.md).
 
-**Sleep / Busy Wait** — when checked, the emulator sleeps between frames instead of busy-waiting (lower host CPU). Same as the [`-s`](CommandLine.md) flag.
+**Keyboard** lets you choose the host keys for Open Apple and Closed Apple. These layouts are available even when no machine is running. **Delete as Backspace** is available only while emulating an Apple IIe model. It makes Backspace act like Left Arrow. On a IIgs, **Show IIgs Keyboard** opens a clickable keyboard that follows the language selected in the IIgs Control Panel. See [Using a Keyboard](KeyboardShortcuts.md).
 
-**Mono Helper** widens Mockingboard stereo (decorrelates the right channel) so it is easier to hear on a mono speaker or mixed-down recording. Available whether or not a machine is running. See [Mockingboard](Cards_Mockingboard.md).
+**Debug → CPU Trace** enables or disables CPU instruction trace recording into the ring buffer (on by default). Toggling it here updates the live machine (if running) and saves the default in `system_settings.toml` (`debug.cpu_trace`). You can still toggle tracing temporarily inside the debugger window with **T**.
+
+**Debug → Write Trace File on Exit** controls whether `gssquared-trace.bin` is written to your documents folder when closing emulation or exiting (off by default, stored in `system_settings.toml` as `debug.save_trace_on_exit`).
+
+**Sleep / Busy Wait** — when checked, the emulator sleeps between frames instead of busy-waiting (lower host CPU). Same as the [`-s`](CommandLine.md) flag. When the emulator and debugger windows are both unfocused, GSSquared sleeps between frames anyway, so an idle window does not spin the host CPU.
+
+**Pause when Minimized** — when checked, the guest pauses while the main window is minimized (dock / taskbar). A focused debugger window still counts as being in the app. Off by default; stored in `system_settings.toml`.
 
 **Right Mouse Button Accelerate** — hold the right mouse button to run at a faster CPU speed (same idea as the INS accelerate path). See [Using a Mouse](Mouse.md).
 
@@ -104,22 +127,40 @@ Drive seek/activity sounds play in stereo (drive 1 toward the left, drive 2 towa
   * Monitor
     * Composite
     * GS RGB
+    * GS Composite
     * Monochrome - Green
     * Monochrome - Amber
     * Monochrome - White
+  * Adjust Picture…
+  * Card Monitor
+    * Primary
+    * Separate
+  * Scaling
+    * Smooth
+    * Sharp
   * HUD
     * Stats
     * Drives
   * Full Screen
   * Second Sight Text
-  * CRT Shader
+  * Shadow Mask
+  * Phosphor Persistence
 
 **HUD → Stats** toggles the small performance/stats overlay (off by default).  
 **HUD → Drives** toggles the drive-activity strip at the bottom of the screen (on by default).  
 Both are useful when recording video and you want a clean picture. Preferences are remembered in app settings.
 
+**GS Composite** (IIgs only) shows IIgs RGB through a composite encoder, like a real GS on an AppleColor composite monitor. **F2** skips it on II / //e. See [Displays](Displays.md).
+
+**Adjust Picture…** changes size and position on every monitor and hue and saturation on composite monitors. GSSquared remembers the settings.
+
+**Card Monitor** puts Videx or Video Overlay Card output in the main window (**Primary**) or a [second window](Displays.md#two-monitors) (**Separate**).
+
+**Scaling → Smooth / Sharp** is how Apple II dots are upscaled to the window (**F5** toggles). Smooth is a little more analog; Sharp is square pixels.
+
 **Second Sight Text** (IIgs with a Second Sight card) renders Apple II 40/80-column text through the card’s VGA path. Grayed out if the current machine has no Second Sight. See [Second Sight](Cards_SecondSight.md) and [Displays](Displays.md).  
-**CRT Shader** applies a GPU CRT effect. Shortcut: **F7**. Available on macOS, Windows, and Linux. See [Displays](Displays.md).
+**Shadow Mask** applies a GPU CRT effect. Shortcut: **F7**. Available on macOS, Windows, and Linux. Same as the [`-g`](CommandLine.md) flag at boot.  
+**Phosphor Persistence** keeps a short glow on green / amber / white monitors. On by default when the GPU decoder is available. See [Displays](Displays.md).
 
 Hover speed and display widgets appear automatically when the mouse is over the window and is not captured. There is no Hover Enable menu item. See [On-Screen Display](OSD.md).
 
@@ -130,13 +171,17 @@ There is no Debug menu on the native menu bar. Open the debugger with **F10** or
 See [Using the Debugger](UsingTheDebugger.md) for the full guide (panes, monitor commands, breakpoints, video views, and workflows).
 
   * **F10** or the hover **Debug** button — show/hide the debugger window
-  * On exit, the instruction trace is saved automatically as `gssquared-trace.bin` in your documents folder
+  * **Settings → Debug → CPU Trace** — enable/disable instruction trace recording (on by default)
+  * **Settings → Debug → Write Trace File on Exit** — save `gssquared-trace.bin` in your documents folder on exit (off by default)
 
-Menu items for Save Trace / Load Symbols / Save Symbols are planned; use monitor commands (`sload`, `sclear`, `slookup`) and the automatic trace save on quit for now.
+Menu items for Save Trace / Load Symbols / Save Symbols are planned; use monitor commands (`trsave`, `sload`, `sclear`, `slookup`) and the automatic trace save on quit for now.
 
 ### Docs
   * Check For Updates
   * Online Documentation
+  * Find Apple II Software
   * Donate
 
-**Check For Updates** opens the GitHub Releases page so you can download a newer package. **Online Documentation** opens the GSSquared user docs in your browser. **Donate** opens the project donation page.
+**Find Apple II Software** opens [arQyv](https://arqyv.net) in your browser. See [Playing a Collection title](Arqyv.md).
+
+**Check For Updates** opens the gssquared.net updates page for this version, build, and platform so you can download a newer package. **Online Documentation** opens the GSSquared user docs in your browser. **Donate** opens the project donation page. If a newer desktop release is available, System Select may also show **Click to get new version** under + New / Launch / Edit... — same HTML page.

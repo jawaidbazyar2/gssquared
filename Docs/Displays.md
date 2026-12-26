@@ -9,45 +9,51 @@ Typically any mode / control can be used with any computer.
 
 ## Display Engines
 
-GS2 supports three different Apple II Display Engines:
+GS2 supports four Apple II Display Engines:
 
 * Composite / NTSC
 * IIgs RGB
-* Monochrome
+* **GS Composite** (Apple IIgs only)
+* Monochrome (green, amber, or white)
 
-You can use any rendering mode (for the most part) with any computer type.
+You can use Composite, RGB, and Monochrome with any computer type. **GS Composite** is IIgs-only: it takes the IIgs RGB picture and encodes it as composite, the way a real GS looks on an AppleColor composite monitor. **F2** skips it on II / //e.
 
-In the Control Panel, there are buttons to change the display engine - NTSC, RGB, and Monochrome. And, buttons to change the Monochrome color (green, amber, white).
+In the Control Panel, there are buttons to change the display engine — NTSC, RGB, and Monochrome — and buttons to change the Monochrome color (green, amber, white). **GS Composite** is on **Display → Monitor** (and **F2** on a IIgs). The hover color buttons do not include it yet.
 
-Display engine can be selected by menu, from the Control Panel, from the hover Display picker, or by pressing **F2** to cycle through the display engines.
+Display engine can be selected by menu, from the Control Panel, from the hover Display picker (Composite / RGB / mono), or by pressing **F2** to cycle through the engines.
 
-NTSC mode has additional controls for Hue (Color) and Saturation, just like real composite monitors.
+NTSC and GS Composite have additional controls for Hue (Color) and Saturation, just like real composite monitors. Horizontal and vertical size and position are also adjustable, on every display engine.
 
-Hue is adjusted with the keypad Plus and Minus Keys, while holding SHIFT.
-Saturation is adjusted with the keypad Plus and Minus Keys, while holding OPTION / WINDOWS.
+Open **Display → Adjust Picture…** (also on the hover **Display** flyout). Sliders sit on plates over the bezel: Hue and Saturation (Composite / GS Composite only), H/V position and size, **Reset**, and **Close**. Close, Escape, or choosing Adjust Picture again dismisses the overlay. Settings are remembered in app settings.
 
 Reducing Saturation to 0.5 results in colors that are a little more subdued, similar to some other emulators and certain CRT monitors.
 Reducing Saturation to 0 results in a grayscale (not monochrome) display.
+
+Composite and monochrome decoding run on the GPU when one is available (macOS Metal, Windows D3D12, Linux Vulkan). The browser build and machines without that GPU path use the CPU decoder.
 
 ## Display Configuration
 
 In the OSD, there are buttons to change the display engine - NTSC, RGB, and Monochrome. And, buttons to change the Monochrome color (green, amber, white).
 
-* F2 cycles through the display engines.  
-* F5 toggles between pixel-blur and rectangular. pixel-blur provides a little more "analog" upscaling of Apple II dots to modern displays. Rectangular performs an exact square upscaling/downscaling.
+* F2 cycles through the display engines (including GS Composite on a IIgs).  
+* F5 toggles **Display → Scaling**: Smooth (a little more analog upscaling) and Sharp (square pixels).
 * F3 toggles between Full-Screen and Windowed modes.
 
 These are matters of personal preference, so you get to pick the one you like best.
 
-## CRT Effect / Shader
+## Shadow Mask (CRT effect)
 
-GS2 has a "CRT Shader" option under the Display menu, that turns on a "CRT Emulation" effect.
+**Display → Shadow Mask** turns on a CRT-style shadow-mask effect over the current picture.
 
-The effect modifies the normal display output, applying a "shadow mask" and some other enhancements to attempt to emulate the way pixels appear on an 80s-era CRT display.
+The effect modifies the normal display output, applying a shadow mask and some other enhancements to attempt to emulate the way pixels appear on an 80s-era CRT display.
 
 Available on macOS (Metal), Windows (D3D12), and Linux (Vulkan / SPIR-V). Works best on Retina / high-DPI displays but works pretty well on other monitors such as 27" e.g. 1440p (2560 x 1440).
 
-The shader mode can be activated with Display > CRT Shader, or by pressing F7. The [`-g`](CommandLine.md) command-line flag enables it at boot.
+Activate it with **Display → Shadow Mask**, or by pressing **F7**. The [`-g`](CommandLine.md) command-line flag enables it at boot.
+
+## Phosphor Persistence
+
+**Display → Phosphor Persistence** (on by default when the GPU decoder is available) keeps a short glow from the previous frame on green, amber, and white monitors, like a real phosphor. Uncheck it for a perfectly sharp mono picture.
 
 ## Second Sight Text
 
@@ -55,18 +61,14 @@ If the current machine has a **Second Sight** card, **Display → Second Sight T
 
 The menu item is grayed out when no Second Sight card is present. The setting is remembered in app settings. See [Second Sight](Cards_SecondSight.md).
 
-## Pixel Modes
+## Scaling
 
-GS2 has two Pixel Modes:
+**Display → Scaling** has two modes:
 
-* Pixel blur ("Analog")
-* Rectangular
+* **Smooth** — a little more analog upscaling of Apple II dots to modern displays
+* **Sharp** — exact square upscaling/downscaling, common in other emulators
 
-Pixel-blur provides a little more "analog" upscaling of Apple II dots to modern displays, that gives it more of that old CRT feel.
-
-Rectangular performs an exact square upscaling/downscaling, which is common in other emulators, and may be more to some people's liking.
-
-Pixel Mode can be selected from the hover Display picker or by pressing **F5** to toggle between pixel-blur and rectangular. F5 is **not** a switch between “accurate NTSC” and a legacy renderer — that path is always the Composite engine (**F2**).
+**F5** toggles Smooth and Sharp. F5 is **not** a switch between “accurate NTSC” and a legacy renderer — that path is always the Composite (or GS Composite) engine (**F2**).
 
 ## HUD overlays
 
@@ -85,13 +87,26 @@ Use full-screen mode to make your classic Apple II games the full size of your m
 
 **F3** toggles between Full-Screen and Windowed modes.
 
+## Two monitors
+
+On desktop, choose **Display → Card Monitor → Separate** to keep the Apple display in the main window and see a slot card's video output alongside it.
+
+* With a [Videx VideoTerm](Cards_Videx.md), the second window shows 80-column text.
+* With a [Video Overlay Card](Cards_VOC.md), the second window shows the card’s output, including any live video mix. The main window shows the normal IIgs screen.
+
+Click the window you want to copy, then choose **Edit → Copy Screen** or press **PrintScreen**. Choose **Display → Card Monitor → Primary** to return to one window.
+
 ## PAL timing
+
+On the IIgs, software can switch between 50 Hz (PAL) and 60 Hz (NTSC) by softswitch. This does not require using `clock` in the IIgs configuration .gs2 file.
 
 II / II+ / IIe configs can use European **PAL** video timing (50 Hz) instead of NTSC. Shipped examples include a PAL //e `.gs2` in `Documents/GSSquared/`. In a hand-written config, set `clock = "pal"` (not valid on IIgs). See [Writing Config Files Manually](ConfigFiles.md).
 
+On the **IIgs**, software selects 50 Hz by setting bit 4 of `$C02B` (LANGSEL), and 60 Hz by clearing it. The 14.31818 MHz clock stays the same. The 50 Hz setting adds 50 lines of vertical blanking (3,250 video cycles) without resizing the picture. The actual rates are about 50.32 and 59.92 Hz.
+
 ## Video fidelity notes
 
-GSSquared runs the CPU in frame-sized chunks, then draws video. Titles that depend on **cycle-accurate mode switches** still work for the usual cases; the [debugger](UsingTheDebugger.md) Video pane can show a cycle-accurate beam view if you need to inspect timing.
+The video scanner records display changes during CPU execution. To inspect mid-scanline mode switches while stepping, enable [Scanner in the debugger’s Trace toolbar](UsingTheDebugger.md#main-window-display-while-stepping).
 
 **Floating-bus** reads (video data appearing on unmapped reads) are implemented so demoscene titles that sample the bus can run. That is an emulator fidelity choice, not a Display menu item.
 

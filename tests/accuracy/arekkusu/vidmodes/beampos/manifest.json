@@ -1,0 +1,66 @@
+{
+  "id": "beampos",
+  "suite": "arekkusu",
+  "version": "260421",
+  "scoring": "1",
+  "tags": [
+    "vidmodes",
+    "accuracy",
+    "beampos"
+  ],
+  "platforms": [
+    5,
+    6
+  ],
+  "timeout": 360,
+  "completion": "BEAMPOS displays all verdicts and returns to BASIC",
+  "inputs": {
+    "boot": {
+      "path": "../disks/VidModes_260421.po",
+      "sha256": "c71c5e0cff2708c804580404ab6b1b981b90f91c4b0d107f54544a138a844bba",
+      "writable": false
+    }
+  },
+  "checks": {
+    "ntsc-active": {
+      "description": "NTSC vertical counter at active (56)",
+      "source": "BEAMPOS BASIC lines 35–98",
+      "expected": "PASS"
+    },
+    "ntsc-right": {
+      "description": "NTSC vertical counter at right (3)",
+      "source": "BEAMPOS BASIC lines 35–98",
+      "expected": "PASS"
+    },
+    "ntsc-left": {
+      "description": "NTSC vertical counter at left (22)",
+      "source": "BEAMPOS BASIC lines 35–98",
+      "expected": "PASS"
+    },
+    "pal-active": {
+      "description": "PAL vertical counter at active (56)",
+      "source": "BEAMPOS BASIC lines 35–98",
+      "expected": "PASS"
+    },
+    "pal-right": {
+      "description": "PAL vertical counter at right (3)",
+      "source": "BEAMPOS BASIC lines 35–98",
+      "expected": "PASS"
+    },
+    "pal-left": {
+      "description": "PAL vertical counter at left (22)",
+      "source": "BEAMPOS BASIC lines 35–98",
+      "expected": "PASS"
+    },
+    "sequence": {
+      "description": "Horizontal counter sequencing",
+      "source": "BEAMPOS BASIC lines 35–98",
+      "expected": "PASS"
+    },
+    "alignment": {
+      "description": "Video blanking and bus alignment",
+      "source": "BEAMPOS BASIC lines 35–98",
+      "expected": "PASS"
+    }
+  }
+}

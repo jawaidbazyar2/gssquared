@@ -109,6 +109,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)toggleMountDrivers:(id)sender;
 - (void)appQuit:(id)sender;
 - (void)machineReset:(id)sender;
+- (void)machineControlPanel:(id)sender;
 - (void)machineRestart:(id)sender;
 - (void)machinePauseResume:(id)sender;
 - (void)machineCaptureMouse:(id)sender;
@@ -118,11 +119,16 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)speed14_3:(id)sender;
 - (void)toggleSleepMode:(id)sender;
 - (void)togglePauseWhenMinimized:(id)sender;
+- (void)toggleCpuTrace:(id)sender;
+- (void)toggleSaveTraceOnExit:(id)sender;
 - (void)toggleAudioDecorrelation:(id)sender;
+- (void)ayWaveform:(id)sender;
 - (void)toggleRightMouseAccel:(id)sender;
 - (void)controllerMode:(id)sender;
 - (void)joyportSelect:(id)sender;
 - (void)appleKeyLayout:(id)sender;
+- (void)toggleDeleteAsBackspace:(id)sender;
+- (void)toggleKeyboardWindow:(id)sender;
 - (void)toggleDisconnectedWhenNoGamepad:(id)sender;
 - (void)monitorComposite:(id)sender;
 - (void)monitorGSRGB:(id)sender;
@@ -131,17 +137,21 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)monitorMonoAmber:(id)sender;
 - (void)monitorMonoWhite:(id)sender;
 - (void)displayFullScreen:(id)sender;
+- (void)adjustPicture:(id)sender;
 - (void)toggleCrtShader:(id)sender;
 - (void)togglePersistence:(id)sender;
 - (void)scalingSmooth:(id)sender;
 - (void)scalingSharp:(id)sender;
 - (void)toggleHudStats:(id)sender;
 - (void)toggleHudDrives:(id)sender;
+- (void)cardMonitorPrimary:(id)sender;
+- (void)cardMonitorSeparate:(id)sender;
 - (void)toggleSsTextMode:(id)sender;
 - (void)editCopyScreen:(id)sender;
 - (void)editPasteText:(id)sender;
 - (void)diskToggleDrive:(id)sender;
 - (void)helpOpenDocs:(id)sender;
+- (void)helpFindSoftware:(id)sender;
 - (void)helpDonate:(id)sender;
 - (void)helpCheckForUpdates:(id)sender;
 @end
@@ -190,6 +200,9 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 	if (menuItem.action == @selector(appQuit:)) {
 		return !getMenuInterface()->isEmulationRunning();
 	}
+	if (menuItem.action == @selector(machineControlPanel:)) {
+		return getMenuInterface()->canOpenControlPanel();
+	}
 	if (menuItem.action == @selector(machinePauseResume:)) {
 		[menuItem setState:getMenuInterface()->isPaused() ? NSControlStateValueOn : NSControlStateValueOff];
 	}
@@ -203,12 +216,40 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 		return getMenuInterface()->isEmulationRunning()
 			&& getMenuInterface()->getCurrentControllerMode() == 2;
 	}
+	if (menuItem.action == @selector(toggleKeyboardWindow:)) {
+		[menuItem setState:getMenuInterface()->keyboardWindowOpen() ? NSControlStateValueOn : NSControlStateValueOff];
+		return getMenuInterface()->canShowKeyboardWindow();
+	}
+	if (menuItem.action == @selector(toggleDeleteAsBackspace:)) {
+		[menuItem setState:getMenuInterface()->getDeleteAsBackspace() ? NSControlStateValueOn : NSControlStateValueOff];
+		return getMenuInterface()->canToggleDeleteAsBackspace();
+	}
 	if (menuItem.action == @selector(appleKeyLayout:)) {
 		int current = getMenuInterface()->getAppleKeyLayout();
 		[menuItem setState:([menuItem tag] == current) ? NSControlStateValueOn : NSControlStateValueOff];
 		return YES;
 	}
-	if ([[menuItem title] isEqualToString:NSLocalizedString(@"Apple Keys", nil)]) {
+	if (menuItem.action == @selector(toggleAudioDecorrelation:)) {
+		[menuItem setState:getMenuInterface()->getAudioDecorrelation() ? NSControlStateValueOn : NSControlStateValueOff];
+		return getMenuInterface()->isEmulationRunning();
+	}
+	if (menuItem.action == @selector(ayWaveform:)) {
+		int current = getMenuInterface()->getAyWaveform();
+		[menuItem setState:([menuItem tag] == current) ? NSControlStateValueOn : NSControlStateValueOff];
+		return getMenuInterface()->isEmulationRunning();
+	}
+	if ([[menuItem title] isEqualToString:NSLocalizedString(@"Keyboard", nil)]) {
+		return YES;
+	}
+	if ([[menuItem title] isEqualToString:NSLocalizedString(@"Debug", nil)]) {
+		return YES;
+	}
+	if (menuItem.action == @selector(toggleCpuTrace:)) {
+		[menuItem setState:getMenuInterface()->getCpuTrace() ? NSControlStateValueOn : NSControlStateValueOff];
+		return YES;
+	}
+	if (menuItem.action == @selector(toggleSaveTraceOnExit:)) {
+		[menuItem setState:getMenuInterface()->getSaveTraceOnExit() ? NSControlStateValueOn : NSControlStateValueOff];
 		return YES;
 	}
 	if (menuItem.action == @selector(toggleDisconnectedWhenNoGamepad:)) {
@@ -219,6 +260,15 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 	}
 	if (menuItem.action == @selector(toggleHudDrives:)) {
 		[menuItem setState:getMenuInterface()->getHudDrives() ? NSControlStateValueOn : NSControlStateValueOff];
+	}
+	if ([[menuItem title] isEqualToString:NSLocalizedString(@"Card Monitor", nil)]) {
+		return getMenuInterface()->isEmulationRunning() && getMenuInterface()->hasCardOutput();
+	}
+	if (menuItem.action == @selector(cardMonitorPrimary:) || menuItem.action == @selector(cardMonitorSeparate:)) {
+		bool separate = getMenuInterface()->getCardMonitorSeparate();
+		bool is_separate = menuItem.action == @selector(cardMonitorSeparate:);
+		[menuItem setState:(separate == is_separate) ? NSControlStateValueOn : NSControlStateValueOff];
+		return getMenuInterface()->isEmulationRunning() && getMenuInterface()->hasCardOutput();
 	}
 	if (menuItem.action == @selector(toggleSsTextMode:)) {
 		[menuItem setState:getMenuInterface()->getSsTextMode() ? NSControlStateValueOn : NSControlStateValueOff];
@@ -244,6 +294,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 	}
 	// Help items are always available regardless of emulation state
 	if (menuItem.action == @selector(helpOpenDocs:) ||
+	    menuItem.action == @selector(helpFindSoftware:) ||
 	    menuItem.action == @selector(helpDonate:) ||
 	    menuItem.action == @selector(helpCheckForUpdates:)) {
 		return YES;
@@ -265,6 +316,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 }
 
 - (void)machineReset:(id)sender       { getMenuInterface()->machineReset(); (void)sender; }
+- (void)machineControlPanel:(id)sender { getMenuInterface()->machineControlPanel(); (void)sender; }
 - (void)machineRestart:(id)sender     { getMenuInterface()->machineRestart(); (void)sender; }
 - (void)machinePauseResume:(id)sender { getMenuInterface()->machinePauseResume(); (void)sender; }
 - (void)machineCaptureMouse:(id)sender{ getMenuInterface()->machineCaptureMouse(); (void)sender; }
@@ -276,7 +328,13 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 
 - (void)toggleSleepMode:(id)sender { getMenuInterface()->toggleSleepMode(); (void)sender; }
 - (void)togglePauseWhenMinimized:(id)sender { getMenuInterface()->togglePauseWhenMinimized(); (void)sender; }
+- (void)toggleCpuTrace:(id)sender { getMenuInterface()->toggleCpuTrace(); (void)sender; }
+- (void)toggleSaveTraceOnExit:(id)sender { getMenuInterface()->toggleSaveTraceOnExit(); (void)sender; }
 - (void)toggleAudioDecorrelation:(id)sender { getMenuInterface()->toggleAudioDecorrelation(); (void)sender; }
+- (void)ayWaveform:(id)sender {
+	NSMenuItem *item = (NSMenuItem *)sender;
+	getMenuInterface()->setAyWaveform((int)[item tag]);
+}
 - (void)toggleRightMouseAccel:(id)sender { getMenuInterface()->toggleRightMouseAccel(); (void)sender; }
 
 - (void)controllerMode:(id)sender {
@@ -288,6 +346,9 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 	NSMenuItem *item = (NSMenuItem *)sender;
 	getMenuInterface()->setJoyportSelect((int)[item tag]);
 }
+
+- (void)toggleKeyboardWindow:(id)sender { getMenuInterface()->toggleKeyboardWindow(); (void)sender; }
+- (void)toggleDeleteAsBackspace:(id)sender { getMenuInterface()->toggleDeleteAsBackspace(); (void)sender; }
 
 - (void)appleKeyLayout:(id)sender {
 	NSMenuItem *item = (NSMenuItem *)sender;
@@ -306,12 +367,15 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)monitorMonoAmber:(id)sender  { getMenuInterface()->setMonitor(MONITOR_MONO_AMBER); (void)sender; }
 - (void)monitorMonoWhite:(id)sender  { getMenuInterface()->setMonitor(MONITOR_MONO_WHITE); (void)sender; }
 - (void)displayFullScreen:(id)sender { getMenuInterface()->displayFullScreen(); (void)sender; }
+- (void)adjustPicture:(id)sender     { getMenuInterface()->toggleAdjustPicture(); (void)sender; }
 - (void)toggleCrtShader:(id)sender   { getMenuInterface()->toggleCrtShader(); (void)sender; }
 - (void)togglePersistence:(id)sender { getMenuInterface()->toggleMonoPersistence(); (void)sender; }
 - (void)scalingSmooth:(id)sender     { getMenuInterface()->setScaling(false); (void)sender; }
 - (void)scalingSharp:(id)sender      { getMenuInterface()->setScaling(true); (void)sender; }
 - (void)toggleHudStats:(id)sender    { getMenuInterface()->toggleHudStats(); (void)sender; }
 - (void)toggleHudDrives:(id)sender   { getMenuInterface()->toggleHudDrives(); (void)sender; }
+- (void)cardMonitorPrimary:(id)sender  { getMenuInterface()->setCardMonitorSeparate(false); (void)sender; }
+- (void)cardMonitorSeparate:(id)sender { getMenuInterface()->setCardMonitorSeparate(true); (void)sender; }
 - (void)toggleSsTextMode:(id)sender  { getMenuInterface()->toggleSsTextMode(); (void)sender; }
 - (void)editCopyScreen:(id)sender    { getMenuInterface()->editCopyScreen(); (void)sender; }
 - (void)editPasteText:(id)sender     { getMenuInterface()->editPasteText(); (void)sender; }
@@ -325,6 +389,11 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 
 - (void)helpOpenDocs:(id)sender {
 	SDL_OpenURL("https://jawaidbazyar2.github.io/gssquared/");
+	(void)sender;
+}
+
+- (void)helpFindSoftware:(id)sender {
+	SDL_OpenURL("https://arqyv.net");
 	(void)sender;
 }
 
@@ -352,7 +421,6 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 @end
 
 #define SETTINGS_TAG_SLEEP_MODE    1
-#define SETTINGS_TAG_AUDIO_DECORR  2
 #define SETTINGS_TAG_RMB_ACCEL     3
 #define SETTINGS_TAG_PAUSE_MINIMIZED 4
 
@@ -366,8 +434,6 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 			[item setState:getMenuInterface()->getSleepMode() ? NSControlStateValueOn : NSControlStateValueOff];
 		} else if ([item tag] == SETTINGS_TAG_PAUSE_MINIMIZED) {
 			[item setState:getMenuInterface()->getPauseWhenMinimized() ? NSControlStateValueOn : NSControlStateValueOff];
-		} else if ([item tag] == SETTINGS_TAG_AUDIO_DECORR) {
-			[item setState:getMenuInterface()->getAudioDecorrelation() ? NSControlStateValueOn : NSControlStateValueOff];
 		} else if ([item tag] == SETTINGS_TAG_RMB_ACCEL) {
 			[item setState:getMenuInterface()->getRightMouseAccel() ? NSControlStateValueOn : NSControlStateValueOff];
 		}
@@ -664,6 +730,13 @@ static void setupMenus(void) {
 	[pauseItem setTarget:sMenuHandler];
 	[machineMenu addItem:pauseItem];
 
+	NSMenuItem *controlPanelItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Control Panel (Ctrl-Open Apple-Esc)", nil)
+		       action:@selector(machineControlPanel:)
+		keyEquivalent:@""] autorelease];
+	[controlPanelItem setTarget:sMenuHandler];
+	[machineMenu addItem:controlPanelItem];
+
 	[machineMenu addItem:[NSMenuItem separatorItem]];
 
 	NSMenuItem *captureMouseItem = [[[NSMenuItem alloc]
@@ -766,8 +839,50 @@ static void setupMenus(void) {
 	[controllerMenuItem setSubmenu:controllerMenu];
 	[settingsMenu addItem:controllerMenuItem];
 
-	NSMenu *appleKeysMenu = [[[NSMenu alloc]
-		initWithTitle:NSLocalizedString(@"Apple Keys", nil)] autorelease];
+	NSMenu *mockingboardMenu = [[[NSMenu alloc]
+		initWithTitle:NSLocalizedString(@"Mockingboard", nil)] autorelease];
+
+	NSMenuItem *audioDecorrItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Mono Helper", nil)
+		       action:@selector(toggleAudioDecorrelation:)
+		keyEquivalent:@""] autorelease];
+	[audioDecorrItem setTarget:sMenuHandler];
+	[mockingboardMenu addItem:audioDecorrItem];
+
+	NSMenu *ayWaveformMenu = [[[NSMenu alloc]
+		initWithTitle:NSLocalizedString(@"Timbre", nil)] autorelease];
+	struct { NSString *title; NSInteger tag; } ayWaveformItems[] = {
+		{ @"Square",      0 },
+		{ @"Soft Square", 1 },
+		{ @"Warm Sine",   2 },
+		{ @"Organ",       3 },
+		{ @"Sawtooth",    4 },
+	};
+	for (auto &wf : ayWaveformItems) {
+		NSMenuItem *item = [[[NSMenuItem alloc]
+			initWithTitle:NSLocalizedString(wf.title, nil)
+			       action:@selector(ayWaveform:)
+			keyEquivalent:@""] autorelease];
+		[item setTarget:sMenuHandler];
+		[item setTag:wf.tag];
+		[ayWaveformMenu addItem:item];
+	}
+	NSMenuItem *ayWaveformMenuItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Timbre", nil)
+		       action:nil
+		keyEquivalent:@""] autorelease];
+	[ayWaveformMenuItem setSubmenu:ayWaveformMenu];
+	[mockingboardMenu addItem:ayWaveformMenuItem];
+
+	NSMenuItem *mockingboardMenuItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Mockingboard", nil)
+		       action:nil
+		keyEquivalent:@""] autorelease];
+	[mockingboardMenuItem setSubmenu:mockingboardMenu];
+	[settingsMenu addItem:mockingboardMenuItem];
+
+	NSMenu *keyboardMenu = [[[NSMenu alloc]
+		initWithTitle:NSLocalizedString(@"Keyboard", nil)] autorelease];
 	struct { NSString *title; NSInteger tag; } appleKeyItems[] = {
 		{ @"Command = Open Apple",     0 },
 		{ @"Alt = Open Apple",         1 },
@@ -780,14 +895,52 @@ static void setupMenus(void) {
 			keyEquivalent:@""] autorelease];
 		[item setTarget:sMenuHandler];
 		[item setTag:ak.tag];
-		[appleKeysMenu addItem:item];
+		[keyboardMenu addItem:item];
 	}
-	NSMenuItem *appleKeysMenuItem = [[[NSMenuItem alloc]
-		initWithTitle:NSLocalizedString(@"Apple Keys", nil)
+	[keyboardMenu addItem:[NSMenuItem separatorItem]];
+	NSMenuItem *deleteAsBackspaceItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Delete as Backspace", nil)
+		       action:@selector(toggleDeleteAsBackspace:)
+		keyEquivalent:@""] autorelease];
+	[deleteAsBackspaceItem setTarget:sMenuHandler];
+	[keyboardMenu addItem:deleteAsBackspaceItem];
+	NSMenuItem *keyboardWindowItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Show IIgs Keyboard", nil)
+		       action:@selector(toggleKeyboardWindow:)
+		keyEquivalent:@""] autorelease];
+	[keyboardWindowItem setTarget:sMenuHandler];
+	[keyboardMenu addItem:keyboardWindowItem];
+
+	NSMenuItem *keyboardMenuItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Keyboard", nil)
 		       action:nil
 		keyEquivalent:@""] autorelease];
-	[appleKeysMenuItem setSubmenu:appleKeysMenu];
-	[settingsMenu addItem:appleKeysMenuItem];
+	[keyboardMenuItem setSubmenu:keyboardMenu];
+	[settingsMenu addItem:keyboardMenuItem];
+
+	NSMenu *debugMenu = [[[NSMenu alloc]
+		initWithTitle:NSLocalizedString(@"Debug", nil)] autorelease];
+
+	NSMenuItem *cpuTraceItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"CPU Trace", nil)
+		       action:@selector(toggleCpuTrace:)
+		keyEquivalent:@""] autorelease];
+	[cpuTraceItem setTarget:sMenuHandler];
+	[debugMenu addItem:cpuTraceItem];
+
+	NSMenuItem *saveTraceOnExitItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Write Trace File on Exit", nil)
+		       action:@selector(toggleSaveTraceOnExit:)
+		keyEquivalent:@""] autorelease];
+	[saveTraceOnExitItem setTarget:sMenuHandler];
+	[debugMenu addItem:saveTraceOnExitItem];
+
+	NSMenuItem *debugMenuItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Debug", nil)
+		       action:nil
+		keyEquivalent:@""] autorelease];
+	[debugMenuItem setSubmenu:debugMenu];
+	[settingsMenu addItem:debugMenuItem];
 
 	NSMenuItem *sleepItem = [[[NSMenuItem alloc]
 		initWithTitle:NSLocalizedString(@"Sleep / Busy Wait", nil)
@@ -804,14 +957,6 @@ static void setupMenus(void) {
 	[pauseMinimizedItem setTarget:sMenuHandler];
 	[pauseMinimizedItem setTag:SETTINGS_TAG_PAUSE_MINIMIZED];
 	[settingsMenu addItem:pauseMinimizedItem];
-
-	NSMenuItem *audioDecorrItem = [[[NSMenuItem alloc]
-		initWithTitle:NSLocalizedString(@"Mono Helper", nil)
-		       action:@selector(toggleAudioDecorrelation:)
-		keyEquivalent:@""] autorelease];
-	[audioDecorrItem setTarget:sMenuHandler];
-	[audioDecorrItem setTag:SETTINGS_TAG_AUDIO_DECORR];
-	[settingsMenu addItem:audioDecorrItem];
 
 	NSMenuItem *rmbAccelItem = [[[NSMenuItem alloc]
 		initWithTitle:NSLocalizedString(@"Right Mouse Button Accelerate", nil)
@@ -909,6 +1054,33 @@ static void setupMenus(void) {
 	[fullScreenItem setTarget:sMenuHandler];
 	[displayMenu addItem:fullScreenItem];
 
+	NSMenuItem *adjustPictureItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Adjust Picture…", nil)
+		       action:@selector(adjustPicture:)
+		keyEquivalent:@""] autorelease];
+	[adjustPictureItem setTarget:sMenuHandler];
+	[displayMenu addItem:adjustPictureItem];
+
+	NSMenu *cardMonitorMenu = [[[NSMenu alloc] initWithTitle:NSLocalizedString(@"Card Monitor", nil)] autorelease];
+	NSMenuItem *cardMonitorPrimaryItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Primary", nil)
+		       action:@selector(cardMonitorPrimary:)
+		keyEquivalent:@""] autorelease];
+	[cardMonitorPrimaryItem setTarget:sMenuHandler];
+	[cardMonitorMenu addItem:cardMonitorPrimaryItem];
+	NSMenuItem *cardMonitorSeparateItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Separate", nil)
+		       action:@selector(cardMonitorSeparate:)
+		keyEquivalent:@""] autorelease];
+	[cardMonitorSeparateItem setTarget:sMenuHandler];
+	[cardMonitorMenu addItem:cardMonitorSeparateItem];
+	NSMenuItem *cardMonitorMenuItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Card Monitor", nil)
+		       action:nil
+		keyEquivalent:@""] autorelease];
+	[cardMonitorMenuItem setSubmenu:cardMonitorMenu];
+	[displayMenu addItem:cardMonitorMenuItem];
+
 	NSMenuItem *ssTextItem = [[[NSMenuItem alloc]
 		initWithTitle:NSLocalizedString(@"Second Sight Text", nil)
 		       action:@selector(toggleSsTextMode:)
@@ -949,6 +1121,13 @@ static void setupMenus(void) {
 		keyEquivalent:@""] autorelease];
 	[onlineDocsItem setTarget:sMenuHandler];
 	[helpMenu addItem:onlineDocsItem];
+
+	NSMenuItem *findSoftwareItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Find Apple II Software", nil)
+		       action:@selector(helpFindSoftware:)
+		keyEquivalent:@""] autorelease];
+	[findSoftwareItem setTarget:sMenuHandler];
+	[helpMenu addItem:findSoftwareItem];
 
 	NSMenuItem *donateItem = [[[NSMenuItem alloc]
 		initWithTitle:NSLocalizedString(@"Donate", nil)

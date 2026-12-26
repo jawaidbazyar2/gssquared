@@ -9,6 +9,7 @@ struct ADB_Register
 {
     uint32_t size;
     uint8_t data[8];
+    uint8_t onscreen_mask = 0; // One source bit per byte, never transmitted.
 };
 
 #define ADB_SR_ENABLE 0x20

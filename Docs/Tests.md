@@ -1,12 +1,75 @@
 # GSSquared Test Suites Status
 
+<!-- gs2-scoreboard:start -->
+## Automated test results
+
+Development build · 2026-12-21 UTC · revision `8992366a687c` · working tree modified
+
+**99.3% test success rate** · 820 of 826 evaluated checks passed · 6 failed · 0 unresolved · 100.0% execution coverage
+
+These results describe the tests we have. They do not measure overall Apple II hardware accuracy.
+
+Compared 24 of 24 test profiles with previous equivalent attempts in the published history. Found 0 regressions, 0 improvements and 0 lost observations.
+
+| Test | Profile | Version | Passed / planned | Failed | Unresolved |
+| --- | --- | --- | ---: | ---: | ---: |
+| MemState | IIe Enhanced | 260731 | 3 / 3 | 0 | 0 |
+| MemState | IIgs ROM 01 | 260731 | 3 / 3 | 0 | 0 |
+| MemState | IIgs ROM 03 | 260731 | 3 / 3 | 0 | 0 |
+| IWMTest | IIgs ROM 01 | 1.0 | 61 / 67 | 6 | 0 |
+| ADB keyboard | Native | 1 | 1 / 1 | 0 | 0 |
+| 65816 instructions | Native | 1 | 1 / 1 | 0 | 0 |
+| 6502 and 65C02 | Native | 1 | 3 / 3 | 0 | 0 |
+| Instruction cycles | Native | 1 | 602 / 602 | 0 | 0 |
+| Partition maps | Native | 1 | 1 / 1 | 0 | 0 |
+| Package handling | Native | 1 | 1 / 1 | 0 | 0 |
+| IIe memory map | Native | 1 | 1 / 1 | 0 | 0 |
+| IIgs memory map | Native | 1 | 113 / 113 | 0 | 0 |
+| Mockingboard VIA | Native | 1 | 10 / 10 | 0 | 0 |
+| Apple II RAM | Native | 1 | 1 / 1 | 0 | 0 |
+| On-screen keyboard | Native | 1 | 2 / 2 | 0 | 0 |
+| Real-time clock | Native | 1 | 1 / 1 | 0 | 0 |
+| Second Sight text | Native | 1 | 1 / 1 | 0 | 0 |
+| System configuration | Native | 1 | 3 / 3 | 0 | 0 |
+| Serial timing | Native | 1 | 1 / 1 | 0 | 0 |
+| Video signal generator | Native | 1 | 1 / 1 | 0 | 0 |
+| WOZ conversion | Native | 1 | 2 / 2 | 0 | 0 |
+| Trace parity | Native | 1 | 1 / 1 | 0 | 0 |
+| Debug smoke | IIe Enhanced | 1 | 2 / 2 | 0 | 0 |
+| Debug smoke | IIgs ROM 01 | 1 | 2 / 2 | 0 | 0 |
+
+### Outstanding failures
+
+| Profile | Check | Description | Expected | Observed |
+| --- | --- | --- | ---: | ---: |
+| IIgs ROM 01 | `iwmtest.status-08.3` | One second motor off timer measurement | 102 | 255 |
+| IIgs ROM 01 | `iwmtest.status-08.4` | One second timer + latch | 29 | 53 |
+| IIgs ROM 01 | `iwmtest.status-08.5` | One second timer + async handshake | 102 | 255 |
+| IIgs ROM 01 | `iwmtest.status-08.6` | One second timer + 2us bit cell | 102 | 255 |
+| IIgs ROM 01 | `iwmtest.status-0d.1` | Check /DRVIN | 0 | 128 |
+| IIgs ROM 01 | `iwmtest.status-0f.1` | Check if a drive is installed (SWIM only) | 0 | 128 |
+
+### Recorded history
+
+Pass counts by test and profile, oldest first. Earlier attempts can differ in configuration.
+
+- IWMTest (IIgs ROM 01) · 33/67 → 42/67 → 53/67 → 55/67 → 59/67 → 59/67 → 61/67 → 61/67 → 61/67
+
+Run ID `8d263fd3-2180-45d2-beaa-643e87490306`. See the [runner guide](../tests/README.md) for prerequisites.
+Run the automated suite from the checkout root with `python3 tests/run.py --all --failures-only`.
+A modified checkout may differ from the recorded build.
+
+## Historical notes and manual tests
+
+The original observations below may describe older builds and are excluded from the automated totals.
+<!-- gs2-scoreboard:end -->
+
 In GSSquared development, I frequently utilized what is known as test-driven development. Test programs are written to exercise hardware, record behavior, and then the emulator is written to also match the recorded results.
 
 Summary:
 At this time there are no known issues with 65C02 or 65816 emulation; N6502 lacks support for the "undocumented opcodes".
 
 IIgs needs support for PAL timing and 14/16MHz mode switching effects;
-NTSC/PAL colorburst handling needs improvement; 
 
 IIgs IWM needs work.
 
@@ -14,6 +77,8 @@ With the exception of the N6502 above, this is cosmetic and none causes software
 
 
 ## Tests
+
+See [Floppy regression tests](FloppyTests.md) for disk timing, write verification, boot benchmarks and the private image archive.
 
 | Test | Platforms | Pass/Fail | Notes |
 |-|-|-|-|
@@ -95,4 +160,4 @@ One of the few Arekkusu tests GS2 gets completely right.
 
 | Platforms | Pass/Fail | Notes |
 |-|-|-|
-| IIgs | ✅❌ | We partially fail QTR and SEC IRQ tests due to missing support for PAL video mode |
+| IIgs | ✅❌ | We partially SEC IRQ test due to sync issue |

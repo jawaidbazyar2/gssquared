@@ -48,20 +48,19 @@ These appear in the upper-right when the Trace pane is open:
 | **^** | Step over — if the current instruction is `JSR` / `JSL` / `JML`, run until control returns; otherwise same as step into |
 | **>\|** | Step out — run until the next `RTS` / `RTL` |
 | **>>** | Continue — resume full-speed execution |
-| **Beam / Static** | Toggle main-window display while stepping (see below) |
+| **Scanner** | Toggle the main window between a static snapshot and the partially scanned frame |
 
-### Main-window display while stepping (Beam vs Static)
+### Main-window display while stepping
 
-When the CPU is in single-step mode, the **main emulator window** (not the debugger Video pane) has two display modes, selected with the **Beam** / **Static** button in the Trace toolbar:
+With **Scanner** off (the default), the main window shows a snapshot of video memory using the current display soft switches. Use this view to see a screen write immediately. Flashing text continues to blink while the CPU is stopped.
 
-| Mode | Button label | Main window behavior |
-| --- | --- | --- |
-| **Static** (default) | `Static` | After each step, advance the video scanner through a full frame and redraw — best for everyday program debugging |
-| **Beam** | `Beam` | Show the **partial** cycle-accurate frame built up so far; draw a red **crosshair** at the emulated beam position (H/V) |
+Click **Scanner** in the Trace toolbar to see what the video hardware has read so far. The button lights up when selected. At vertical sync, the completed frame dims to half brightness. Each new scan replaces dim pixels with fresh ones. A write behind the scanner becomes visible on its next pass. Flashing text follows emulated frames in this view.
 
-Use **Beam** when debugging cycle-timed graphics: demos that flip soft switches mid-scanline, floating-bus reads, or other code where you need to see *where* the emulated electron beam is relative to the picture. Use **Static** when you just want to see the current screen contents after each instruction.
+White markers with black outlines show the next scanner position. The top and bottom markers span one video cycle. The left and right markers identify the scanline. During offscreen blanking, each marker stays at the nearest visible edge. The markers follow scanner timing, so monitor phase shifts can displace the displayed pixels relative to them.
 
-The active mode also appears in the Trace status line (`Display: Beam` or `Display: Static`).
+Switching views or repainting a stopped machine leaves guest timing and interrupt flags unchanged. If you switch between RGB and composite partway through a scan, the current decoder finishes the frame. The new decoder takes over at the next emulated vertical sync.
+
+For IIgs Super Hi-Res, choose RGB or an RGB-backed IIgs monitor mode. The legacy composite decoder cannot display SHR and the Scanner button is dimmed in that combination.
 
 ### Keyboard shortcuts (debugger window focused)
 
@@ -100,7 +99,7 @@ The `M` and `X` flag columns reflect the current accumulator/index width on the 
 
 Each traced instruction appears on one line with columns for cycle count, registers, program counter, opcode bytes (optional), mnemonic, effective address, access direction (`R`/`W`), data byte, and an optional symbol label.
 
-- **Tracing** is **on by default**. Press **T** to disable recording new entries (useful if you only care about breakpoints and want less overhead).
+- **Tracing** is **on by default**. **Settings → Debug → CPU Trace** sets the default for new sessions; press **T** in the debugger to disable recording new entries (useful if you only care about breakpoints and want less overhead).
 - Press **B** to hide or show raw opcode bytes (`B)ytes: ON/OFF` in the status line).
 - Scroll backward through up to 100,000 retained instructions.
 
@@ -138,8 +137,13 @@ Type **`help`** for a summary of commands. Addresses use **`BB/AAAA`** bank/offs
 | `bp` | `bp` | List all breakpoints |
 | `bpd` | `bpd C000 w` | Data breakpoint (read `r`, write `w`, or `rw`) |
 | `bpi` | `bpi C010 rw` | I/O breakpoint ($C0xx region) - Matches I/O from any bank |
+| `bpr V` | `bpr 100` | Start of scanline 100 |
+| `bpr V H` | `bpr 100 35` | Horizontal cycle 35 on scanline 100 |
+| `bpr * H` | `bpr * 35` | Horizontal cycle 35 on every scanline |
 | `nobp` | `nobp 3` | Remove breakpoint by id |
 | `nobp` | `nobp C000` | Remove execution breakpoint at address |
+
+Raster coordinates use **decimal** scanner positions including blanking. V ranges from 0 to 261 (NTSC) or 311 (PAL). H ranges from 0 to 64. The CPU finishes the instruction that crosses the target. The monitor shows both the trigger and stop positions, which can differ by several cycles. Continue waits for the next crossing.
 
 ### Disassembly
 
@@ -166,6 +170,7 @@ Watched regions refresh every frame in the Watch pane as hex + ASCII.
 | --- | --- | --- |
 | `load` | `load "file.bin" 2000` | Load a binary file into memory |
 | `save` | `save "out.bin" 2000.2FFF` | Save a memory range to a file |
+| `trsave` | `trsave "trace.bin"` | Save the current CPU trace ring buffer to a file |
 | `sload` | `sload "labels.lbl"` | Load cc65/ca65 symbol labels |
 | `slookup` | `slookup C000` | Look up a label for an address |
 | `sclear` | `sclear` | Clear loaded symbols |
@@ -231,14 +236,13 @@ While you debug, keep in mind that GSSquared gives you **two different ways to s
 
 | View | Where | How it works |
 | --- | --- | --- |
-| **Main emulator window** | Behind the debugger | Cycle-accurate **VideoScanner** — use **Beam / Static** (Trace toolbar) while stepping |
+| **Main emulator window** | Behind the debugger | Use **Scanner** in the Trace toolbar to inspect the partially scanned frame |
 | **Debugger Video pane** | Thumbnails in the debugger | **Memory snapshot** — decodes guest RAM now, ignoring beam timing |
 
-For everyday software debugging, use the **Video pane** or **Static** main-window mode. For cycle-timed graphics, switch the main window to **Beam** and step at **1 MHz** — a red crosshair marks the scanner position on the guest picture.
+Use the **Video pane** to compare memory pages. Enable **Scanner** to see when a mid-scanline soft switch takes effect.
 
 **Speed setting matters.** Use fixed clock rates (especially 1 MHz), not Ludicrous Speed, when debugging raster effects.
 
-**Useful main-window keys:** **F2** (display engine), **F5** (scaling), **F4** (Control Panel / speed).
 
 **Beam counters** — enable the Watch pane **`display`** panel (`debug "display"`) for H/V position, soft switches, and VBL/HBL flags.
 
@@ -276,15 +280,15 @@ For everyday software debugging, use the **Video pane** or **Static** main-windo
 
 ## Trace file on exit
 
-When you quit emulation (or exit the application while a machine is running), GSSquared automatically saves the instruction trace ring buffer to a binary file named **`gssquared-trace.bin`** in your documents folder. The file contains raw `system_trace_entry_t` records for offline analysis.
+When **Settings → Debug → Write Trace File on Exit** is enabled (off by default; stored as `debug.save_trace_on_exit` in `system_settings.toml`), quitting emulation or exiting the application while a machine is running saves the instruction trace ring buffer to a binary file named **`gssquared-trace.bin`** in your documents folder. The file contains raw `system_trace_entry_t` records for offline analysis.
 
-There is not yet a built-in menu command to save or reload a trace mid-session; use the automatic save on exit, or the external debug protocol for scripted capture.
+To save the trace buffer mid-session, run `trsave "filename"` in the Monitor pane, or use the external debug protocol (`GET_TRACE`) for scripted capture.
 
 ---
 
 ## External debug protocol (optional)
 
-Launch GSSquared with a Unix domain socket to allow external tools to pause, step, read memory, set breakpoints, inject keystrokes, and more — without using the debugger UI:
+Launch GSSquared with a Unix domain socket to allow external tools to pause, step, read memory, load a host file into memory (`LOADMEM` / `load_mem`), set breakpoints, inject keystrokes, and more — without using the debugger UI:
 
 ```bash
 ./build/GSSquared --debug /tmp/gs2.sock -p 3
@@ -302,5 +306,5 @@ See [gs2debug.md](gs2debug.md) for the Python client and examples. The UI debugg
 - **Performance** — Opening the debugger window or enabling breakpoints adds per-instruction checking during full-speed run. Tracing every instruction also has a cost; turn tracing off (**T**) if you only need breakpoints.
 - **Step over / step out** — Only work while already in single-step mode (after **Space** or a breakpoint stop).
 - **Forward disassembly** — Shown only in single-step mode; does not follow branches.
-- **Video pane** — Thumbnails decode guest RAM in place (instant memory snapshot). For cycle-timed effects, use **Beam** mode on the main window; see [Beam vs Static](#main-window-display-while-stepping-beam-vs-static).
+- **Video pane** — Thumbnails decode guest RAM in place (instant memory snapshot). For cycle-timed effects, see [Main-window display while stepping](#main-window-display-while-stepping).
 - **Audio** — Stepping mutes audio output for that frame; Mockingboard-heavy titles may behave differently with the debugger open.
