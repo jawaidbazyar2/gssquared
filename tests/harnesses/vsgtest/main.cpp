@@ -767,6 +767,22 @@ void check_phase0(Context &ctx) {
     run("II", ii, CLOCK_SET_US, 262);
     run("IIe", iie, CLOCK_SET_US, 262);
     run("IIe PAL", pal, CLOCK_SET_PAL, 312);
+
+    // A temporary speed boost can end anywhere within a video cycle.
+    for (unsigned offset = 0; offset < 14; ++offset) {
+        iie.reset();
+        NClockII clock(CLOCK_SET_US, CLOCK_14_3MHZ);
+        clock.set_video_scanner(&iie);
+        for (unsigned i = 0; i < offset; ++i) clock.incr_cycles();
+        clock.set_clock_mode(CLOCK_1_024MHZ);
+        for (unsigned i = 0; i < CYCLES_PER_FRAME; ++i) clock.incr_cycles();
+        if (clock.get_c14m() != offset + clock.get_c14m_per_frame() ||
+            iie.get_scan_cycle() != CYCLES_PER_FRAME - 1) {
+            printf("IIe speed return offset %u: %llu ticks per frame\n", offset,
+                   (unsigned long long)(clock.get_c14m() - offset));
+            ++failures;
+        }
+    }
 }
 
 void check_iigs_timing(Context &ctx) {

@@ -183,7 +183,9 @@ public:
 
     void phase0_high() {
         // HPE' is low in horizontal state $00. Only the high phase stretches.
-        const bool stretch = scanline_14M_count < 14;
+        // Test the slot at the start of phase0_low(). A speed change can
+        // leave any 0..13 tick offset, and the low phase already added 7.
+        const bool stretch = scanline_14M_count < 14 + 7;
         c14m.add(7 + (stretch ? current.extra_per_scanline : 0));
         video_cycle_14M_count -= 7;
         scanline_14M_count += 7;
