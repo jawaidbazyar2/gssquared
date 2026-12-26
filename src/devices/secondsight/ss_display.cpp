@@ -172,7 +172,7 @@ SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &te
     const auto &horizontal = scan.horizontal, &vertical = scan.vertical;
     const int phase = timing.interlaced ? video.odd_field_sync_phase() : 0;
     const bool odd = timing.interlaced && video.vpos() >= timing.total_height / 2;
-    texture.crt.configure(horizontal, vertical, false, timing.interlaced, video.border_color().value, !out_of_range,
+    texture.crt.configure(horizontal, vertical, timing.interlaced, video.border_color().value, !out_of_range,
         phase, int(timing.total_width), odd, timing.interlaced && !on_lcd);
     // On the LCD the texture holds the panel's picture at the size it is
     // shown, or at the panel's own size when it is shown larger, filtered from

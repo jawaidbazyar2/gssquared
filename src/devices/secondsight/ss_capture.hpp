@@ -148,9 +148,9 @@ public:
 
     // Decode t's address, read/write direction and bank pins. Return actions
     // for SSCard without consuming the pending event. This also updates the
-    // chip's remembered soft switches; phase() or complete() sets the band
-    // bits. BE8C preserves
-    // its bank-selection behavior and does not capture border-color writes.
+    // chip's remembered soft switches; phase() sets the band bits. BE8C
+    // preserves its bank-selection behavior and does not capture border-color
+    // writes.
     ss_capture_result_t transfer(const slot_bus_transfer_t &t) {
         // Retain the address-phase bank signal while /M2SEL is low. The
         // transfer record supplies the value sampled before the data phase.
@@ -212,25 +212,6 @@ public:
         return result;
     }
 
-    // Whole-transfer helper for decode fixtures that do not clock phase().
-    // Accept t after any RDY hold, using the decode result from transfer().
-    // Load the U2 Apple data-in latch only for copied writes or event writes.
-    // Event reads retain its byte. Set pending once; held bus phases must
-    // not overwrite the byte that firmware has yet to acknowledge.
-    void complete(const slot_bus_transfer_t &t, const ss_capture_result_t &result) {
-        if (result.copy || (result.event && !t.read))
-            host_input = t.data;
-        if (result.copy)
-            bands |= band_bit(t.address);
-        if (result.event) {
-            event_address = t.address;
-            pending = true;
-        }
-    }
-
-    // Whole-transfer fixture acknowledgement. The running card uses phase()
-    // so acknowledgement also settles RUN, STALL and the retained event.
-    void acknowledge() { pending = false; }
     // Read status at port $A4-$A7 (only its low three bits are used).
     // A nibble is four bits. $A4/$A5 return and clear low/high dirty-band
     // nibbles; $A6/$A7 return low/high event-address nibbles. The selector

@@ -2,7 +2,9 @@
  *   Second Sight clock and bus-order checks using small in-memory Z180 programs.
  *   SSCard receives Apple accesses and runs until each supplied host deadline;
  *   assertions inspect the resulting registers, copied bytes and latch edges.
- *   Each fixture owns its card on the calling thread and waits before reading it.
+ *   The card runs on its own thread; catch_up() stops it before a fixture reads
+ *   it. A cycle observer runs on the card thread and may use only the accessors
+ *   that do not wait for the card.
  *
  *   PHI is the Z180 processor clock; a T-state lasts one PHI period and a half-
  *   PHI is half that period. Mega II supplies the Apple IIgs slow bus. Most
@@ -103,14 +105,27 @@ int main() {
     assert(bus_card.io_read(0x30) == 0xff && !bus_card.data_bus_driven());
     bus_card.processor().write_register(0x32, 0);
     bus_card.processor().write_register(0x36, 0);
-    bus_card.processor().step();
-    assert(bus_card.processor().get_state().af >> 8 == 0x32);
-    assert(bus_card.data_bus_driven() && bus_card.interrupt_bus_byte() == 0x30);
-    auto bs = bus_card.processor().get_state();
-    bs.af = 0x9900;
-    bus_card.processor().set_state(bs);
-    bus_card.processor().step();
-    assert(bus_card.interrupt_bus_byte() == 0x99);
+    // Edge 6 marks each retired instruction: IN0 leaves its operand byte on
+    // HD, and OUT0 drives the byte that it writes to the internal register.
+    unsigned retired = 0;
+    auto &bz = bus_card.processor();
+    bz.set_cycle_observer([&](uint64_t, uint8_t, uint8_t edge, uint32_t, uint8_t) {
+        if (edge != 6)
+            return;
+        auto state = bz.get_state();
+        if (retired == 0) {
+            assert(state.af >> 8 == 0x32);
+            assert(bus_card.data_bus_driven() && bus_card.interrupt_bus_byte() == 0x30);
+            state.af = 0x9900;
+            bz.set_state(state);
+        } else if (retired == 1)
+            assert(bus_card.interrupt_bus_byte() == 0x99);
+        ++retired;
+    });
+    bus_card.catch_up(100);
+    assert(!bus_card.failed() && retired >= 2);
+    bz.set_cycle_observer({});
+    bus_card.io_write(0x1234, 0x99); // No device: the CPU alone drives HD.
     assert(bus_card.io_read(0x30) == 0x99);
     bus_card.memory_write(0x60000, 0x42);          // ROM ignores write; CPU still drives HD.
     assert(bus_card.memory_read(0x40000) == 0x42); // Half-select has no driver.
@@ -130,11 +145,22 @@ int main() {
         st.sp = 0x4000;
         z.set_state(st);
         z.set_input(Z180::Input::INT0, true);
-        z.step(); // NOP finishes the eligible CPU interrupt sample.
-        irq_card.memory_write(0x60000, byte);
-        z.step();
-        assert(z.get_state().pc == (byte ? 0x38 : 1));
-        assert(z.get_state().sp == (byte ? 0x3ffe : 0x4000));
+        // The NOP finishes the eligible CPU interrupt sample. Then put the
+        // byte on HD; the next instruction is the interrupt entry.
+        unsigned count = 0;
+        z.set_cycle_observer([&](uint64_t, uint8_t, uint8_t edge, uint32_t, uint8_t) {
+            if (edge != 6)
+                return;
+            if (count == 0)
+                irq_card.memory_write(0x60000, byte);
+            else if (count == 1) {
+                assert(z.get_state().pc == (byte ? 0x38 : 1));
+                assert(z.get_state().sp == (byte ? 0x3ffe : 0x4000));
+            }
+            ++count;
+        });
+        irq_card.catch_up(100);
+        assert(!irq_card.failed() && count >= 2);
     }
     // ACK asserts at IORQ select; U3 Apple data-out latch loads at the final write-data edge.
     // A host access between them must neither read stale U3 Apple data-out latch nor replace U2 Apple data-in latch
@@ -150,55 +176,63 @@ int main() {
         std::array<uint8_t, 0x20000> rom{};
         const uint8_t code[] = {0x3e, 0x5a, 0xed, uint8_t(read ? 0x38 : 0x39), 0xa0, 0x76};
         std::copy(std::begin(code), std::end(code), rom.begin());
-        SSCard card(rom.data(), 36'000'000); // One host tick per half-PHI for this edge fixture.
-        auto &z = card.processor();
-        // DCNTL ($32) removes programmed waits; RCR ($36) disables refresh
-        // so this fixture isolates the requested DMA or instruction timing.
-        z.write_register(0x32, 0);
-        z.write_register(0x36, 0);
-        z.write_register(0x3e, 0xc0 | (early ? 0x20 : 0));
-        if (internal)
-            z.write_register(0x3f, 0x80); // Internal CBR at A0 still asserts the board's write pins.
-        card.io_write(0xa0, 0xa5);
-        slot_bus_transfer_t command{0, 0xc0b0, 0x35, false};
-        card.observe(command);
-        assert(card.capture_state().pending);
-        unsigned select = 0, data = 0;
-        uint64_t data_half = 0;
-        z.set_cycle_observer([&](uint64_t half, uint8_t, uint8_t edge, uint32_t address, uint8_t value) {
-            if (address != 0xa0)
-                return;
-            if (edge == (early ? 1 : 2)) {
-                ++select;
-                assert(!card.capture_state().pending);
-                assert(card.output_latch() == 0xa5);
+        // The first pass finds the select edge; the second presents the host
+        // access whose PH0 falls right after that edge.
+        uint64_t select_half = 0, fall = 0;
+        for (bool deliver : {false, true}) {
+            SSCard card(rom.data(), 36'000'000); // One host tick per half-PHI for this edge fixture.
+            auto &z = card.processor();
+            // DCNTL ($32) removes programmed waits; RCR ($36) disables refresh
+            // so this fixture isolates the requested DMA or instruction timing.
+            z.write_register(0x32, 0);
+            z.write_register(0x36, 0);
+            z.write_register(0x3e, 0xc0 | (early ? 0x20 : 0));
+            if (internal)
+                z.write_register(0x3f, 0x80); // Internal CBR at A0 still asserts the board's write pins.
+            card.io_write(0xa0, 0xa5);
+            slot_bus_transfer_t command{0, 0xc0b0, 0x35, false};
+            card.observe(command);
+            assert(card.capture_state().pending);
+            unsigned select = 0, data = 0;
+            uint64_t data_half = 0;
+            z.set_cycle_observer([&](uint64_t half, uint8_t, uint8_t edge, uint32_t address, uint8_t value) {
+                if (address != 0xa0)
+                    return;
+                if (edge == (early ? 1 : 2)) {
+                    ++select;
+                    select_half = half;
+                    assert(data == 0);
+                    assert(card.output_latch() == 0xa5);
+                }
+                if (edge == 4) {
+                    ++data;
+                    data_half = half;
+                    assert(value == (read ? 0x35 : 0x5a));
+                    assert(card.output_latch() == (read ? 0xa5 : 0x5a));
+                }
+            });
+            if (!deliver) {
+                card.catch_up(100);
+                assert(!card.failed() && select == 1 && data == 1);
+                assert(!card.capture_state().pending); // The select edge acknowledged the command.
+                fall = ((select_half + 13) / 14) * 14;
+                continue;
             }
-            if (edge == 4) {
-                ++data;
-                data_half = half;
-                assert(value == (read ? 0x35 : 0x5a));
-                assert(card.output_latch() == (read ? 0xa5 : 0x5a));
-            }
-        });
-        // Stop between select and data edges, with a finite guard so a
-        // missing select reaches the assertion instead of hanging the fixture.
-        while (!select && z.half_cycles() < 100)
-            z.run_half_until(z.half_cycles() + 1);
-        assert(select == 1 && data == 0);
-        // Reads fetch the old command; writes deliver the next result byte.
-        const uint64_t fall = ((z.half_cycles() + 13) / 14) * 14;
-        slot_bus_transfer_t next{fall, 0xc0b2, 0x99, !read};
-        assert(card.observe(next) == 0);
-        assert(select == 1 && data == 1);
-        // The Apple samples on PH0 fall, not on the end of the A0 pulse.
-        // Here that fall follows the data edge (Apple IIgs Technical Note 68,
-        // Fig. 2; Zilog UM0050, Figs. 7-8).
-        assert(data_half <= fall && z.half_cycles() == fall);
-        assert(card.capture_state().pending); // The new host event survives the A0 cycle.
-        if (read)
-            assert(card.capture_state().host_input == 0x99);
-        else
-            assert(next.driven && next.data == 0x5a);
+            // Reads fetch the old command; writes deliver the next result byte.
+            slot_bus_transfer_t next{fall, 0xc0b2, 0x99, !read};
+            assert(card.observe(next) == 0);
+            card.catch_up(fall);
+            assert(!card.failed() && select == 1 && data == 1);
+            // The Apple samples on PH0 fall, not on the end of the A0 pulse.
+            // Here that fall follows the data edge (Apple IIgs Technical Note 68,
+            // Fig. 2; Zilog UM0050, Figs. 7-8).
+            assert(data_half <= fall && z.half_cycles() == fall);
+            assert(card.capture_state().pending); // The new host event survives the A0 cycle.
+            if (read)
+                assert(card.capture_state().host_input == 0x99);
+            else
+                assert(next.driven && next.data == 0x5a);
+        }
     }
     std::puts("PASS A0 select/data edges, Apple data latch handoff, next event and relocated internal writes in both IOC modes");
     std::puts("PASS HD cold FF, direct-fetch drive, internal I/O, warm reset and held-byte IM0");

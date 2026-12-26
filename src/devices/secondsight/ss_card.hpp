@@ -67,19 +67,14 @@ public:
     static constexpr size_t ROM_SIZE = 0x20000;
     static constexpr size_t SRAM_SIZE = 0x20000;
 
-    // Inspection keeps an exact fence. A monitor can instead borrow the
-    // latest card scan without waiting for the Apple frame deadline.
-    enum class Presentation { Exact, Latest };
-
     // Copy ROM_SIZE bytes from rom; ticks_per_second is the host clock rate.
     // lattice_map selects the U7 Lattice chip equations used for capture.
-    // int0_pullup adds the /INT0 pull-up that the stock board lacks.
+    // int0_pullup adds the /INT0 pull-up that the stock board lacks. The card
+    // runs on its own thread from here on.
     explicit SSCard(const uint8_t *rom, uint64_t ticks_per_second, SSCapture::LatticeMap lattice_map = SSCapture::LatticeMap::BE8C,
-                    Presentation presentation = Presentation::Exact, bool int0_pullup = false);
+                    bool int0_pullup = false);
     // Finish outstanding worker jobs before destroying the chips and callbacks.
     ~SSCard();
-    // Start asynchronous card execution on native or browser pthread builds.
-    void start_worker();
     // Stop after all submitted jobs and collect their IRQ edges. This alone
     // does not deliver them; catch_up(), observe() and presentation apply
     // collected edges through their requested host timestamp.
@@ -100,12 +95,10 @@ public:
     // The failed check's message, for the monitor, stderr and the debugger.
     const std::string &failure() const { return failure_text; }
     // Drain captured accesses and run the card through this absolute host tick.
-    // wait=false lets independent Apple presentation overlap the remaining work;
-    // the presenter must synchronize or claim stopped Oak before reading it.
-    void catch_up(uint64_t ticks, bool wait = true);
+    void catch_up(uint64_t ticks);
     // Ask the worker to stop Oak while the Apple picture is drawn. ticks is
-    // the absolute host time; exact forces a full synchronization. In Latest
-    // mode this request also delivers already-published IRQ edges, possibly late.
+    // the absolute host time; exact forces a full synchronization. This
+    // request also delivers already-published IRQ edges, possibly late.
     void request_presentation(uint64_t ticks, bool exact = false);
     // Return true only after claiming stopped Oak state. False means reuse
     // the previous texture. A scan over 1/60 second old forces synchronization.
@@ -182,8 +175,6 @@ private:
     // (second-sight-reference docs/05-z180.md, "External waits and
     // worst-case margins").
     static constexpr unsigned FORCED_MEMORY_WAITS = 3;
-    // Scheduler upper bound only; the acknowledge edge can end a slice sooner.
-    static constexpr unsigned HANDSHAKE_SLICE_PHI = 128;
     std::array<uint8_t, ROM_SIZE> rom{};
     std::array<uint8_t, SRAM_SIZE> sram{};
     SSCapture capture;
@@ -194,12 +185,8 @@ private:
     // with no pull-up, so on a stock card CINT never reaches INT0. Changes
     // only at a stopped hardware change.
     bool int0_pullup;
-    const Presentation presentation_mode;
     OTI087 vga;
     std::unique_ptr<Z180> cpu;
-    std::vector<slot_bus_transfer_t> transfers;
-    // Host allocation/batch capacity, not a FIFO present on the card.
-    static constexpr size_t QUEUE_SIZE = 512;
     struct Worker;
     std::unique_ptr<Worker> worker;
     static constexpr uint64_t NO_TICKS = UINT64_MAX;
@@ -215,7 +202,7 @@ private:
     static constexpr unsigned PUBLISH_ENTRIES = 32;
     void wake_card();
     void publish_entries();
-    bool host_pending = false, host_irq = false;
+    bool host_irq = false;
     // Host-thread counts of entries posted to the card thread and of entries
     // whose results and IRQ edges the host has already taken.
     uint64_t submitted = 0, synchronized = 0;
@@ -248,12 +235,9 @@ private:
     // Host thread: apply collected edges whose timestamps are at or before ticks.
     // Several late edges may be delivered before the next Apple instruction.
     void deliver_irq(uint64_t ticks);
-    // Publish the resolved end of a held Apple bus period, in host ticks.
-    void progress(uint64_t ticks);
     // Host thread: advance motherboard devices through published hold time.
     // IRQ collection and delivery are separate from this clock update.
     void consume_progress();
-    bool queued_event = false;
     bool rom_overlay = true, vga_half = false, linear = false, rgb = false, apple_irq = false;
     uint8_t bus_data = 0xff, host_output = 0;
     bool bus_valid = false;
@@ -349,32 +333,17 @@ private:
     bool input_passed(uint64_t ticks);
     // Accept a new processor PHI rate hz and invalidate cached wait conversions.
     void clock_changed(uint32_t hz);
-    // Advance CPU and video up to an absolute card deadline; awaiting_ack stops
-    // once the selected host acknowledgement permits the Apple to continue.
-    void run_to(Z180Time deadline, bool awaiting_ack = false);
-    // Run to this host access and apply it synchronously; return extra Apple
-    // RDY wait ticks and update transfer.data/driven for a card-driven read.
-    uint64_t process(slot_bus_transfer_t &transfer);
-    // Decode and accept transfer at absolute card timestamp; return host wait
-    // ticks and retain any event or SRAM copy until its hardware hand-off completes.
-    uint64_t accept_transfer(slot_bus_transfer_t &transfer, Z180Time timestamp);
-    // Process queue in order and run through absolute host ticks. Queued
-    // accesses cannot return an unreported RDY delay; such a delay is an invariant failure.
-    uint64_t run_transfers(std::vector<slot_bus_transfer_t> &queue, uint64_t ticks);
-    // Submit queued accesses through host ticks. If wait is true, return only
-    // after completion; access is an optional final synchronous access. Return its
-    // RDY wait ticks. Caller storage must survive the submitted job.
-    uint64_t dispatch(uint64_t ticks, bool wait, slot_bus_transfer_t *access = nullptr);
     // Post one worker entry: a plain transfer, or a time with an optional
     // final access whose RDY ticks are written to held. Host thread only.
     void post(slot_bus_transfer_t const &transfer, slot_bus_transfer_t *access, uint64_t *held, uint64_t ticks, bool plain,
               bool conditional = false);
-    // Host thread, after the card has completed every posted entry: rethrow
+    // Host thread, after the card has completed every posted entry: record
     // its error and collect its Apple IRQ edges for later timestamped delivery.
     void finish_synchronize();
     // Move worker IRQ edges into host storage under their own lock. This does
     // not stop Oak or invoke irq_handler; deliver_irq performs that step.
     void collect_irq();
+    void start_worker();
     // Worker loop: retain the active instruction stack across bus deadlines,
     // result waits and presentation pauses until reset or shutdown.
     void stream_entries();

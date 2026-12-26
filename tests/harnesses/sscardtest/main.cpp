@@ -28,7 +28,6 @@ int main() {
     for (uint8_t opcode : {0x00, 0x76}) {
         rom[0] = opcode;
         SSCard copier(rom.data(), 14318180);
-        copier.start_worker();
         for (unsigned i = 0; i < 64; ++i) {
             slot_bus_transfer_t c{40 + 14 * i, uint16_t(0x400 + i), uint8_t(i * 3 + opcode), false};
             copier.observe(c);
@@ -56,7 +55,6 @@ int main() {
         assert((capture.status(4, 0) & 15) == 1 && (capture.status(4, 0) & 15) == 0);
     }
     SSCard card(rom.data(), 14318180);
-    card.start_worker();
     // Borrow the stopped video object, then seed one EEPROM word to detect
     // accidental replacement when only firmware/capture hardware changes.
     auto *display = &card.video();

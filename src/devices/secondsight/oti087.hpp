@@ -242,10 +242,8 @@ public:
     // Draw all rows with the display-address changes recorded for this frame.
     void render_frame(ss_video_buffer_t surface);
     // Copy changed rows to caller-owned SDL texture; true means upload succeeded.
-    // An optional host CRT filter receives completed pixels, never chip state.
-    // odd_texture retains the other field when the output look separates fields.
-    bool upload_frame(SDL_Texture *texture, bool full = false,
-        class SecondSightCrt *crt = nullptr, SDL_Texture *odd_texture = nullptr);
+    // An optional monitor scan receives completed pixels, never chip state.
+    bool upload_frame(SDL_Texture *texture, bool full = false, class SecondSightCrt *crt = nullptr);
     // Read-only interlace flag for host field presentation (Oak $14 bit 7).
     bool display_interlaced() const { return get_interlace_mode(); }
 

@@ -61,52 +61,44 @@ public:
         }
     };
 
-    // Set the two monitor windows and output policy. enabled adds beam gaps
-    // or separate fields; border is an opaque ARGB pixel; signal=false blacks
-    // a scan the caller cannot present.
-    // Line structure follows the signal, not the monitor-sense preference.
-    // Interlace retains two fields; progressive scan has two output samples
-    // per physical line. A CRTC-doubled 200-line mode already contains 400 lines.
-    void configure(Axis horizontal, Axis vertical, bool enabled, bool interlaced, uint32_t border, bool signal = true,
+    // Set the two monitor windows. border is an opaque ARGB pixel;
+    // signal=false blacks a scan the caller cannot present. map_fields places
+    // the odd field of an interlaced scan at its phase of phase_total.
+    void configure(Axis horizontal, Axis vertical, bool interlaced, uint32_t border, bool signal = true,
                    int phase = 1, int phase_total = 2, bool odd_field = false, bool map_fields = false) {
-        bool fields = enabled && interlaced;
-        int repeat = enabled && !interlaced ? 2 : 1;
         const bool complex = interlaced && map_fields;
-        const bool geometry_changed = !(x == horizontal) || !(y == vertical) || enabled_ != enabled ||
-            fields_ != fields || interlaced_ != interlaced || signal_ != signal ||
+        const bool geometry_changed = !(x == horizontal) || !(y == vertical) ||
+            interlaced_ != interlaced || signal_ != signal ||
             phase_ != phase || phase_total_ != phase_total || complex_ != complex;
         if (geometry_changed) { geometry_valid_ = false; chronology_dirty_ = false; }
         if (geometry_changed || border_ != border) valid = false;
-        if (!geometry_changed && complex && !enabled && chronology_dependent_ && odd_field_ != odd_field)
+        if (!geometry_changed && complex && chronology_dependent_ && odd_field_ != odd_field)
             chronology_dirty_ = true;
-        x = horizontal; y = vertical; enabled_ = enabled;
-        fields_ = fields; interlaced_ = interlaced; repeat_ = repeat; border_ = border; signal_ = signal;
+        x = horizontal; y = vertical;
+        interlaced_ = interlaced; border_ = border; signal_ = signal;
         phase_ = phase; phase_total_ = std::max(1, phase_total); complex_ = complex; odd_field_ = odd_field;
     }
 
-    // Output texture dimensions in pixels, after progressive line repetition.
+    // Output texture dimensions in pixels.
     int width() const { return x.count; }
-    int height() const { return y.count * repeat_; }
-    // True exposes two alternating field images instead of one complete image.
-    bool fields() const { return fields_; }
+    int height() const { return y.count; }
     // Borrow the configured windows until the next configure call.
     const Axis &horizontal() const { return x; }
     const Axis &vertical() const { return y; }
 
-    // The complete scan texture retains blanking and overscan. When no host
-    // filter is active, later frames can update these native source rectangles
-    // directly, without copying each row into another CPU image first.
-    // Destination rectangle plus its source origin, in unrepeated scan units.
+    // The complete scan texture retains blanking and overscan. Later frames
+    // can update these native source rectangles directly, without copying each row into another CPU image first.
+    // Destination rectangle plus its source origin.
     // Regions belong to this scan; callers may borrow them until update().
     struct Region { int left, top, width, height, source_x, source_y; };
     const std::vector<Region> &active_regions() const { return regions; }
     // True permits direct source-to-texture copies for this source size; all
     // retained border/blank pixels must already have been uploaded.
     bool direct_upload(int width, int height) const {
-        return valid && signal_ && !split_border && !enabled_ && !complex_ && width_ == width && height_ == height && damage_bottom < damage_top;
+        return valid && signal_ && !split_border && !complex_ && width_ == width && height_ == height && damage_bottom < damage_top;
     }
-    // Direct uploads leave the CPU staging image behind; a later filtered or
-    // full upload must reconstruct it, including rows changed in earlier frames.
+    // Direct uploads leave the CPU staging image behind; a later full
+    // upload must reconstruct it, including rows changed in earlier frames.
     void source_uploaded() { source_stale = true; }
     // Force a complete reconstruction, for example after texture recreation.
     void invalidate() { valid = false; }
@@ -154,35 +146,21 @@ public:
             }
         }
         width_ = width; height_ = height;
-        const size_t size = size_t(this->width()) * this->height();
-        output[0].resize(size);
-        if (fields_) output[1].resize(size);
+        output.resize(size_t(this->width()) * this->height());
         for (int row = 0; row < y.count; ++row) {
             const int sy = y.position(row);
             if (valid && (sy >= height || sy < top || sy > bottom)) continue;
-            uint32_t *dest = output[0].data() + size_t(row * repeat_) * x.count;
+            uint32_t *dest = output.data() + size_t(row) * x.count;
             compose_line(dest, sy, source, width, height, changing_border ? border_changes : nullptr);
-            if (fields_) {
-                uint32_t *other = output[1].data() + size_t(row) * x.count;
-                std::memcpy(other, dest, size_t(x.count) * 4);
-                // Each field illuminates its own physical lines, overscan too.
-                std::fill_n((sy & 1) ? dest : other, x.count, 0xff000000);
-            } else if (enabled_) {
-                uint32_t *gap = dest + x.count;
-                // Integer quarter intensity makes the beam gaps visible after
-                // ordinary window scaling. Packed masks keep channels separate.
-                for (int col = 0; col < x.count; ++col)
-                    gap[col] = 0xff000000 | ((dest[col] & 0x00fcfcfc) >> 2);
-            }
-            damage_top = std::min(damage_top, row * repeat_);
-            damage_bottom = std::max(damage_bottom, (row + 1) * repeat_ - 1);
+            damage_top = std::min(damage_top, row);
+            damage_bottom = std::max(damage_bottom, row);
         }
         valid = true;
         source_stale = false;
     }
 
-    // Borrow output pixels until the next update; field 1 requires fields().
-    const uint32_t *pixels(int field = 0) const { return output[field].data(); }
+    // Borrow output pixels until the next update.
+    const uint32_t *pixels() const { return output.data(); }
     // Inclusive output rows needing upload; bottom < top means none.
     int top() const { return damage_top; }
     int bottom() const { return damage_bottom; }
@@ -277,25 +255,22 @@ private:
                     const int a = uniform(map.even), b = uniform(map.odd);
                     map.uniform = a && a == b;
                 }
-                if (!enabled_ && map.even >= 0 && map.odd >= 0) chronology_dependent_ = true;
+                if (map.even >= 0 && map.odd >= 0) chronology_dependent_ = true;
                 // Cache geometry independently of which field is current.
-                if (map.even < 0 && map.odd < 0 && !enabled_) {
-                    chronology_dependent_ = true;
-                }
+                if (map.even < 0 && map.odd < 0) chronology_dependent_ = true;
             }
             scratch[0].resize(x.count);
             scratch[1].resize(x.count);
             geometry_valid_ = true;
         }
         width_ = width; height_ = height;
-        output[0].resize(size_t(x.count) * y.count);
-        if (fields_) output[1].resize(size_t(x.count) * y.count);
+        output.resize(size_t(x.count) * y.count);
         for (int row = 0; row < y.count; ++row) {
             auto map = field_rows[row];
-            const bool chronology_row = !enabled_ &&
-                ((map.even >= 0 && map.odd >= 0 && !(map.uniform && !changes)) ||
-                 (map.even < 0 && map.odd < 0));
-            if (map.even < 0 && map.odd < 0 && !enabled_) {
+            const bool chronology_row =
+                (map.even >= 0 && map.odd >= 0 && !(map.uniform && !changes)) ||
+                (map.even < 0 && map.odd < 0);
+            if (map.even < 0 && map.odd < 0) {
                 // Reconstruct uncovered rows without adding artificial black.
                 const int sy = y.position(row);
                 if (odd_field_) { map.odd = map.nearest_odd; map.weight = d; }
@@ -304,17 +279,8 @@ private:
             if (valid && !(chronology_dirty_ && chronology_row) &&
                 (map.even < top || map.even > bottom) &&
                 (map.odd < top || map.odd > bottom)) continue;
-            uint32_t *out = output[0].data() + size_t(row) * x.count;
-            uint32_t *other = fields_ ? output[1].data() + size_t(row) * x.count : nullptr;
-            if (fields_) {
-                compose_line(out, map.even, source, width, height, changes);
-                compose_line(other, map.odd, source, width, height, changes);
-                if (map.weight > 0 && map.weight < d) for (int col = 0; col < x.count; ++col) {
-                    const uint32_t odd = other[col];
-                    auto covered = [&](int bit) { return (((odd >> bit) & 255) * map.weight / d) << bit; };
-                    other[col] = 0xff000000 | covered(16) | covered(8) | covered(0);
-                }
-            } else if (map.odd < 0 || (map.even >= 0 && !odd_field_)) {
+            uint32_t *out = output.data() + size_t(row) * x.count;
+            if (map.odd < 0 || (map.even >= 0 && !odd_field_)) {
                 compose_line(out, map.even, source, width, height, changes);
             } else if (map.even < 0 || map.weight == d) {
                 compose_line(out, map.odd, source, width, height, changes);
@@ -337,8 +303,8 @@ private:
         valid = true; source_stale = false; chronology_dirty_ = false;
     }
     Axis x, y;
-    int width_ = 0, height_ = 0, repeat_ = 1;
-    bool enabled_ = false, fields_ = false, interlaced_ = false, valid = false, signal_ = true, source_stale = false;
+    int width_ = 0, height_ = 0;
+    bool interlaced_ = false, valid = false, signal_ = true, source_stale = false;
     bool split_border = false;
     bool complex_ = false, odd_field_ = false, chronology_dependent_ = false, chronology_dirty_ = false;
     bool geometry_valid_ = false;
@@ -352,5 +318,5 @@ private:
     std::vector<Region> regions;
     std::vector<FieldRow> field_rows;
     std::vector<uint32_t> scratch[2];
-    std::vector<uint32_t> output[2];
+    std::vector<uint32_t> output;
 };

@@ -142,9 +142,8 @@ static std::unique_ptr<uint8_t[]> secondsight_load_rom(const char *filename) {
 // frame hook and the display take a monitor or view choice at once.
 static void secondsight_z180_menus(computer_t *computer, secondsight_z180_state_t *st) {
     SSSettings *settings = &st->settings;
-    auto choice = [](const char *label, std::function<bool()> checked, std::function<void()> select,
-                     const char *shortcut = "") {
-        return device_menu_entry_t{label, std::move(select), std::move(checked), {}, shortcut};
+    auto choice = [](const char *label, std::function<bool()> checked, std::function<void()> select) {
+        return device_menu_entry_t{label, std::move(select), std::move(checked)};
     };
     auto submenu = [](const char *label, std::vector<device_menu_entry_t> entries) {
         return device_menu_entry_t{label, {}, {}, std::move(entries)};
@@ -184,7 +183,7 @@ static void secondsight_z180_menus(computer_t *computer, secondsight_z180_state_
         }, [=] { settings->set_monitor(value); });
     };
     auto view = [&](const char *label, int value) {
-        return choice(label, [=] { return settings->view() == value; }, [=] { settings->set_view(value); }, "F11");
+        return choice(label, [=] { return settings->view() == value; }, [=] { settings->set_view(value); });
     };
     std::vector<device_menu_entry_t> monitors = {monitor("VGA CRT", SSSettings::MONITOR_VGA_CRT)};
     if (lcd) monitors.push_back(monitor("VGA LCD", SSSettings::MONITOR_VGA_LCD));
@@ -215,7 +214,7 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     st->int0_pullup = settings.int0_pullup;
     st->card = std::make_unique<SSCard>(image.get(), computer->clock->get_c14m_per_second(),
                                       st->lattice_v2 ? SSCapture::LatticeMap::V2 : SSCapture::LatticeMap::BE8C,
-                                      SSCard::Presentation::Latest, st->int0_pullup);
+                                      st->int0_pullup);
     st->rgb_monitor = settings.monitor == SSSettings::MONITOR_RGB;
     st->card->video().monitor_type_w(st->rgb_monitor);
     if (computer->get_config_path().empty()) Paths::calc_pref(st->eeprom_path, "secondsight.eeprom");
@@ -231,7 +230,6 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     // the CPU retains its current access. It does not deliver card IRQs.
     st->card->held_progress = [mmu](uint64_t ticks) { mmu->advance_bus_hold(ticks); };
     st->card->host_clock_ticks = [clock = computer->clock] { return clock->get_c14m(); };
-    st->card->start_worker();
     // Every slot bus access before the current cycle has been observed, so
     // the card thread may run up to this time without waiting for a request.
     st->time_target = std::make_shared<std::atomic<SSCard *>>(st->card.get());

@@ -18,9 +18,9 @@
 
 // Upload changed rows after rasterization; a new SDL texture requires a full
 // copy even if the emulated VRAM has not changed.
-bool OTI087::upload_frame(SDL_Texture *texture, bool full, SecondSightCrt *crt, SDL_Texture *odd_texture) {
+bool OTI087::upload_frame(SDL_Texture *texture, bool full, SecondSightCrt *crt) {
     int const width = timing.width, height = timing.height;
-    // The texture contains the monitor window, including optional scanlines.
+    // The texture contains the monitor window.
     // full forces upload even when the cached image is unchanged.
     frame_pixels.resize(width * height);
     render_frame({frame_pixels.data(), width, height, width});
@@ -31,8 +31,7 @@ bool OTI087::upload_frame(SDL_Texture *texture, bool full, SecondSightCrt *crt, 
     // Native ARGB8888 pixels are opaque; XRGB8888 needs no conversion. Upload damage
     // directly, including rows refreshed by a debug snapshot between frames.
     int const top = std::max(0, present_top), bottom = std::min(height - 1, present_bottom);
-    // The visible scan includes overscan, with optional retained field textures. Source
-    // pixels stay untouched; failed SDL uploads retain damage for a retry.
+    // The visible scan includes overscan. Source pixels stay untouched; failed SDL uploads retain damage for a retry.
     bool direct = crt && !crt->sink && !full && crt->direct_upload(width, height);
     std::vector<SecondSightCrt::BorderChange> border_changes;
     if (crt && !display_changes.empty()) {
@@ -80,10 +79,8 @@ bool OTI087::upload_frame(SDL_Texture *texture, bool full, SecondSightCrt *crt, 
             if (!crt->sink(crt->pixels(), crt->top(), crt->bottom())) return false;
         } else if (crt->bottom() >= crt->top()) {
             SDL_Rect damage = {0, crt->top(), crt->width(), crt->bottom() - crt->top() + 1};
-            for (int field = 0; field < (crt->fields() ? 2 : 1); ++field) {
-                if (!SDL_UpdateTexture(field ? odd_texture : texture, &damage,
-                    crt->pixels(field) + size_t(damage.y) * crt->width(), crt->width() * sizeof(uint32_t))) return false;
-            }
+            if (!SDL_UpdateTexture(texture, &damage, crt->pixels() + size_t(damage.y) * crt->width(),
+                                   crt->width() * sizeof(uint32_t))) return false;
         }
         crt->uploaded();
     } else if (bottom >= top) {

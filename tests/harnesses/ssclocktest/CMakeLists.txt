@@ -1,10 +1,10 @@
 # Build the Second Sight clock/bus contract check from main.cpp and the production
-# card's test library, which can stop in the middle of an instruction.
+# card library.
 # CTest invokes it; assertions determine success.
 add_executable(ssclocktest main.cpp)
 
 target_link_libraries(ssclocktest PRIVATE
-    gs2_devices_secondsight_test
+    gs2_devices_secondsight
 )
 
 # Assertions are the test result, including in Release builds.

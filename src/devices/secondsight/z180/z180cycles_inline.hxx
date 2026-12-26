@@ -11,8 +11,6 @@
  *   still drives the emulated data bus. FRC is the free-running divider;
  *   PRTs are programmable reload timers. OMCR is the operation-mode control
  *   register, including the RETI (return from interrupt) bus-sequence choice.
- *   Test execution records completed accesses so it can restart a handler
- *   without repeating device effects.
  *
  *   Source: Zilog UM005004-0918 pp. 19-30 and Tables 51-52, pp. 251-280.
  *   Deferring clocks and bypassing callbacks are implementation choices, valid
@@ -119,22 +117,19 @@ inline unsigned Z180::cycle_prelude(cycle_kind kind) const {
         value = 0;
     if (family == Z180_TABLE_ed && opcode == 0x4d && (omcr & 0x80))
         value = 0;
-#ifdef GS2_SS_TESTING
-    assert(value == cycle_prelude_reference(kind));
-#endif
     return value;
 }
 
 // Copy current pins and interrupt priority once for a span guaranteed to have no input changes.
 inline void Z180::cycle_sample_stable_inputs() {
-    cycle_sample_dma_inputs();    sampled_bus_request = bus_released;
+    cycle_sample_dma_inputs();
+    sampled_bus_request = bus_released;
     cycle_sample_interrupts();
     fast_interrupt = sampled_interrupt;
     fast_irq_valid = true;
 }
 
-// Read the board-approved byte and drive the bus once. Address is logical;
-// the test engine records it for replay; production does not retain it.
+// Read the board-approved byte and drive the bus once. Address is logical.
 [[gnu::always_inline]] inline uint8_t Z180::cycle_certified_read(cycle_kind kind, uint32_t address, uint8_t const *direct) {
     // Inputs stay fixed until the deadline, and the page needs no
     // device callback or external WAIT. Include programmed memory waits,
@@ -176,12 +171,12 @@ inline void Z180::cycle_sample_stable_inputs() {
     return cycle_mapped_access(kind, address, physical, data);
 }
 
-// Perform a logical CPU access; test execution can replay it. data is used for writes.
+// Perform a logical CPU access. data is used for writes.
 [[gnu::always_inline]] inline uint8_t Z180::cycle_access(cycle_kind kind, uint32_t address, uint8_t data) {
     unsigned const pre = cycle_prelude(kind);
     // If the whole instruction fits before the deadline, its memory cycles do too.
     // Otherwise check whether this cycle alone fits.
-    bool const admitted = instruction_whole || (!cycle_observer && !cycle.active && cursor == history_count);
+    bool const admitted = instruction_whole || (!cycle_observer && !cycle.active);
     if (admitted && instruction_fast && !trapping && !refresh_pending &&
         icount >= int(2 * (pre + 3 + memory_wait_states()))) {
         if (kind <= cycle_kind::write)

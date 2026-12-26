@@ -79,7 +79,6 @@ int main(int argc, char **argv) {
     assert(argc == 2 && in.read(reinterpret_cast<char *>(rom.data()), rom.size()));
     SSCard card(rom.data(), Host::rate);
     card.video().monitor_type_w(false);
-    card.start_worker();
     Host host{card};
     host.settle();
     struct Case { uint8_t mode; int index, samples; };

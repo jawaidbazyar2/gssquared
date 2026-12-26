@@ -108,9 +108,6 @@ struct SSCard::Worker {
     std::atomic<uint64_t> horizon{0};
     // Worker-only next-entry index and latest host time whose inputs are known.
     uint64_t next = 0, known = 0;
-    // Short bus and input waits stay awake for this many empty checks.
-    // Full-state fences sleep immediately while the host owns the card.
-    static constexpr unsigned IDLE_CHECKS = 1U << 18;
     // 64 bus cycles of 14 host ticks: about 63 microseconds.
     static constexpr uint64_t TIME_STEP = 64 * 14;
     static constexpr uint64_t EVENT_STEP = 14;
@@ -147,8 +144,8 @@ static inline void cpu_relax() {
 
 // Connect the processor pins to the board decode and VGA chip. The serial RTS
 // output selects the ROM overlay, so its callback must update direct-read pages.
-SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattice_map, Presentation presentation, bool int0_pullup)
-    : capture(lattice_map), host_lattice_map(lattice_map), int0_pullup(int0_pullup), presentation_mode(presentation), ticks_per_second(rate) {
+SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattice_map, bool int0_pullup)
+    : capture(lattice_map), host_lattice_map(lattice_map), int0_pullup(int0_pullup), ticks_per_second(rate) {
     // image supplies exactly ROM_SIZE bytes; rate is host ticks per second.
     // Keep a truncated integer tick period, matching Z180Time::from_ticks.
     // Zero rate is handled as an unreachable deadline by transfer_deadline().
@@ -160,7 +157,6 @@ SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattic
     // Second-sight-reference docs/reference/oti087-registers.md,
     // extended register $03.
     vga.bind_system_data(bus_data);
-    transfers.reserve(QUEUE_SIZE);
     // The CPU has no knowledge of Apple addresses or video chips. These
     // callbacks translate its physical memory and I/O cycles into card actions.
     // An interrupt acknowledge reads whatever byte the card bus last held.
@@ -224,32 +220,28 @@ SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattic
         copy_in_cpu_edge = false;
     });
     vga.cint_callback = [this](bool asserted) { cpu->set_input(Z180::Input::INT0, this->int0_pullup && asserted); };
+    worker = std::make_unique<Worker>();
+    consumer_limit = Worker::RING_SIZE;
     reset(0, true);
+    start_worker();
+    // The caller owns the card once the thread waits at this first stop.
+    catch_up(0);
 }
 
 // Join the worker before its bus callbacks or card storage can be destroyed.
 SSCard::~SSCard() {
-    if (worker) {
-        worker->stop.store(true, std::memory_order_seq_cst);
-        {
-            std::lock_guard<std::mutex> lock(worker->mutex);
-            worker->wake.notify_one();
-        }
-        if (worker->thread.joinable())
-            worker->thread.join();
+    worker->stop.store(true, std::memory_order_seq_cst);
+    {
+        std::lock_guard<std::mutex> lock(worker->mutex);
+        worker->wake.notify_one();
     }
+    worker->thread.join();
 }
 
-// Start the card execution thread once. It runs entries posted by
-// observe(), dispatch() and catch_up(). The browser's prestarted pthread pool
+// Start the card execution thread. It runs entries posted by
+// observe() and catch_up(). The browser's prestarted pthread pool
 // owns the same worker and uses the same bus meeting points.
 void SSCard::start_worker() {
-    if (worker)
-        return;
-    worker = std::make_unique<Worker>();
-    consumer_limit = Worker::RING_SIZE;
-    host_pending = capture.pending;
-    host_irq = apple_irq;
     worker->thread = std::thread([this] {
 #ifdef __EMSCRIPTEN__
         // Give browser performance traces the same identifiable device owner.
@@ -314,28 +306,19 @@ void SSCard::stream_entries() {
 
     // Once completed is published, the host may inspect the card. Keep
     // every chip read on this side of that ownership hand-off.
-    auto park = [&](bool mutation_complete = false, bool idle_fence = false) {
+    auto park = [&](bool mutation_complete = false) {
         const uint64_t time = w.host_time.load(std::memory_order_acquire);
         // Time publication alone supplies no new bus input. Accumulate a
         // useful grant while caught up; a posted transfer still wakes at once.
         // Follow a pending event every slot cycle so ACK stays close to the host.
         const uint64_t resume_time = time + (capture.pending ? Worker::EVENT_STEP : Worker::TIME_STEP);
-#ifdef GS2_SS_TESTING
-        const bool executing = cpu->park();
-#endif
-
         w.completed.store(w.next, std::memory_order_release);
         if (mutation_complete) w.mutation.store(false, std::memory_order_release);
-        unsigned idle = 0;
         while (w.posted.load(std::memory_order_acquire) == w.next &&
                w.host_time.load(std::memory_order_acquire) < resume_time &&
                !w.mutation.load(std::memory_order_acquire) &&
                !w.stop.load(std::memory_order_acquire)) {
             present();
-            if (!idle_fence && ++idle < Worker::IDLE_CHECKS) {
-                cpu_relax();
-                continue;
-            }
             w.sleeping.store(true, std::memory_order_seq_cst);
             std::unique_lock<std::mutex> lock(w.mutex);
             w.wake.wait(lock, [&] {
@@ -346,11 +329,7 @@ void SSCard::stream_entries() {
                        w.stop.load(std::memory_order_acquire);
             });
             w.sleeping.store(false, std::memory_order_relaxed);
-            idle = 0;
         }
-#ifdef GS2_SS_TESTING
-        cpu->unpark(executing);
-#endif
     };
     auto scheduler = [&]() -> uint64_t {
         for (;;) {
@@ -405,7 +384,7 @@ void SSCard::stream_entries() {
                     if (transfer_fall(entry.transfer, sample, fall, held)) {
                         const uint64_t extra = fall - first;
                         stall_ticks += extra;
-                        if (held) progress(fall);
+                        if (held) w.horizon.store(fall, std::memory_order_release);
                         if (entry.plain && extra)
                             throw std::runtime_error("Second Sight: queued RDY access escaped arbitration");
                         if (entry.access) {
@@ -425,7 +404,7 @@ void SSCard::stream_entries() {
                         continue;
                     }
                     if (!held) { held = true; ++stalls; }
-                    progress(fall);
+                    w.horizon.store(fall, std::memory_order_release);
                     fall = slot_bus_next_fall(fall);
                     high = false;
                 }
@@ -434,9 +413,8 @@ void SSCard::stream_entries() {
                 active = false;
                 advance_vga();
                 // A full-state fence hands the card to presentation, reset or
-                // inspection. Sleep until the host resumes it; bus results
-                // keep the short-wait policy above.
-                park(false, true);
+                // inspection until the host resumes it.
+                park();
                 continue;
             }
 
@@ -461,7 +439,7 @@ void SSCard::stream_entries() {
     for (;;) {
         w.detached.store(false, std::memory_order_relaxed);
         cpu->set_scheduler(scheduler);
-        cpu->run_half_until(UINT64_MAX);
+        cpu->run();
         cpu->set_scheduler({});
         if (!cpu->at_instruction_boundary())
             throw std::runtime_error("Second Sight: streaming returned inside an instruction");
@@ -481,7 +459,7 @@ void SSCard::stream_entries() {
 // or time effects before applying reset; normal execution takes no snapshot.
 void SSCard::prepare_reset() {
     synchronize();
-    if (!worker || worker->detached.load(std::memory_order_acquire)) return;
+    if (worker->detached.load(std::memory_order_acquire)) return;
     worker->mutation.store(true, std::memory_order_release);
     wake_card();
     while (worker->mutation.load(std::memory_order_acquire)) cpu_relax();
@@ -492,7 +470,7 @@ void SSCard::publish_time(uint64_t ticks) {
     // Virtual block devices issue a whole block without advancing the Apple
     // clock. Its serialized bus writes precede this publication on the card.
     ticks = std::max(ticks, posted_through);
-    if (!worker || ticks <= published_time)
+    if (ticks <= published_time)
         return;
     published_time = ticks;
     // A possible event needs frequent time grants until its ACK is resolved.
@@ -549,7 +527,7 @@ void SSCard::publish_event_state(uint64_t accepted_ticks) {
 // its chosen host sample; this function does not call the Apple IRQ handler.
 void SSCard::synchronize() {
     end_presentation();
-    if (!worker || (synchronized == submitted && synchronized_time == published_time))
+    if (synchronized == submitted && synchronized_time == published_time)
         return;
     // A timed entry stops the card exactly at its time, also when the
     // remainder is shorter than its time step. The card then waits, since
@@ -571,7 +549,6 @@ void SSCard::finish_synchronize() {
         stop_after_failure();
         return;
     }
-    host_pending = capture.pending;
     collect_irq();
 }
 
@@ -588,7 +565,6 @@ void SSCard::stop_after_failure() {
     } catch (...) {
         failure_text = "unknown error";
     }
-    host_pending = false;
     irq_edges.clear();
     if (host_irq && irq_handler) irq_handler(false);
     host_irq = false;
@@ -597,7 +573,6 @@ void SSCard::stop_after_failure() {
 // Move published IRQ edges without taking ownership of live card state.
 // The short lock protects the vector; callbacks run later without that lock.
 void SSCard::collect_irq() {
-    if (!worker) return;
     std::vector<std::pair<Z180Time, bool>> edges;
     {
         std::lock_guard<std::mutex> lock(worker->irq_mutex);
@@ -606,13 +581,13 @@ void SSCard::collect_irq() {
     irq_edges.insert(irq_edges.end(), edges.begin(), edges.end());
 }
 
-// Request a stopped scan for this host frame. Latest mode does not wait here;
-// it delivers only the IRQ edges the worker has published so far.
+// Request a stopped scan for this host frame. Without exact this does not
+// wait; it delivers only the IRQ edges the worker has published so far.
 void SSCard::request_presentation(uint64_t ticks, bool exact) {
     end_presentation();
     if (card_failed) return;
-    if (!worker || presentation_mode == Presentation::Exact || exact) {
-        catch_up(ticks, exact);
+    if (exact) {
+        catch_up(ticks);
         return;
     }
     publish_time(ticks);
@@ -631,7 +606,7 @@ void SSCard::request_presentation(uint64_t ticks, bool exact) {
 // Success transfers Oak ownership until end_presentation.
 bool SSCard::begin_presentation(uint64_t ticks, bool exact) {
     if (card_failed) return false;
-    if (!worker || presentation_mode == Presentation::Exact || exact) {
+    if (exact) {
         catch_up(ticks);
         return true;
     }
@@ -654,7 +629,7 @@ bool SSCard::begin_presentation(uint64_t ticks, bool exact) {
 // Cancel a request or return Oak ownership. Wake the worker only if it had
 // already offered or handed over a stopped scan. Host thread only.
 void SSCard::end_presentation() {
-    if (!worker || worker->presentation.load(std::memory_order_relaxed) == Worker::Idle) return;
+    if (worker->presentation.load(std::memory_order_relaxed) == Worker::Idle) return;
     const auto previous = worker->presentation.exchange(Worker::Idle, std::memory_order_acq_rel);
     if (previous == Worker::Ready || previous == Worker::Owned) wake_card();
 }
@@ -701,7 +676,7 @@ void SSCard::wait_for(uint64_t count) {
 // collected edges at a later synchronization or presentation sample, so
 // interrupt delivery is not cycle-exact across the two processors.
 void SSCard::publish_irq(bool asserted) {
-    if (worker && worker->host_thread != std::this_thread::get_id()) {
+    if (worker->host_thread != std::this_thread::get_id()) {
         Worker &w = *worker;
         const auto timestamp = card_time();
         std::lock_guard<std::mutex> lock(w.irq_mutex);
@@ -728,30 +703,6 @@ void SSCard::deliver_irq(uint64_t ticks) {
     irq_edges.erase(irq_edges.begin(), irq_edges.begin() + count);
 }
 
-// Submit captured bus transfers through the same scheduler in either mode.
-// An access that returns data or stretches RDY must wait for its result.
-uint64_t SSCard::dispatch(uint64_t ticks, bool wait, slot_bus_transfer_t *access) {
-    uint64_t held = 0;
-    if (worker) {
-        // ticks is an absolute host-clock count. wait requests a full drain;
-        // access must be paired with wait=true because its result pointers
-        // remain valid only until this call returns. held is in host ticks.
-        post(access ? *access : slot_bus_transfer_t{}, access, access ? &held : nullptr, ticks, false);
-        if (wait)
-            synchronize();
-        // A read may also finish after its requested fall because of RDY.
-        // Later fences must retain that accepted time, as conditional writes do.
-        if (access)
-            posted_through = std::max(posted_through, access->ticks + held);
-    } else {
-        run_transfers(transfers, access ? slot_high(access->ticks) : ticks);
-        transfers.clear();
-        if (access)
-            held = process(*access);
-    }
-    return held;
-}
-
 // Replace the EPROM, Lattice map and INT0 pull-up as a power cycle; keep the
 // display and nonvolatile EEPROM objects that the application already owns.
 void SSCard::change_hardware(uint64_t ticks, const uint8_t *image, SSCapture::LatticeMap lattice_map, bool int0_pullup) {
@@ -776,8 +727,6 @@ void SSCard::reset(uint64_t ticks, bool power_on) {
         catch_up(ticks);
     if (card_failed) return;
     prepare_reset();
-    transfers.clear();
-    queued_event = false;
     next_transfer_tick = ticks;
     phase_transfer = {};
     phase_decode = {};
@@ -816,7 +765,6 @@ void SSCard::reset(uint64_t ticks, bool power_on) {
     vga.output_divider_w(rgb);
     vga.advance(double(cpu_time()));
     drive_event();
-    host_pending = capture.pending;
     host_irq = apple_irq;
     event_ready = !capture.pending && !ack_selected && capture.run;
     pending_time_grant = !event_ready;
@@ -841,26 +789,6 @@ void SSCard::update_periods() {
     tick_period = cpu->cycles_to_time(1);
     phi_period = cpu->phi_time(1);
     copy_write_period = cpu->phi_time(COPY_WRITE_PHI);
-}
-
-// Run only to the next host, VGA or copy controller edge. Acknowledgement
-// waits stop at the port strobe so the Apple can resume at the proper PH0 edge.
-void SSCard::run_to(Z180Time deadline, bool awaiting_ack) {
-    // deadline is absolute emulated time. awaiting_ack allows an earlier
-    // return as soon as the firmware releases its acknowledge port. Each
-    // iteration stops at the earliest video edge, copy completion or deadline;
-    // no chip may run past a change that another chip must observe.
-    while (card_time() < deadline && (!awaiting_ack || capture.pending || ack_selected)) {
-        double const vga_event = vga.next_event();
-        Z180Time const event_deadline = vga_deadline(vga_event);
-        Z180Time end = std::min({deadline, event_deadline, copy_wake()});
-        if (end > card_time())
-            cpu->run_half_until(cpu->half_cycles() + (end - card_time()).ceil_ticks(cpu_hz * 2));
-        advance_copy(card_time());
-        // If the exact integer deadline has passed, retain the original VGA
-        // double for dispatch; converting card time back must not round below it.
-        vga.advance(std::max(double(cpu_time()), card_time() >= event_deadline ? vga_event : 0.0));
-    }
 }
 
 // Expose only ROM/SRAM pages whose reads have no board-side decode action;
@@ -1181,11 +1109,6 @@ void SSCard::io_write(uint16_t port, uint8_t data) {
     }
 }
 
-// Bring the card to the host transfer time before evaluating its bus pins.
-uint64_t SSCard::process(slot_bus_transfer_t &transfer) {
-    return accept_transfer(transfer, transfer_deadline(transfer.ticks));
-}
-
 // Advance the two card-owned deadlines in the same order at every scheduler edge.
 inline void SSCard::service_card_deadlines(Z180Time now) {
     advance_copy(now);
@@ -1230,7 +1153,7 @@ void SSCard::phase(bool high, Z180Time timestamp) {
     }
 }
 
-// One physical PH0 rise, shared by streamed and direct transfers.
+// One physical PH0 rise.
 inline void SSCard::transfer_rise(slot_bus_transfer_t &transfer, Z180Time now, Z180Time rise, bool &started, bool &high) {
     if (!started) {
         phase_transfer = transfer;
@@ -1258,85 +1181,10 @@ inline bool SSCard::transfer_fall(slot_bus_transfer_t &transfer, Z180Time sample
     return ready;
 }
 
-// Publish a held period whose card-side pin changes have all been resolved.
-// The host can advance motherboard time through this fall. IRQ edges have
-// been recorded, but this publication neither collects nor delivers them.
-void SSCard::progress(uint64_t ticks) {
-    if (worker && worker->thread.get_id() == std::this_thread::get_id()) {
-        worker->horizon.store(ticks, std::memory_order_release);
-    } else if (held_progress) {
-        held_progress(ticks);
-    }
-}
-
 bool SSCard::input_passed(uint64_t ticks) {
     // Exact runs round to the first half-PHI at or after a pin edge. A soft
     // retirement may pass that edge while still in the same whole host tick.
     return card_time() >= transfer_deadline(ticks) + cpu->cycles_to_time(1);
-}
-
-// transfer.ticks identifies its first PH0 fall; timestamp is that fall in
-// card time. While RDY holds the access, address, data and the IIgs Fast
-// Processor Interface bank remain presented for each following bus period.
-// ACK, RUN/STALL release and the accepted fall are distinct. Apple IIgs
-// Technical Note 68, Fig. 2 requires RDY settled 60 ns before the fall;
-// a late release costs a period.
-uint64_t SSCard::accept_transfer(slot_bus_transfer_t &transfer, Z180Time timestamp) {
-    uint64_t fall = transfer.ticks;
-    const uint64_t first = fall;
-    const auto input = transfer_deadline(slot_high(fall));
-    // run_to meets a pin edge at the first half-PHI at or after it. Anything
-    // later has executed past an unseen input, not merely rounded its time.
-    if (card_time() >= input + cpu->cycles_to_time(1))
-        throw std::runtime_error("Second Sight: transfer high already passed: card " +
-            std::to_string(card_time().floor_ticks(ticks_per_second)) + " high " +
-            std::to_string(slot_high(fall)) + " address " + std::to_string(transfer.address));
-    bool started = false, high = false, accepted = false, held = false;
-    // PH0 edges are board deadlines, not processor returns. Keeping the
-    // retained transfer on the scheduler stack preserves the current
-    // instruction handler across RDY periods (Apple IIgs Technical Note 68, Fig. 2;
-    // chip equation listing data/lattice/Lattice_original-BE8C.ldf,
-    // lines 424-445).
-    auto scheduler = [&]() -> uint64_t {
-        const auto now = card_time();
-        service_card_deadlines(now);
-        const auto rise = transfer_deadline(slot_high(fall));
-        if (!high && now >= rise) {
-            transfer_rise(transfer, now, rise, started, high);
-        }
-        if (high && now >= timestamp) {
-            if (transfer_fall(transfer, timestamp, fall, held)) {
-                accepted = true;
-                return cpu->half_cycles();
-            }
-            if (!held) { held = true; ++stalls; }
-            progress(fall);
-            fall = slot_bus_next_fall(fall);
-            timestamp = transfer_deadline(fall);
-            high = false;
-        }
-        auto end = limit_card_deadline(high ? timestamp : transfer_deadline(slot_high(fall)));
-        return cpu->half_cycles() + (end > now ? (end - now).ceil_ticks(cpu_hz * 2) : 0);
-    };
-    cpu->set_scheduler(scheduler);
-    try {
-        // The scheduler ends only at the accepted fall; it never grants
-        // execution beyond the next physical bus, copy or Oak edge.
-        while (!accepted)
-            cpu->run_half_until(UINT64_MAX);
-    } catch (...) {
-        cpu->set_scheduler({});
-        throw;
-    }
-    cpu->set_scheduler({});
-    if (!accepted)
-        throw std::runtime_error("Second Sight: retained transfer ended before acceptance");
-    advance_copy(card_time());
-    advance_vga();
-    if (held) progress(fall);
-    const uint64_t extra = fall - first;
-    stall_ticks += extra;
-    return extra;
 }
 
 // Advance the host only through time with all earlier release/output edges resolved.
@@ -1350,86 +1198,14 @@ void SSCard::consume_progress() {
 }
 
 // Meet the host at a frame/reset/debug boundary before reading shared state.
-void SSCard::catch_up(uint64_t ticks, bool wait) {
-    dispatch(ticks, wait);
-    if (wait) deliver_irq(ticks);
-    queued_event = false;
-}
-
-// Apply queued accesses at their high/falling phases on the active CPU
-// stack. A possible hold leaves that stack before running the retained bus
-// request; ordinary transfers keep the existing in-stack scheduler.
-uint64_t SSCard::run_transfers(std::vector<slot_bus_transfer_t> &queue, uint64_t ticks) {
-    size_t next = 0;
-    const uint64_t target = queue.empty() ? ticks : std::max(ticks, queue.back().ticks);
-    const auto deadline = transfer_deadline(target);
-    bool high = false;
-    while (next < queue.size() || card_time() < deadline) {
-        bool blocked = false;
-        auto scheduler = [&]() -> uint64_t {
-            const auto now = card_time();
-            service_card_deadlines(now);
-            if (next < queue.size()) {
-                auto &transfer = queue[next];
-                const auto input = transfer_deadline(slot_high(transfer.ticks));
-                if (!high && now >= input) {
-                    // The in-stack path obeys the same first-half-PHI
-                    // input deadline as accept_transfer below it.
-                    if (now >= input + cpu->cycles_to_time(1))
-                        throw std::runtime_error("Second Sight: queued transfer high already passed: card " +
-                            std::to_string(now.floor_ticks(ticks_per_second)) + " high " +
-                            std::to_string(slot_high(transfer.ticks)) + " address " + std::to_string(transfer.address) +
-                            " entry " + std::to_string(next) + "/" + std::to_string(queue.size()) +
-                            " target " + std::to_string(target) + " worker " + std::to_string(bool(worker)));
-                    // ACK and feedback can make this access a held one.
-                    // No PH0 edge has been applied yet, so process() can
-                    // resume it without duplicating a copy or U2 Apple data-in latch clock.
-                    if (capture.pending || capture.stall || ack_selected) {
-                        blocked = true;
-                        return cpu->half_cycles();
-                    }
-                    bool started = false;
-                    transfer_rise(transfer, now, input, started, high);
-                }
-                if (high && now >= transfer_deadline(transfer.ticks)) {
-                    if (capture.stall)
-                        throw std::runtime_error("Second Sight: queued access acquired RDY");
-                    transfer_fall(transfer, transfer_deadline(transfer.ticks), transfer.ticks, false);
-                    ++next;
-                    high = false;
-                }
-            }
-            auto end = limit_card_deadline(deadline);
-            if (next < queue.size())
-                end = std::min(end, transfer_deadline(high ? queue[next].ticks : slot_high(queue[next].ticks)));
-            return cpu->half_cycles() + (end > now ? (end - now).ceil_ticks(cpu_hz * 2) : 0);
-        };
-        cpu->set_scheduler(scheduler);
-        try {
-            const auto now = card_time();
-            cpu->run_half_until(cpu->half_cycles() +
-                (deadline > now ? (deadline - now).ceil_ticks(cpu_hz * 2) : 1));
-            // A retirement can land exactly on a fall; settle that edge
-            // before exposing its sampled byte, without running another instruction.
-            scheduler();
-        } catch (...) {
-            cpu->set_scheduler({});
-            throw;
-        }
-        cpu->set_scheduler({});
-        advance_copy(card_time());
-        advance_vga();
-        if (blocked && process(queue[next++]))
-            throw std::runtime_error("Second Sight: queued RDY access escaped arbitration");
-    }
-    run_to(deadline);
-    // Published progress is only the whole-tick part. Late-input and saved
-    // input decisions above retain the exact half-PHI time instead.
-    return card_time().floor_ticks(ticks_per_second);
+void SSCard::catch_up(uint64_t ticks) {
+    post(slot_bus_transfer_t{}, nullptr, nullptr, ticks, false);
+    synchronize();
+    deliver_irq(ticks);
 }
 
 // Accept a slot bus transfer before the MMU completes it. Readback, IRQ and
-// possible RDY holds drain the queue; independent writes may be batched.
+// possible RDY holds wait for the card; independent writes may be batched.
 uint64_t SSCard::observe(slot_bus_transfer_t &host_transfer) {
     if (card_failed) return 0;
     const uint16_t a = host_transfer.address;
@@ -1446,7 +1222,7 @@ uint64_t SSCard::observe(slot_bus_transfer_t &host_transfer) {
     transfer.ticks = slot_bus_fall_at_or_after(std::max(transfer.ticks, next_transfer_tick));
     next_transfer_tick = slot_bus_next_fall(transfer.ticks);
     // These broad address checks decide when batching is safe. The U7
-    // Lattice chip still performs the exact decode in accept_transfer().
+    // Lattice chip still performs the exact decode in SSCapture::transfer().
     // A queued event may become pending, so the next possible copy or event
     // must wait for the worker before the Apple is allowed to continue.
     const bool host = (a & 0xfff0) == 0xc0b0;
@@ -1454,20 +1230,16 @@ uint64_t SSCard::observe(slot_bus_transfer_t &host_transfer) {
                                        (!transfer.read && ((a >= 0xc00c && a <= 0xc00f) || a == 0xc022 || a == 0xc029 ||
                                                            a == 0xc02b || (host_lattice_map == SSCapture::LatticeMap::V2 && a == 0xc034) ||
                                                            a == 0xc07e || a == 0xc07f)));
-    // Card execution may acknowledge an event before host state catches up. Resolve
-    // that at the next possible RDY access, before the Apple completes it.
-    // With the card thread, read its live event state instead of the copy
-    // taken at the last meeting: a copy or event waits only while an event
-    // may still be unacknowledged at this access.
-    bool maybe_pending = (possible_copy || possible_event) &&
-                         (worker ? !event_clear(transfer.ticks) : (queued_event || capture.pending));
+    // A copy or event waits only while an earlier event may still be
+    // unacknowledged at this access.
+    bool const maybe_pending = (possible_copy || possible_event) && !event_clear(transfer.ticks);
     // A host-port read returns the U3 Apple data-out latch, so it needs the
     // card at this time. A host-port write is an event: like a copy, it can
     // be held only while an earlier event is still pending.
-    bool const answer = host && (transfer.read || !worker);
+    bool const answer = host && transfer.read;
     bool const irq = host_irq;
 
-    if (worker && maybe_pending && !answer && !irq && (possible_copy || possible_event)) {
+    if (maybe_pending && !answer && !irq) {
         // Only the earlier event decides a hold. Post this access once; the
         // card has either taken that event before this time (no hold, so the
         // host continues at once) or returns the hold for this access.
@@ -1505,10 +1277,14 @@ uint64_t SSCard::observe(slot_bus_transfer_t &host_transfer) {
         deliver_irq(transfer.ticks + held);
         return held;
     }
-    if (answer || irq || (maybe_pending && (possible_copy || possible_event))) {
-        const uint64_t held = dispatch(transfer.ticks, true, &transfer);
+    if (answer || irq) {
+        uint64_t held = 0;
+        post(transfer, &transfer, &held, transfer.ticks, false);
+        synchronize();
+        // A read may also finish after its requested fall because of RDY.
+        // Later fences must retain that accepted time, as conditional writes do.
+        posted_through = std::max(posted_through, transfer.ticks + held);
         if (card_failed) return 0;
-        queued_event = false;
         if (possible_event) {
             event_ticks = transfer.ticks;
             pending_time_grant = true;
@@ -1519,24 +1295,15 @@ uint64_t SSCard::observe(slot_bus_transfer_t &host_transfer) {
         deliver_irq(transfer.ticks + held);
         return held;
     }
-    if (worker) {
-        post(transfer, nullptr, nullptr, transfer.ticks, true);
-        if (possible_event) {
-            event_ticks = transfer.ticks;
-            pending_time_grant = true;
-            // Start the event promptly. In particular the following byte of
-            // a host word store may already need its acknowledgement.
-            publish_entries();
-            wake_card();
-        }
-    } else {
-        if (transfers.size() == QUEUE_SIZE)
-            // The incoming transfer is not in this queue yet. Its PH0 high
-            // is the next input, so the drain must not pass it to the fall.
-            dispatch(slot_high(transfer.ticks), false);
-        transfers.push_back(transfer);
+    post(transfer, nullptr, nullptr, transfer.ticks, true);
+    if (possible_event) {
+        event_ticks = transfer.ticks;
+        pending_time_grant = true;
+        // Start the event promptly. In particular the following byte of
+        // a host word store may already need its acknowledgement.
+        publish_entries();
+        wake_card();
     }
-    queued_event |= possible_event;
     return 0;
 }
 

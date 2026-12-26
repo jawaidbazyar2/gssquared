@@ -10,7 +10,7 @@
  *   One run visits text40, lores, hires, IIgs super-high-resolution (SHR), and
  *   the 640x480 mode used by picture viewers. It checks native and browser
  *   viewports and compares all native pixels before/after scan presentation.
- *   Small synthetic scans also check border, blanking and field pixels exactly.
+ *   Small synthetic scans also check border and blanking pixels exactly.
  *   Source: ROM_BEEF.asm Apple video handlers and SetMode; the monitor's 4:3
  *   calibration is presentation policy, not an extra Oak register. Firmware
  *   errata: https://github.com/Webifi/second-sight-reference,
@@ -72,19 +72,11 @@ struct Host {
 // Compare coordinates at subpixel precision; these are SDL floating rectangles.
 static bool near(double a, double b) { return std::abs(a - b) < 0.001; }
 
-// Quarter intensity is the presentation filter's beam-gap policy. Calculate
-// each color channel separately so the check does not reuse its packed masks.
-static uint32_t quarter(uint32_t pixel) {
-    uint32_t result = 0xff000000;
-    for (int shift : {0, 8, 16}) result |= (((pixel >> shift) & 255) / 4) << shift;
-    return result;
-}
-
 // A small invented scan makes every expected coordinate explicit. The active
 // image is four pixels by two lines. Overscan is the programmed border color;
 // blanking suppresses the signal to black, including inside a monitor window.
 // Negative window starts exercise counter wrap. IBM VGA/XGA TRM pp. 2-57/58,
-// 2-73 describes blanking counters; the beam-gap intensity is host policy.
+// 2-73 describes blanking counters.
 static void check_crt() {
     using Axis = SecondSightCrt::Axis;
     const auto visible = Axis::visible(8, 6, 4);
@@ -99,86 +91,72 @@ static void check_crt() {
     // -1 denotes overscan and -2 blanking. Other entries index the source.
     const int columns[] = {-1, 0, 1, 2, 3, -1, -2, -2};
     const int rows[] = {-1, 0, 1, -1, -2, -2};
-    const int parity[] = {1, 0, 1, 0, 1, 0};
     const std::vector<uint32_t> original = {
         0xff010203, 0xfffefdfc, 0xff112233, 0xff445566,
         0xff778899, 0xffabcdef, 0xff123456, 0xff987654
     };
-    for (bool filtered : {false, true}) {
-        for (bool interlaced : {false, true}) {
-            // Each filter instance belongs to this test thread. It reads a
-            // completed image; no card state or worker is involved here.
-            SecondSightCrt crt;
-            auto source = original;
-            uint32_t border = 0xff936a25;
-            const int repeat = filtered && !interlaced ? 2 : 1;
-            const int fields = filtered && interlaced ? 2 : 1;
-            crt.configure(horizontal, vertical, filtered, interlaced, border);
-            crt.update(source.data(), 4, 2, 0, 1);
-            assert(crt.width() == 8 && crt.height() == 6 * repeat);
-            assert(crt.fields() == (fields == 2));
-            // Compare every output sample, including border and black samples.
-            // Field parity follows the scan counter, not the window row index.
-            auto check_pixels = [&](bool signal) {
-                for (int field = 0; field < fields; ++field) {
-                    for (int y = 0; y < 6; ++y) {
-                        for (int x = 0; x < 8; ++x) {
-                            uint32_t expected = border;
-                            if (!signal || rows[y] == -2 || columns[x] == -2)
-                                expected = 0xff000000;
-                            else if (rows[y] >= 0 && columns[x] >= 0)
-                                expected = source[rows[y] * 4 + columns[x]];
-                            if (fields == 2 && parity[y] != field) expected = 0xff000000;
-                            assert(crt.pixels(field)[y * repeat * 8 + x] == expected);
-                            if (repeat == 2)
-                                assert(crt.pixels(field)[(y * repeat + 1) * 8 + x] == quarter(expected));
-                        }
-                    }
+    for (bool interlaced : {false, true}) {
+        // Each scan belongs to this test thread. It reads a
+        // completed image; no card state or worker is involved here.
+        SecondSightCrt crt;
+        auto source = original;
+        uint32_t border = 0xff936a25;
+        crt.configure(horizontal, vertical, interlaced, border);
+        crt.update(source.data(), 4, 2, 0, 1);
+        assert(crt.width() == 8 && crt.height() == 6);
+        // Compare every output sample, including border and black samples.
+        auto check_pixels = [&](bool signal) {
+            for (int y = 0; y < 6; ++y) {
+                for (int x = 0; x < 8; ++x) {
+                    uint32_t expected = border;
+                    if (!signal || rows[y] == -2 || columns[x] == -2)
+                        expected = 0xff000000;
+                    else if (rows[y] >= 0 && columns[x] >= 0)
+                        expected = source[rows[y] * 4 + columns[x]];
+                    assert(crt.pixels()[y * 8 + x] == expected);
                 }
-            };
-            check_pixels(true);
-            // Only this rectangle contains source pixels. Direct texture
-            // uploads must not overwrite its surrounding overscan or blanking.
-            const auto &regions = crt.active_regions();
-            assert(regions.size() == 1);
-            const auto &region = regions.front();
-            assert(region.left == 1 && region.top == 1 && region.width == 4 && region.height == 2);
-            assert(region.source_x == 0 && region.source_y == 0);
-            crt.uploaded();
-            assert(crt.direct_upload(4, 2) == !filtered);
-            const auto *retained = crt.pixels();
-            // An empty damage interval means the card produced no changed rows.
-            crt.update(source.data(), 4, 2, 2, 1);
-            assert(crt.bottom() < crt.top() && crt.pixels() == retained);
-            source[5] ^= 0x00ffffff;
-            crt.update(source.data(), 4, 2, 1, 1);
-            assert(crt.top() == 2 * repeat && crt.bottom() == 3 * repeat - 1);
-            check_pixels(true);
-            crt.full_upload();
-            assert(crt.top() == 0 && crt.bottom() == crt.height() - 1);
-            crt.uploaded();
-            if (!filtered) {
-                // A direct GPU upload bypasses the retained CPU image. The
-                // next CPU reconstruction must include that earlier change,
-                // even when the newly supplied damage interval is empty.
-                source[0] ^= 0x00ffffff;
-                crt.source_uploaded();
-                crt.update(source.data(), 4, 2, 2, 1);
-                check_pixels(true);
-                assert(crt.top() == 0 && crt.bottom() == crt.height() - 1);
             }
-            // Border and signal changes invalidate the whole retained scan.
-            border = 0xff123abc;
-            crt.configure(horizontal, vertical, filtered, interlaced, border);
-            crt.update(source.data(), 4, 2, 2, 1);
-            check_pixels(true);
-            crt.configure(horizontal, vertical, filtered, interlaced, border, false);
-            crt.update(source.data(), 4, 2, 2, 1);
-            check_pixels(false);
-            assert(crt.active_regions().empty());
-        }
+        };
+        check_pixels(true);
+        // Only this rectangle contains source pixels. Direct texture
+        // uploads must not overwrite its surrounding overscan or blanking.
+        const auto &regions = crt.active_regions();
+        assert(regions.size() == 1);
+        const auto &region = regions.front();
+        assert(region.left == 1 && region.top == 1 && region.width == 4 && region.height == 2);
+        assert(region.source_x == 0 && region.source_y == 0);
+        crt.uploaded();
+        assert(crt.direct_upload(4, 2));
+        const auto *retained = crt.pixels();
+        // An empty damage interval means the card produced no changed rows.
+        crt.update(source.data(), 4, 2, 2, 1);
+        assert(crt.bottom() < crt.top() && crt.pixels() == retained);
+        source[5] ^= 0x00ffffff;
+        crt.update(source.data(), 4, 2, 1, 1);
+        assert(crt.top() == 2 && crt.bottom() == 2);
+        check_pixels(true);
+        crt.full_upload();
+        assert(crt.top() == 0 && crt.bottom() == crt.height() - 1);
+        crt.uploaded();
+        // A direct GPU upload bypasses the retained CPU image. The
+        // next CPU reconstruction must include that earlier change,
+        // even when the newly supplied damage interval is empty.
+        source[0] ^= 0x00ffffff;
+        crt.source_uploaded();
+        crt.update(source.data(), 4, 2, 2, 1);
+        check_pixels(true);
+        assert(crt.top() == 0 && crt.bottom() == crt.height() - 1);
+        // Border and signal changes invalidate the whole retained scan.
+        border = 0xff123abc;
+        crt.configure(horizontal, vertical, interlaced, border);
+        crt.update(source.data(), 4, 2, 2, 1);
+        check_pixels(true);
+        crt.configure(horizontal, vertical, interlaced, border, false);
+        crt.update(source.data(), 4, 2, 2, 1);
+        check_pixels(false);
+        assert(crt.active_regions().empty());
     }
-    std::puts("PASS scan wrap, overscan, blanking, beam gaps, fields, damage and retained pixels");
+    std::puts("PASS scan wrap, overscan, blanking, damage and retained pixels");
 }
 
 // The complete monitor window has one host-selected aspect. Active pixels and
@@ -218,7 +196,7 @@ static void check(Host &host, const char *name, int width, int height) {
         video.vertical_blank_first() * rows, video.vertical_blank_length() * rows);
     assert(horizontal.count > 0 && vertical.count > 0);
     SecondSightCrt scan;
-    scan.configure(horizontal, vertical, false, timing.interlaced, video.border_color().value);
+    scan.configure(horizontal, vertical, timing.interlaced, video.border_color().value);
     scan.update(before.data(), width, height, 0, height - 1);
     assert(scan.width() == horizontal.count && scan.height() == vertical.count);
     assert(!scan.active_regions().empty());
@@ -250,7 +228,6 @@ int main(int argc, char **argv) {
     in.read(reinterpret_cast<char *>(rom.data()), rom.size());
     assert(in.gcount() == rom.size());
     SSCard card(rom.data(), Host::rate);
-    card.start_worker();
     Host host{card};
     host.settle();
     if (argc == 2) {
