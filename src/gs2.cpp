@@ -208,33 +208,11 @@ static void gs2_web_lock_raf() {
     emscripten_set_main_loop_timing(EM_TIMING_RAF, 1);
 }
 
-// The next guest frame cannot start until the browser calls us back, which is
-// after we return. Spinning all the way to the deadline stacks that delay on
-// top of the frame, and the slower wasm work then slips. Return this much
-// early so the callback lands on the deadline. Adapted from how late the
-// previous wake actually was.
-static uint64_t gs2_web_wake_lead_ns = 2'000'000;
+// Host time the next guest frame is due; zero starts a new schedule. The
+// browser calls back at its display rate, and run_one_frame() starts a frame
+// on the first callback at or after this time. No code waits in a loop: that
+// would hold the browser's main thread, which also runs its input and audio.
 static uint64_t gs2_web_target_start_ns = 0;
-
-static void gs2_web_begin_frame(computer_t *computer) {
-    (void)computer;
-    uint64_t now = SDL_GetTicksNS();
-    if (gs2_web_target_start_ns == 0) {
-        return;
-    }
-    int64_t late = (int64_t)now - (int64_t)gs2_web_target_start_ns;
-    int64_t lead = (int64_t)gs2_web_wake_lead_ns + late / 2;
-    if (lead < 0) lead = 0;
-    if (lead > 8'000'000) lead = 8'000'000;
-    gs2_web_wake_lead_ns = (uint64_t)lead;
-    // The browser often calls back before the guest deadline. Starting the
-    // frame then, and rebasing last_cycle_time to that early wake, shortens
-    // every frame (measured 60.5 fps). Hold until the stamped boundary.
-    if (now < gs2_web_target_start_ns) {
-        while (SDL_GetTicksNS() < gs2_web_target_start_ns) {
-        }
-    }
-}
 #endif
 
 static bool window_has_input_focus(SDL_Window *window) {
@@ -268,33 +246,23 @@ void frame_sleep(computer_t *computer, uint64_t last_cycle_time, uint64_t ns_per
 
     uint64_t wakeup_time = last_cycle_time + ns_per_frame; /*  + (frame_count & 1); */ // even frames have 16688154, odd frames have 16688154 + 1
 
+#if defined(__EMSCRIPTEN__)
+    // A frame can start up to one browser callback late, so it can also end
+    // after wakeup_time while the schedule holds. Restart the schedule only
+    // when it ends a whole frame late.
+    computer->frame_slipped = SDL_GetTicksNS() > wakeup_time + ns_per_frame;
+    if (computer->frame_slipped) computer->clock_slip++;
+    gs2_web_target_start_ns = computer->frame_slipped ? 0 : wakeup_time;
+#else
     // sleep out the rest of this frame.
     uint64_t sleep_loops = 0;
     uint64_t current_time = SDL_GetTicksNS();
     if (current_time > wakeup_time) {
         computer->clock_slip++;
         computer->frame_slipped = true;
-#if defined(__EMSCRIPTEN__)
-        gs2_web_target_start_ns = 0;
-#endif
         // TODO: log clock slip for later display.
         //printf("Clock slip: event_time: %10llu, audio_time: %10llu, display_time: %10llu, app_event_time: %10llu, total: %10llu\n", event_time, audio_time, display_time, app_event_time, event_time + audio_time + display_time + app_event_time);
     } else {
-#if defined(__EMSCRIPTEN__)
-        // No Asyncify, so this cannot yield. Return early by the lead so the
-        // browser can deliver the next callback at the guest deadline.
-        // gs2_web_begin_frame() holds if that callback arrives early; that
-        // hold is what keeps the rate at 59.9227 Hz instead of creeping up.
-        uint64_t lead = gs2_web_wake_lead_ns;
-        if (lead > ns_per_frame / 2) lead = ns_per_frame / 2;
-        uint64_t return_at = wakeup_time - lead;
-        if (current_time < return_at) {
-            while (SDL_GetTicksNS() < return_at) {
-                sleep_loops++;
-            }
-        }
-        gs2_web_target_start_ns = wakeup_time;
-#else
         // Sleep toggle, or the app is not focused. The menu checkmark stays the
         // user's choice; unfocus only overrides the wait for this frame.
         // Sleep most of it, but sneak up on the target more aggressively than
@@ -306,8 +274,8 @@ void frame_sleep(computer_t *computer, uint64_t last_cycle_time, uint64_t ns_per
         do {
             sleep_loops++;
         } while (SDL_GetTicksNS() < wakeup_time);
-#endif
     }
+#endif
 }
 
 #if 0
@@ -451,8 +419,12 @@ bool run_one_frame(computer_t *computer) {
         
     } else if (computer->execution_mode == EXEC_NORMAL) {
 
+        uint64_t work_start_ns = computer->last_cycle_time;
 #if defined(__EMSCRIPTEN__)
-        gs2_web_begin_frame(computer);
+        // The callback comes some time after the frame is due. Do not count
+        // that delay as work, or Ludicrous speed picks a slower CPU.
+        work_start_ns = SDL_GetTicksNS();
+        if (work_start_ns < gs2_web_target_start_ns) return true;
 #endif
         computer->set_frame_start_cycle();
         uint64_t frame_cpu_start = clock->get_cycles();
@@ -464,7 +436,7 @@ bool run_one_frame(computer_t *computer) {
             computer->ludicrous_cal_state == LS_CAL_PROBE) {
             uint64_t frame_length_ns = (computer->frame_count & 1)
                 ? clock->get_us_per_frame_odd() : clock->get_us_per_frame_even();
-            uint64_t deadline = computer->last_cycle_time + frame_length_ns;
+            uint64_t deadline = work_start_ns + frame_length_ns;
             uint64_t cycles_start = clock->get_cycles();
 
             if (computer->debug_window->needs_breakpoint_checks()) {
@@ -628,7 +600,7 @@ bool run_one_frame(computer_t *computer) {
 
         // Measure against the same baseline frame_sleep uses for its deadline, so
         // idle% and slip detection agree even when pre-loop work runs long.
-        uint64_t frame_work_ns = SDL_GetTicksNS() - computer->last_cycle_time;
+        uint64_t frame_work_ns = SDL_GetTicksNS() - work_start_ns;
         uint64_t time_to_sleep =
             (frame_work_ns < frame_length_ns)
                 ? frame_length_ns - frame_work_ns
@@ -641,9 +613,8 @@ bool run_one_frame(computer_t *computer) {
             gs2_app_values.modal_tracking,
             clock->get_cycles() - frame_cpu_start);
 #if defined(__EMSCRIPTEN__)
-        // Stamp the guest boundary, not the early return. The next callback
-        // is the rest of the wait; stamping "now" would shrink every frame
-        // by the lead and run fast.
+        // Stamp the guest boundary, not the time of this callback, so the
+        // browser's callback times do not change the Apple's frame rate.
         if (!computer->frame_slipped && gs2_web_target_start_ns != 0) {
             computer->last_cycle_time = gs2_web_target_start_ns;
         } else {
@@ -1056,7 +1027,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     vs->update_target_from_output();
 
     // Emulation manages its own timing, so turn off vsync.
-    // On the web, frame_sleep holds the guest frame and gs2_web_lock_raf()
+    // On the web, frame_sleep schedules the guest frame and gs2_web_lock_raf()
     // keeps requestAnimationFrame. SDL_SetRenderVSync(1) must not be used
     // there: it arms a one-shot 60 Hz software vsync that does not survive
     // close/reopen (the second renderer then runs at the panel refresh).
