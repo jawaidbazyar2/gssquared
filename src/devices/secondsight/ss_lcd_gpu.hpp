@@ -11,7 +11,7 @@
  *   are SDL_PIXELFORMAT_ABGR8888, so every backend reads bytes 0-3 of a texel
  *   as its red, green, blue and alpha channels.
  *
- *   Native builds use SDL's GPU renderer with shaders/lcd.frag.{metal,spv}.
+ *   Native builds use SDL's GPU renderer with shaders/lcd.frag.{metal,dxil,spv}.
  *   The web build runs a small WebGL program inside SDL's own GL context.
  */
 
