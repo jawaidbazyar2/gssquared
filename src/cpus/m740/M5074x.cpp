@@ -242,6 +242,10 @@ M5074x::State M5074x::run_until(uint64_t target) {
     return status;
 }
 
+// Inline into run_until() while keeping an external entry point for single stepping.
+#if defined(__OPTIMIZE__) && (defined(__clang__) || defined(__GNUC__))
+__attribute__((always_inline))
+#endif
 unsigned M5074x::step() {
     if (status != State::Running) return 0;
     if (auto vector = pending_vector()) return interrupt(vector);
