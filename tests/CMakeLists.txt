@@ -21,3 +21,12 @@ add_subdirectory(harnesses/systemconfigtest)
 add_subdirectory(harnesses/uartbaudtest)
 add_subdirectory(harnesses/vsgtest)
 add_subdirectory(performance/cpuperftest)
+
+# Second Sight reset and clock contracts.
+add_subdirectory(harnesses/sscardtest)
+add_subdirectory(harnesses/ssclocktest)
+add_subdirectory(harnesses/ssoaktest)
+# CRT presentation from the original card firmware's mode timings.
+add_subdirectory(harnesses/ssgeometrytest)
+# The VGA LCD monitor's mode choice and Auto.
+add_subdirectory(harnesses/sslcdtest)
