@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <new>
 
 #include <SDL3_image/SDL_image.h>
 
@@ -23,8 +24,8 @@ int SDLCALL ScreenshotWriter::thread_entry(void *data) {
 }
 
 ScreenshotWriter::ScreenshotWriter() {
-    const size_t buf_size = static_cast<size_t>(MAX_SCREENSHOT_WIDTH) * MAX_SCREENSHOT_HEIGHT * 4;
-    buffer_ = new uint8_t[buf_size];
+    buffer_ = nullptr;
+    buffer_capacity_ = 0;
     sem_ = SDL_CreateSemaphore(0);
     thread_ = SDL_CreateThread(thread_entry, "gs2-screenshot", this);
     if (!thread_) {
@@ -48,10 +49,11 @@ ScreenshotWriter::~ScreenshotWriter() {
     }
     delete[] buffer_;
     buffer_ = nullptr;
+    buffer_capacity_ = 0;
 }
 
-bool ScreenshotWriter::try_submit(SDL_Surface *surface, const std::string &path) {
-    if (!surface || !buffer_ || !sem_ || !thread_) {
+bool ScreenshotWriter::try_submit(SDL_Surface *surface, const std::string &path, bool double_scanlines) {
+    if (!surface || !sem_ || !thread_) {
         return false;
     }
 
@@ -68,26 +70,41 @@ bool ScreenshotWriter::try_submit(SDL_Surface *surface, const std::string &path)
 
     const int w = converted->w;
     const int h = converted->h;
-    if (w <= 0 || h <= 0 || w > MAX_SCREENSHOT_WIDTH || h > MAX_SCREENSHOT_SRC_HEIGHT) {
+    const int out_h = double_scanlines ? h * 2 : h;
+    if (w <= 0 || h <= 0 || w > MAX_SCREENSHOT_DIM || out_h > MAX_SCREENSHOT_DIM) {
         SDL_DestroySurface(converted);
         pending_.store(false, std::memory_order_release);
         return false;
     }
 
     const int bpp = 4;
+    const size_t needed = static_cast<size_t>(w) * static_cast<size_t>(out_h) * bpp;
+    if (needed > buffer_capacity_) {
+        uint8_t *grown = new (std::nothrow) uint8_t[needed];
+        if (!grown) {
+            SDL_DestroySurface(converted);
+            pending_.store(false, std::memory_order_release);
+            return false;
+        }
+        delete[] buffer_;
+        buffer_ = grown;
+        buffer_capacity_ = needed;
+    }
+
     const int src_row_bytes = w * bpp;
     uint8_t *dst = buffer_;
+    const int copies = double_scanlines ? 2 : 1;
     for (int y = 0; y < h; y++) {
         const uint8_t *src = static_cast<const uint8_t *>(converted->pixels) + y * converted->pitch;
-        std::memcpy(dst, src, static_cast<size_t>(src_row_bytes));
-        dst += src_row_bytes;
-        std::memcpy(dst, src, static_cast<size_t>(src_row_bytes));
-        dst += src_row_bytes;
+        for (int c = 0; c < copies; c++) {
+            std::memcpy(dst, src, static_cast<size_t>(src_row_bytes));
+            dst += src_row_bytes;
+        }
     }
     SDL_DestroySurface(converted);
 
     width_ = w;
-    height_ = h * 2;
+    height_ = out_h;
     path_ = path;
     SDL_SignalSemaphore(sem_);
     return true;

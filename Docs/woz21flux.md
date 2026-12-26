@@ -1,6 +1,8 @@
 # WOZ 2.1 flux tracks
 
-Analysis and implementation plan for playing WOZ 2.1 flux-stream tracks in GSSquared.
+GSSquared plays WOZ 2.1 flux tracks through the shared Disk II and IWM drive code. Images with flux tracks are read-only. Run `ctest --test-dir build -R wozflux` for synthetic loader and drive tests, or `build/wozutil info -v disk.woz` to inspect a capture.
+
+The original design follows. The implementation walks backward from the head to collect the last 32 samples, then consumes them in chronological order. This bounds catch-up work even for unusual gaps. It rejects zero-length revolutions.
 
 Spec: [WOZ Disk Image Reference 2.1](https://applesaucefdc.com/woz/reference2/) (John K. Morris, 16 June 2021).
 
@@ -37,7 +39,7 @@ Bitstream tracks and flux tracks share one TRKS index space and may be mixed in 
 
 The WRIT chunk is instructions for a device that writes a WOZ back to a real floppy. Playback does not read it.
 
-## What GS2 does today
+## Before flux support
 
 The container layer already knows the version-3 fields and the chunk id, and then stops.
 
@@ -71,15 +73,17 @@ The disks that need 2.1 are ones whose protection measures the time between tran
 
 **Expanding the track to one bit per 125 ns and still clocking the sequencer once per nominal cell.** The extra samples never reach the CPU. The sequencer only updates when `fast_forward` reports a cell, and that report is what a polling loop observes.
 
-The CPU-visible behavior is the pair `(how many cells elapsed, what bit each cell carried)`. Flux changes both. A 36-tick gap is still one 1-bit, and that cell lasts 36 ticks instead of 32. A 64-tick gap is the two cells `1, 0` (a transition, then a cell with none). A 96-tick gap is `1, 0, 0`.
+The CPU-visible behavior is the pair `(how many cells elapsed, what bit each cell carried)`. Flux changes both. A 36-tick gap is still one 1-bit, and that cell lasts 36 ticks instead of 32. A 64-tick gap ends with a transition and emits `0, 1`. A 96-tick gap emits `0, 0, 1`.
 
 GS2 already has the right place to apply that pair. Both controllers ask the drive for a cell count and a bit per cell. The flux work belongs in the drive’s clock, not in a second sequencer.
 
-Time base, matching the existing “4 cycles = 32 ticks” bitstream clock:
+### Flux clock
 
 - 1 tick = 125 ns.
-- 1 CPU cycle (5.25″) or 1 video cycle (3.5″) = 8 ticks.
+- Convert elapsed CPU cycles (5.25″) or video cycles (3.5″) to ticks using the machine’s base video cycle rate. Carry the fractional remainder across polls and revolutions. This preserves the existing 5.25″ acceleration behavior.
 - Nominal cell = `info.optimal_bit_timing` ticks (fallback 32 for 5.25″ and 16 for 3.5″ if the field is 0).
+
+The distinction matters on the WOZ 2.1 ProDOS User’s Disk. On track 4, physical sector 8, the decoder holds the AA of D5 AA AD for 63 ticks. The bootloader polls every eight cycles at $09FB. Assuming exactly 1 MHz advances 64 ticks per poll and can miss AA on successive revolutions. At the NTSC base rate of 1,020,484 cycles per second, a poll advances 62 or 63 ticks. The unmodified disk boots with this conversion.
 
 Do not also scale flux time by `optimal_bit_timing`. That field is the decoder’s nominal cell. The spindle speed is already the sum of the gaps. Applying it again would double-count the Border Zone-style bit-timing adjustment, which bitstream tracks still need.
 
@@ -143,7 +147,7 @@ cells = max(1, (G + N/2) / N)    // 32 → 1, 36 → 1, 48 → 2, 64 → 2, 96 �
 
 The transition that ends the gap is a 1. The earlier cells of that gap are 0s. Place the `cells` sample times across the gap so the last one lands on the transition (spread the remainder one tick at a time across the earlier samples). Sample values: `cells - 1` zeros, then a 1.
 
-Examples at `N = 32`:
+Examples at `N = 32` with a synthetic 1 MHz test clock:
 
 | Gap (ticks) | Cells | Bits | Duration |
 | --- | --- | --- | --- |
@@ -155,7 +159,7 @@ Examples at `N = 32`:
 
 `fast_forward`, when the current track is flux and the spindle is on:
 
-1. Advance `head_tick` by `elapsed_cycles * 8`, modulo `rev_ticks`.
+1. Divide `elapsed_cycles * 8,000,000 + remainder` by `get_vid_cycles_per_second()`. Save the remainder and advance `head_tick` by the quotient modulo `rev_ticks`.
 2. Emit every sample whose time is in `(read_tick, head_tick]`, wrapping at `rev_ticks` when the interval crosses the index hole.
 3. If more than 32 samples are pending, snap `read_tick` to 32 nominal cells behind `head_tick` and decode only that warmup, the same cap as the bitstream path. The lightweight sequencer’s useful state is shorter than 32 cells; decoding a full 200 ms revolution on one register access would hitch.
 4. Return the number of queued samples.
@@ -217,10 +221,10 @@ All of this is in `src/util/woz.hpp` and `src/util/woz.cpp`.
 - `fast_forward` and `read_pulse` branch on kind. Bitstream behavior stays in the current functions.
 - `tick_no_write` and `write_pulse` on a flux track advance one flux cell and do not modify bytes.
 - `Floppy525_woz::mount` computes `max_tracks` from the union of both maps.
-- `Floppy35_woz` uses the same player. Its nominal cell is `optimal_bit_timing` (16 at the 3.5″ default). Its clock is already video cycles, and those cycles are 8 ticks each under the same 2 µs cell. The MC3470 window is a Disk II behavior; 3.5″ flux images, if any show up, go through that same window until a 3.5″ title shows it is wrong.
+- `Floppy35_woz` uses the same player. Its nominal cell is `optimal_bit_timing` (16 at the 3.5″ default). Its clock already counts video cycles. The MC3470 window is a Disk II behavior; 3.5″ flux images, if any show up, go through that same window until a 3.5″ title shows it is wrong.
 - Debug lines (`Floppy525_woz::debug`, `Floppy35_woz::debug`) report kind, `rev_ticks`, and tick position when the current track is flux.
 
-`head_advance_per_cycle` remains the bitstream formula. The flux clock is `elapsed * 8` ticks and ignores that hook.
+`head_advance_per_cycle` remains the bitstream formula. The flux clock uses the base rate above and ignores that hook.
 
 ## Implementation order
 
@@ -231,9 +235,9 @@ All of this is in `src/util/woz.hpp` and `src/util/woz.cpp`.
 
 ## Tests
 
-No WOZ unit harness exists. A small driver next to `wozutil` (or a test mode of it) can cover the decoder without booting a machine.
+The [drive test](../apps/wozutil/flux_test.cpp) uses synthetic images and a controllable clock. The real-image checks below require an emulator and disk images.
 
-Decoder, nominal cell 32:
+Decoder, nominal cell 32 and synthetic 1 MHz clock:
 
 - `32` repeated → bits `1,1,1,...` and 4 cycles each.
 - `36` repeated → bits `1,1,1,...` and 4.5 cycles each.

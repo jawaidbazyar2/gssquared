@@ -1,0 +1,13 @@
+{
+  "id": "mb-audit", "suite": "peripherals", "version": "1.58", "scoring": "1",
+  "platforms": [3], "timeout": 120, "tags": ["mockingboard", "compatibility"],
+  "inputs": {
+    "boot": {"path": "AppleIIDisks/mb-audit-v1.58.po",
+             "sha256": "3ade53df5c2711aa428b8cdba778ca31233e50fe0e02a39ecce5a5d680560749"}
+  },
+  "completion": "Explicit quick-audit failure or final pass following warm reset and exit from manual tone mode",
+  "checks": {
+    "quick": {"description": "Slot 4 Mockingboard quick audit including warm reset",
+              "source": "Tom Charlesworth mb-audit v1.58 guest terminal verdict", "expected": true}
+  }
+}

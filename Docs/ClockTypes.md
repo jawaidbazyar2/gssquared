@@ -213,7 +213,7 @@ Keep it as the heap implementation inside the rail.
 
 - Drop `NClockII* clock`, `set_clock`, and the past-check.
 - `processEvents(uint64_t now)` stays; the rail passes `now_`.
-- Public surface can remain for `apps/mbtest` until that app takes a `VidRail&`.
+- Public surface can remain for `tests/harnesses/mbtest` until that app takes a `VidRail&`.
 - Devices in `src/` do not include EventTimer after the migration.
 
 ### NClock additions
@@ -456,7 +456,7 @@ clock->process_due();
 | `mb.cpp` / `mb2.cpp` / `N6522` | `vid_event_timer` | `VidRail` |
 | `ndiskii_woz.cpp` / `Floppy525_woz` | `cpu_event_timer` | `CpuRail` |
 | `iwm_device.cpp` / `IWM2` | one `event_timer` for both drive types | 5.25 → `CpuRail`, 3.5 → `C14mRail` |
-| `apps/mbtest` | stack `EventTimer` + `NClock` | `VidRail` on a test clock, or keep EventTimer until last |
+| `tests/harnesses/mbtest` | stack `EventTimer` + `NClock` | `VidRail` on a test clock, or keep EventTimer until last |
 
 `Floppy_woz` base currently takes one `EventTimer*`. Split the constructor or pass `NClock&` and let each subclass pick `clock.cpu` vs `clock.c14m`.
 
@@ -468,8 +468,8 @@ Debug HUD lines that print the three counters keep using the wrappers.
 
 ## Tests and apps
 
-- `apps/mbtest` constructs `EventTimer` on the stack. After N6522 takes `VidRail&`, the test clock’s `vid` member is enough.
-- `apps/cycletest` / `cputest` / `cpu816test` only increment and read `get_cycles()`. No rail work.
+- `tests/harnesses/mbtest` constructs `EventTimer` on the stack. After N6522 takes `VidRail&`, the test clock’s `vid` member is enough.
+- `tests/harnesses/cycletest` / `cputest` / `cpu816test` only increment and read `get_cycles()`. No rail work.
 - Any test that called `scheduleEvent` on a bare EventTimer with a fake clock must use a rail so the past-check domain is defined.
 
 ## Future: event horizon (out of scope)
@@ -505,7 +505,7 @@ Suggested order (increasing coupling):
 4. Mockingboard / N6522 (video)
 5. Standalone Disk II 5.25 (CPU)
 6. IWM constructor split: 5.25 → `cpu`, 3.5 → `c14m`. This is the one that changes behavior if 5.25 settle was misfiring on the 14M heap. Test seek / boot / format separately from the 3.5 motor timeout.
-7. `apps/mbtest` last
+7. `tests/harnesses/mbtest` last
 8. Delete `computer_t`’s three `EventTimer*` only when nothing in `src/` takes an `EventTimer*` from computer.
 
 No compatibility typedef from `EventTimer*` to a rail.
@@ -630,9 +630,9 @@ This is the step that can **change** IWM 5.25 behavior. Test 5.25 and 3.5 as sep
 
 A new hang at 1 MHz is a real regression. A change only at fast IWM 5.25 may be the intended units fix — compare to slot Disk II at the same speed.
 
-#### 2.7 `apps/mbtest`
+#### 2.7 `tests/harnesses/mbtest`
 
-1. Build and run `mbtest` (`apps/mbtest`). It must complete without asserting or looping.
+1. Build and run `mbtest` (`tests/harnesses/mbtest`). It must complete without asserting or looping.
 2. If it is a cycle-script vs the 6522, T1/T2 fire at the recorded video-cycle marks, not CPU marks.
 
 #### 2.8 Delete `computer_t` EventTimer pointers

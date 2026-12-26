@@ -105,7 +105,7 @@ Additional notes: 5.25 Floppy does not support quarter or half tracks.
 | .nib | ✅ Read Only | 140K | |
 | .woz 1.0 | ✅ Read/Write | 140K 800K | |
 | .woz 2.0 | ✅ Read/Write | 140K 800K | |
-| .woz 2.1 | ❌ | 140K 800K | |
+| .woz 2.1 | ✅ Read | 140K 800K | Images with flux tracks are write-protected. |
 
 ## Sound
 

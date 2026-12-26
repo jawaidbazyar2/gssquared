@@ -31,7 +31,7 @@ On Linux, several File items appear only when they apply: **Launch Config…** a
 
 **Drives** is a dynamic per-drive list. Choose a drive to mount or unmount an image the same way as the Control Panel. See [Storage](Storage.md).
 
-**Mount Drivers** is a checkable item that mounts or unmounts the built-in `/GS2.DRIVERS` volume on BazFast (write-protected). Grayed out when BazFast is not in the current machine. The installer on that disk has options to install **Host FST**, **Marinetti**, and **Uthernet II**. See [Host FST](HostFST.md) and [Uthernet II](Cards_UthernetII.md).
+**Mount Drivers** is a checkable item that mounts or unmounts the built-in `/GS2.DRIVERS` volume on BazFast (write-protected). Grayed out when BazFast is not in the current machine. The installer on that disk has options to install the [BazFast driver](BazFastDriver.md), **Host FST**, **Marinetti**, and **Uthernet II**. See [Host FST](HostFST.md) and [Uthernet II](Cards_UthernetII.md).
 
 **Save to Collection** rewrites the running `.gs2pack` and uploads that file to arQyv. It is available only while a Collection title that can be saved is running. The machine keeps running. See [Arqyv Integration](Arqyv.md).
 
@@ -52,12 +52,16 @@ Paste Text pastes text from your computer’s clipboard into the emulated Apple,
 ### Machine
   * Reset
   * Restart
+  * Control Panel (Ctrl-Open Apple-Esc)
   * Pause / Resume
   * ---
   * Capture Mouse
 
 Reset issues a Ctrl-RESET to the Apple.
 Restart issues a Ctrl-OA-RESET to the Apple (also works on II+, even though a real II+ has no Open-Apple on the game port).
+
+On the IIgs, **Machine → Control Panel** sends **Control–Open Apple–Escape** even if your computer intercepts that shortcut. **F4** opens GSSquared’s own [Control Panel](OSD.md).
+
 Pause / Resume will pause the emulator, and then resume it.
 Capture Mouse - see [Using a Mouse](Mouse.md)
 
@@ -84,10 +88,12 @@ Capture Mouse - see [Using a Mouse](Mouse.md)
       * Warm Sine
       * Organ
       * Sawtooth
-  * Apple Keys
+  * Keyboard
     * Command = Open Apple
     * Alt = Open Apple
     * Left Option = Open Apple
+    * Delete as Backspace
+    * Show IIgs Keyboard
   * Debug
     * CPU Trace
     * Write Trace File on Exit
@@ -103,7 +109,7 @@ Capture Mouse - see [Using a Mouse](Mouse.md)
 
 **Mockingboard** is available while a machine is running. **Mono Helper** decorrelates the right channel so certain Mockingboard sounds don't interfere with each other. **Timbre** chooses the "voice": **Square** is the default; the others (Soft Square, Warm Sine, Organ, Sawtooth) are "reimaginings" of Mockingboard sound. See [Mockingboard](Cards_Mockingboard.md).
 
-**Apple Keys** chooses the host keys for Open Apple and Closed Apple. Available whether or not a machine is running. See [Using a Keyboard](KeyboardShortcuts.md).
+**Keyboard** lets you choose the host keys for Open Apple and Closed Apple. These layouts are available even when no machine is running. **Delete as Backspace** is available only while emulating an Apple IIe model. It makes Backspace act like Left Arrow. On a IIgs, **Show IIgs Keyboard** opens a clickable keyboard that follows the language selected in the IIgs Control Panel. See [Using a Keyboard](KeyboardShortcuts.md).
 
 **Debug → CPU Trace** enables or disables CPU instruction trace recording into the ring buffer (on by default). Toggling it here updates the live machine (if running) and saves the default in `system_settings.toml` (`debug.cpu_trace`). You can still toggle tracing temporarily inside the debugger window with **T**.
 
@@ -125,6 +131,10 @@ Drive seek/activity sounds play in stereo (drive 1 toward the left, drive 2 towa
     * Monochrome - Green
     * Monochrome - Amber
     * Monochrome - White
+  * Adjust Picture…
+  * Card Monitor
+    * Primary
+    * Separate
   * Scaling
     * Smooth
     * Sharp
@@ -141,6 +151,10 @@ Drive seek/activity sounds play in stereo (drive 1 toward the left, drive 2 towa
 Both are useful when recording video and you want a clean picture. Preferences are remembered in app settings.
 
 **GS Composite** (IIgs only) shows IIgs RGB through a composite encoder, like a real GS on an AppleColor composite monitor. **F2** skips it on II / //e. See [Displays](Displays.md).
+
+**Adjust Picture…** changes size and position on every monitor and hue and saturation on composite monitors. GSSquared remembers the settings.
+
+**Card Monitor** puts Videx or Video Overlay Card output in the main window (**Primary**) or a [second window](Displays.md#two-monitors) (**Separate**).
 
 **Scaling → Smooth / Sharp** is how Apple II dots are upscaled to the window (**F5** toggles). Smooth is a little more analog; Sharp is square pixels.
 
@@ -165,6 +179,9 @@ Menu items for Save Trace / Load Symbols / Save Symbols are planned; use monitor
 ### Docs
   * Check For Updates
   * Online Documentation
+  * Find Apple II Software
   * Donate
+
+**Find Apple II Software** opens [arQyv](https://arqyv.net) in your browser. See [Playing a Collection title](Arqyv.md).
 
 **Check For Updates** opens the gssquared.net updates page for this version, build, and platform so you can download a newer package. **Online Documentation** opens the GSSquared user docs in your browser. **Donate** opens the project donation page. If a newer desktop release is available, System Select may also show **Click to get new version** under + New / Launch / Edit... — same HTML page.

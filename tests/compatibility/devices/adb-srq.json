@@ -1,0 +1,25 @@
+{
+  "id": "adb-srq",
+  "suite": "peripherals",
+  "version": "1",
+  "scoring": "1",
+  "tags": [
+    "informational",
+    "adb"
+  ],
+  "platforms": [
+    5,
+    6
+  ],
+  "timeout": 120,
+  "completion": "ADBTEST keyboard SRQ table and return to BASIC",
+  "inputs": {
+    "boot": {
+      "path": "gssquared/tests/accuracy/adbtest/adbtest.po",
+      "sha256": "b8f2d6227ed95c9e7ba644b23bfcdffb4ce973bd1bcc5f70600486dc7ade2831",
+      "writable": false
+    }
+  },
+  "checks": {},
+  "capture_only": true
+}

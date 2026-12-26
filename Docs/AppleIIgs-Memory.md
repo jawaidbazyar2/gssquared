@@ -104,16 +104,11 @@ At least this only does the odd banks. But clearly is a hack for one piece of so
 
 ### 3-0: Slot 7-4 disk motor-on detect
 
-The motor on detect watches for reads/writes to C0x8 and C0x9. If the bit here is on, and the corresponding slot is marked as "enabled" (by tracking the C0x8 and C0x9 addresses), 
+The FPI watches reads and writes to the motor switches before passing the access to the Mega II. Bits 0–3 of $C036 mask the four slot latches. Each $C0x9 access sets a latch and $C0x8 clears it, with x = C, D, E, F for slots 4–7 respectively. Reset clears all four latches.
 
-So, we can regsister those addresses (double register) and modify the system speed accordingly. system speed selected needs to be AND gated:
+The CPU runs slow when bit 7 is clear or any enabled latch is set. Changing the mask immediately reevaluates the latched state. Reading $C036 returns the programmed value. For example, with $C036 = $84, access to $C0E9 selects slow execution until $C0E8, including when $C031 selects a 3.5-inch drive. The IWM can keep /ENBL asserted after $C0E8 while the processor resumes fast execution.
 
-speed = !cpuspeed & !slot7enable & !slot6enable
-speed=0 is 1.0, speed=1 is "fast" (whatever that is right now)
-
-
-The CYA (Speed) reg is cleared to zeros on reset or power up
-
+See [Apple IIgs Hardware Reference, Table 2-2](https://downloads.reactivemicro.com/Apple%20II%20Items/Documentation/Manuals/IIgs/IIgs%20Hardware%20Reference.pdf#page=24).
 
 ## $C029 - newvideo register
 
@@ -223,7 +218,7 @@ either LC bank, exactly as it does in `$E0`. Together with the LC bank 1 `$D000`
 image and write protection, that is the full "LC arrangement must still be
 respected" requirement noted above. GSSquared returned `CC CC 6F 6F 4C CC` before
 this was implemented in `bank_e1_read` / `bank_e1_write`; see tests 41-46 in
-`apps/iigsmmutest/tests.hpp`.
+`tests/harnesses/iigsmmutest/tests.hpp`.
 
 Still unmeasured: whether the FPI serves that ROM read as a fast cycle. Our `$E1`
 handlers keep `CYCLE_TYPE_SYNC` for it, unlike banks `$00`/`$01` where
@@ -246,7 +241,7 @@ address+bank pattern and compares them back in the same order, so bank `$E1` is
 written first and `$E0`'s stale-aux writes clobbered it before the compare:
 `04E1E000` before the `$E1` LC decode above was implemented, `04E1D000` after, since
 that moved which address collides first. Regression test 47 in
-`apps/iigsmmutest/tests.hpp`.
+`tests/harnesses/iigsmmutest/tests.hpp`.
 
 Note the diagnostic inhibits all shadowing (`$C035 = $7F`) while it runs, so its own
 `LDA $C08B` with DB=0 reads bank `$00` RAM rather than the softswitch - the LC

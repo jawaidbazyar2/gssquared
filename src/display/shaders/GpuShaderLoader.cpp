@@ -1,6 +1,7 @@
 #include "display/shaders/GpuShaderLoader.hpp"
 
 #include "gs2.hpp"
+#include "paths.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -23,8 +24,7 @@ bool resolve_resource_path(const char *relative_path, const char *log_tag,
         return false;
     }
 
-    full_path = gs2_app_values.base_path;
-    full_path.append(relative_path);
+    full_path = Paths::resource(relative_path);
 
     if (!std::filesystem::exists(full_path)) {
         fprintf(stderr, "%s: file not found: %s\n", log_tag, full_path.c_str());

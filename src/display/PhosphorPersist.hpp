@@ -1,14 +1,15 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include "devices/displaypp/frame/Frames.hpp"
 
-// Monochrome phosphor persistence: a 910x263 history texture that is faded by
+// Monochrome phosphor persistence: a frame-sized history texture that is faded by
 // k each frame, then max-blended with the newly decoded frame. All work is
 // render-target draws; nothing is read back to the CPU.
 class PhosphorPersist {
 public:
-    static constexpr int WIDTH = 910;
-    static constexpr int HEIGHT = 263;
+    static constexpr int WIDTH = FrameVSG::max_width();
+    static constexpr int HEIGHT = FrameVSG::max_height();
 
     bool init(SDL_Renderer *renderer);
     void shutdown();

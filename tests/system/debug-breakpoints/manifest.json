@@ -1,0 +1,60 @@
+{
+  "id": "debug-breakpoints",
+  "suite": "debug",
+  "version": "1",
+  "scoring": "1",
+  "tags": [
+    "protocol",
+    "system"
+  ],
+  "platforms": [
+    3,
+    5,
+    6
+  ],
+  "timeout": 90,
+  "completion": "Record all breakpoints checks followed by clean QUIT",
+  "inputs": {
+    "example": {
+      "path": "../../../clients/python/examples/test_breakpoints.py",
+      "sha256": "28e0cc5221ceea846681c0f999cbf1c2cbb02381259854b37a5939e27a28827c"
+    }
+  },
+  "checks": {
+    "pause_continue": {
+      "description": "Pause and continue with timing fields",
+      "expected": true,
+      "source": "clients/python/examples/test_breakpoints.py"
+    },
+    "raster_bp": {
+      "description": "Raster coordinate bounds, ignore count, enable and one-shot",
+      "expected": true,
+      "source": "clients/python/examples/test_breakpoints.py"
+    },
+    "exec_bp": {
+      "description": "Execution breakpoint at the paused PC",
+      "expected": true,
+      "source": "clients/python/examples/test_breakpoints.py"
+    },
+    "step_into": {
+      "description": "Single step, advancing clock and trace entries",
+      "expected": true,
+      "source": "clients/python/examples/test_breakpoints.py"
+    },
+    "reset_keeps_bps": {
+      "description": "Breakpoints persist through warm reset",
+      "expected": true,
+      "source": "clients/python/examples/test_breakpoints.py"
+    },
+    "cap": {
+      "description": "Breakpoint table supports exactly 256 entries",
+      "expected": true,
+      "source": "clients/python/examples/test_breakpoints.py"
+    },
+    "speaker": {
+      "description": "Guest LDA $C030 triggers the I/O breakpoint before execution reaches $0804",
+      "source": "DebugProtocol.md BP_KIND_IO and a 65C02 speaker softswitch read",
+      "expected": true
+    }
+  }
+}

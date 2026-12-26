@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 
@@ -39,7 +40,7 @@ struct BMPHeader {
     // Constructor for 24bpp BMP
     BMPHeader(int32_t width, int32_t height) {
         // Calculate row size (padded to 4-byte boundary)
-        int32_t rowSize = ((width * 3 + 3) / 4) * 4; // the formats we'll have will all be multiple of 4 with no padding
+        int32_t rowSize = ((width * 3 + 3) / 4) * 4;
         int32_t imageSize = rowSize * abs(height);
         
         // File Header
@@ -71,10 +72,12 @@ struct ClipboardImage {
     BMPHeader *header = nullptr;
 
     uint8_t *clip_buffer = nullptr;
-
+    size_t clip_buffer_size = 0;
 
     ClipboardImage();
     ~ClipboardImage();
-    void Clip(SDL_Surface *surface);
+    // Encode surface as 24bpp BMP. Apple Mega II passes double_scanlines;
+    // VGA/Videx-style frames do not.
+    void Clip(SDL_Surface *surface, bool double_scanlines);
 };
 

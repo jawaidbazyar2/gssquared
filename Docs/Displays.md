@@ -22,10 +22,9 @@ In the Control Panel, there are buttons to change the display engine — NTSC, R
 
 Display engine can be selected by menu, from the Control Panel, from the hover Display picker (Composite / RGB / mono), or by pressing **F2** to cycle through the engines.
 
-NTSC and GS Composite have additional controls for Hue (Color) and Saturation, just like real composite monitors.
+NTSC and GS Composite have additional controls for Hue (Color) and Saturation, just like real composite monitors. Horizontal and vertical size and position are also adjustable, on every display engine.
 
-Hue is adjusted with the keypad Plus and Minus Keys, while holding SHIFT.
-Saturation is adjusted with the keypad Plus and Minus Keys, while holding OPTION / WINDOWS.
+Open **Display → Adjust Picture…** (also on the hover **Display** flyout). Sliders sit on plates over the bezel: Hue and Saturation (Composite / GS Composite only), H/V position and size, **Reset**, and **Close**. Close, Escape, or choosing Adjust Picture again dismisses the overlay. Settings are remembered in app settings.
 
 Reducing Saturation to 0.5 results in colors that are a little more subdued, similar to some other emulators and certain CRT monitors.
 Reducing Saturation to 0 results in a grayscale (not monochrome) display.
@@ -88,13 +87,26 @@ Use full-screen mode to make your classic Apple II games the full size of your m
 
 **F3** toggles between Full-Screen and Windowed modes.
 
+## Two monitors
+
+On desktop, choose **Display → Card Monitor → Separate** to keep the Apple display in the main window and see a slot card's video output alongside it.
+
+* With a [Videx VideoTerm](Cards_Videx.md), the second window shows 80-column text.
+* With a [Video Overlay Card](Cards_VOC.md), the second window shows the card’s output, including any live video mix. The main window shows the normal IIgs screen.
+
+Click the window you want to copy, then choose **Edit → Copy Screen** or press **PrintScreen**. Choose **Display → Card Monitor → Primary** to return to one window.
+
 ## PAL timing
+
+On the IIgs, software can switch between 50 Hz (PAL) and 60 Hz (NTSC) by softswitch. This does not require using `clock` in the IIgs configuration .gs2 file.
 
 II / II+ / IIe configs can use European **PAL** video timing (50 Hz) instead of NTSC. Shipped examples include a PAL //e `.gs2` in `Documents/GSSquared/`. In a hand-written config, set `clock = "pal"` (not valid on IIgs). See [Writing Config Files Manually](ConfigFiles.md).
 
+On the **IIgs**, software selects 50 Hz by setting bit 4 of `$C02B` (LANGSEL), and 60 Hz by clearing it. The 14.31818 MHz clock stays the same. The 50 Hz setting adds 50 lines of vertical blanking (3,250 video cycles) without resizing the picture. The actual rates are about 50.32 and 59.92 Hz.
+
 ## Video fidelity notes
 
-GSSquared runs the CPU in frame-sized chunks, then draws video. Titles that depend on **cycle-accurate mode switches** still work for the usual cases; the [debugger](UsingTheDebugger.md) Video pane can show a cycle-accurate beam view if you need to inspect timing.
+The video scanner records display changes during CPU execution. To inspect mid-scanline mode switches while stepping, enable [Scanner in the debugger’s Trace toolbar](UsingTheDebugger.md#main-window-display-while-stepping).
 
 **Floating-bus** reads (video data appearing on unmapped reads) are implemented so demoscene titles that sample the bus can run. That is an emulator fidelity choice, not a Display menu item.
 

@@ -1,0 +1,14 @@
+{
+  "id": "cycletest",
+  "suite": "cpu",
+  "tags": ["native", "cpu", "accuracy", "timing"],
+  "version": "2",
+  "scoring": "2",
+  "timeout": 120,
+  "completion": "Each processor reports a final mismatch count consistent with its failure lines and exit status",
+  "checks": {
+    "6502": {"description": "6502 cycle mismatches", "source": "main.cpp", "expected": 0, "units": "mismatches"},
+    "65c02": {"description": "65C02 cycle mismatches", "source": "main.cpp", "expected": 0, "units": "mismatches"},
+    "65816": {"description": "65816 cycle mismatches", "source": "main816.cpp", "expected": 0, "units": "mismatches"}
+  }
+}

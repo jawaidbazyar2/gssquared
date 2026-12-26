@@ -60,7 +60,7 @@ public:
      * @param path Path to the image file to load
      * @param target_w Optional target width for scaling (0 for no scaling)
      * @param target_h Optional target height for scaling (0 for no scaling)
-     * @throws std::runtime_error if image loading fails
+     * Check is_valid() before using the atlas.
      */
     AssetAtlas_t(SDL_Renderer *renderer, const char *path, int target_w = 0, int target_h = 0);
 
@@ -68,6 +68,7 @@ public:
      * @brief Destroys the asset atlas and frees associated resources.
      */
     ~AssetAtlas_t();
+    bool is_valid() const { return image != nullptr; }
 
     /**
      * @brief Sets the element rectangles for the atlas.
