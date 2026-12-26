@@ -381,6 +381,9 @@ class ADB_Keyboard : public ADB_Device
             * Bit 12: Reserved, must be 0.
             * Bit 11-8: Device address.
             * Bit 7-0: Device handler. */
+        sdl_to_adb_key_map[SDL_SCANCODE_NUMLOCKCLEAR] = ADB_KEYPAD_CLEAR;
+        sdl_to_adb_key_map[SDL_SCANCODE_KP_CLEAR] = ADB_KEYPAD_CLEAR;
+        sdl_to_adb_key_map[SDL_SCANCODE_CLEAR] = ADB_KEYPAD_CLEAR;
         sdl_to_adb_key_map[KEY_RESET&(SDL_SCANCODE_COUNT-1)] = ADB_POWER;
         // ISO <> key (HID 0x64). Distinct from GRAVE (pos 1,1 → @/# on French).
         sdl_to_adb_key_map[SDL_SCANCODE_NONUSBACKSLASH] = ADB_ISO_102;

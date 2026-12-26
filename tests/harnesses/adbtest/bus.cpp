@@ -504,6 +504,65 @@ static void host_input(const std::vector<uint8_t> &rom) {
     CHECK(read_key() == 0xe1);
 }
 
+// Exercise the ROM 03 shortcuts through SDL scancodes and guest-visible registers.
+static void accessibility(const std::vector<uint8_t> &rom) {
+    ADBFirmware f;
+    ADBFirmwareInput input(f);
+    CHECK(f.load(rom.data(), rom.size(), 0));
+    uint64_t t = 2200000 * 16;
+    f.sync(t);
+    // ROM 03 Sync includes the Mouse Keys speed and acceleration settings.
+    for (int byte : {7, 0, 0x32, 0, 0x25, 0x20, 0x26, 0x2d, 0x2d}) {
+        f.write(0xc026, byte, t);
+        for (int i = 0; i < 2000 && (f.read(0xc027, t) & 1); ++i) t += 912;
+        CHECK(!(f.read(0xc027, t) & 1));
+    }
+    auto frames = [&](int count) {
+        while (count--) {
+            input.frame();
+            f.set_vbl(true, t += 45800);
+            f.set_vbl(false, t += 193144);
+        }
+    };
+    frames(40);
+    f.read(0xc024, t);
+    f.read(0xc024, t);
+    auto key = [&](SDL_Scancode scan, bool down) {
+        SDL_Event event{};
+        event.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        event.key.scancode = scan;
+        input.key_event(event);
+        frames(5);
+    };
+    auto tap = [&](SDL_Scancode scan) {
+        key(scan, true);
+        key(scan, false);
+    };
+
+    for (int i = 0; i < 5; ++i) tap(SDL_SCANCODE_LSHIFT);
+    tap(SDL_SCANCODE_LSHIFT);
+    CHECK(f.read(0xc025, t) & 1);
+    for (int expected : {0xc1, 0xe1}) {
+        tap(SDL_SCANCODE_A);
+        CHECK(f.read(0xc000, t) == expected);
+        f.read(0xc010, t);
+    }
+    for (int i = 0; i < 5; ++i) tap(SDL_SCANCODE_LSHIFT);
+    tap(SDL_SCANCODE_LSHIFT);
+    CHECK(!(f.read(0xc025, t) & 1));
+
+    auto apple = (open_apple_mod() & SDL_KMOD_LGUI) ? SDL_SCANCODE_LGUI : SDL_SCANCODE_LALT;
+    key(SDL_SCANCODE_LSHIFT, true);
+    key(apple, true);
+    tap(SDL_SCANCODE_NUMLOCKCLEAR);
+    key(apple, false);
+    key(SDL_SCANCODE_LSHIFT, false);
+    tap(SDL_SCANCODE_KP_6);
+    CHECK((f.read(0xc027, t) & 0x88) == 0x80);
+    CHECK(f.read(0xc024, t) == 0x81);
+    CHECK(f.read(0xc024, t) == 0x80);
+}
+
 int main(int argc, char **argv) {
     synthetic();
     wiring();
@@ -511,6 +570,7 @@ int main(int argc, char **argv) {
     std::ifstream input(argv[1], std::ios::binary);
     std::vector<uint8_t> rom(std::istreambuf_iterator<char>(input), {});
     for (unsigned quantum : {16, 113, 912}) srq_reset(rom, quantum);
+    if (rom.size() == 4096) accessibility(rom);
     host_input(rom);
     control_reset(rom);
     auto attached = responses(rom, 912);
