@@ -681,11 +681,12 @@ SDL_FRect OSD::panel_rect() const {
     if (width <= 0 || height <= 0) return {0, 0, (float)window_w, (float)window_h};
     const float scale = std::min({1.0f, (float)width / window_w, (float)height / window_h});
     SDL_FRect panel = {0, 0, window_w * scale, window_h * scale};
-    // In a tall window the menu bar is not at the top. Put the panel's empty top
-    // strip behind it.
+    // The menu bar is above the picture, or on its top edge when there is no room
+    // above. Start the panel below the bar; its top 50 points are empty.
     if (const float menu = menuBarHeight(); menu > 0) {
         const float picture_y = computer->video_system->target_rect_in_window_points().y;
-        panel.y = std::max(0.0f, std::min(picture_y - menu, height - panel.h));
+        const float menu_bottom = picture_y >= menu ? picture_y : picture_y + menu;
+        panel.y = std::max(0.0f, std::min(menu_bottom - 50 * scale, height - panel.h));
     }
     return panel;
 }
@@ -743,11 +744,6 @@ void OSD::render() {
 
         /* ----- */
 
-        SDL_FRect cpTargetRect = panel_rect();
-        const float slide = slidePosition * cpTargetRect.w / window_w;
-        cpTargetRect.x += slide;
-        cpTargetRect.w += slide;
-
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 
         system_badge->render();
@@ -772,6 +768,12 @@ void OSD::render() {
         }
 
         SDL_SetRenderTarget(renderer, nullptr);
+
+        // panel_rect() needs the window as the render target.
+        SDL_FRect cpTargetRect = panel_rect();
+        const float slide = slidePosition * cpTargetRect.w / window_w;
+        cpTargetRect.x += slide;
+        cpTargetRect.w += slide;
 
         // now render the cpTexture into window
         SDL_RenderTexture(renderer, cpTexture, NULL, &cpTargetRect);
