@@ -82,9 +82,9 @@ From [Documentation.md](Documentation.md), [Woz.md](Woz.md), [IWM.md](IWM.md), [
 - [X] Disk II: schedule true motor-off with a timer (sometimes stays on)
 - [X] If no drive enabled, deactivate phases / Q6 / Q7 logic; clear on reset
 - [ ] IWM: when booting ProDOS 8 with 3.5 already inserted, Copy II Plus may not see the disk until eject/reinsert
-- [ ] IWM 5.25: make `motor_on` follow enable explicitly
+- [-] IWM 5.25: make `motor_on` follow enable explicitly
 - [ ] Gate `fast_forward` on `motor_on` (current `lss_disk_spinning`/enable check wrong for 3.5)
-- [ ] Implement Disk Speed register
+- [X] Implement Disk Speed register
 - [X] Multi-volume hard drive support
 - [X] Quarter / half track support (Locksmith nibble copy / some utils)
 - [ ] DiskII volume byte from DOS 3.3 VTOC when formatting image
@@ -105,7 +105,7 @@ From [Documentation.md](Documentation.md), [Woz.md](Woz.md), [IWM.md](IWM.md), [
 
 From [DevelopLog.md](DevelopLog.md), [AppleIIgs.md](AppleIIgs.md), [CompatibilityGS.md](CompatibilityGS.md), [UserInterface.md](UserInterface.md):
 
-- [ ] Aspect ratio correction in VPP; correct defaults / window sizes
+- [-] Aspect ratio correction in VPP; correct defaults / window sizes
 - [ ] Hot key for II-friendly vs GS-friendly window size toggles
 - [ ] Disable invalid mixed modes (e.g. no 40-col text in double graphics)
 - [X] Split GR/text in Ludicrous Speed should be color/NTSC, not mono
@@ -113,9 +113,9 @@ From [DevelopLog.md](DevelopLog.md), [AppleIIgs.md](AppleIIgs.md), [Compatibilit
 - [-] Mid-line text→hires transitions (Crazy Cycles-style) need correct monochrome bit emission
 - [X] Make SHR work again in composite (made the special GS composite)
 - [X] Mono DHGR / graphics when `$C05E` active (incl. HIRES_NODELAY)
-- [ ] IIe/65816: missing composite SHR; ctrl-reset should reset video registers based on scanner, not platform
-- [ ] PAL //e broken (needs more scanlines; garbage/overrun)
-- [ ] Implement PAL timing on GS; re-run irqtest
+- [X] IIe/65816: missing composite SHR; ctrl-reset should reset video registers based on scanner, not platform
+- [X] PAL //e broken (needs more scanlines; garbage/overrun)
+- [X] Implement PAL timing on GS; re-run irqtest
 - [ ] Test RGB monitor colors
 - [ ] Profile IIgs RGB TEXT40 and TEXT80 against full-screen GR and HGR with mixed mode off. Measure `generate_frame()` separately from total frame time.
 - [ ] Benchmark a 128-entry glyph-row expansion table in `VideoScanGenerator_RGB` to avoid seven conditional foreground/background lookups per character. Verify identical pixels for both text widths, flash, inverse, and alternate characters.
@@ -163,7 +163,7 @@ From [ADB.md](ADB.md), [UserInterface.md](UserInterface.md), [Networking.md](Net
 - [-] Alien Typhoon / similar: paddle jitter when stick centered
 - [ ] Gauntlet (GS): joystick won't go right/down (timing?)
 - [ ] SNESMAX gamepad support (Donkey Kong mentions it)
-- [ ] Write ADB test cases for recent learnings
+- [-] Write ADB test cases for recent learnings
 - [ ] Add reset down/up distinction to OSD HOVER RESET button
 - [ ] Right-click accelerate: restore clock correctly if GS changed speed mid-accel (`NClock` feature)
 
@@ -353,7 +353,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
 [x] IIgs other foreign language keyboard layouts ([mapping and tests](KeyboardShortcuts.md#apple-iigs-adb))
 
-[ ] IIgs ADB - emulate the microcontroller itself
+[X] IIgs ADB - emulate the microcontroller itself
 
 [ ] Midi Support for IIe and IIgs
 
