@@ -73,7 +73,7 @@ void SecondSightDisplay::release(Texture &texture) {
 // switching renderers because each texture has its own retained pixels.
 // refresh requires ownership of stopped Oak state. Otherwise return the last
 // shown texture without reading the card. Null means no drawable texture.
-SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &texture, bool refresh, SDL_FPoint shown) {
+SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &texture, bool refresh, const SDL_FRect &area) {
     // Retained SDL textures are host-owned. Reusing one must not inspect Oak,
     // including its dimensions, current field or dirty-line bookkeeping.
     if (!refresh) return texture.shown;
@@ -180,8 +180,8 @@ SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &te
     // changed row arrives.
     bool gpu = false;
     if (on_lcd) {
-        if (texture.panel.configure(texture.crt.width(), texture.crt.height(), int(std::lround(shown.x)),
-                int(std::lround(shown.y)))) {
+        const SDL_FRect content = picture_rect(area, texture.aspect);
+        if (texture.panel.configure(texture.crt.width(), texture.crt.height(), int(content.w), int(content.h))) {
             texture.lcd_tables = 0;
             full = true;
         }
@@ -336,9 +336,8 @@ bool SecondSightDisplay::render(bool force_full_frame) {
 #endif
     // Only card pixels go in this monitor, even before its firmware sets a mode.
     card_content = {};
-    if (auto *picture = prepare_texture(out.renderer, texture, refresh, {area.w, area.h})) {
-        // An LCD panel shows its picture at its own aspect, with black edges.
-        card_content = texture.aspect > 0 ? frame_rect(area, texture.aspect) : area;
+    if (auto *picture = prepare_texture(out.renderer, texture, refresh, area)) {
+        card_content = picture_rect(area, texture.aspect);
         const SDL_FRect source = {0, 0, float(texture.width), float(texture.height)};
         SDL_RenderTexture(out.renderer, picture, &source, &card_content);
         if (!beside) {

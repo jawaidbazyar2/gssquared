@@ -18,6 +18,7 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include <cmath>
 #include <memory>
 #include <string>
 #include "oti087.hpp"
@@ -50,6 +51,14 @@ public:
         float w = target.w, h = w / aspect;
         if (h > target.h) { h = target.h; w = h * aspect; }
         return {target.x + (target.w - w) * 0.5f, target.y + (target.h - h) * 0.5f, w, h};
+    }
+    // Where the monitor shows its picture: an LCD panel at its own aspect with
+    // black edges, on whole pixels so that its scaled picture is not filtered
+    // again; any other monitor (aspect 0) in the whole area.
+    static SDL_FRect picture_rect(const SDL_FRect &area, float aspect) {
+        if (aspect <= 0) return area;
+        const SDL_FRect fit = frame_rect(area, aspect);
+        return {std::round(fit.x), std::round(fit.y), std::round(fit.w), std::round(fit.h)};
     }
 
 private:
@@ -130,6 +139,6 @@ private:
     bool handle_mouse(const SDL_Event &event);
     void release(Texture &texture);
     // Update texture for dest; return it or null if geometry/upload/allocation fails.
-    // shown is the size in output pixels of the 4:3 area an LCD panel fills.
-    SDL_Texture *prepare_texture(SDL_Renderer *dest, Texture &texture, bool refresh, SDL_FPoint shown);
+    // area is the monitor's area in output pixels.
+    SDL_Texture *prepare_texture(SDL_Renderer *dest, Texture &texture, bool refresh, const SDL_FRect &area);
 };
