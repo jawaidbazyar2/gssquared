@@ -27,8 +27,8 @@ back into the application at appropriate times. On macOS, SDL can integrate with
 the native run loop so that iteration callbacks continue to fire even during
 modal operations like resize and menu tracking.
 
-The `apps/adbtest` project already uses this paradigm successfully, including a
-macOS `MenuTrackingHelper` (`apps/adbtest/menu.mm`) that fires `SDL_AppIterate`
+The `tests/harnesses/adbtest` project already uses this paradigm successfully, including a
+macOS `MenuTrackingHelper` (`tests/harnesses/adbtest/menu.mm`) that fires `SDL_AppIterate`
 via an `NSTimer` during menu tracking.
 
 ---
@@ -424,7 +424,7 @@ instead, each `SDL_AppIterate` call renders one frame and checks
 **Challenge:** When a macOS menu is pulled down, the Cocoa run loop enters
 a modal tracking mode that blocks SDL's normal event pump.
 
-**Solution:** This is already solved in `apps/adbtest/menu.mm` with
+**Solution:** This is already solved in `tests/harnesses/adbtest/menu.mm` with
 `MenuTrackingHelper`. The helper registers for `NSMenuDidBeginTrackingNotification`
 and fires an `NSTimer` at 60 Hz that calls `SDL_AppIterate` directly during menu
 tracking. The same pattern applies directly to the main app. The existing
@@ -542,7 +542,7 @@ to detect when a selection is made.
 ### Phase 6: macOS Menu and Resize Fixes
 
 1. Extend `src/platform-specific/macos/menu.mm` with the `MenuTrackingHelper`
-   class from `apps/adbtest/menu.mm`.
+   class from `tests/harnesses/adbtest/menu.mm`.
 
 2. Add `setMenuTrackingCallback(SDL_AppIterate, appstate)` in `SDL_AppInit`.
 
@@ -597,7 +597,7 @@ functions are just invoked from `SDL_AppIterate` instead of from within a
 
 ## Relationship to Existing Code
 
-The `apps/adbtest` project serves as a working proof-of-concept. It already:
+The `tests/harnesses/adbtest` project serves as a working proof-of-concept. It already:
 
 - Uses `SDL_MAIN_USE_CALLBACKS` with all four callback functions
 - Has the `MenuTrackingHelper` NSTimer pattern for menu tracking

@@ -1,214 +1,240 @@
 #pragma once
 
-#include <cstdint>
+#include <iterator>
+#include <string_view>
+#include <SDL3/SDL_scancode.h>
+#include "ADB_Keycodes.hpp"
 
-// IIgs French character set (display language French): accented glyphs occupy
-// remapped 7-bit ASCII slots (not Mac Roman). From CHR$ dump of French charset:
-//   35 £   64 à   91 °   92 ç   93 §   123 é   124 ù   125 è   126 ¨
-constexpr uint8_t ADB_FR_POUND      = 35;  // £ (US #)
-constexpr uint8_t ADB_FR_A_GRAVE    = 64;  // à (US @)
-constexpr uint8_t ADB_FR_DEGREE     = 91;  // ° (US [)
-constexpr uint8_t ADB_FR_C_CEDILLA  = 92;  // ç (US \)
-constexpr uint8_t ADB_FR_SECTION    = 93;  // § (US ])
-constexpr uint8_t ADB_FR_E_ACUTE    = 123; // é (US {)
-constexpr uint8_t ADB_FR_U_GRAVE    = 124; // ù (US |)
-constexpr uint8_t ADB_FR_E_GRAVE    = 125; // è (US })
-constexpr uint8_t ADB_FR_DIAERESIS  = 126; // ¨ (US ~)
+namespace adb_ascii {
 
-const uint8_t adb_ascii_us[256] = {
-// Letters (home row order roughly)
-    'a', // ADB_A = 0x00,
-    's', //ADB_S = 0x01,
-    'd', //ADB_D = 0x02,
-    'f', //ADB_F = 0x03,
-    'h', //ADB_H = 0x04,
-    'g', //ADB_G = 0x05,
-    'z', //ADB_Z = 0x06,
-    'x', //ADB_X = 0x07,
-    'c', //ADB_C = 0x08,
-    'v', //ADB_V = 0x09,
-    '<', // ADB_ISO_102 = 0x0A (HID 0x64; unused on ANSI)
-    'b', //ADB_B = 0x0B,
-    'q', //ADB_Q = 0x0C,
-    'w', //ADB_W = 0x0D,
-    'e', //ADB_E = 0x0E,
-    'r', //ADB_R = 0x0F,
-    'y', //ADB_Y = 0x10,
-    't', //ADB_T = 0x11,
-    // Numbers
-    '1', //ADB_1 = 0x12,
-    '2', //ADB_2 = 0x13,
-    '3', //ADB_3 = 0x14,
-    '4', //ADB_4 = 0x15,
-    '6', //ADB_6 = 0x16,
-    '5', //ADB_5 = 0x17,
-    '=', //ADB_EQUAL = 0x18,
-    '9', //ADB_9 = 0x19,
-    '7', //ADB_7 = 0x1A,
-    '-', //ADB_MINUS = 0x1B,
-    '8', //ADB_8 = 0x1C,
-    '0', //ADB_0 = 0x1D,
-    // More punctuation and letters
-    ']', //ADB_RIGHT_BRACKET = 0x1E,
-    'o', //ADB_O = 0x1F,
-    'u', //ADB_U = 0x20,
-    '[', //ADB_LEFT_BRACKET = 0x21,
-    'i', //ADB_I = 0x22,
-    'p', //ADB_P = 0x23,
-    0x0D, //ADB_RETURN = 0x24,
-    'l', //ADB_L = 0x25,
-    'j', //ADB_J = 0x26,
-    '\'', //ADB_QUOTE = 0x27,
-    'k', //ADB_K = 0x28,
-    ';', //ADB_SEMICOLON = 0x29,
-    '\\', // ADB_BACKSLASH = 0x2A, no
-    ',', //ADB_COMMA = 0x2B,
-    '/', //ADB_SLASH = 0x2C,
-    'n', //ADB_N = 0x2D,
-    'm', //ADB_M = 0x2E,
-    '.', //ADB_PERIOD = 0x2F,
-    // Special keys
-    0x09, //ADB_TAB = 0x30,
-    ' ', //ADB_SPACE = 0x31,
-    '`', //ADB_GRAVE = 0x32,  // ` / ~
-    0x7F, //ADB_DELETE = 0x33,
-    0x00, // 0x34 unused
-    0x1B, //ADB_ESCAPE = 0x35,
-    0x00, //ADB_CONTROL = 0x36,
-    0x00, //ADB_COMMAND = 0x37,
-    0x00, //ADB_LEFT_SHIFT = 0x38,
-    0x00, //ADB_CAPS_LOCK = 0x39,
-    0x00, //ADB_OPTION = 0x3A,
-    0x08, //ADB_LEFT_ARROW = 0x3B,
-    0x15, //ADB_RIGHT_ARROW = 0x3C,
-    0x0A, //ADB_DOWN_ARROW = 0x3D,
-    0x0B, //ADB_UP_ARROW = 0x3E,
-    0xFF, // 0x3F unused
-    0xFF, // 0x40 unused
-    '.', // ADB_KEYPAD_PERIOD = 0x41,
-    0xFF, // 0x42 unused
-    '*', //ADB_KEYPAD_MULTIPLY = 0x43,
-    0xFF, // 0x44
-    '+', // ADB_KEYPAD_PLUS = 0x45,
-    0xFF, // 0x46
-    0xFF, // 0x47
-    0xFF, // 0x48
-    0xFF, // 0x49
-    0xFF, // 0x4A,
-    '/', // ADB_KEYPAD_DIVIDE = 0x4B,
-    0x0D, // ADB_KEYPAD_ENTER = 0x4C,
-    0xFF, // 0x4D
-    '-', // ADB_KEYPAD_MINUS = 0x4E,
-    0xFF, // 0x4F
-    0xFF, // 0x50
-    '=', // ADB_KEYPAD_EQUAL = 0x51,
-    '0', // ADB_KEYPAD_0 = 0x52,
-    '1', // ADB_KEYPAD_1 = 0x53,
-    '2', // ADB_KEYPAD_2 = 0x54,
-    '3', // ADB_KEYPAD_3 = 0x55,
-    '4', // ADB_KEYPAD_4 = 0x56,
-    '5', // ADB_KEYPAD_5 = 0x57,
-    '6', // ADB_KEYPAD_6 = 0x58,
-    '7', // ADB_KEYPAD_7 = 0x59,
-    0xFF, // 0x5A
-    '8', // ADB_KEYPAD_8 = 0x5B,
-    '9', // ADB_KEYPAD_9 = 0x5C,
+// Physical positions in typing order. The two keys flanking the original
+// space bar are represented by grave and backslash on modern keyboards.
+inline constexpr uint8_t positions[] = {
+    ADB_GRAVE, ADB_1, ADB_2, ADB_3, ADB_4, ADB_5, ADB_6, ADB_7, ADB_8, ADB_9, ADB_0, ADB_MINUS, ADB_EQUAL,
+    ADB_Q, ADB_W, ADB_E, ADB_R, ADB_T, ADB_Y, ADB_U, ADB_I, ADB_O, ADB_P, ADB_LEFT_BRACKET, ADB_RIGHT_BRACKET, ADB_BACKSLASH,
+    ADB_A, ADB_S, ADB_D, ADB_F, ADB_G, ADB_H, ADB_J, ADB_K, ADB_L, ADB_SEMICOLON, ADB_QUOTE,
+    ADB_Z, ADB_X, ADB_C, ADB_V, ADB_B, ADB_N, ADB_M, ADB_COMMA, ADB_PERIOD, ADB_SLASH
 };
 
-// French AZERTY (IIgs Figure B-4). Same ADB keycode indices as US; unshifted glyphs.
-const uint8_t adb_ascii_fr[256] = {
-    'q', // ADB_A = 0x00 (US A position → French Q)
-    's', // ADB_S = 0x01,
-    'd', // ADB_D = 0x02,
-    'f', // ADB_F = 0x03,
-    'h', // ADB_H = 0x04,
-    'g', // ADB_G = 0x05,
-    'w', // ADB_Z = 0x06 (US Z position → French W)
-    'x', // ADB_X = 0x07,
-    'c', // ADB_C = 0x08,
-    'v', // ADB_V = 0x09,
-    '<', // ADB_ISO_102 = 0x0A (HID 0x64 → < / >)
-    'b', // ADB_B = 0x0B,
-    'a', // ADB_Q = 0x0C (US Q position → French A)
-    'z', // ADB_W = 0x0D (US W position → French Z)
-    'e', // ADB_E = 0x0E,
-    'r', // ADB_R = 0x0F,
-    'y', // ADB_Y = 0x10,
-    't', // ADB_T = 0x11,
-    // Number row (unshifted symbols; digits via Shift)
-    '&', // ADB_1 = 0x12,
-    ADB_FR_E_ACUTE, // ADB_2 = 0x13, é
-    '"', // ADB_3 = 0x14,
-    '\'', // ADB_4 = 0x15,
-    ADB_FR_SECTION, // ADB_6 = 0x16, §
-    '(', // ADB_5 = 0x17,
-    '-', // ADB_EQUAL = 0x18, - / _
-    ADB_FR_C_CEDILLA, // ADB_9 = 0x19, ç
-    ADB_FR_E_GRAVE, // ADB_7 = 0x1A, è
-    ')', // ADB_MINUS = 0x1B, ) / °
-    '!', // ADB_8 = 0x1C,
-    ADB_FR_A_GRAVE, // ADB_0 = 0x1D, à
-    '$', // ADB_RIGHT_BRACKET = 0x1E, $ / *
-    'o', // ADB_O = 0x1F,
-    'u', // ADB_U = 0x20,
-    '^', // ADB_LEFT_BRACKET = 0x21, ^ / ¨
-    'i', // ADB_I = 0x22,
-    'p', // ADB_P = 0x23,
-    0x0D, // ADB_RETURN = 0x24,
-    'l', // ADB_L = 0x25,
-    'j', // ADB_J = 0x26,
-    ADB_FR_U_GRAVE, // ADB_QUOTE = 0x27, ù / %
-    'k', // ADB_K = 0x28,
-    'm', // ADB_SEMICOLON = 0x29,
-    '`', // ADB_BACKSLASH = 0x2A, ` / £
-    ';', // ADB_COMMA = 0x2B,
-    '=', // ADB_SLASH = 0x2C, = / +
-    'n', // ADB_N = 0x2D,
-    ',', // ADB_M = 0x2E, , / ?
-    ':', // ADB_PERIOD = 0x2F, : / /
-    0x09, // ADB_TAB = 0x30,
-    ' ', // ADB_SPACE = 0x31,
-    '@', // ADB_GRAVE = 0x32, host pos 1,1 → @ / #
-    0x7F, // ADB_DELETE = 0x33,
-    0x00, // 0x34 unused
-    0x1B, // ADB_ESCAPE = 0x35,
-    0x00, // ADB_CONTROL = 0x36,
-    0x00, // ADB_COMMAND = 0x37,
-    0x00, // ADB_LEFT_SHIFT = 0x38,
-    0x00, // ADB_CAPS_LOCK = 0x39,
-    0x00, // ADB_OPTION = 0x3A,
-    0x08, // ADB_LEFT_ARROW = 0x3B,
-    0x15, // ADB_RIGHT_ARROW = 0x3C,
-    0x0A, // ADB_DOWN_ARROW = 0x3D,
-    0x0B, // ADB_UP_ARROW = 0x3E,
-    0xFF, // 0x3F unused
-    0xFF, // 0x40 unused
-    ',', // ADB_KEYPAD_PERIOD = 0x41 (French keypad uses comma)
-    0xFF, // 0x42 unused
-    '*', // ADB_KEYPAD_MULTIPLY = 0x43,
-    0xFF, // 0x44
-    '+', // ADB_KEYPAD_PLUS = 0x45,
-    0xFF, // 0x46
-    0xFF, // 0x47
-    0xFF, // 0x48
-    0xFF, // 0x49
-    0xFF, // 0x4A,
-    '/', // ADB_KEYPAD_DIVIDE = 0x4B,
-    0x0D, // ADB_KEYPAD_ENTER = 0x4C,
-    0xFF, // 0x4D
-    '-', // ADB_KEYPAD_MINUS = 0x4E,
-    0xFF, // 0x4F
-    0xFF, // 0x50
-    '=', // ADB_KEYPAD_EQUAL = 0x51,
-    '0', // ADB_KEYPAD_0 = 0x52,
-    '1', // ADB_KEYPAD_1 = 0x53,
-    '2', // ADB_KEYPAD_2 = 0x54,
-    '3', // ADB_KEYPAD_3 = 0x55,
-    '4', // ADB_KEYPAD_4 = 0x56,
-    '5', // ADB_KEYPAD_5 = 0x57,
-    '6', // ADB_KEYPAD_6 = 0x58,
-    '7', // ADB_KEYPAD_7 = 0x59,
-    0xFF, // 0x5A
-    '8', // ADB_KEYPAD_8 = 0x5B,
-    '9', // ADB_KEYPAD_9 = 0x5C,
+enum class Keypad { Standard, US, French };
+
+struct Layout {
+    std::string_view plain;
+    std::string_view shift;
+    char decimal;
+    std::string_view iso = "<>";
+    Keypad keypad = Keypad::Standard;
+    bool national_case = true;
 };
+
+// KeyGLU configuration byte 1, low nibble. Appendix B gives the legends.
+// These are 7-bit latch bytes in the corresponding IIgs character set.
+// For example German { | } display as ä ö ü. The UK uses the US bytes
+// with a different glyph for #. French retains the extra host @/# key.
+inline constexpr Layout us = {
+    "`1234567890-=" "qwertyuiop[]\\" "asdfghjkl;'" "zxcvbnm,./",
+    "~!@#$%^&*()_+" "QWERTYUIOP{}|"  "ASDFGHJKL:\"" "ZXCVBNM<>?", '.', "<>", Keypad::US
+};
+inline constexpr Layout layouts[] = {
+    us, {us.plain, us.shift, '.'},
+    { // French
+        "@&{\"'(]}!\\@)-" "azertyuiop^$`" "qsdfghjklm|" "wxcvbn,;:=",
+        "#1234567890[_"  "AZERTYUIOP~*#" "QSDFGHJKLM%" "WXCVBN?./+", ',', "<>", Keypad::French
+    },
+    { // Danish
+        ";1234567890-=" "qwertyuiop}'`" "asdfghjkl{|"  "zxcvbnm,./",
+        ":!@#$%^&*()_+" "QWERTYUIOP]\"~" "ASDFGHJKL[\\" "ZXCVBNM<>?", ','
+    },
+    { // Spanish
+        "<1234567890-=" "qwertyuiop'`~" "asdfghjkl|;"  "zxcvbnm,.}",
+        ">[]#$%/&*()_+" "QWERTYUIOP{^@" "ASDFGHJKL\\:" "ZXCVBNM?!\"", ','
+    },
+    { // Italian QZERTY
+        "<&\"'(\\})#{]-=" "qzertyuiop~$@" "asdfghjklm`" "wxcvbn,;:|",
+        ">1234567890_+"  "QZERTYUIOP^*[" "ASDFGHJKLM%" "WXCVBN?./!", ','
+    },
+    { // German
+        "<1234567890~'" "qwertzuiop}+#" "asdfghjkl|{"  "yxcvbnm,.-",
+        ">!\"@$%&/()=?`" "QWERTZUIOP]*^" "ASDFGHJKL\\[" "YXCVBNM;:_", ','
+    },
+    { // Swedish
+        "<1234567890+'" "qwertyuiop}~@" "asdfghjkl|{"  "zxcvbnm,.-",
+        ">!\"#$%&/()=?`" "QWERTYUIOP]^*" "ASDFGHJKL\\[" "ZXCVBNM;:_", ','
+    },
+    { // Dvorak
+        "`1234567890[]" "',.pyfgcrl/=\\" "aoeuidhtns-" ";qjkxbmwvz",
+        "~!@#$%^&*(){}" "\"<>PYFGCRL?+|" "AOEUIDHTNS_" ":QJKXBMWVZ", '.'
+    },
+    { // French Canadian, French display
+        "~1234567890-=" "qwertyuiop@|`" "asdfghjkl;'"  "zxcvbnm,.{",
+        "/![#$%]&*()_+" "QWERTYUIOP}^?" "ASDFGHJKL:\"" "ZXCVBNM<>\\", '.'
+    }
+};
+
+// Host typing uses modern positions in the guest-selected language. These
+// strings hold IIgs bytes, as above. Keep the ROM layouts for SendInfo $11.
+// Each pair covers number, Q, A, Z rows followed by keypad and ISO keys.
+inline constexpr Layout british = {
+    "`1234567890-=" "qwertyuiop[]#" "asdfghjkl;'" "zxcvbnm,./",
+    "~!\"#$%^&*()_+" "QWERTYUIOP{}~" "ASDFGHJKL:@" "ZXCVBNM<>?", '.', "\\|"
+};
+inline constexpr Layout british_mac = {us.plain, us.shift, '.', "`~"};
+inline constexpr Layout danish = {
+    "@1234567890+'" "qwertyuiop}~'" "asdfghjkl{|"  "zxcvbnm,.-",
+    "~!\"#$%&/()=?`" "QWERTYUIOP]^*" "ASDFGHJKL[\\" "ZXCVBNM;:_", ','
+};
+inline constexpr Layout spanish = {
+    "{1234567890'[" "qwertyuiop`+}" "asdfghjkl|'"  "zxcvbnm,.-",
+    "~!\"#$%&/()=?]" "QWERTYUIOP^*@" "ASDFGHJKL\\{" "ZXCVBNM;:_", ','
+};
+inline constexpr Layout latin_american = {
+    "~1234567890']" "qwertyuiop`+}" "asdfghjkl|'"  "zxcvbnm,.-",
+    "{!\"#$%&/()=?[" "QWERTYUIOP^*@" "ASDFGHJKL\\{" "ZXCVBNM;:_", ','
+};
+inline constexpr Layout spanish_mac = {
+    "<1234567890-=" "qwertyuiop'`'" "asdfghjkl|;"  "zxcvbnm,.}",
+    ">[!#$%/&*()_+" "QWERTYUIOP{^\"" "ASDFGHJKL\\:" "ZXCVBNM]?@", ','
+};
+inline constexpr Layout italian = {
+    "<1234567890'~" "qwertyuiop}+`" "asdfghjkl|{"  "zxcvbnm,.-",
+    ">!\"#$%&/()=?^" "QWERTYUIOP]*@" "ASDFGHJKL\\[" "ZXCVBNM;:_", ',', "<>", Keypad::Standard, false
+};
+inline constexpr Layout german = {
+    "^1234567890~'" "qwertzuiop}+#" "asdfghjkl|{"  "yxcvbnm,.-",
+    ">!\"@$%&/()=?`" "QWERTZUIOP]*'" "ASDFGHJKL\\[" "YXCVBNM;:_", ','
+};
+inline constexpr Layout swedish = {
+    "@1234567890+'" "qwertyuiop}~'" "asdfghjkl|{"  "zxcvbnm,.-",
+    "~!\"#$%&/()=?`" "QWERTYUIOP]^*" "ASDFGHJKL\\[" "ZXCVBNM;:_", ','
+};
+inline constexpr Layout canadian = {
+    "#1234567890-=" "qwertyuiop^\\<" "asdfghjkl;`" "zxcvbnm,.{",
+    "]!\"/$%?&*()_+" "QWERTYUIOP[~>"  "ASDFGHJKL:|" "ZXCVBNM'.\\", '.', "@}"
+};
+inline constexpr Layout canadian_csa = {
+    "/1234567890-=" "qwertyuiop^\\@" "asdfghjkl;}" "zxcvbnm,.{",
+    "`!@#$%?&*()_+" "QWERTYUIOP~\\@" "ASDFGHJKL:}" "ZXCVBNM'\"{", '.', "||"
+};
+
+// Preserve the original French SDL mapping, including the handling of
+// uncommon ISO and keypad aliases.
+constexpr SDL_Scancode host_scancode(uint8_t lang, SDL_Scancode scan) {
+    if (lang != 2) {
+        if (scan == SDL_SCANCODE_NONUSHASH) return SDL_SCANCODE_BACKSLASH;
+        if (scan == SDL_SCANCODE_KP_COMMA) return SDL_SCANCODE_KP_PERIOD;
+    }
+    return scan;
+}
+
+// Probe only differences within the selected language. A US input source
+// must not override a guest's Spanish selection, for example.
+template<class Lookup>
+constexpr const Layout &typing_layout(uint8_t lang, Lookup lookup) {
+    switch (lang) {
+        case 1: return lookup(SDL_SCANCODE_3, true) == U'£' &&
+                       lookup(SDL_SCANCODE_2, true) == '@' ? british_mac : british;
+        case 2: return layouts[2]; // Keep the existing user-tested French mapping.
+        case 3: return danish;
+        case 4:
+            if (lookup(SDL_SCANCODE_EQUALS, false) == U'¿') return latin_american;
+            if (lookup(SDL_SCANCODE_1, true) == U'¡') return spanish_mac;
+            return spanish;
+        case 5: return lookup(SDL_SCANCODE_W, false) == 'z' &&
+                       lookup(SDL_SCANCODE_Q, false) == 'q' ? layouts[5] : italian;
+        case 6: return german;
+        case 7: return swedish;
+        case 8: return layouts[8];
+        case 9: return lookup(SDL_SCANCODE_BACKSLASH, false) == U'à' ? canadian_csa : canadian;
+        default: return us;
+    }
+}
+
+static_assert([] {
+    for (auto layout : layouts)
+        if (layout.plain.size() != std::size(positions) || layout.shift.size() != std::size(positions))
+            return false;
+    for (auto layout : {british, british_mac, danish, spanish, latin_american,
+                        spanish_mac, italian, german, swedish, canadian, canadian_csa})
+        if (layout.plain.size() != std::size(positions) || layout.shift.size() != std::size(positions)
+            || layout.iso.size() != 2) return false;
+    return true;
+}());
+
+inline uint8_t map_key(const Layout &layout, uint8_t code, adb_mod_key_t mods) {
+    for (size_t i = 0; i < std::size(positions); ++i) {
+        if (positions[i] != code) continue;
+        const uint8_t plain = layout.plain[i];
+        const uint8_t shifted = layout.shift[i];
+        const bool letter = plain >= 'a' && plain <= 'z';
+        if (mods.ctrl) {
+            if (letter) return plain - 'a' + 1;
+            if (mods.shift && (shifted == '@' || shifted == '^') &&
+                (code == ADB_2 || code == ADB_6)) return shifted & 0x1f;
+            return plain;
+        }
+        // Some national letters occupy punctuation slots, e.g. ü/Ü.
+        const bool national = layout.national_case && plain >= '{' && plain <= '}' && shifted == plain - 32;
+        return mods.shift || (mods.caps && (letter || national)) ? shifted : plain;
+    }
+
+    // Retain the existing US and French host mappings. Original hardware
+    // keypad positions are handled separately by original_key().
+    if (mods.shift && layout.keypad == Keypad::US) {
+        if (code >= ADB_KEYPAD_0 && code <= ADB_KEYPAD_9 && code != 0x5a) {
+            const int digit = code - ADB_KEYPAD_0 - (code >= ADB_KEYPAD_8);
+            if (!mods.ctrl) return ")!@#$%^&*("[digit];
+            if (digit == 2) return 0;
+            if (digit == 6) return 0x1e;
+        }
+        if (code == ADB_KEYPAD_DIVIDE && !mods.ctrl) return '?';
+    }
+    if (mods.shift && !mods.ctrl && layout.keypad != Keypad::Standard) {
+        if (code == ADB_KEYPAD_PERIOD) return layout.keypad == Keypad::French ? '?' : '>';
+        if (code == ADB_KEYPAD_MINUS) return '_';
+        if (code == ADB_KEYPAD_EQUAL) return '+';
+    }
+    switch (code) {
+        case ADB_ISO_102: return layout.iso[mods.shift && !mods.ctrl];
+        case ADB_RETURN:
+        case ADB_KEYPAD_ENTER: return 0x0d;
+        case ADB_TAB: return 0x09;
+        case ADB_SPACE: return ' ';
+        case ADB_DELETE: return 0x7f;
+        case ADB_ESCAPE: return 0x1b;
+        case ADB_LEFT_ARROW: return 0x08;
+        case ADB_RIGHT_ARROW: return 0x15;
+        case ADB_DOWN_ARROW: return 0x0a;
+        case ADB_UP_ARROW: return 0x0b;
+        case ADB_KEYPAD_PERIOD: return layout.decimal;
+        case ADB_KEYPAD_MULTIPLY: return '*';
+        case ADB_KEYPAD_PLUS: return '+';
+        case ADB_KEYPAD_DIVIDE: return '/';
+        case ADB_KEYPAD_MINUS: return '-';
+        case ADB_KEYPAD_EQUAL: return '=';
+        case ADB_KEYPAD_8: return '8';
+        case ADB_KEYPAD_9: return '9';
+        default:
+            if (code >= ADB_KEYPAD_0 && code <= ADB_KEYPAD_7) return '0' + code - ADB_KEYPAD_0;
+            return code >= 0x3f && code <= ADB_KEYPAD_9 ? 0xff : 0;
+    }
+}
+
+inline uint8_t map_key(uint8_t lang, uint8_t code, adb_mod_key_t mods) {
+    return map_key(lang < std::size(layouts) ? layouts[lang] : us, code, mods);
+}
+
+// Translate a position on the original IIgs keyboard. The left-of-space
+// French key uses the ISO legend, but retains ADB_GRAVE on the wire.
+inline uint8_t original_key(uint8_t lang, uint8_t position, adb_mod_key_t mods) {
+    // KeyGLU reads keypad characters directly, bypassing the shifted
+    // typing rows. Only decimal ($AE) swaps period and comma with Shift.
+    if (position >= ADB_KEYPAD_PERIOD && position <= ADB_KEYPAD_9) {
+        if (position == ADB_KEYPAD_PERIOD && mods.shift)
+            return map_key(lang, position, {}) == '.' ? ',' : '.';
+        mods.shift = 0;
+    }
+    if (lang == 2 && position == ADB_GRAVE) position = ADB_ISO_102;
+    return map_key(lang, position, mods);
+}
+
+} // namespace adb_ascii

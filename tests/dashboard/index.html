@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Test scoreboard · GSSquared</title>
+<link rel="stylesheet" href="dashboard.css">
+<header><div class="wrap top">
+  <a class="brand" href="#overview"><i aria-hidden="true"></i>GSSquared</a>
+  <nav aria-label="Dashboard">
+    <a href="#overview">Overview</a><a href="#checks">Checks</a><a href="#history">History</a><a href="#evidence">Evidence</a><a href="#compare">Compare</a>
+  </nav>
+  <small id="stamp"></small>
+</div></header>
+<main class="wrap">
+  <div class="heading"><div><h1 id="title">Test scoreboard</h1><p id="context"></p></div>
+    <div class="controls" id="scope">
+      <label>Results<select id="run"></select></label>
+      <label>Compare with<select id="compare"></select></label>
+    </div>
+  </div>
+  <section id="body">Build the dashboard with <code>python3 tests/run.py --dashboard</code> and open the generated index.html.</section>
+  <footer>Success rates describe the tests we have. They do not measure overall Apple II hardware accuracy.</footer>
+</main>
+<dialog id="detail"><button class="close" aria-label="Close" autofocus>×</button><div></div></dialog>
+<script src="data.js"></script>
+<script src="visual.js"></script>
+<script src="dashboard.js"></script>
+</html>

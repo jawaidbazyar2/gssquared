@@ -12,6 +12,7 @@
 #include "util/CheckForUpdates.hpp"
 #include "util/MenuInterface.h"
 #include "gs2.hpp"
+#include "paths.hpp"
 
 static constexpr float MENU_FONT_SIZE = 20.0f;
 
@@ -47,8 +48,7 @@ static void device_menu_entries(const std::vector<device_menu_entry_t> &entries)
                 end_menu();
             }
         } else if (entry.select) {
-            const char *shortcut = entry.shortcut.empty() ? nullptr : entry.shortcut.c_str();
-            if (ImGui::MenuItem(entry.label.c_str(), shortcut, entry.checked && entry.checked()))
+            if (ImGui::MenuItem(entry.label.c_str(), nullptr, entry.checked && entry.checked()))
                 entry.select();
         } else {
             ImGui::MenuItem(entry.label.c_str(), nullptr, false, false);
@@ -244,6 +244,8 @@ static void build_menu_bar()
         if (ImGui::MenuItem("Reset"))         mi->machineReset();
         if (ImGui::MenuItem("Restart"))       mi->machineRestart();
         if (ImGui::MenuItem("Pause / Resume")) mi->machinePauseResume();
+        if (ImGui::MenuItem("Control Panel (Ctrl-Open Apple-Esc)", nullptr, false, mi->canOpenControlPanel()))
+            mi->machineControlPanel();
         ImGui::Separator();
         if (ImGui::MenuItem("Capture Mouse")) mi->machineCaptureMouse();
         if (!running) ImGui::EndDisabled();
@@ -335,7 +337,7 @@ static void build_menu_bar()
 
         ImGui::Separator();
 
-        if (begin_menu("Apple Keys")) {
+        if (begin_menu("Keyboard")) {
             int cur = mi->getAppleKeyLayout();
             struct { const char *label; int layout; } layouts[] = {
                 { "Command = Open Apple",     0 },
@@ -347,6 +349,11 @@ static void build_menu_bar()
                 if (ImGui::MenuItem(layout.label, nullptr, checked))
                     mi->setAppleKeyLayout(layout.layout);
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Delete as Backspace", nullptr, mi->getDeleteAsBackspace(), mi->canToggleDeleteAsBackspace()))
+                mi->toggleDeleteAsBackspace();
+            if (ImGui::MenuItem("Show IIgs Keyboard", nullptr, mi->keyboardWindowOpen(), mi->canShowKeyboardWindow()))
+                mi->toggleKeyboardWindow();
             end_menu();
         }
 
@@ -423,6 +430,29 @@ static void build_menu_bar()
 
         if (ImGui::MenuItem("Full Screen"))
             mi->displayFullScreen();
+        if (ImGui::MenuItem("Adjust Picture…"))
+            mi->toggleAdjustPicture();
+
+        {
+            bool has_card = mi->hasCardOutput();
+            bool separate = mi->getCardMonitorSeparate();
+#if defined(__EMSCRIPTEN__)
+            const bool can_separate = false;
+#else
+            const bool can_separate = has_card;
+#endif
+            if (!has_card) ImGui::BeginDisabled();
+            if (begin_menu("Card Monitor")) {
+                if (ImGui::MenuItem("Primary", nullptr, !separate))
+                    mi->setCardMonitorSeparate(false);
+                if (!can_separate) ImGui::BeginDisabled();
+                if (ImGui::MenuItem("Separate", nullptr, separate))
+                    mi->setCardMonitorSeparate(true);
+                if (!can_separate) ImGui::EndDisabled();
+                end_menu();
+            }
+            if (!has_card) ImGui::EndDisabled();
+        }
 
         {
             bool ss_on = mi->getSsTextMode();
@@ -463,6 +493,8 @@ static void build_menu_bar()
             openCheckForUpdates();
         if (ImGui::MenuItem("Online Documentation"))
             SDL_OpenURL("https://jawaidbazyar2.github.io/gssquared/");
+        if (ImGui::MenuItem("Find Apple II Software"))
+            SDL_OpenURL("https://arqyv.net");
         if (ImGui::MenuItem("Donate"))
             SDL_OpenURL("https://gssquared.net/support");
         end_menu();
@@ -498,7 +530,7 @@ void initMenu(SDL_Window *window)
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange; // don't let ImGui hide the cursor
 
     // Load project font at a comfortable size; fall back to built-in if not found
-    std::string font_path = gs2_app_values.base_path + "fonts/OpenSans-Regular.ttf";
+    std::string font_path = Paths::resource("fonts/OpenSans-Regular.ttf");
     ImFont *font = io.Fonts->AddFontFromFileTTF(font_path.c_str(), MENU_FONT_SIZE);
     if (!font) {
         SDL_Log("initMenu: could not load %s, using default font", font_path.c_str());
@@ -514,6 +546,11 @@ void initMenu(SDL_Window *window)
     style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.35f, 0.35f, 0.65f, 0.90f);
 
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+    // On X11 the menu backend releases SDL's global mouse capture every
+    // idle frame, cancelling clicks held in the separate IIgs keyboard.
+    ImGui_ImplSDL3_SetMouseCaptureMode(ImGui_ImplSDL3_MouseCaptureMode_Disabled);
+#endif
     ImGui_ImplSDLRenderer3_Init(renderer);
 
     g_imgui_inited = true;

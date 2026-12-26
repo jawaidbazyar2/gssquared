@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include "util/StorageDevice.hpp"
+#include "util/MonitorControls.hpp"
 #include "util/DeviceMenu.hpp"
 
 struct MenuDriveInfo {
@@ -40,6 +41,8 @@ public:
 	void machineReset();
 	void machineRestart();
 	void machinePauseResume();
+	void machineControlPanel();
+	bool canOpenControlPanel() const;
 	void machineCaptureMouse();
 	void setSpeed(int speed_id);
 	void setMonitor(int monitor_id);
@@ -53,10 +56,15 @@ public:
 	void toggleCrtShader();
 	void toggleMonoPersistence();
 	void setScaling(bool sharp);
+	void setMonitorControls(const MonitorControls &c);
+	MonitorControls getMonitorControls() const;
+	void persistMonitorControls();
+	void toggleAdjustPicture();
 	void toggleHudStats();
 	void toggleHudDrives();
 	void toggleDisconnectedWhenNoGamepad();
 	void toggleSsTextMode();
+	void setCardMonitorSeparate(bool separate);
 	void displayFullScreen();
 	void editCopyScreen();
 	void editPasteText();
@@ -72,6 +80,10 @@ public:
 	void setControllerMode(int mode);
 	void setJoyportSelect(int select);
 	void setAppleKeyLayout(int layout);
+	void toggleDeleteAsBackspace();
+	void toggleKeyboardWindow();
+	bool canShowKeyboardWindow() const;
+	bool keyboardWindowOpen() const;
 
 	int  getCurrentSpeed();
 	int  getCurrentMonitor();
@@ -91,15 +103,19 @@ public:
 	bool getHudDrives();
 	bool getDisconnectedWhenNoGamepad();
 	bool getSsTextMode();
+	bool getCardMonitorSeparate();
 	bool isEmulationRunning();
 	bool isPaused();
 	bool isMouseCaptured();
 	bool hasBazFast();
 	bool hasSecondSight();
+	bool hasCardOutput();
 	bool getMountDrivers();
 	int  getCurrentControllerMode();
 	int  getJoyportSelect();
 	int  getAppleKeyLayout();
+	bool canToggleDeleteAsBackspace() const;
+	bool getDeleteAsBackspace();
 	std::vector<MenuDriveInfo> getDriveList();
 	// Menus that the machine's devices add to an application menu.
 	const std::vector<device_menu_entry_t> &getDeviceMenus(device_menu_place place);

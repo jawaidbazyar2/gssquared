@@ -1,0 +1,17 @@
+{
+  "id": "osktest",
+  "suite": "application",
+  "tags": [
+    "native",
+    "keyboard",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "osktest": {"description": "On-screen keyboard input and legends", "source": "CTest osktest", "expected": true},
+    "osk_window": {"description": "Keyboard window layouts", "source": "CTest osk_window", "expected": true}
+  }
+}

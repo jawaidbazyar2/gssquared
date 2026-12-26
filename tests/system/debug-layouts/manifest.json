@@ -1,0 +1,126 @@
+{
+  "id": "debug-layouts",
+  "suite": "debug",
+  "version": "1",
+  "scoring": "1",
+  "tags": [
+    "protocol",
+    "system",
+    "keyboard"
+  ],
+  "platforms": [
+    5,
+    6
+  ],
+  "timeout": 180,
+  "completion": "Record all layouts checks followed by clean QUIT",
+  "inputs": {
+    "example": {
+      "path": "../../../clients/python/examples/test_iigs_layouts.py",
+      "sha256": "514285ea874aa71f62c12410eb1698a189efb050f2a4e21b8a81f3ef5f46626d"
+    }
+  },
+  "checks": {
+    "us-keys": {
+      "description": "US plain and shifted keyboard latch bytes",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "us-pixels": {
+      "description": "US glyphs match the selected character ROM",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "uk-keys": {
+      "description": "UK plain and shifted keyboard latch bytes",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "uk-pixels": {
+      "description": "UK glyphs match the selected character ROM",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "french-keys": {
+      "description": "French plain and shifted keyboard latch bytes",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "french-pixels": {
+      "description": "French glyphs match the selected character ROM",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "danish-keys": {
+      "description": "Danish plain and shifted keyboard latch bytes",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "danish-pixels": {
+      "description": "Danish glyphs match the selected character ROM",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "spanish-keys": {
+      "description": "Spanish plain and shifted keyboard latch bytes",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "spanish-pixels": {
+      "description": "Spanish glyphs match the selected character ROM",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "italian-keys": {
+      "description": "Italian plain and shifted keyboard latch bytes",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "italian-pixels": {
+      "description": "Italian glyphs match the selected character ROM",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "german-keys": {
+      "description": "German plain and shifted keyboard latch bytes",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "german-pixels": {
+      "description": "German glyphs match the selected character ROM",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "swedish-keys": {
+      "description": "Swedish plain and shifted keyboard latch bytes",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "swedish-pixels": {
+      "description": "Swedish glyphs match the selected character ROM",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "dvorak-keys": {
+      "description": "Dvorak plain and shifted keyboard latch bytes",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "dvorak-pixels": {
+      "description": "Dvorak glyphs match the selected character ROM",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "french-canadian-keys": {
+      "description": "French Canadian plain and shifted keyboard latch bytes",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    },
+    "french-canadian-pixels": {
+      "description": "French Canadian glyphs match the selected character ROM",
+      "expected": true,
+      "source": "clients/python/examples/test_iigs_layouts.py"
+    }
+  },
+  "host_sensitive": true
+}

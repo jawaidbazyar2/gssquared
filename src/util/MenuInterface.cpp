@@ -1,4 +1,5 @@
 #include "util/MenuInterface.h"
+#include "util/KeyboardEvents.hpp"
 #include "util/Gs2Pack.hpp"
 #include "gs2.hpp"
 #include "NClock.hpp"
@@ -12,6 +13,8 @@
 #include "util/applekeys.hpp"
 #include "devices/game/gamecontroller.hpp"
 #include "Module_ID.hpp"
+#include "PlatformIDs.hpp"
+#include "display/display.hpp"
 
 static void pushMenuEvent(Sint32 code) {
 	SDL_Event event = {};
@@ -24,6 +27,11 @@ void MenuInterface::machineReset()       { pushMenuEvent(MENU_MACHINE_RESET); }
 void MenuInterface::machineRestart()     { pushMenuEvent(MENU_MACHINE_RESTART); }
 void MenuInterface::machinePauseResume() { pushMenuEvent(MENU_MACHINE_PAUSE_RESUME); }
 void MenuInterface::machineCaptureMouse(){ pushMenuEvent(MENU_MACHINE_CAPTURE_MOUSE); }
+void MenuInterface::machineControlPanel(){ pushMenuEvent(MENU_MACHINE_CONTROL_PANEL); }
+
+bool MenuInterface::canOpenControlPanel() const {
+	return computer_ && computer_->module_store[MODULE_KEYGLOO];
+}
 
 void MenuInterface::setSpeed(int speed_id) {
 	switch (speed_id) {
@@ -44,8 +52,10 @@ void MenuInterface::diskToggle(storage_key_t key) {
 	SDL_Event event = {};
 	event.type = gs2_app_values.menu_event_type;
 	event.user.code = MENU_DISK_TOGGLE;
-	event.user.data1 = (void*)(uintptr_t)key.key;
-	SDL_PushEvent(&event);
+	event.user.data1 = new storage_key_t(key);
+	if (!SDL_PushEvent(&event)) {
+		delete static_cast<storage_key_t *>(event.user.data1);
+	}
 }
 
 void MenuInterface::openSystemConfig() { pushMenuEvent(MENU_OPEN_CONFIG); }
@@ -115,6 +125,26 @@ void MenuInterface::setScaling(bool sharp) {
 		computer_->video_system->set_display_pixel_mode(sharp ? DM_PIXEL_SQUARE : DM_PIXEL_FUZZ);
 }
 
+void MenuInterface::setMonitorControls(const MonitorControls &c) {
+	SystemSettings::instance().set_monitor_controls(c);
+	if (computer_ && computer_->cached_display_state) {
+		display_apply_monitor_controls(
+			static_cast<display_state_t *>(computer_->cached_display_state), c);
+	}
+}
+
+MonitorControls MenuInterface::getMonitorControls() const {
+	return SystemSettings::instance().monitor_controls();
+}
+
+void MenuInterface::persistMonitorControls() {
+	SystemSettings::instance().save();
+}
+
+void MenuInterface::toggleAdjustPicture() {
+	pushMenuEvent(MENU_DISPLAY_ADJUST_PICTURE);
+}
+
 void MenuInterface::toggleHudStats() {
 	SystemSettings::instance().toggle_hud_stats();
 }
@@ -129,6 +159,10 @@ void MenuInterface::toggleDisconnectedWhenNoGamepad() {
 
 void MenuInterface::toggleSsTextMode() {
 	SystemSettings::instance().toggle_ss_text_mode();
+}
+
+void MenuInterface::setCardMonitorSeparate(bool separate) {
+	SystemSettings::instance().set_card_monitor_separate(separate);
 }
 
 int MenuInterface::getCurrentSpeed() {
@@ -220,6 +254,10 @@ bool MenuInterface::getSsTextMode() {
 	return SystemSettings::instance().ss_text_mode();
 }
 
+bool MenuInterface::getCardMonitorSeparate() {
+	return SystemSettings::instance().card_monitor_separate();
+}
+
 bool MenuInterface::isEmulationRunning() {
 	return computer_ != nullptr;
 }
@@ -230,6 +268,11 @@ bool MenuInterface::hasBazFast() {
 
 bool MenuInterface::hasSecondSight() {
 	return computer_ && computer_->has_second_sight();
+}
+
+bool MenuInterface::hasCardOutput() {
+	return computer_ && computer_->video_system
+		&& computer_->video_system->has_card_output();
 }
 
 bool MenuInterface::getMountDrivers() {
@@ -269,6 +312,31 @@ void MenuInterface::setJoyportSelect(int select) {
 
 int MenuInterface::getJoyportSelect() {
 	return (int)get_joyport_select();
+}
+
+bool MenuInterface::canShowKeyboardWindow() const {
+	return keyboard_events::down && canOpenControlPanel();
+}
+
+bool MenuInterface::keyboardWindowOpen() const {
+	return keyboard_events::source != 0;
+}
+
+void MenuInterface::toggleKeyboardWindow() {
+	if (canShowKeyboardWindow()) pushMenuEvent(MENU_TOGGLE_OSK);
+}
+
+bool MenuInterface::canToggleDeleteAsBackspace() const {
+	return computer_ && computer_->platform && platform_is_iie(computer_->platform->id);
+}
+
+void MenuInterface::toggleDeleteAsBackspace() {
+	if (!canToggleDeleteAsBackspace()) return;
+	SystemSettings::instance().toggle_delete_as_backspace();
+}
+
+bool MenuInterface::getDeleteAsBackspace() {
+	return SystemSettings::instance().delete_as_backspace();
 }
 
 void MenuInterface::setAppleKeyLayout(int layout) {

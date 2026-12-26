@@ -1,0 +1,135 @@
+{
+  "id": "debug-inspect",
+  "suite": "debug",
+  "version": "1",
+  "scoring": "1",
+  "tags": [
+    "protocol",
+    "system"
+  ],
+  "platforms": [
+    3,
+    5,
+    6
+  ],
+  "timeout": 90,
+  "completion": "Record all inspect checks followed by clean QUIT",
+  "inputs": {},
+  "checks": {
+    "registers": {
+      "description": "40-byte register snapshot",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "accumulator": {
+      "description": "Write and restore register A",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "exact": {
+      "description": "Exact signature search",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "masked": {
+      "description": "Masked signature search",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "miss": {
+      "description": "Absent signature returns no addresses",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "current": {
+      "description": "Current text dimensions and row count",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "page": {
+      "description": "Page 1 line 0 and 8 de-skew",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "wide": {
+      "description": "Page 1 80-column geometry",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "nodrive": {
+      "description": "Reject mount on absent drive",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "path": {
+      "description": "Reject empty mount path",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "mount": {
+      "description": "Mount temporary 140 KB floppy",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "missing": {
+      "description": "Reject missing floppy",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "unmount": {
+      "description": "Unmount floppy",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "absent": {
+      "description": "Reject unmount on absent drive",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "short": {
+      "description": "Reject short mouse event",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "kind": {
+      "description": "Reject invalid event kind",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "low": {
+      "description": "Reject button zero",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "high": {
+      "description": "Reject button six",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "space": {
+      "description": "Reject unknown coordinate space",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "window": {
+      "description": "Accept window motion in both payload sizes",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "event": {
+      "description": "Event Manager coordinates require IIgs",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "x": {
+      "description": "Reject X outside Event Manager display",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    },
+    "y": {
+      "description": "Reject Y outside Event Manager display",
+      "expected": true,
+      "source": "Docs/DebugProtocol.md"
+    }
+  }
+}

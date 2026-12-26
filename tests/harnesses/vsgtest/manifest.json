@@ -1,0 +1,16 @@
+{
+  "id": "vsgtest",
+  "suite": "video",
+  "tags": [
+    "native",
+    "video",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "vsgtest": {"description": "Composite video frame equivalence", "source": "CTest vsgtest", "expected": true}
+  }
+}

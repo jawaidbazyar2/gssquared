@@ -56,6 +56,7 @@
 #include "PlatformIDs.hpp"
 #include "paths.hpp"
 #include "HoverControls.hpp"
+#include "AdjustPicture.hpp"
 #include "DirtyDiskSave.hpp"
 #include "QuitModal.hpp"
 #include "LaunchConfigModal.hpp"
@@ -66,62 +67,44 @@
 #include "serial_devices/SerialDevice.hpp"
 #include "serial_devices/host/HostSerial.hpp"
 #include "serial_devices/host/SerialPortManager.hpp"
+#if !defined(__EMSCRIPTEN__)
 #include "serial_devices/modem/ModemDevice.hpp"
+#endif
 #include "serial_devices/netprinter/NetPrinterDevice.hpp"
 #include "StorageButtonFactory.hpp"
 #include "version.h"
 
-// we need to use data passed to us, and pass it to the ShowOpenFileDialog, so when the file select event
-// comes back later, we know which drive this was for.
-// TODO: only allow one of these to be open at a time. If one is already open, disregard.
+namespace {
 
-struct diskii_callback_data_t {
+struct DiskDialog {
     OSD *osd;
+    std::weak_ptr<int> lifetime;
     storage_key_t key;
+    std::vector<std::string> paths;
 };
 
-struct diskii_modal_callback_data_t {
-    OSD *osd;
-    ModalContainer_t *container;
-    storage_key_t key;
-};
-
-/** handle file dialog callback — userdata is owned by the caller, not freed here */
-static void /* SDLCALL */ file_dialog_callback(void* userdata, const char* const* filelist, int filter)
-{
-     diskii_callback_data_t *data = (diskii_callback_data_t *)userdata;
-
-    OSD *osd = data->osd;
-    osd->set_raise_window();
-
-    // SDL: NULL = error; non-NULL with filelist[0] == NULL = cancel (portal uses { NULL })
-    if (!filelist || !filelist[0]) return;
-
-    // returns callback: /Users/bazyar/src/AppleIIDisks/33master.dsk when selecting
-    // a disk image file.
-    printf("file_dialog_callback: %s\n", filelist[0]);
-
-    SystemSettings::instance().remember_file_dialog_selection(FileDialogKind::Disk, filelist[0]);
-    
-    // 1. unmount current image (if present).
-    // 2. mount new image.
-
-    disk_mount_t dm;
-    dm.filename = strndup(filelist[0], 1024);
-    dm.slot = data->key.slot;
-    dm.drive = data->key.drive;   
-    bool result = osd->computer->mounts->mount_media(dm);
-    if (!result) {
-        osd->set_heads_up_message("Failed to mount media", 512);
+void file_dialog_callback(void *userdata, const char *const *files, int) {
+    auto *data = static_cast<DiskDialog *>(userdata);
+    // SDL owns the filenames and may invoke this callback on another thread.
+    if (files) {
+        for (; *files; ++files) data->paths.emplace_back(*files);
     }
+    if (!SDL_RunOnMainThread([](void *arg) {
+        std::unique_ptr<DiskDialog> result(static_cast<DiskDialog *>(arg));
+        if (result->lifetime.expired()) return;
+        OSD *osd = result->osd;
+        osd->set_raise_window();
+        if (result->paths.empty()) return;
 
+        SystemSettings::instance().remember_file_dialog_selection(
+            FileDialogKind::Disk, result->paths.back());
+        if (!osd->computer->mounts->mount_selection(result->key, std::move(result->paths))) {
+            osd->set_heads_up_message("Failed to mount media", 512);
+        }
+    }, data, false)) delete data;
 }
 
-/** Wrapper used when userdata was heap-allocated: delegates then frees. */
-static void menu_file_dialog_callback(void* userdata, const char* const* filelist, int filter) {
-    file_dialog_callback(userdata, filelist, filter);
-    delete (diskii_callback_data_t*)userdata;
-}
+}  // namespace
 
 void OSD::open_file_dialog(storage_key_t key) {
     if (gs2pack::active() != nullptr) {
@@ -133,74 +116,61 @@ void OSD::open_file_dialog(storage_key_t key) {
 }
 
 void OSD::open_local_file_dialog(storage_key_t key) {
-    static const SDL_DialogFileFilter filters[] = {
-        { "Disk Images",  "do;po;woz;dsk;hdv;2mg;img;hda" },
-        //{ "Partition Maps", "pmap" }, // this doesn't go here.
-        { "All files",   "*" }
-    };
-
-    diskii_callback_data_t *data = new diskii_callback_data_t();
-    data->osd = this;
-    data->key = key;
-
+    const auto id = computer->get_system()->slot_devices[key.slot];
+    const bool bazfast = id == DEVICE_ID_PD_BLOCK3;
+    const bool block = bazfast || id == DEVICE_ID_PD_BLOCK2 || id == DEVICE_ID_PRODOS_BLOCK;
+    auto *data = new DiskDialog{this, dialog_lifetime_, key, {}};
 #if defined(__EMSCRIPTEN__)
-    web_open_file_dialog(menu_file_dialog_callback, data,
-        ".do,.po,.woz,.dsk,.hdv,.2mg,.img,.hda");
+    web_open_file_dialog(file_dialog_callback, data, block
+        ? ".po,.dsk,.hdv,.2mg,.img,.hda,.pmap,.iso"
+        : ".do,.po,.woz,.dsk,.hdv,.2mg,.img,.hda");
 #else
+    static const SDL_DialogFileFilter floppy_filters[] = {
+        { "Disk Images", "do;po;woz;dsk;hdv;2mg;img;hda" },
+        { "All files", "*" }
+    };
+    static const SDL_DialogFileFilter block_filters[] = {
+        { "Disk Images", "po;dsk;hdv;2mg;img;hda;pmap;iso" },
+        { "All files", "*" }
+    };
+    const auto &filters = block ? block_filters : floppy_filters;
     const std::string last_path =
         SystemSettings::instance().get_file_dialog_default_location(FileDialogKind::Disk);
-    SDL_ShowOpenFileDialog(menu_file_dialog_callback,
-        data,
-        get_window(),
-        filters,
-        sizeof(filters)/sizeof(SDL_DialogFileFilter),
-        last_path.empty() ? nullptr : last_path.c_str(),
-        false);
+    SDL_ShowOpenFileDialog(file_dialog_callback, data, get_window(),
+        filters, SDL_arraysize(filters), last_path.empty() ? nullptr : last_path.c_str(), bazfast);
 #endif
 }
 
 namespace {
 
 struct host_fst_dialog_data_t {
-    OSD *osd = nullptr;
+    OSD *osd;
+    std::weak_ptr<int> lifetime;
+    std::string path;
 };
 
-void host_fst_folder_dialog_callback(void *userdata, const char *const *filelist, int /*filter*/) {
+void host_fst_folder_dialog_callback(void *userdata, const char *const *filelist, int) {
     auto *data = static_cast<host_fst_dialog_data_t *>(userdata);
-    OSD *osd = data ? data->osd : nullptr;
-    delete data;
-
-    if (osd == nullptr) {
-        return;
-    }
-    osd->set_raise_window();
-
-    if (filelist == nullptr || filelist[0] == nullptr) {
-        return;
-    }
-
-    hostfst_apply_dir(filelist[0]);
-    osd->refresh_host_fst_button();
-    osd->set_heads_up_message("Host FST folder updated", 120);
+    if (filelist && filelist[0]) data->path = filelist[0];
+    // SDL may deliver the picker result on another thread. Serialize the
+    // busy check and the change with the emulated CPU and its FST worker.
+    if (!SDL_RunOnMainThread([](void *arg) {
+        std::unique_ptr<host_fst_dialog_data_t> result(static_cast<host_fst_dialog_data_t *>(arg));
+        if (result->lifetime.expired()) return;
+        result->osd->set_raise_window();
+        if (result->path.empty()) return;
+        const auto error = hostfst_apply_dir(result->path);
+        result->osd->set_heads_up_message(error.empty() ? "Host Folder updated" : error, 180);
+    }, data, false)) delete data;
 }
 
 }  // namespace
-
-void OSD::refresh_host_fst_button() {
-    if (status_message == nullptr) {
-        return;
-    }
-    const std::string dir = hostfst_resolved_dir();
-    if (!dir.empty()) {
-        set_heads_up_message(std::string("Host: ") + dir, 180);
-    }
-}
 
 void OSD::open_host_fst_folder_dialog() {
 #if defined(__EMSCRIPTEN__)
     set_heads_up_message("Host FST folder picker unavailable", 120);
 #else
-    auto *data = new host_fst_dialog_data_t{this};
+    auto *data = new host_fst_dialog_data_t{this, dialog_lifetime_, {}};
     const std::string current = hostfst_resolved_dir();
     const std::string loc = Paths::adapt_open_dialog_location(current);
     SDL_ShowOpenFolderDialog(host_fst_folder_dialog_callback,
@@ -223,51 +193,6 @@ void handle_disk_toggle(computer_t *computer, OSD *osd, storage_key_t key) {
     }
     osd->open_file_dialog(key);
 }
-
-void diskii_button_click(void *userdata) {
-    diskii_callback_data_t *data = (diskii_callback_data_t *)userdata;
-    handle_disk_toggle(data->osd->computer, data->osd, data->key);
-}
-
-// TODO: not unidisk, actually BazFast
-void bazfast_button_click(void *userdata) {
-    diskii_callback_data_t *data = (diskii_callback_data_t *)userdata;
-    OSD *osd = data->osd;
-
-    if (osd->computer->mounts->media_status(data->key).is_mounted) {
-        disk_mount_t dm;
-        osd->computer->mounts->unmount_media(data->key, DISCARD); // TODO: we write blocks as we go, there is nothing to 'save' here.
-        return;
-    }
-    
-    static const SDL_DialogFileFilter filters[] = {
-        { "Disk Images",  "po;dsk;hdv;2mg;img;hda;pmap;iso" },
-        { "All files",   "*" }
-    };
-
-    printf("unidisk button clicked\n");
-    if (gs2pack::active() != nullptr) {
-        osd->open_file_dialog(data->key);
-        delete data;
-        return;
-    }
-#if defined(__EMSCRIPTEN__)
-    web_open_file_dialog(file_dialog_callback, userdata,
-        ".po,.dsk,.hdv,.2mg,.img,.hda,.pmap,.iso");
-#else
-    const std::string last_path =
-        SystemSettings::instance().get_file_dialog_default_location(FileDialogKind::Disk);
-    SDL_ShowOpenFileDialog(file_dialog_callback, 
-        userdata, 
-        osd->get_window(),
-        filters,
-        sizeof(filters)/sizeof(SDL_DialogFileFilter),
-        last_path.empty() ? nullptr : last_path.c_str(),
-        false);
-#endif
-}
-
-/** -------------------------------------------------------------------------------------------------- */
 
 SDL_Window* OSD::get_window() { 
     return window; 
@@ -336,17 +261,16 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
         .border_width = 0,
     };
 
+    constexpr float panel_top = 140;
+    constexpr float panel_height = 575;
+
     // Create a container for our drive buttons
     drive_container = new DrivesOSD_t(&ui_ctx, DC);
-    drive_container->set_position(600, 140);
-    drive_container->size(400, 575);
+    drive_container->set_position(600, panel_top);
+    drive_container->size(400, panel_height);
     drive_container->set_button_style(DS);
     drive_container->set_click_handler([this](StorageButton *button, const SDL_Event&) {
-        const storage_key_t key = button->get_key();
-        void (*click_fn)(void*) = (button->get_drive_type() == DRIVE_TYPE_PRODOS_BLOCK)
-            ? bazfast_button_click
-            : diskii_button_click;
-        click_fn(new diskii_callback_data_t{this, key});
+        handle_disk_toggle(this->computer, this, button->get_key());
     });
 
     std::vector<drive_spec_t> drive_specs;
@@ -366,8 +290,9 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
         .corner_radius = 6.0f,
     };
     serial_ports_container = new SerialPortsOSD_t(&ui_ctx, SP);
-    serial_ports_container->set_position(330, 140);
-    serial_ports_container->size(260, 468);
+    serial_ports_container->set_position(330, panel_top);
+    serial_ports_container->size(260, panel_height);
+    serial_ports_container->set_video_input(computer->voc_input);
     serial_ports_container->set_serial_port_manager(computer->serial_ports);
     serial_ports_container->set_apply_handler(
         [this](connection_key_t key, connection_device_type_t type,
@@ -385,7 +310,9 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
                         return np->is_socket_open() ? std::make_pair(std::string("Up"), true)
                                                     : std::make_pair(std::string("Idle"), false);
                     }
-                } else if (device == connection_device_type_t::MODEM) {
+                }
+#if !defined(__EMSCRIPTEN__)
+                if (device == connection_device_type_t::MODEM) {
                     if (auto *md = dynamic_cast<ModemDevice *>(this->computer->connections->device(key))) {
                         if (md->is_online()) return {"Online", true};
                         if (md->is_ringing()) return {"Ringing", true};
@@ -393,13 +320,24 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
                         return {"Outbound", false};
                     }
                 }
+#endif
             }
             return {"", false};
         });
-    if (computer->platform && platform_is_iigs(computer->platform->id)) {
+#ifndef __EMSCRIPTEN__
+    if (computer->platform && (platform_is_iigs(computer->platform->id) ||
+                               (SerialPortsOSD_t::kHasProDOS8Host &&
+                                computer->platform->id == PLATFORM_APPLE_IIE_ENHANCED))) {
         serial_ports_container->set_host_folder_callbacks(
             []() { return hostfst_resolved_dir(); },
-            [this]() { open_host_fst_folder_dialog(); });
+            [this]() { open_host_fst_folder_dialog(); },
+            [this](const std::string &text) { set_heads_up_message(text, 180); });
+    }
+#endif
+    if (computer->has_bazfast()) {
+        serial_ports_container->enable_bazfast_controls(platform_is_iigs(computer->platform->id), [this]() {
+            set_heads_up_message("Reboot the guest to rescan SmartPort devices.", 180);
+        });
     }
     refresh_serial_ports();
     containers.push_back(serial_ports_container);
@@ -514,6 +452,9 @@ OSD::OSD(computer_t *computer, SDL_Renderer *rendererp, SDL_Window *windowp, Slo
 
     hover_controls_con = new HoverControls_t(&ui_ctx, SB, computer);
     ncontainers.push_back(hover_controls_con);
+
+    adjust_picture_ = new AdjustPicture(&ui_ctx, computer);
+    ncontainers.push_back(adjust_picture_);
 
     system_config = computer->get_system();
     system_badge = new SystemBadge_t(&ui_ctx, computer->platform->image_id, SB,
@@ -842,8 +783,7 @@ void OSD::render() {
             SDL_RenderDebugText(renderer, 20, window_height - 30, hud_str);
 
             display_state_t *ds = (display_state_t *)computer->cached_display_state;
-            //if (clock->get_video_scanner()) {
-                //VideoScannerII *vs = clock->get_video_scanner();
+            if (ds && ds->video_scanner) {
                 VideoScannerII *vs = ds->video_scanner;
                 snprintf(hud_str, sizeof(hud_str), "H: %3d V: %3d c: %6d (SB: %d)", 
                     vs->get_hcount(), 
@@ -852,7 +792,7 @@ void OSD::render() {
                     ds->video_scanner->get_frame_scan()->get_count()
                     /* vs->get_frame_scan()->get_count() */);
                 SDL_RenderDebugText(renderer, 20, window_height - 50, hud_str);
-            //}            
+            }
 
             if (computer->connections) {
                 const auto &ports = computer->connections->get_all_ports();
@@ -900,6 +840,17 @@ bool OSD::is_mouse_captured() {
 }
 
 bool OSD::event(const SDL_Event &event) {
+    if (event.type == gs2_app_values.menu_event_type
+        && event.user.code == MENU_DISPLAY_ADJUST_PICTURE) {
+        if (adjust_picture_ && !adjust_picture_->is_open() && is_control_panel_active()) {
+            close_panel();
+        }
+        if (adjust_picture_) {
+            adjust_picture_->toggle();
+        }
+        return true;
+    }
+
     if (event.type == SDL_EVENT_QUIT) {
         if (gs2_app_values.no_quit_confirm) {
             // Tests / automation: exit without confirmation or dirty-disk prompts.
@@ -955,8 +906,8 @@ bool OSD::event(const SDL_Event &event) {
         } */
         //hov_speed_con->handle_mouse_event(event);
         for (Container_t* container : ncontainers) {
-            if (container->handle_mouse_event(event) && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-                return(true);
+            if (container->handle_mouse_event(event)) {
+                return true;
             }
         }
     }
@@ -1017,6 +968,9 @@ bool OSD::event(const SDL_Event &event) {
 }
 
 void OSD::open_panel() {
+    if (adjust_picture_) {
+        adjust_picture_->close();
+    }
     slideStatus = SLIDE_IN; // slide it in right to the top
     slidePosition = -slidePositionMax;
     slidePositionDelta = slidePositionDeltaMax;

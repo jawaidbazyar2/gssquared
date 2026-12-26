@@ -28,10 +28,10 @@ bool ss_apple2_fullscreen_text(const display_state_t *ds) {
     if (!ds) {
         return false;
     }
-    if (ds->display_mode != TEXT_MODE) {
+    if (ds->ss.mode != TEXT_MODE) {
         return false;
     }
-    if (ds->new_video & 0x80) {
+    if (ds->ss.new_video & 0x80) {
         return false; // SHR — not classic A2 text
     }
     return true;
@@ -149,8 +149,8 @@ uint32_t gs_color_argb(uint8_t index) {
  * 0x01 / 0x10 / 0x23 — never stuff GS indices into IBM palette slots.
  */
 void apply_a2_text_dac(const display_state_t *ds, bool flash_on) {
-    uint8_t fg = (ds->text_color >> 4) & 0x0F;
-    uint8_t bg = ds->text_color & 0x0F;
+    uint8_t fg = (ds->ss.text_color >> 4) & 0x0F;
+    uint8_t bg = ds->ss.text_color & 0x0F;
     if (fg == 0 && bg == 0) {
         fg = 0x0F; // white on black fallback
     }
@@ -199,14 +199,14 @@ void ss_sync_a2_text_to_vga(const uint8_t *a2_ram, uint8_t *vga_base, int pitch,
 
     // With 80STORE on, PAGE2 selects aux for CPU access (even columns), not
     // display page 2 — video scanner forces page 1. Match that here.
-    const bool store80 = ds->video_scanner && ds->video_scanner->is_80store();
+    const bool store80 = ds->ss.store80;
     const uint32_t page =
-        (!store80 && ds->display_page_num == DISPLAY_PAGE_2) ? 2u : 1u;
+        (!store80 && ds->ss.page == DISPLAY_PAGE_2) ? 2u : 1u;
     // SS frame processor runs before / instead of VSG, so advance flash here.
     const bool flash_on = advance_flash_phase(ds);
     apply_a2_text_dac(ds, flash_on);
-    const bool col80 = ds->f_80col;
-    const bool altcharset = ds->f_altcharset;
+    const bool col80 = ds->ss.col80;
+    const bool altcharset = ds->ss.altcharset;
     const int cols = col80 ? VGA_TEXT_COLS : VGA_TEXT_COLS_40;
     const int min_pitch = cols * VGA_TEXT_CELL_BYTES;
     if (pitch < min_pitch) {

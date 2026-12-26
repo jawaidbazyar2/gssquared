@@ -1,0 +1,26 @@
+{
+  "id": "mbtest",
+  "suite": "devices",
+  "tags": [
+    "native",
+    "devices",
+    "timing",
+    "accuracy"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "via6.c24.reg04": {"description": "VIA register $04 at cycle 24", "source": "mockingboard/tests.hpp recs6", "expected": 242},
+    "via6.c25.reg04": {"description": "VIA register $04 at cycle 25", "source": "mockingboard/tests.hpp recs6", "expected": 241},
+    "via7.c115.reg04": {"description": "VIA register $04 at cycle 115", "source": "mockingboard/tests.hpp recs7", "expected": 241},
+    "via8.c15.reg0d": {"description": "VIA register $0D at cycle 15", "source": "mockingboard/tests.hpp recs8", "expected": 0},
+    "via8.c16.reg0d": {"description": "VIA register $0D at cycle 16", "source": "mockingboard/tests.hpp recs8", "expected": 0},
+    "via8.c17.reg0d": {"description": "VIA register $0D at cycle 17", "source": "mockingboard/tests.hpp recs8", "expected": 0},
+    "via8.c18.reg0d": {"description": "VIA register $0D at cycle 18", "source": "mockingboard/tests.hpp recs8", "expected": 192},
+    "via8.c19.reg0d": {"description": "VIA register $0D at cycle 19", "source": "mockingboard/tests.hpp recs8", "expected": 192},
+    "via9.c260.reg05": {"description": "VIA register $05 at cycle 260", "source": "mockingboard/tests.hpp recs9", "expected": 0},
+    "via9.c263.reg05": {"description": "VIA register $05 at cycle 263", "source": "mockingboard/tests.hpp recs9", "expected": 1}
+  }
+}

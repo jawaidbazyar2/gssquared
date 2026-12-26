@@ -6,12 +6,11 @@
 #include "devices/displaypp/VideoScanGenerator_RGB.hpp"
 #include "display/shaders/GpuFragmentPass.hpp"
 
-// IIgs composite: draws the 910x263 RGB frame through gscomposite.frag (an
-// RGB-to-composite encoder followed by the NTSC decoder) into a 910x263
-// render-target texture.
+// IIgs composite: draws the RGB frame 1:1 through gscomposite.frag
+// (an RGB-to-composite encoder followed by the NTSC decoder).
 class GsCompositeGpu {
 public:
-    static constexpr int LINES = 263;
+    static constexpr int LINES = FrameVSG::max_height();
 
     // Uniform block of gscomposite.frag.hlsl (cbuffer GsComposite).
     struct Uniforms {
@@ -32,10 +31,11 @@ public:
     void shutdown(SDL_GPUDevice *device);
     bool ok() const { return pass.ok(); }
 
-    // src and target are 910x263; lines has LINES entries. force_mono decodes
-    // every line as luma. Restores the previous render target.
+    // src and target match FrameVSG; lines has LINES entries. force_mono decodes
+    // every line as luma. A normalized PLL output has 16 samples per cycle
+    // even on legacy lines. Restores the previous render target.
     void decode(SDL_Texture *src, const VideoScanGenerator_RGB::LineInfo *lines,
-                SDL_Texture *target, bool force_mono);
+                SDL_Texture *target, bool force_mono, bool normalized = false);
 
 private:
     SDL_Renderer *renderer = nullptr;

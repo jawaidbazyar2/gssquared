@@ -19,15 +19,13 @@
 #include "videx.hpp"
 #include "videx_80x24.hpp"
 #include "display/display.hpp"
-#include "display/types.hpp"
-#include "videosystem.hpp"
 #include "devices/displaypp/RGBA.hpp"
 
 void render_videx_scanline_80x24(display_state_t *ds, videx_data * videx_d, int y, void *pixels, int pitch) {
     //display_state_t *ds = (display_state_t *)get_module_state(cpu, MODULE_DISPLAY);
     RGBA_t *texturePixels = (RGBA_t *)pixels;
-
-    RGBA_t color_value = ds->video_system->get_mono_color();
+    static const RGBA_t black = RGBA_t::make(0,0,0,0xFF);
+    static const RGBA_t white = RGBA_t::make(0xFF,0xFF,0xFF,0xFF);
 
     /**
      * calculate memory address of start of line:
@@ -68,13 +66,18 @@ void render_videx_scanline_80x24(display_state_t *ds, videx_data * videx_d, int 
 
             bool is_cursor = (cursor_pos == char_addr);
             bool cursor_this_char = (cursor_visible && is_cursor && (ln >= cursor_start && ln <= cursor_end));
-
+            RGBA_t fg, bg;
+            
+            if (cursor_this_char) [[unlikely]] {
+                fg = black;
+                bg = white;
+            } else { 
+                fg = white;
+                bg = black;
+            }
+        
             for (int px = 0; px < 8; px++) {
-                if (cursor_this_char) {
-                    *texturePixels = (cmap & 0x80) ? RGBA_t::make(0,0,0,0) : color_value;
-                } else {
-                    *texturePixels = (cmap & 0x80) ? color_value : RGBA_t::make(0,0,0,0);
-                }
+                *texturePixels = (cmap & 0x80) ? fg : bg;
                 cmap <<= 1;
                 texturePixels++;
             }
@@ -98,7 +101,7 @@ void videx_render_line(display_state_t *ds, videx_data * videx_d, int y) {
  */
 void update_display_videx(cpu_state *cpu, videx_data * videx_d) {
     display_state_t *ds = (display_state_t *)videx_d->computer->get_module_state(MODULE_DISPLAY);
-    video_system_t *vs = videx_d->video_system;
+    (void)cpu;
 
 // openemulator disagrees, claims bit 5 = 1 means display cursor. But the manual clearly says bit 5 = 0 means cursor is on.
     bool cursor_blink_mode = (videx_d->reg[R10_CURSOR_START] & 0b01000000) != 0;
@@ -121,33 +124,12 @@ void update_display_videx(cpu_state *cpu, videx_data * videx_d) {
         }
     }
 
-    int framedirty = 0;
     for (int line = 0; line < 24; line++) {
         if (videx_d->line_dirty[line]) {
             videx_render_line(ds, videx_d, line);
             videx_d->line_dirty[line] = false;
-            framedirty=1;
         }
     }
-// copy buffer into texture in one go.
-    if (framedirty) {
-        void* pixels;
-        int pitch;
-        if (!SDL_LockTexture(videx_d->videx_texture, NULL, &pixels, &pitch)) {
-            fprintf(stderr, "Failed to lock texture: %s\n", SDL_GetError());
-            return;
-        }
-        memcpy(pixels, videx_d->buffer, VIDEX_SCREEN_WIDTH * VIDEX_SCREEN_HEIGHT * sizeof(RGBA_t));
-        SDL_UnlockTexture(videx_d->videx_texture);
-    }
-
-    static SDL_FRect dstrect = { 0.0f, 0.0f, (float)VIDEX_SCREEN_WIDTH, (float)VIDEX_SCREEN_HEIGHT };
-
-    SDL_SetTextureBlendMode(videx_d->videx_texture, SDL_BLENDMODE_ADD); // double-draw this to increase brightness.
-    SDL_FRect dstadj = { 0.0f, 0.0f, 42.0f, 20.0f };
-
-    vs->render_frame(videx_d->videx_texture, &dstrect, &dstadj);
-    vs->render_frame(videx_d->videx_texture, &dstrect, &dstadj);
 }
 
 void videx_memory_write2(void *context, uint32_t address, uint8_t value) {

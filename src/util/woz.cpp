@@ -284,7 +284,7 @@ int Woz::parse_info(const uint8_t* data, uint32_t size) {
     if (info.version >= 2 && size >= 50) {
         info.disk_sides         = data[37];
         info.boot_sector_format = data[38];
-        info.optimal_bit_timing = data[39];
+        info.optimal_bit_timing = data[39] ? data[39] : (info.disk_type == 2 ? 16 : 32);
         info.compatible_hardware = static_cast<uint16_t>(data[40]) |
                                    (static_cast<uint16_t>(data[41]) << 8);
         info.required_ram        = static_cast<uint16_t>(data[42]) |
@@ -292,7 +292,7 @@ int Woz::parse_info(const uint8_t* data, uint32_t size) {
         info.largest_track       = static_cast<uint16_t>(data[44]) |
                                    (static_cast<uint16_t>(data[45]) << 8);
     }
-    if (info.version >= 3 && size >= 54) {
+    if (info.version >= 3 && size >= 50) {
         info.flux_block          = static_cast<uint16_t>(data[46]) |
                                    (static_cast<uint16_t>(data[47]) << 8);
         info.largest_flux_track  = static_cast<uint16_t>(data[48]) |
@@ -330,30 +330,27 @@ int Woz::parse_trks_v1(const uint8_t* data, uint32_t size) {
     return 0;
 }
 
-// WOZ 2.0: variable-length tracks via 160-entry TRK descriptor array.
+// WOZ 2.x: variable-length tracks via 160-entry TRK descriptor array.
 // file_buf contains the entire file; chunk_data_offset is the byte offset
 // of the TRKS chunk *data* (= byte 256 in a well-formed WOZ2 file).
 int Woz::parse_trks_v2(const std::vector<uint8_t>& file_buf,
-                        size_t chunk_data_offset, uint32_t /*chunk_size*/) {
-    // Determine how many track entries are referenced by TMAP.
-    uint8_t max_trk = 0;
-    bool any = false;
-    for (int q = 0; q < 160; q++) {
-        if (m_image.tmap[q] != 0xFF) {
-            if (!any || m_image.tmap[q] > max_trk) {
-                max_trk = m_image.tmap[q];
-                any = true;
-            }
+                        size_t chunk_data_offset, uint32_t chunk_size) {
+    bool flux[WOZ_TRK_ARRAY_ENTRIES] = {};
+    uint32_t num_tracks = 0;
+    for (int q = 0; q < 160; ++q) {
+        for (uint8_t index : {m_image.tmap[q], m_image.flux_map[q]}) {
+            if (index == 0xFF) continue;
+            if (index >= WOZ_TRK_ARRAY_ENTRIES) return -1;
+            num_tracks = std::max(num_tracks, index + 1u);
         }
+        if (m_image.flux_map[q] != 0xFF) flux[m_image.flux_map[q]] = true;
     }
-    if (!any) return 0; // no tracks
-
-    uint32_t num_tracks = static_cast<uint32_t>(max_trk) + 1;
+    const size_t table_size = WOZ_TRK_ARRAY_ENTRIES * WOZ_TRK_ENTRY_SIZE;
+    if (num_tracks && table_size > chunk_size) return -1;
     m_image.tracks.resize(num_tracks);
 
     for (uint32_t i = 0; i < num_tracks; i++) {
         size_t entry_off = chunk_data_offset + i * WOZ_TRK_ENTRY_SIZE;
-        if (entry_off + WOZ_TRK_ENTRY_SIZE > file_buf.size()) break;
 
         const uint8_t* e = file_buf.data() + entry_off;
         uint16_t starting_block = static_cast<uint16_t>(e[0]) |
@@ -365,21 +362,40 @@ int Woz::parse_trks_v2(const std::vector<uint8_t>& file_buf,
                                   (static_cast<uint32_t>(e[6]) << 16) |
                                   (static_cast<uint32_t>(e[7]) << 24);
 
-        if (starting_block == 0 && block_count == 0) continue; // empty entry
+        if (!flux[i] && starting_block == 0 && block_count == 0) continue; // empty entry
 
         size_t byte_offset = static_cast<size_t>(starting_block) * WOZ_BLOCK_SIZE;
-        size_t byte_count  = (bit_count + 7) / 8;
+        size_t byte_count  = flux[i] ? bit_count : (size_t(bit_count) + 7) / 8;
         size_t alloc_bytes = static_cast<size_t>(block_count) * WOZ_BLOCK_SIZE;
 
-        if (byte_offset + alloc_bytes > file_buf.size()) {
-            std::cerr << "WOZ: TRK[" << i << "] data out of file bounds\n";
-            continue;
+        if (byte_count > alloc_bytes || byte_offset < chunk_data_offset + table_size ||
+            byte_offset + alloc_bytes > chunk_data_offset + chunk_size ||
+            (flux[i] && block_count > m_image.info.largest_flux_track)) {
+            std::cerr << "WOZ: invalid TRK[" << i << "] extent\n";
+            return -1;
         }
 
         woz_track_t& trk = m_image.tracks[i];
         trk.bit_count = bit_count;
         trk.bits.assign(file_buf.data() + byte_offset,
                         file_buf.data() + byte_offset + byte_count);
+        if (flux[i]) {
+            uint64_t ticks = 0;
+            for (uint8_t interval : trk.bits) {
+                ticks += interval;
+                if (interval == 255) continue; // continuation byte
+                const uint32_t previous = trk.transitions.empty() ? 0 : trk.transitions.back();
+                if (ticks > UINT32_MAX || ticks <= previous) {
+                    std::cerr << "WOZ: invalid transition time in track " << i << "\n";
+                    return -1;
+                }
+                trk.transitions.push_back(static_cast<uint32_t>(ticks));
+            }
+            if (trk.transitions.empty() || trk.bits.back() == 255) {
+                std::cerr << "WOZ: empty or truncated flux track " << i << "\n";
+                return -1;
+            }
+        }
     }
     return 0;
 }
@@ -430,10 +446,11 @@ int Woz::load(const std::string& filename) {
     fclose(fp);
 
     // Validate magic cookie.
+    int version;
     if (std::memcmp(buf.data(), WOZ1_MAGIC, 8) == 0) {
-        m_image.file_version = 1;
+        version = 1;
     } else if (std::memcmp(buf.data(), WOZ2_MAGIC, 8) == 0) {
-        m_image.file_version = 2;
+        version = 2;
     } else {
         std::cerr << "WOZ: unrecognised magic in '" << filename << "'\n";
         return -1;
@@ -455,13 +472,15 @@ int Woz::load(const std::string& filename) {
     }
 
     // Reset image to blank state before populating from file.
-    m_image.tracks.clear();
-    m_image.meta.clear();
-    std::fill(std::begin(m_image.tmap), std::end(m_image.tmap), 0xFF);
+    m_image = woz_image_t{};
+    m_image.file_version = version;
 
-    // Walk chunks starting at byte 12.
+    // FLUX normally follows TRKS. Resolve both maps before interpreting counts.
     size_t pos = WOZ_HEADER_SIZE;
     bool tmap_parsed = false;
+    size_t flux_offset = 0;
+    size_t tracks_offset = 0;
+    uint32_t tracks_size = 0;
 
     while (pos + 8 <= buf.size()) {
         uint32_t chunk_id   = static_cast<uint32_t>(buf[pos])   |
@@ -485,18 +504,16 @@ int Woz::load(const std::string& filename) {
             case WOZ_CHUNK_INFO:
                 rc = parse_info(data, chunk_size);
                 break;
+            case WOZ_CHUNK_FLUX:
+                if (chunk_size == sizeof(m_image.flux_map)) flux_offset = pos;
+                break;
             case WOZ_CHUNK_TMAP:
                 rc = parse_tmap(data, chunk_size);
                 tmap_parsed = true;
                 break;
             case WOZ_CHUNK_TRKS:
-                if (!tmap_parsed) {
-                    std::cerr << "WOZ: TRKS chunk appears before TMAP – skipping\n";
-                } else if (m_image.file_version == 1) {
-                    rc = parse_trks_v1(data, chunk_size);
-                } else {
-                    rc = parse_trks_v2(buf, data_off, chunk_size);
-                }
+                tracks_offset = data_off;
+                tracks_size = chunk_size;
                 break;
             case WOZ_CHUNK_META:
                 rc = parse_meta(data, chunk_size);
@@ -509,7 +526,18 @@ int Woz::load(const std::string& filename) {
 
         pos = data_off + chunk_size;
     }
-    return 0;
+    const auto &info = m_image.info;
+    if (version == 2 && info.version >= 3 && info.flux_block && info.largest_flux_track) {
+        if (flux_offset != size_t(info.flux_block) * WOZ_BLOCK_SIZE) {
+            std::cerr << "WOZ: missing or invalid FLUX map\n";
+            return -1;
+        }
+        std::memcpy(m_image.flux_map, buf.data() + flux_offset + 8, sizeof(m_image.flux_map));
+        m_image.has_flux = true;
+    }
+    if (!tracks_offset || !tmap_parsed) return m_image.has_flux ? -1 : 0;
+    return version == 1 ? parse_trks_v1(buf.data() + tracks_offset, tracks_size)
+                        : parse_trks_v2(buf, tracks_offset, tracks_size);
 }
 
 // ─── Chunk writers ────────────────────────────────────────────────────────────
@@ -632,6 +660,10 @@ std::vector<uint8_t> Woz::build_meta_chunk() {
 // ─── Save ─────────────────────────────────────────────────────────────────────
 
 int Woz::save(const std::string& filename) {
+    if (m_image.has_flux) {
+        std::cerr << "WOZ: saving flux images is unsupported\n";
+        return -1;
+    }
     std::vector<uint8_t> out;
     out.reserve(64 * 1024);
 
@@ -669,7 +701,7 @@ int Woz::save(const std::string& filename) {
         return -1;
     }
     bool ok = (fwrite(out.data(), 1, out.size(), fp) == out.size());
-    fclose(fp);
+    if (fclose(fp) != 0) ok = false;
     if (!ok) {
         std::cerr << "WOZ: write error on '" << filename << "'\n";
         return -1;
@@ -992,7 +1024,7 @@ int Woz::export_to_disk_image(disk_image_t& out, media_interleave_t interleave) 
 
 woz_track_t* Woz::get_track_ptr(int quarter_track) {
     if (quarter_track < 0 || quarter_track >= 160) return nullptr;
-    uint8_t idx = m_image.tmap[quarter_track];
+    uint8_t idx = m_image.track_index(quarter_track);
     if (idx == 0xFF) return nullptr;
     if (idx >= m_image.tracks.size()) return nullptr;
     return &m_image.tracks[idx];
@@ -1000,7 +1032,7 @@ woz_track_t* Woz::get_track_ptr(int quarter_track) {
 
 const woz_track_t* Woz::get_track_ptr(int quarter_track) const {
     if (quarter_track < 0 || quarter_track >= 160) return nullptr;
-    uint8_t idx = m_image.tmap[quarter_track];
+    uint8_t idx = m_image.track_index(quarter_track);
     if (idx == 0xFF) return nullptr;
     if (idx >= m_image.tracks.size()) return nullptr;
     return &m_image.tracks[idx];
@@ -1052,11 +1084,22 @@ void Woz::dump_tmap() const {
         static const char* fracs[] = { ".00", ".25", ".50", ".75" };
         printf("  [%3d] Track %2d%s → TRK[%d]\n", q, whole, fracs[frac], v);
     }
+    if (m_image.has_flux) {
+        printf("FLUX (slot → TRK index):\n");
+        for (int q = 0; q < 160; ++q)
+            if (m_image.flux_map[q] != 0xFF)
+                printf("  [%3d] → TRK[%d]\n", q, m_image.flux_map[q]);
+    }
 }
 
 void Woz::dump_tracks() const {
     for (size_t i = 0; i < m_image.tracks.size(); i++) {
         const woz_track_t& trk = m_image.tracks[i];
+        if (trk.is_flux()) {
+            printf("  TRK[%3zu]  flux bytes=%zu  transitions=%zu  rev_ticks=%u\n",
+                   i, trk.bits.size(), trk.transitions.size(), trk.transitions.back());
+            continue;
+        }
         uint32_t bytes = (trk.bit_count + 7) / 8;
         uint32_t blocks = (bytes + (uint32_t)WOZ_BLOCK_SIZE - 1) / (uint32_t)WOZ_BLOCK_SIZE;
         printf("  TRK[%3zu]  bits=%7u  bytes=%5u  blocks=%3u\n",

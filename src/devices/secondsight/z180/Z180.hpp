@@ -32,9 +32,7 @@
  *   pp. 55-64 for the MMU, pp. 65-115 for interrupts, refresh and DMA,
  *   pp. 116-164 for serial ports and timers, and pp. 251-280 for instruction
  *   bus sequences: https://www.zilog.com/docs/z180/um0050.pdf.
- *   Test execution records completed bus accesses so a suspended instruction
- *   can restart without repeating device effects. The fast paths and those
- *   records are emulator mechanisms, not extra processor registers. K/N
+ *   The fast paths are emulator mechanisms, not extra processor registers. K/N
  *   revision differences use Zilog TN0053
  *   and the Z8S180 data sheets cited at the affected operation.
  */
@@ -153,21 +151,14 @@ public:
     // Reset CPU and internal peripherals while preserving elapsed emulated time.
     // The board owns ROM, RAM and external latch reset (UM0050 pp. 25, 45-48).
     void reset();
-    // Use target as both the soft and hard absolute half-PHI deadline.
-    // Production may return at an instruction boundary, but cannot return
-    // with an active handler: it must have enough grant to retire it.
-    // GS2_SS_TESTING alone can yield and resume a partial instruction.
-    void run_half_until(uint64_t target);
-    // Start no new instruction after soft_end; hard_limit bounds every grant.
-    // Both are absolute half-PHI times, with soft_end <= hard_limit. An active
-    // production handler stays on the stack until retirement, so the board
-    // must resolve inputs and grant enough time within hard_limit to finish it.
-    void run_half_until(uint64_t soft_end, uint64_t hard_limit);
+    // Run in the grants of the scheduler. It returns only at an instruction
+    // boundary: the board must grant an active handler enough time to retire.
+    void run();
     // Move the soft end to now, so execution returns at the next instruction
     // boundary. The hard limit and scheduler grants still apply until then.
     void stop_after_instruction() { run_soft_target = half_phi; }
     // True when no instruction handler remains active on the execution stack.
-    bool at_instruction_boundary() const { return !instruction_active; }
+    bool at_instruction_boundary() const { return !cycle_executing; }
     // A reset is delivered when CPU time runs out. The remaining instruction work
     // has no bus/time effects and is discarded by reset at retirement.
     void cancel_for_reset() {
@@ -176,20 +167,12 @@ public:
         icount = 0;
         stop_after_instruction();
     }
-#ifdef GS2_SS_TESTING
-    // Test-only inspection of a parked worker uses the same execution flag
-    // as a returned test execution call. This flag is host bookkeeping, not a pin.
-    bool park() { bool active = cycle_executing; cycle_executing = false; return active; }
-    // Restore the execution flag saved by park() before resuming the worker.
-    void unpark(bool active) { cycle_executing = active; }
-#endif
 
     // Service due board events on the current CPU stack and return the next
     // absolute half-PHI deadline. At a boundary, a deadline at or before now
     // ends the run. Inside an active production handler, the callback must
-    // instead wait for and grant later resolved time, within the hard limit;
-    // an exhausted grant is an error. The test engine may yield there and
-    // resume from its access records. The callback must not execute this CPU recursively.
+    // instead wait for and grant later resolved time; an exhausted grant is
+    // an error. The callback must not execute this CPU recursively.
     void set_scheduler(std::function<uint64_t()> callback) {
         scheduler = std::move(callback);
         if (!scheduler)
@@ -211,11 +194,6 @@ public:
         if (executing)
             icount = 0;
     }
-#ifdef GS2_SS_TESTING
-    // Advance toward one retired instruction; stop on HALT, BUSACK or the
-    // bounded step budget so a debugger cannot hang on an unending external wait.
-    void step();
-#endif
     // Return elapsed whole PHI; an unfinished half clock is rounded down.
     uint64_t cycles() const { return half_phi / 2; }
     // Return elapsed half-PHI for scheduling a board event between clock edges.
@@ -281,7 +259,6 @@ private:
     Silicon silicon;
     bool executing = false, yield_requested = false, side_effects_disabled = false;
     std::function<uint64_t()> scheduler;
-    uint64_t run_target = 0;
     uint64_t run_soft_target = UINT64_MAX;
     uint64_t scheduler_limit = 0, board_edge_at = UINT64_MAX;
     std::function<void()> board_edge;
@@ -321,32 +298,20 @@ private:
     void execute_set_input(int input, int state);
     // Read one physical 20-bit byte through the board callback; an unwired bus returns 0xff.
     uint8_t read_memory(uint32_t a) {
-#ifdef GS2_SS_TESTING
-        sync_timers();
-#endif
         return bus.memory_read ? bus.memory_read(a & 0xfffff) : 0xff;
     }
     // Route a translated CPU write to the board while retaining bus timing effects.
     // Write byte d at physical address a modulo 1 MiB if the board has a write callback.
     void write_memory(uint32_t a, uint8_t d) {
-#ifdef GS2_SS_TESTING
-        sync_timers();
-#endif
         if (bus.memory_write)
             bus.memory_write(a & 0xfffff, d);
     }
     // Read an external 16-bit port; return 0xff if the board has no read callback.
     uint8_t read_io(uint16_t a) {
-#ifdef GS2_SS_TESTING
-        sync_timers();
-#endif
         return bus.io_read ? bus.io_read(a) : 0xff;
     }
     // Write byte d to an external 16-bit port. Internal registers are decoded before this call.
     void write_io(uint16_t a, uint8_t d) {
-#ifdef GS2_SS_TESTING
-        sync_timers();
-#endif
         if (bus.io_write)
             bus.io_write(a, d);
     }

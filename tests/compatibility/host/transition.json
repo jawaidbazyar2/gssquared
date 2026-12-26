@@ -1,0 +1,14 @@
+{
+  "boot": {
+    "path": "IIgsDisks/iss125hd/GGSHD1.hdv",
+    "sha256": "c175001e0588d01c878ea754d8af9d73171323e601e7414fb0e1adb8b4afbdd4"
+  },
+  "drivers": {
+    "path": "assets/vdisk/drivers.hdv",
+    "sha256": "7635b7a58c40f72aa9b542458a1d21b81b9544936bec467f947f6514accf22a6"
+  },
+  "source": {
+    "path": "tests/system/p8hosttest/transition.s",
+    "sha256": "1ef00d40b85c2c33b1305e608f176d70b023d4905a4d31cedcce3c49a037e8ed"
+  }
+}

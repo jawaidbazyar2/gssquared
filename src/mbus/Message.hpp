@@ -6,6 +6,7 @@ enum message_type_t {
     MESSAGE_TYPE_NONE = 0,
     MESSAGE_TYPE_DISKII = 1,
     MESSAGE_TYPE_KEYBOARD = 2,
+    MESSAGE_TYPE_KEYBOARD_STATE = 3,
 };
 
 

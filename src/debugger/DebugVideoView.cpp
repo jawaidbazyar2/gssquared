@@ -2,7 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
-#include <new>
+#include <memory>
 
 #include "devices/displaypp/CharRom.hpp"
 #include "mmus/mmu.hpp"
@@ -11,6 +11,7 @@ const char *DebugVideoView::decode_name(video_decode_mode_t m) {
     switch (m) {
         case video_decode_mode_t::TEXT40: return "TEXT40";
         case video_decode_mode_t::TEXT80: return "TEXT80";
+        case video_decode_mode_t::LORES_7M: return "LORES_7M";
         case video_decode_mode_t::LORES40: return "LORES40";
         case video_decode_mode_t::LORES80: return "LORES80";
         case video_decode_mode_t::HIRES: return "HIRES";
@@ -32,7 +33,7 @@ const char *DebugVideoView::render_name(video_render_mode_t m) {
 
 video_decode_mode_t DebugVideoView::next_decode(video_decode_mode_t m) {
     int v = static_cast<int>(m) + 1;
-    if (v > static_cast<int>(video_decode_mode_t::SHR)) {
+    if (v > static_cast<int>(video_decode_mode_t::LORES_7M)) {
         v = 0;
     }
     return static_cast<video_decode_mode_t>(v);
@@ -55,6 +56,7 @@ size_t DebugVideoView::mode_main_size(video_decode_mode_t m) {
     switch (m) {
         case video_decode_mode_t::TEXT40:
         case video_decode_mode_t::TEXT80:
+        case video_decode_mode_t::LORES_7M:
         case video_decode_mode_t::LORES40:
         case video_decode_mode_t::LORES80:
             return 0x400;
@@ -202,10 +204,8 @@ void DebugVideoView::ensure_frames(SDL_Renderer *renderer) {
     frame_rgba_.reset();
     frame_shr_.reset();
 
-    frame_rgba_ = std::unique_ptr<Frame560RGBA>(
-        new (std::align_val_t(64)) Frame560RGBA(567, 192, renderer, PIXEL_FORMAT));
-    frame_shr_ = std::unique_ptr<Frame640>(
-        new (std::align_val_t(64)) Frame640(640, 200, renderer, PIXEL_FORMAT));
+    frame_rgba_ = std::make_unique<Frame560RGBA>(567, 192, renderer, PIXEL_FORMAT);
+    frame_shr_ = std::make_unique<Frame640>(640, 200, renderer, PIXEL_FORMAT);
 
     if (SDL_Texture *t = frame_rgba_->get_texture()) {
         SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);

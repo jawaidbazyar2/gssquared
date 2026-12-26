@@ -104,7 +104,7 @@
 
 ## Release 1.2
 
-[ ] Woz 2.1 Flux tracks
+[x] WOZ 2.1 flux track playback (read-only)
 [ ] AppleTalk-shaped Host folder / network file server support for ProDOS
 
 

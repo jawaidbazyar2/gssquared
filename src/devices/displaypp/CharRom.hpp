@@ -48,6 +48,14 @@ class CharRom {
             return byte;
         }
 
+        // Static views can select a font without changing the live generator's selection.
+        uint8_t glyph_row(uint16_t language, bool alt, uint8_t code, uint8_t y, bool flash) const {
+            assert(language < MAX_CHAR_SETS && y < 8);
+            const CharCode &glyph = char_sets[language * 2 + alt].set[code];
+            const uint8_t bits = data[glyph.pos + y];
+            return flash && glyph.mode == CHAR_MODE_FLASH ? uint8_t(~bits) : bits;
+        }
+
         uint8_t *get_data() {
             return data;
         }

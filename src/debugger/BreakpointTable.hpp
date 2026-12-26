@@ -7,11 +7,18 @@
 #include "debugger/trace.hpp"
 
 struct cpu_state;
+class NClockII;
 
 // Wire / logical constants (Docs/DebugProtocol.md)
 constexpr uint8_t BP_KIND_EXEC = 1;
 constexpr uint8_t BP_KIND_DATA = 2;
 constexpr uint8_t BP_KIND_IO = 3;
+constexpr uint8_t BP_KIND_RASTER = 4;
+constexpr uint32_t BP_ANY_LINE = 0xFFFF;
+
+constexpr uint32_t raster_position(uint32_t v, uint32_t h) {
+    return (v << 16) | h;
+}
 
 constexpr uint8_t BP_ACCESS_NONE = 0;
 constexpr uint8_t BP_ACCESS_R = 1;
@@ -30,6 +37,7 @@ constexpr uint32_t STOP_BP_DATA = 2;
 constexpr uint32_t STOP_BP_IO = 3;
 constexpr uint32_t STOP_STEP = 4;
 constexpr uint32_t STOP_PAUSE = 5;
+constexpr uint32_t STOP_BP_RASTER = 6;
 
 struct bp_entry_t {
     uint32_t id = 0;
@@ -59,7 +67,7 @@ struct StopHit {
 
 class BreakpointTable {
 public:
-    BreakpointTable() = default;
+    void set_clock(NClockII *clock) { clock_ = clock; }
 
     bool has_enabled() const { return enabled_count_ > 0; }
     size_t size() const { return entries_.size(); }
@@ -93,6 +101,9 @@ private:
     std::vector<bp_entry_t> entries_;
     uint32_t next_id_ = 1;
     uint32_t enabled_count_ = 0;
+
+    NClockII *clock_ = nullptr;
+    uint32_t raster_before_ = 0;
 
     bool suppress_exec_active_ = false;
     uint32_t suppress_exec_pc_ = 0;

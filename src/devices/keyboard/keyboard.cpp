@@ -23,6 +23,7 @@
 #include "debug.hpp"
 #include "keyboard.hpp"
 #include "util/applekeys.hpp"
+#include "util/SystemSettings.hpp"
 #include "mbus/KeyboardMessage.hpp"
 #include "util/ResetController.hpp"
 #include "util/DebugHandlerIDs.hpp"
@@ -258,9 +259,8 @@ void handle_keydown_iie(const SDL_Event &event, keyboard_state_t *kb_state) {
         }
 
     }  else {
-        // we need to map backspace to 0x7F because SDL maps backspace/delete to 0x08 (not what we want)
         if (event.key.scancode == SDL_SCANCODE_BACKSPACE) {
-            kb_key_pressed(kb_state, 0x7F);
+            kb_key_pressed(kb_state, SystemSettings::instance().delete_as_backspace() ? 0x08 : 0x7F);
             return;
         }
         // map the scancode + mods to a sensible keycode

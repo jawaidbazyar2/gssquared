@@ -1,0 +1,86 @@
+{
+  "id": "mustbe0",
+  "suite": "arekkusu",
+  "version": "260731",
+  "scoring": "1",
+  "tags": [
+    "accuracy",
+    "iigs",
+    "io"
+  ],
+  "platforms": [
+    5,
+    6
+  ],
+  "timeout": 180,
+  "completion": "MUSTBE0 displays results and returns to BASIC",
+  "inputs": {
+    "boot": {
+      "path": "../memstate/disks/MemState_260731.po",
+      "sha256": "dbe693179523790bf0995f14876d6aff80990298fba9b0763a75a144926dbecd",
+      "writable": false
+    }
+  },
+  "checks": {
+    "c021": {
+      "description": "Reserved bits and floating bus at $C021",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    },
+    "c023": {
+      "description": "Reserved bits and floating bus at $C023",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    },
+    "c029": {
+      "description": "Reserved bits and floating bus at $C029",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    },
+    "c02b": {
+      "description": "Reserved bits and floating bus at $C02B",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    },
+    "c02d": {
+      "description": "Reserved bits and floating bus at $C02D",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    },
+    "c031": {
+      "description": "Reserved bits and floating bus at $C031",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    },
+    "c032": {
+      "description": "Reserved bits and floating bus at $C032",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    },
+    "c034": {
+      "description": "Reserved bits and floating bus at $C034",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    },
+    "c035": {
+      "description": "Reserved bits and floating bus at $C035",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    },
+    "c036": {
+      "description": "Reserved bits and floating bus at $C036",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    },
+    "c03c": {
+      "description": "Reserved bits and floating bus at $C03C",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    },
+    "c041": {
+      "description": "Reserved bits and floating bus at $C041",
+      "source": "MUSTBE0 BASIC lines 30–50",
+      "expected": true
+    }
+  }
+}

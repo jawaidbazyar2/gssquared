@@ -73,7 +73,8 @@ void VideoScannerIIe::init_video_addresses()
         if (hc < 25) fl |= SA_FLAG_HBL;
         if (vc >= 192) fl |= SA_FLAG_VBL;
         // hc=0 vc=0 here is upper left pixel of data display.
-        if ((hc == 12) && (vc < 261)) fl |= SA_FLAG_HSYNC;
+        // VSYNC splits a blank row. All 262 rows still need an HSYNC.
+        if (hc == 12) fl |= SA_FLAG_HSYNC;
         if ((hc == 64) && (vc == 227)) fl |= SA_FLAG_VSYNC;
 
         lores_p1[idx].flags = fl;

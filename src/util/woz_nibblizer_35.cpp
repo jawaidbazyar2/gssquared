@@ -330,8 +330,7 @@ int Woz_Nibblizer_35::import_block_image(Woz& woz, const media_descriptor* media
     woz_image_t &m_image = woz.image();
 
     // Reset the in-memory image.
-    std::fill(std::begin(m_image.tmap), std::end(m_image.tmap), 0xFF);
-    m_image.tracks.clear();
+    m_image = woz_image_t{};
     m_image.tracks.reserve(TRACKS_PER_DISK);
 
     // Populate INFO fields appropriate for an imported disk.
@@ -448,7 +447,7 @@ int Woz_Nibblizer_35::decode_track(const woz_track_t *trk, int track_num, int si
  * to write the data back to.
  */
 
-int Woz_Nibblizer_35::write_disk_image_po_do(const media_descriptor *media, const disk_image_t *disk_image) {
+bool Woz_Nibblizer_35::write_disk_image_po_do(const media_descriptor *media, const disk_image_t *disk_image) {
     // "r+b", not "w+b": truncating the file would discard a container header
     // (e.g. the 64-byte 2IMG header) that lives in front of data_offset.
     FILE *out_fp = fopen(media->filename.c_str(), "r+b");
@@ -456,11 +455,9 @@ int Woz_Nibblizer_35::write_disk_image_po_do(const media_descriptor *media, cons
         std::cerr << "Could not open " << media->filename << " for writing" << std::endl;
         return false;
     }
-    fseek(out_fp, media->data_offset, SEEK_SET);
-    fwrite(disk_image->sectors, SECTOR_SIZE, SECTORS_PER_DISK, out_fp);   
-
-    fclose(out_fp);
-    return true;
+    bool ok = fseek(out_fp, media->data_offset, SEEK_SET) == 0;
+    if (ok) ok = fwrite(disk_image->sectors, SECTOR_SIZE, SECTORS_PER_DISK, out_fp) == SECTORS_PER_DISK;
+    return fclose(out_fp) == 0 && ok;
 }
 
 
@@ -497,19 +494,13 @@ int Woz_Nibblizer_35::export_block_image(const Woz& woz, const media_descriptor*
     int status = (tracks_with_full_data == TRACKS_PER_DISK*2) ? 0 : -1;
 
     if (status < 0) {
-        fprintf(stderr,
-                "Floppy_woz: WOZ->block export had decode errors for '%s'; "
-                "writing partial result\n",
+        fprintf(stderr, "Floppy_woz: incomplete decode, skipping writeback for '%s'\n",
                 media->filename.c_str());
-        // Fall through and write whatever was recovered, matching
-        // Floppy525::writeback()'s always-write behaviour.
-    }
-    if (!write_disk_image_po_do(media, out)) {
-        fprintf(stderr, "Woz_Nibblizer_35: block writeback failed for '%s'\n",
+    } else if (!write_disk_image_po_do(media, out)) {
+        fprintf(stderr, "Floppy_woz: block writeback failed for '%s'\n",
                 media->filename.c_str());
         status = -1;
     }
     delete out;
-
     return status;
 }

@@ -72,13 +72,10 @@ void VideoScannerIIePAL::init_video_addresses()
         uint32_t vc = idx / 65;
         if (hc < 25) fl |= SA_FLAG_HBL;
         if (vc >= 192) fl |= SA_FLAG_VBL;
-        // hc=0 vc=0 here is upper left pixel of data display.
-
-        if (vc > 300) {
-            int a = 1;
-        }
-        if ((hc == 64) && (vc < 311)) fl |= SA_FLAG_HSYNC;
-        if ((hc == 64) && (vc == 311)) fl |= SA_FLAG_VSYNC;
+        // HACK: Use NTSC sync positions and omit 50 blank lines in video_cycle()
+        // to fit the renderer's 262-line raster. Guest VBL still spans PAL lines 192–311.
+        if (hc == 12) fl |= SA_FLAG_HSYNC;
+        if (hc == 64 && vc == 227) fl |= SA_FLAG_VSYNC;
 
         lores_p1[idx].flags = fl;
         lores_p2[idx].flags = fl;
@@ -99,8 +96,20 @@ void VideoScannerIIePAL::video_cycle()
     video_byte = ram[address];
     mmu->set_floating_bus(video_byte);
 
-    Scan_t scan;
-    if (!(sa.flags & SA_FLAG_BLANK)) {
+    // Like the IIgs, keep the extra 50 PAL blank lines on the bus but
+    // omit them from the 262-line display stream, including their HSYNCs.
+    if (scan_index >= 256 * 65 && scan_index < 306 * 65) {
+        ++scan_index;
+        return;
+    }
+
+    Scan_t scan{};
+    if (sa.flags & SA_FLAG_BLANK) {
+        scan.mode = VM_BLANK;
+        scan.flags = mode_flags;
+        tag_colorburst(scan);
+        frame_scan->push(scan);
+    } else {
         scan.mode = (uint8_t)video_mode;
         scan.auxbyte = ram[address + 0x10000];
         scan.mainbyte = video_byte;

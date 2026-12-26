@@ -434,6 +434,17 @@ static word32 fst_shutdown(void) {
   return 0;
 }
 
+int host_fst_busy(int writers_only) {
+  for (struct fd_entry *e = fd_head; e; e = e->next) {
+    if (!writers_only || (e->access & writeEnable)) return 1;
+  }
+  return 0;
+}
+
+void host_fst_close_all(void) {
+  fst_shutdown();
+}
+
 static word32 fst_startup(void) {
   // if restart, close any previous files.
 
@@ -442,7 +453,7 @@ static word32 fst_startup(void) {
 
   memset(&cookies, 0, sizeof(cookies));
 
-  return host_startup();
+  return g_cfg_host_enabled ? host_startup() : 0;
 
 }
 
@@ -458,6 +469,7 @@ void host_fst_remount(void) {
   memset(&cookies, 0, sizeof(cookies));
   host_shutdown();
 
+  if (!g_cfg_host_enabled) return;
   word32 rv = host_startup();
   if (rv) {
     fprintf(stderr, "Host FST: remount failed (%02x %s) path=%s\n",
@@ -1757,8 +1769,8 @@ void host_fst(void) {
     }
   } else {
 
-    if (!host_root) {
-      acc = networkError;
+    acc = host_fst_denied(call);
+    if (acc) {
       engine.acc =  acc;
       SEC();
       HOST_FST_LOG("          %02x   %s\n", acc, host_error_name(acc));

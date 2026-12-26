@@ -1,0 +1,30 @@
+{
+  "id": "debug-bazfast",
+  "suite": "debug",
+  "version": "1",
+  "scoring": "1",
+  "tags": [
+    "protocol",
+    "system",
+    "disk"
+  ],
+  "platforms": [
+    5,
+    6
+  ],
+  "timeout": 90,
+  "completion": "Record all bazfast checks followed by clean QUIT",
+  "inputs": {
+    "example": {
+      "path": "../../../clients/python/examples/test_bazfast.py",
+      "sha256": "34e73f6c1c1766c9ff87f2e4454e38ce3a8ca703d247d06cc22a5c9fea831b0e"
+    }
+  },
+  "checks": {
+    "bus": {
+      "description": "BazFast DIB, multi-bank transfer, request validation and shared eject",
+      "expected": true,
+      "source": "clients/python/examples/test_bazfast.py"
+    }
+  }
+}

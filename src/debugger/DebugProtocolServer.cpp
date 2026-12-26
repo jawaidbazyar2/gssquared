@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -32,8 +33,10 @@
 #include <SDL3/SDL.h>
 
 #include "computer.hpp"
+#include "videosystem.hpp"
 #include "cpu.hpp"
 #include "Device_ID.hpp"
+#include "devices/adb/keygloo_mouse_sync.hpp"
 #include "devices/es5503/soundglu.hpp"
 #include "display/display.hpp"
 #include "display/text_page_layout.hpp"
@@ -77,9 +80,14 @@ constexpr uint32_t kTypeBpEnable  = 0x00000404;
 constexpr uint32_t kTypeBpList    = 0x00000405;
 constexpr uint32_t kTypeKeyEvent  = 0x00000501;
 constexpr uint32_t kTypePasteText = 0x00000502;
+constexpr uint32_t kTypeMouseEvent = 0x00000503;
+constexpr uint32_t kMouseSpaceWindow = 0;
+constexpr uint32_t kMouseSpaceEm = 1;
 constexpr uint32_t kTypeVideoText = 0x00000701;
+constexpr uint32_t kTypeVideoPng = 0x00000702;
 constexpr uint32_t kTypeMount     = 0x00000801;
 constexpr uint32_t kTypeUnmount   = 0x00000802;
+constexpr uint32_t kTypeDiskSave  = 0x00000803;
 
 constexpr uint32_t kEvtStopped   = 1;
 constexpr uint32_t kEvtRunState  = 2;
@@ -131,6 +139,7 @@ constexpr uint32_t kMediaNoDrive       = 1;
 constexpr uint32_t kMediaMountFailed   = 2;
 constexpr uint32_t kMediaUnmountFailed = 3;
 constexpr uint32_t kMediaBadPath       = 4;
+constexpr uint32_t kMediaSaveFailed    = 5;
 constexpr uint32_t kMaxMediaPathLen    = 4096;
 constexpr uint32_t kMaxMediaUnit       = 5;
 
@@ -242,6 +251,27 @@ bool parse_bp_set_request(const std::vector<uint8_t> &payload, bp_entry_t &out) 
         out.addr_mask = 0xFFFFFFFFu;
     }
     return true;
+}
+
+bool push_injected_mouse(uint32_t kind, float x, float y, uint32_t button, float &last_x, float &last_y) {
+    SDL_Event ev{};
+    if (kind == 0) {
+        ev.type = SDL_EVENT_MOUSE_MOTION;
+        ev.motion.x = x;
+        ev.motion.y = y;
+        ev.motion.xrel = x - last_x;
+        ev.motion.yrel = y - last_y;
+    } else {
+        ev.type = kind == 1 ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        ev.button.button = static_cast<Uint8>(button);
+        ev.button.down = (kind == 1);
+        ev.button.clicks = 1;
+        ev.button.x = x;
+        ev.button.y = y;
+    }
+    last_x = x;
+    last_y = y;
+    return SDL_PushEvent(&ev);
 }
 
 uint32_t map_bp_add_error(const char *msg) {
@@ -792,7 +822,11 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
             const execution_modes_t prev = computer->execution_mode;
             computer->execution_mode = EXEC_NORMAL;
             if (computer->breakpoints && computer->cpu) {
-                if (prev == EXEC_STEP_INTO || g_last_stop_reason == STOP_BP_EXEC) {
+                // Post-instruction hits have not yet tested the next PC.
+                // The fast loop also skips on_instruction_retired when no BP remains.
+                computer->breakpoints->clear_exec_suppress();
+                if (computer->breakpoints->has_enabled() &&
+                    (g_last_stop_reason == STOP_BP_EXEC || g_last_stop_reason == STOP_STEP)) {
                     computer->breakpoints->arm_exec_suppress(computer->cpu->full_pc);
                 }
             }
@@ -902,7 +936,10 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
                     cpu->d = d;
                 }
                 if (mask & kRegP) {
+                    const bool old_i = (cpu->p & FLAG_I) != 0;
                     cpu->p = p;
+                    if (cpu->core)
+                        cpu->core->note_i_changed(cpu, old_i);
                 }
                 if (mask & kRegE) {
                     cpu->E = e;
@@ -1042,6 +1079,14 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
                 pack_bp_fields(rec + 8, e);
             }
         }
+    } else if (bridge_type_ == kTypeVideoPng) {
+        if (!computer || !computer->video_system || !computer->video_system->primary_png(bridge_reply_)) {
+            bridge_error_ = kEInternal;
+            bridge_error_text_ = "guest frame unavailable";
+        } else if (bridge_reply_.size() > kMaxPayload) {
+            bridge_error_ = kEInternal;
+            bridge_error_text_ = "guest PNG exceeds protocol payload limit";
+        }
     } else if (bridge_type_ == kTypeVideoText) {
         const uint32_t req_page = bridge_arg0_;
         const uint32_t req_mode = bridge_arg1_;
@@ -1050,28 +1095,28 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
             bridge_error_ = kEInternal;
         } else {
             uint32_t flags = 0;
-            if (ds->display_mode == TEXT_MODE) {
+            if (ds->ss.mode == TEXT_MODE) {
                 flags |= kVfText;
             }
-            if (ds->display_split_mode == SPLIT_SCREEN) {
+            if (ds->ss.split == SPLIT_SCREEN) {
                 flags |= kVfMix;
             }
-            if (ds->display_page_num == DISPLAY_PAGE_2) {
+            if (ds->ss.page == DISPLAY_PAGE_2) {
                 flags |= kVfPage2;
             }
-            if (ds->display_graphics_mode == HIRES_MODE) {
+            if (ds->ss.graphics == HIRES_MODE) {
                 flags |= kVfHires;
             }
-            if (ds->f_80col) {
+            if (ds->ss.col80) {
                 flags |= kVf80Col;
             }
-            if (ds->f_altcharset) {
+            if (ds->ss.altcharset) {
                 flags |= kVfAltChar;
             }
 
             uint32_t page = req_page;
             if (page == kVideoPageCurrent) {
-                page = (ds->display_page_num == DISPLAY_PAGE_2) ? 2u : 1u;
+                page = (ds->ss.page == DISPLAY_PAGE_2) ? 2u : 1u;
             } else if (page != 1 && page != 2) {
                 bridge_error_ = kEBadLength;
                 bridge_error_text_ = "VIDEO_TEXT invalid page";
@@ -1080,11 +1125,11 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
             uint32_t mode = req_mode;
             if (bridge_error_ == 0) {
                 if (mode == kVideoModeCurrent) {
-                    if (ds->display_mode != TEXT_MODE) {
+                    if (ds->ss.mode != TEXT_MODE) {
                         bridge_error_ = kEInternal;
                         bridge_error_text_ = "current mode is not text";
                     } else {
-                        mode = ds->f_80col ? kVideoModeText80 : kVideoModeText40;
+                        mode = ds->ss.col80 ? kVideoModeText80 : kVideoModeText40;
                     }
                 } else if (mode != kVideoModeText40 && mode != kVideoModeText80) {
                     bridge_error_ = kEBadLength;
@@ -1164,7 +1209,7 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
             bridge_reply_.resize(4);
             std::memcpy(bridge_reply_.data(), &status, 4);
         }
-    } else if (bridge_type_ == kTypeUnmount) {
+    } else if (bridge_type_ == kTypeUnmount || bridge_type_ == kTypeDiskSave) {
         const uint32_t slot = bridge_arg0_;
         const uint32_t unit = bridge_arg1_;
         uint32_t status = kMediaOk;
@@ -1178,7 +1223,10 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
             key.subunit = 0;
             if (!computer->mounts->has_drive(key)) {
                 status = kMediaNoDrive;
-            } else if (!computer->mounts->unmount_media(key, DISCARD)) {
+            } else if ((bridge_type_ == kTypeDiskSave || bridge_arg2_ == 1) &&
+                       !computer->mounts->save_floppy(key)) {
+                status = kMediaSaveFailed;  // Leave the disk mounted for retry.
+            } else if (bridge_type_ == kTypeUnmount && !computer->mounts->unmount_media(key, DISCARD)) {
                 status = kMediaUnmountFailed;
             }
         }
@@ -1193,6 +1241,41 @@ void DebugProtocolServer::process_main_thread(computer_t *computer) {
                        std::string(bridge_request_.begin(), bridge_request_.end()))) {
             bridge_error_ = kEInternal;
             bridge_error_text_ = "no keyboard";
+        }
+    } else if (bridge_type_ == kTypeMouseEvent) {
+        if (bridge_request_.size() != 20) {
+            bridge_error_ = kEInternal;
+        } else if (!computer || !computer->platform || !platform_is_iigs(computer->platform->id)) {
+            bridge_error_ = kEInternal;
+            bridge_error_text_ = "MOUSEEVENT EM space requires Apple IIgs";
+        } else {
+            uint32_t kind = 0, button = 0;
+            float gx = 0.0f, gy = 0.0f;
+            std::memcpy(&kind, bridge_request_.data() + 0, 4);
+            std::memcpy(&gx, bridge_request_.data() + 4, 4);
+            std::memcpy(&gy, bridge_request_.data() + 8, 4);
+            std::memcpy(&button, bridge_request_.data() + 12, 4);
+            if (!std::isfinite(gx) || !std::isfinite(gy)) {
+                bridge_error_ = kEBadLength;
+                bridge_error_text_ = "MOUSEEVENT EM x/y not finite";
+            } else {
+                const int ax = static_cast<int>(std::lround(gx));
+                const int ay = static_cast<int>(std::lround(gy));
+                const int xmax = keygloo_mouse_sync::desktop_320_mode(computer) ? 319 : 639;
+                if (ax < 0 || ax > xmax || ay < 0 || ay > 199) {
+                    bridge_error_ = kEBadLength;
+                    bridge_error_text_ = "MOUSEEVENT EM x/y out of range";
+                } else {
+                    float wx = 0.0f, wy = 0.0f;
+                    if (!keygloo_mouse_sync::a2_to_window(computer, ax, ay, wx, wy)) {
+                        bridge_error_ = kEInternal;
+                        bridge_error_text_ = "MOUSEEVENT EM map failed";
+                    } else if (!push_injected_mouse(kind, wx, wy, button, mouse_x_, mouse_y_)) {
+                        bridge_error_ = kEInternal;
+                        bridge_error_text_ = "SDL_PushEvent failed";
+                    }
+                }
+            }
         }
     } else {
         bridge_error_ = kEInternal;
@@ -1291,7 +1374,7 @@ void DebugProtocolServer::fill_live_trace(computer_t *computer, system_trace_ent
     }
 }
 
-void DebugProtocolServer::pack_stopped_event(std::vector<uint8_t> &out, const StopHit &hit,
+void DebugProtocolServer::pack_stopped_event(std::vector<uint8_t> &out, computer_t *computer, const StopHit &hit,
                                              uint32_t execution_mode, const system_trace_entry_t &trace) {
     constexpr uint32_t kHeaderSize = 32;
     constexpr uint32_t kTraceSize = 40;
@@ -1311,6 +1394,21 @@ void DebugProtocolServer::pack_stopped_event(std::vector<uint8_t> &out, const St
     std::memcpy(out.data() + 24, &execution_mode, 4);
     std::memcpy(out.data() + 28, &trace_size, 4);
     std::memcpy(out.data() + kHeaderSize, &trace, kTraceSize);
+
+    // Sample the stopped machine on the emulation thread. The trace may
+    // describe the start of the instruction that led to this stop.
+    if (computer && computer->clock) {
+        auto *clock = computer->clock;
+        auto *scanner = clock->get_video_scanner();
+        const uint16_t h = scanner ? scanner->get_hcount() : 0xFFFF;
+        const uint16_t v = scanner ? scanner->get_vcount() : 0xFFFF;
+        const uint64_t c14m = clock->get_c14m();
+        constexpr size_t offset = kHeaderSize + kTraceSize;
+        out.resize(offset + 12);
+        std::memcpy(out.data() + offset, &h, 2);
+        std::memcpy(out.data() + offset + 2, &v, 2);
+        std::memcpy(out.data() + offset + 4, &c14m, 8);
+    }
 }
 
 void DebugProtocolServer::emit_stopped(computer_t *computer, const StopHit &hit) {
@@ -1325,7 +1423,7 @@ void DebugProtocolServer::emit_stopped(computer_t *computer, const StopHit &hit)
         ? static_cast<uint32_t>(computer->execution_mode)
         : static_cast<uint32_t>(EXEC_PAUSED);
     std::vector<uint8_t> data;
-    pack_stopped_event(data, hit, mode, trace);
+    pack_stopped_event(data, computer, hit, mode, trace);
     enqueue_event(kEvtStopped, data);
 }
 
@@ -1342,7 +1440,7 @@ void DebugProtocolServer::emit_stopped_pause(computer_t *computer) {
         ? static_cast<uint32_t>(computer->execution_mode)
         : static_cast<uint32_t>(EXEC_PAUSED);
     std::vector<uint8_t> data;
-    pack_stopped_event(data, hit, mode, trace);
+    pack_stopped_event(data, computer, hit, mode, trace);
     enqueue_event(kEvtStopped, data);
 }
 
@@ -1361,7 +1459,7 @@ void DebugProtocolServer::emit_stopped_step(computer_t *computer) {
         ? static_cast<uint32_t>(computer->execution_mode)
         : static_cast<uint32_t>(EXEC_STEP_INTO);
     std::vector<uint8_t> data;
-    pack_stopped_event(data, hit, mode, trace);
+    pack_stopped_event(data, computer, hit, mode, trace);
     enqueue_event(kEvtStopped, data);
 }
 
@@ -2336,6 +2434,21 @@ next_request:
             REPLY_OK(kTypeBpList, hdr.seq, reply.data(), static_cast<uint32_t>(reply.size()));
             break;
         }
+        case kTypeVideoPng: {
+            if (hdr.length != 0) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "VIDEO_PNG requires an empty payload");
+            }
+            std::vector<uint8_t> reply;
+            uint32_t err = 0;
+            if (!submit_and_wait(kTypeVideoPng, hdr.seq, 0, 0, 0, payload, reply, err, kMainThreadTimeoutMs)) {
+                return;
+            }
+            if (err != 0) {
+                REJECT(client_fd, hdr.seq, err, bridge_error_message(err));
+            }
+            REPLY_OK(kTypeVideoPng, hdr.seq, reply.data(), static_cast<uint32_t>(reply.size()));
+            break;
+        }
         case kTypeVideoText: {
             if (hdr.length != kVideoTextReqSize) {
                 REJECT(client_fd, hdr.seq, kEBadLength, "VIDEO_TEXT requires 8-byte payload");
@@ -2408,20 +2521,30 @@ next_request:
             REPLY_OK(kTypeMount, hdr.seq, reply.data(), 4);
             break;
         }
+        case kTypeDiskSave:
         case kTypeUnmount: {
-            if (hdr.length != 8) {
-                REJECT(client_fd, hdr.seq, kEBadLength, "UNMOUNT requires 8-byte payload");
+            if (hdr.length != 8 && !(hdr.type == kTypeUnmount && hdr.length == 12)) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "invalid media command length");
             }
-            uint32_t slot = 0, unit = 0;
+            uint32_t slot = 0, unit = 0, save = 0;
+            if (hdr.length == 12) {
+                std::memcpy(&save, payload.data() + 8, 4);
+                if (save > 1) {
+                    REJECT(client_fd, hdr.seq, kEBadLength, "UNMOUNT save must be 0 or 1");
+                }
+            }
             std::memcpy(&slot, payload.data() + 0, 4);
             std::memcpy(&unit, payload.data() + 4, 4);
+            if ((hdr.type == kTypeDiskSave || save) && slot > 0xffffu) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "save slot out of range");
+            }
             if (unit > kMaxMediaUnit) {
-                REJECT(client_fd, hdr.seq, kEBadLength, "UNMOUNT unit out of range");
+                REJECT(client_fd, hdr.seq, kEBadLength, "media command unit out of range");
             }
             std::vector<uint8_t> reply;
             uint32_t err = 0;
             static const std::vector<uint8_t> kEmptyRequest;
-            if (!submit_and_wait(kTypeUnmount, hdr.seq, slot, unit, 0, kEmptyRequest, reply, err,
+            if (!submit_and_wait(hdr.type, hdr.seq, slot, unit, save, kEmptyRequest, reply, err,
                                  kMainThreadTimeoutMs)) {
                 return;
             }
@@ -2429,9 +2552,9 @@ next_request:
                 REJECT(client_fd, hdr.seq, err, bridge_error_message(err));
             }
             if (reply.size() != 4) {
-                REJECT(client_fd, hdr.seq, kEInternal, "bad unmount reply");
+                REJECT(client_fd, hdr.seq, kEInternal, "bad media reply");
             }
-            REPLY_OK(kTypeUnmount, hdr.seq, reply.data(), 4);
+            REPLY_OK(hdr.type, hdr.seq, reply.data(), 4);
             break;
         }
         case kTypeKeyEvent: {
@@ -2459,6 +2582,55 @@ next_request:
                 REJECT(client_fd, hdr.seq, kEInternal, "SDL_PushEvent failed");
             }
             REPLY_OK(kTypeKeyEvent, hdr.seq, nullptr, 0);
+            break;
+        }
+        case kTypeMouseEvent: {
+            if (hdr.length != 16 && hdr.length != 20) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT requires 16- or 20-byte payload");
+            }
+            uint32_t kind = 0, button = 0, space = kMouseSpaceWindow;
+            float x = 0.0f, y = 0.0f;
+            std::memcpy(&kind, payload.data() + 0, 4);
+            std::memcpy(&x, payload.data() + 4, 4);
+            std::memcpy(&y, payload.data() + 8, 4);
+            std::memcpy(&button, payload.data() + 12, 4);
+            if (hdr.length == 20) {
+                std::memcpy(&space, payload.data() + 16, 4);
+            }
+            if (kind > 2) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT kind must be 0, 1 or 2");
+            }
+            if (kind != 0 && (button < 1 || button > 5)) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT button must be 1..5");
+            }
+            if (space > kMouseSpaceEm) {
+                REJECT(client_fd, hdr.seq, kEBadLength, "MOUSEEVENT space must be 0 or 1");
+            }
+
+            if (space == kMouseSpaceEm) {
+                std::vector<uint8_t> reply;
+                uint32_t err = 0;
+                if (!submit_and_wait(kTypeMouseEvent, hdr.seq, 0, 0, 0, payload, reply, err,
+                                     kMainThreadTimeoutMs)) {
+                    return;
+                }
+                if (err != 0) {
+                    REJECT(client_fd, hdr.seq, err, bridge_error_message(err));
+                }
+                if (!reply.empty()) {
+                    REJECT(client_fd, hdr.seq, kEInternal, "bad mouseevent reply");
+                }
+                REPLY_OK(kTypeMouseEvent, hdr.seq, nullptr, 0);
+                break;
+            }
+
+            // Window coordinates, as a real mouse reports them.  Relative
+            // motion is taken from the last injected position, so paths that
+            // read xrel/yrel (mouse cards, captured ADB) see the same move.
+            if (!push_injected_mouse(kind, x, y, button, mouse_x_, mouse_y_)) {
+                REJECT(client_fd, hdr.seq, kEInternal, "SDL_PushEvent failed");
+            }
+            REPLY_OK(kTypeMouseEvent, hdr.seq, nullptr, 0);
             break;
         }
         case kTypePasteText: {

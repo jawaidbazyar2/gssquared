@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "native": [
+    "adbtest", "cpu816test", "cputest", "cycletest", "diskid", "gs2packtest",
+    "iiemmu2test", "iigsmmutest", "mbtest", "mmutest", "osktest", "rtctest",
+    "ssgputexttest", "systemconfigtest", "uartbaudtest", "vsgtest", "wozutil",
+    "cpuperftest"
+  ],
+  "guest": {"memstate": [3, 5, 6], "iwmtest": [5], "debug-smoke": [3, 5]}
+}

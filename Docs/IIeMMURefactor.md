@@ -62,7 +62,7 @@ Always register `$C006`, `$C007`, `$C00A`, and `$C00B`, flag or not. On a IIgs t
 Pass `false` at the two Mega II construction sites:
 
 - `src/gs2.cpp`, `MMU_MMU_IIGS`
-- `apps/iigsmmutest/main.cpp`
+- `tests/harnesses/iigsmmutest/main.cpp`
 
 Every other `new MMU_IIe2` keeps the default (`true`).
 
@@ -212,7 +212,7 @@ Replace the embedded Mega II with `MMU_IIe2`. `MMU_IIgs` still publishes `$00`â€
 `install_memory_switches == false` at the two Mega II sites:
 
 - `src/gs2.cpp`, `MMU_MMU_IIGS`
-- `apps/iigsmmutest/main.cpp`
+- `tests/harnesses/iigsmmutest/main.cpp`
 
 Standalone IIe stays `MMU_IIe2` with the default (`true`) and a message bus. Do not attach a message bus to the Mega II. IIgs keyboard and status reads go through IIgs handlers, not `MMU_IIe2::c01x_read`.
 
@@ -275,7 +275,7 @@ These read and write the main table by taking `&page_table[page]` today:
 
 `MMU_II::slot_rom_ptable[15]`, `MMU_IIe::int_rom_ptable[15]`, and `MMU_IIe2::int_rom_ptable[15]` stay `page_table_entry_t` arrays. They are filled on slot-ROM changes and copied into the main table by `compose_c1cf`. They are not on the per-cycle path.
 
-`apps/iiemmutest/iie_mmu_oracle.hpp` keeps calling `get_page_table_entry` and reading `read_p` / `write_p` on the returned struct.
+`tests/harnesses/iiemmutest/iie_mmu_oracle.hpp` keeps calling `get_page_table_entry` and reading `read_p` / `write_p` on the returned struct.
 
 Devices, `MMU_IIgs` composers, and the CPU test apps keep calling `map_page_read`, `map_page_write`, `map_page_both`, and the `set_page_*` handlers. They do not see the storage.
 
@@ -356,7 +356,7 @@ Power-on `reg_shadow = 0x08` inhibits SHR and leaves the other display regions e
 
 `iigsmmutest --shadow`. It does not load a ROM file and does not run the assembly suites.
 
-Construct two `MMU_IIgs` objects with a zeroed ROM buffer and a Mega II built with `install_memory_switches` false. 128K selects ROM01. 256K selects ROM03. Same shape as the `-l` path in `apps/iigsmmutest/main.cpp`.
+Construct two `MMU_IIgs` objects with a zeroed ROM buffer and a Mega II built with `install_memory_switches` false. 128K selects ROM01. 256K selects ROM03. Same shape as the `-l` path in `tests/harnesses/iigsmmutest/main.cpp`.
 
 Copy today's range tests into the harness as the oracle. The lookup calls production `shadow_is_enabled`, which indexes `shadow_mask` on the object. The harness does not keep a second table.
 
@@ -376,7 +376,7 @@ The same `--shadow` run times the oracle and the lookup after the compare passes
 
 Release build. 10,000,000 calls, address `i & 0x1FFFF`, one warmup, five timed passes, median of the five. Same arrangement as `iiemmu2test --bench`.
 
-The timed loop calls a `noinline` wrapper compiled in `apps/iigsmmutest/shadow_predicate_fn.cpp`, not in the loop's file. `noinline` in the same translation unit is not enough. Clang still sees the body, rewrites the call to pass the register in a register, and deletes every timed pass but the last. A separate file hides the body. There is no link-time optimization on this target.
+The timed loop calls a `noinline` wrapper compiled in `tests/harnesses/iigsmmutest/shadow_predicate_fn.cpp`, not in the loop's file. `noinline` in the same translation unit is not enough. Clang still sees the body, rewrites the call to pass the register in a register, and deletes every timed pass but the last. A separate file hides the body. There is no link-time optimization on this target.
 
 ```cpp
 [[gnu::noinline]] bool shadow_pred::oracle(MMU_IIgs *mmu, uint32_t address);
@@ -493,7 +493,7 @@ Region bits, low to high: `ZP` `0x01`, `TEXT` `0x02`, `HIRES` `0x04`, `ALL` `0x0
 
 The oracle is a copy of the old range tests. The lookup calls production `calc_aux_read` and `calc_aux_write`, which index `aux_region` and the flag bytes on the object. The harness does not keep a second table. `write_c0xx` calls `megaii_compose_map`, which packs the flag bytes. The same handoff `--shadow` already made.
 
-Both live in `apps/iigsmmutest/aux_predicate_fn.cpp`, `noinline`, not in the loop's file. The reasons are the ones in the shadow speed section. The oracle reads the live `g_80store`, `g_page2`, `g_hires`, `g_altzp`, `g_ramrd`, and `g_ramwrt` on each call. The lookup does not read the Mega II pointer tables.
+Both live in `tests/harnesses/iigsmmutest/aux_predicate_fn.cpp`, `noinline`, not in the loop's file. The reasons are the ones in the shadow speed section. The oracle reads the live `g_80store`, `g_page2`, `g_hires`, `g_altzp`, `g_ramrd`, and `g_ramwrt` on each call. The lookup does not read the Mega II pointer tables.
 
 The constructor fills the 256-byte map once. Each switch state packs the two flag bytes inside `megaii_compose_map`:
 

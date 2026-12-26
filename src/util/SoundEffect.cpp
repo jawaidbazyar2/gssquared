@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include "gs2.hpp"
+#include "paths.hpp"
 #include "SoundEffect.hpp"
 #include "util/AudioSystem.hpp"
  
@@ -85,16 +86,13 @@ void SoundEffect::put_mono_as_stereo(SoundInfo_t *si, const Uint8 *mono, Uint32 
 SoundInfo_t *SoundEffect::load(const char *fname, uint64_t key)
 {
     SDL_AudioSpec spec;
-    char *wav_path = NULL;
 
     SoundInfo_t *si = new SoundInfo_t();
     si->key = key;
 
-    /* Load the .wav files from wherever the app is being run from. */
-    SDL_asprintf(&wav_path, "%s%s", gs2_app_values.base_path.c_str(), fname);  /* allocate a string of the full file path */
-    if (!SDL_LoadWAV(wav_path, &spec, &si->wav_data, &si->wav_data_len)) {
+    const auto wav_path = Paths::resource(fname);
+    if (!SDL_LoadWAV(wav_path.c_str(), &spec, &si->wav_data, &si->wav_data_len)) {
         SDL_Log("Couldn't load .wav file: %s", SDL_GetError());
-        SDL_free(wav_path);
         delete si;
         return nullptr;
     }
@@ -106,7 +104,6 @@ SoundInfo_t *SoundEffect::load(const char *fname, uint64_t key)
         SDL_Log("Sound effect '%s' is not mono (%d channels); stereo pan requires mono PCM",
                 fname, spec.channels);
         SDL_free(si->wav_data);
-        SDL_free(wav_path);
         delete si;
         return nullptr;
     }
@@ -117,13 +114,11 @@ SoundInfo_t *SoundEffect::load(const char *fname, uint64_t key)
     if (!si->stream) {
         SDL_Log("Couldn't create audio stream: %s", SDL_GetError());
         SDL_free(si->wav_data);
-        SDL_free(wav_path);
         delete si;
         return nullptr;
     }
     streams.push_back(si);
 
-    SDL_free(wav_path);  /* done with this string. */
     return si;
 }
  

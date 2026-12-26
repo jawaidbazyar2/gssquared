@@ -57,6 +57,7 @@ The code base builds and has been tested on:
 * Mac Intel
 * Mac Mini M4
 * Ubuntu Linux 22.04 (x64 AMD)
+* Ubuntu Linux 24.04 (x64 AMD)
 
 General Build Instructions:
 
@@ -147,17 +148,8 @@ cmake -DBUILD_NATIVE=ON  -DCMAKE_BUILD_TYPE=Release -S . -B build
 
 ## Linux
 
-gs2 Linux build has been tested on:
-
-* Ubuntu 22.04
-* clang 14
-
-You need the following libraries installed:
-* libasound2-dev
-* libpulse-dev
-* libudev-dev
-* libcurl4-openssl-dev
-* libimgui-dev
+Detailed Linux build instructions are now in 
+[README.Linux.md](README.Linux.md).
 
 ```
 git clone --recurse-submodules https://github.com/jawaidbazyar2/gssquared.git

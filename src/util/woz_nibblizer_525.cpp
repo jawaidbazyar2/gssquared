@@ -168,8 +168,7 @@ int Woz_Nibblizer_525::import_from_nib(Woz& woz, const media_descriptor* media) 
     }
     woz_image_t& m_image = woz.image();
     // Reset the in-memory image.
-    std::fill(std::begin(m_image.tmap), std::end(m_image.tmap), 0xFF);
-    m_image.tracks.clear();
+    m_image = woz_image_t{};
     m_image.tracks.reserve(TRACKS_PER_DISK);
 
     // Populate INFO fields.
@@ -181,15 +180,23 @@ int Woz_Nibblizer_525::import_from_nib(Woz& woz, const media_descriptor* media) 
     m_image.info.boot_sector_format = 1;   // 16-sector
     m_image.info.disk_sides         = 1;
 
+    // Bare read-only NIBs have no head-position map. Follow AppleWin's
+    // convention: nearest whole track, ties toward the lower track.
+    // F-15 Strike Eagle reads at 33.5 (#268). Keep the original mapping
+    // for embedded 2MG data and never alias writes across half-tracks.
+    const bool map_half_tracks = media->write_protected && media->data_offset == 0;
     for (int t = 0; t < TRACKS_PER_DISK; t++) {
-        uint8_t trk_idx = static_cast<uint8_t>(m_image.tracks.size());
+        const auto trk_idx = static_cast<uint8_t>(m_image.tracks.size());
         m_image.tracks.push_back(
             build_track_from_nib(nib.tracks[t].data, nib.tracks[t].size));
 
-        // Map the whole track and the adjacent T.25 quarter-track.
-        int qt = t * 4;
-        if (qt     < 160) m_image.tmap[qt]     = trk_idx;  // T.00
-        if (qt + 1 < 160) m_image.tmap[qt + 1] = trk_idx;  // T.25 (readable)
+        const int qt = t * 4;
+        m_image.tmap[qt] = trk_idx;
+        m_image.tmap[qt + 1] = trk_idx;
+        if (map_half_tracks) {
+            if (qt > 0) m_image.tmap[qt - 1] = trk_idx;
+            m_image.tmap[qt + 2] = trk_idx;
+        }
     }
 
    /*  if (woz.save("debug.woz") != 0) {
@@ -256,8 +263,7 @@ int Woz_Nibblizer_525::import_block_image(Woz& woz, const media_descriptor* medi
     woz_image_t &m_image = woz.image();
 
     // Reset the in-memory image.
-    std::fill(std::begin(m_image.tmap), std::end(m_image.tmap), 0xFF);
-    m_image.tracks.clear();
+    m_image = woz_image_t{};
     m_image.tracks.reserve(TRACKS_PER_DISK);
 
     // Populate INFO fields appropriate for an imported disk.
@@ -409,25 +415,21 @@ int Woz_Nibblizer_525::decode_track(const woz_track_t *trk, int track_num,
  * to write the data back to.
  */
 
-int Woz_Nibblizer_525::write_disk_image_po_do(const media_descriptor *media, const disk_image_t *disk_image) {
+bool Woz_Nibblizer_525::write_disk_image_po_do(const media_descriptor *media, const disk_image_t *disk_image) {
     FILE *out_fp = fopen(media->filename.c_str(), "r+b");
     if (!out_fp) {
         std::cerr << "Could not open " << media->filename << " for writing" << std::endl;
         return false;
     }
-    fseek(out_fp, media->data_offset, SEEK_SET);
-    for (int t = 0; t < TRACKS_PER_DISK; t++) {
-        fwrite(disk_image->sectors[t], sizeof(sector_t), SECTORS_PER_TRACK, out_fp);
+    bool ok = fseek(out_fp, media->data_offset, SEEK_SET) == 0;
+    for (int t = 0; ok && t < TRACKS_PER_DISK; ++t) {
+        ok = fwrite(disk_image->sectors[t], sizeof(sector_t), SECTORS_PER_TRACK, out_fp) == SECTORS_PER_TRACK;
     }
-
-    fclose(out_fp);
-    return true;
+    return fclose(out_fp) == 0 && ok;
 }
 
 
 int Woz_Nibblizer_525::export_block_image(const Woz& woz, const media_descriptor* media) {
-    disk_image_t *out = new disk_image_t;
-
     const interleave_t* phys_to_logical = nullptr;
     if (media->interleave == INTERLEAVE_PO) {
         phys_to_logical = &po_phys_to_logical;
@@ -439,6 +441,7 @@ int Woz_Nibblizer_525::export_block_image(const Woz& woz, const media_descriptor
         return -1;
     }
 
+    disk_image_t *out = new disk_image_t;
     // Start from a clean slate so any sector we fail to decode is left zeroed
     // rather than carrying whatever the caller's stack had.
     std::memset(out, 0, sizeof(disk_image_t));
@@ -475,18 +478,13 @@ int Woz_Nibblizer_525::export_block_image(const Woz& woz, const media_descriptor
     int status = (tracks_with_full_data == TRACKS_PER_DISK) ? 0 : -1;
 
     if (status < 0) {
-        fprintf(stderr,
-                "Floppy_woz: WOZ->block export had decode errors for '%s'; "
-                "writing partial result\n",
+        fprintf(stderr, "Floppy_woz: incomplete decode, skipping writeback for '%s'\n",
                 media->filename.c_str());
-        // Fall through and write whatever was recovered, matching
-        // Floppy525::writeback()'s always-write behaviour.
-    }
-    if (write_disk_image_po_do(media, out) != 0) {
+    } else if (!write_disk_image_po_do(media, out)) {
         fprintf(stderr, "Floppy_woz: block writeback failed for '%s'\n",
                 media->filename.c_str());
-        return -1;
+        status = -1;
     }
-
+    delete out;
     return status;
 }

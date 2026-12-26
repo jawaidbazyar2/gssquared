@@ -29,7 +29,6 @@
 
 // Define static member variables
 // this is a little weird, but C++ is a little weird.
-std::string Paths::base_path;
 std::string Paths::pref_path;
 std::string Paths::home_folder;
 std::string Paths::docs_folder;
@@ -59,19 +58,6 @@ std::string path_as_directory(const std::string& stored) {
     return dir.lexically_normal().string();
 }
 
-#if defined(_WIN32)
-std::string ensure_trailing_sep(std::string dir) {
-    if (dir.empty()) {
-        return dir;
-    }
-    const char last = dir.back();
-    if (last != '\\' && last != '/') {
-        dir.push_back('\\');
-    }
-    return dir;
-}
-#endif
-
 /** Join dir/file with the native separator (SDL folders already have a trailing sep). */
 std::string join_under(const std::string& dir, const std::string& file) {
     if (file.empty()) {
@@ -80,46 +66,40 @@ std::string join_under(const std::string& dir, const std::string& file) {
     return (std::filesystem::path(dir) / file).lexically_normal().string();
 }
 
+// Resolve the layout once per process. A terminal can launch either a
+// packaged app or a bare executable, so console mode cannot select it.
+std::filesystem::path resource_root() {
+#if defined(__EMSCRIPTEN__)
+    return "/resources";
+#else
+    namespace fs = std::filesystem;
+    const char *base = SDL_GetBasePath();
+    if (!base) return {};
+    const fs::path dir = fs::u8path(base);
+#if defined(GS2_GNU_INSTALL_DIRS)
+    // GNU packages (including AppImage) and the uninstalled build tree
+    // share a binary. Prefer the installed tree when present.
+    const auto installed = (dir / GS2_RELATIVE_DATADIR).lexically_normal();
+    std::error_code ec;
+    if (fs::is_directory(installed, ec) || !fs::is_directory(dir / "resources", ec))
+        return installed;
+#elif defined(__APPLE__)
+    // SDL already points inside the bundle, including when launched from a shell.
+    const auto leaf = dir.has_filename() ? dir : dir.parent_path();
+    if (leaf.filename() == "Resources" && leaf.parent_path().filename() == "Contents")
+        return leaf;
+#endif
+    // Bare builds on all platforms and both Windows layouts.
+    return dir / "resources";
+#endif
+}
+
 }  // namespace
 
-/**
- * On a Mac, running as a bundle, the base path is BundlePath/Resources. 
- * Even if the Mac is running it as a cli i.e. debugger 
- * For other build types, the base path is where the exe lives, but:
- *  We need to add "resources/" to it for program files builds.
- *  We need to add "../share/GSSquared/" to it for GNU install directories builds.
- * */
-
-const std::string& get_base_path(bool console_mode) {
-    static std::string base_path("");
-    if (base_path != "") {
-        return base_path;
-    }
-
-#if defined(__EMSCRIPTEN__)
-    // Resources are preloaded into the WASM filesystem at /resources
-    // (see the --preload-file flag in CMakeLists.txt).
-    base_path = "/resources/";
-#elif defined(GS2_GNU_INSTALL_DIRS)
-    base_path = SDL_GetBasePath();
-    base_path += "../share/GSSquared/";
-#elif defined(__APPLE__)
-    if (console_mode) {
-        base_path = SDL_GetBasePath();
-        const std::string suffix = "/Resources/";
-        if (base_path.size() >= suffix.size() && 
-            base_path.substr(base_path.size() - suffix.size()) == suffix) {
-            std::cout << "hello" << std::endl;
-        } else base_path += "resources/";
-    } else { 
-        base_path = SDL_GetBasePath();
-    }
-#else
-    base_path = SDL_GetBasePath();
-    base_path += "resources/";
-#endif
-
-    return base_path;
+std::string Paths::resource(const std::string& stub) {
+    static const auto root = resource_root();
+    if (root.empty()) return {};
+    return (root / std::filesystem::u8path(stub)).lexically_normal().u8string();
 }
 
 /**
@@ -152,8 +132,7 @@ const std::string& get_pref_path(void) {
     return pref_path;
 }
 
-void Paths::initialize(bool console_mode) {
-    base_path = get_base_path(console_mode);
+void Paths::initialize() {
     pref_path = get_pref_path();
 
     const char *home = SDL_GetUserFolder(SDL_FOLDER_HOME);
@@ -191,7 +170,7 @@ void Paths::initialize(bool console_mode) {
 }
 
 void Paths::calc_base(std::string& return_path, std::string file) {
-     return_path = join_under(base_path, file);
+    return_path = resource(file);
 }
 
 void Paths::calc_pref(std::string& return_path, std::string file) {
@@ -264,18 +243,26 @@ std::string Paths::adapt_open_dialog_location(const std::string& stored_path) {
         return {};
     }
 
-#if defined(_WIN32)
-    // Windows: full file path pre-fills the name; directory-only needs a trailing sep.
+    namespace fs = std::filesystem;
     std::error_code ec;
-    if (std::filesystem::is_directory(std::filesystem::path(stored_path), ec) ||
-        stored_path.back() == '\\' || stored_path.back() == '/') {
-        return ensure_trailing_sep(path_as_directory(stored_path));
+    fs::path path(stored_path);
+    if (fs::is_regular_file(path, ec)) {
+        return path.make_preferred().string();
     }
-    return stored_path;
-#else
-    // macOS / Linux open dialogs take a folder.
-    return path_as_directory(stored_path);
-#endif
+
+    // SDL interprets the last component as a filename without a trailing separator.
+    // If the last selection disappeared, start in its nearest existing directory.
+    while (!path.empty()) {
+        if (fs::is_directory(path, ec)) {
+            path /= "";
+            return path.make_preferred().string();
+        }
+        if (path == path.root_path()) {
+            break;
+        }
+        path = path.parent_path();
+    }
+    return {};
 }
 
 std::string Paths::make_save_dialog_location(const std::string& last_config_path,

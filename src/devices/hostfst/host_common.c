@@ -26,6 +26,19 @@ char *host_root = NULL;
 
 char *g_cfg_host_path = ""; // must not be null.
 int g_cfg_host_read_only = 0;
+int g_cfg_host_enabled = 1;
+
+int host_fst_denied(word16 call) {
+  if (!g_cfg_host_enabled || !host_root) return networkError;
+  if (!g_cfg_host_read_only) return 0;
+  switch (call & 0xff) {
+    case 0x01: case 0x02: case 0x04: case 0x05: case 0x0b: // metadata and paths
+    case 0x13: case 0x18: // write, set EOF
+    case 0x24: case 0x25: // format, erase
+      return drvrWrtProt;
+  }
+  return 0;
+}
 int g_cfg_host_crlf = 1;
 int g_cfg_host_merlin = 0;
 

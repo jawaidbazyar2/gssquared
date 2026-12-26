@@ -73,7 +73,8 @@ void VideoScannerII::init_video_addresses()
         if (hc < 25) fl |= SA_FLAG_HBL;
         if (vc >= 192) fl |= SA_FLAG_VBL;
         // hc=0 vc=0 here is upper left pixel of data display.
-        if ((hc == 12) && (vc < 261)) fl |= SA_FLAG_HSYNC;
+        // VSYNC splits a blank row. All 262 rows still need an HSYNC.
+        if (hc == 12) fl |= SA_FLAG_HSYNC;
         if ((hc == 64) && (vc == 227)) fl |= SA_FLAG_VSYNC;
 
         lores_p1[idx].flags = fl;
@@ -421,15 +422,15 @@ VideoScannerII::~VideoScannerII() {
 }
 
 
-void VideoScannerII::allocate()
+void VideoScannerII::allocate(uint32_t capacity)
 {
-    lores_p1 = new scan_address_t[cycles_per_frame];
-    lores_p2 = new scan_address_t[cycles_per_frame];
-    hires_p1 = new scan_address_t[cycles_per_frame];
-    hires_p2 = new scan_address_t[cycles_per_frame];
-    mixed_p1 = new scan_address_t[cycles_per_frame];
-    mixed_p2 = new scan_address_t[cycles_per_frame];
-    shr_p1 = new scan_address_t[cycles_per_frame];
+    lores_p1 = new scan_address_t[capacity];
+    lores_p2 = new scan_address_t[capacity];
+    hires_p1 = new scan_address_t[capacity];
+    hires_p2 = new scan_address_t[capacity];
+    mixed_p1 = new scan_address_t[capacity];
+    mixed_p2 = new scan_address_t[capacity];
+    shr_p1 = new scan_address_t[capacity];
     video_addresses = lores_p1;
 }
 

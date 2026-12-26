@@ -1,0 +1,19 @@
+{
+  "id": "debug-loadmem", "suite": "debug", "version": "1", "scoring": "1",
+  "tags": ["protocol", "system"], "platforms": [3, 5, 6], "timeout": 30,
+  "completion": "Pause, verify file loads and error responses, then QUIT",
+  "checks": {
+    "whole": {"description": "Load and read back all 4096 bytes in MAIN", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true},
+    "slice": {"description": "Load 256 bytes at file offset 513", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true},
+    "eof": {"description": "Clamp a 500-byte request to 96 available bytes", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true},
+    "empty": {"description": "Empty file returns zero bytes loaded", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true},
+    "raw": {"description": "Load and read back 128 bytes in MAIN_RAW", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true},
+    "megaii": {"description": "MEGAII load works on IIgs and returns E_INTERNAL on IIe", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true},
+    "doc": {"description": "ENSONIQ load works on IIgs and returns E_INTERNAL on IIe", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true},
+    "missing": {"description": "Missing file returns E_INTERNAL", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true},
+    "directory": {"description": "Directory returns E_INTERNAL", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true},
+    "offset": {"description": "Offset past EOF returns E_BAD_LENGTH", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true},
+    "raw-range": {"description": "Out-of-range MAIN_RAW returns E_BAD_LENGTH", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true},
+    "main-range": {"description": "Load crossing the MAIN address limit returns E_BAD_LENGTH", "source": "Docs/DebugProtocol.md LOADMEM", "expected": true}
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "id": "debug-thunderclock",
+  "suite": "debug",
+  "version": "1",
+  "scoring": "1",
+  "tags": [
+    "protocol",
+    "system",
+    "clock"
+  ],
+  "platforms": [
+    3
+  ],
+  "timeout": 90,
+  "completion": "Record all thunderclock checks followed by clean QUIT",
+  "inputs": {
+    "example": {
+      "path": "../../../clients/python/examples/test_thunderclock.py",
+      "sha256": "8661f20249e13247a91e010758a0238707264ed89f8c3dd0940df74bcd6a94bf"
+    },
+    "config": {
+      "path": "../../../assets/gs2/IIe_ThunderClock.gs2",
+      "sha256": "c96fc0a99fa9c512553ac806c14583ce15d6273b2d1c12cc92dc793fa5c563ab"
+    }
+  },
+  "checks": {
+    "rom": {
+      "description": "Slot 5 firmware signature",
+      "expected": true,
+      "source": "clients/python/examples/test_thunderclock.py"
+    },
+    "time_read": {
+      "description": "Valid calendar and clock fields",
+      "expected": true,
+      "source": "clients/python/examples/test_thunderclock.py"
+    },
+    "time_set": {
+      "description": "Read back the programmed time",
+      "expected": true,
+      "source": "clients/python/examples/test_thunderclock.py"
+    },
+    "irq": {
+      "description": "IRQ latch and acknowledge via card aliases",
+      "expected": true,
+      "source": "clients/python/examples/test_thunderclock.py"
+    }
+  }
+}

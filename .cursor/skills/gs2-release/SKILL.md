@@ -36,6 +36,7 @@ Release packages:
 
 1. **Ping.** `scripts/release/gs2-release ping`  
    Fix SSH/toolchain/repo issues before continuing. `--platform macos|windows|linux` to test one host.
+   On Linux, ping also fails with `LINUX_DEPS_FAIL` if `libdecor-0-dev`, `libudev-dev` or `libpipewire-0.3-dev` is missing (the vendored SDL would build without them). Tell the user the `sudo apt install` line it prints; do not install packages on the host yourself. After packages are installed, the next `sync` needs `--force-clean`, because the old `build/` cache keeps SDL's earlier "not found" results.
 
 2. **Unpushed.** `scripts/release/gs2-release unpushed`  
    On each host's everyday clone, **no fetch**: fail if `HEAD` is ahead of the existing `origin/main` ref (`git rev-list --count origin/main..HEAD`). Dirty files are ignored. **Stop and tell the user to push** if this fails; do not sync.

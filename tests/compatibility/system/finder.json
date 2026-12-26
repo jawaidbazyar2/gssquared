@@ -1,0 +1,34 @@
+{
+  "id": "finder",
+  "suite": "issue125",
+  "version": "1",
+  "scoring": "2",
+  "platforms": [
+    5
+  ],
+  "tags": [
+    "system",
+    "finder",
+    "disk"
+  ],
+  "timeout": 390,
+  "completion": "Classify IWM activity after BASIC.SYSTEM BYE on Bellina GSHD1",
+  "host_sensitive": true,
+  "disabled": [],
+  "inputs": {
+    "boot": {
+      "path": "IIgsDisks/iss125hd/GGSHD1.hdv",
+      "sha256": "c175001e0588d01c878ea754d8af9d73171323e601e7414fb0e1adb8b4afbdd4",
+      "writable": true
+    }
+  },
+  "capture_only": false,
+  "checks": {
+    "activity": {
+      "description": "Finder resumes normal disk activity after BASIC.SYSTEM BYE with WakeUp and ReadOnly enabled",
+      "expected": "quiet",
+      "source": "tests/system/issue125/README.md, Bellina trial tkw3wyxk after ADB SendInfo fix c5249da6"
+    }
+  },
+  "collector": "finder.py"
+}

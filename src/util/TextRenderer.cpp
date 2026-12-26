@@ -1,4 +1,5 @@
 #include "gs2.hpp"
+#include "paths.hpp"
 #include "TextRenderer.hpp"
 
 /**
@@ -19,8 +20,8 @@ TextRenderer::TextRenderer(SDL_Renderer *renderer, const std::string &font_path,
 
     /* load up the font */
     use_debug_font = false;
-    //font_size = 15.0f;
-    std::string font_path_full = gs2_app_values.base_path + font_path;
+    this->font_size = font_size;
+    std::string font_path_full = Paths::resource(font_path);
     font = TTF_OpenFont(font_path_full.c_str(), font_size);
     if (!font) {
         use_debug_font = true;
@@ -93,4 +94,19 @@ void TextRenderer::set_color(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     color_g = g;
     color_b = b;
     color_a = a;
+}
+
+void TextRenderer::set_font_size(float ptsize) {
+    if (ptsize < 1.0f) {
+        ptsize = 1.0f;
+    }
+    font_size = ptsize;
+    if (use_debug_font || !font) {
+        return;
+    }
+    if (!TTF_SetFontSize(font, ptsize)) {
+        printf("TTF_SetFontSize failed: %s\n", SDL_GetError());
+        return;
+    }
+    font_line_height = TTF_GetFontHeight(font);
 }

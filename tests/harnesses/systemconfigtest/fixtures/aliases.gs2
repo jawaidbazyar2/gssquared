@@ -1,0 +1,11 @@
+gs2_version = 1
+id = "0b05a070-320c-40e3-a3f0-b2070b56bd4e"
+name = "Alias Test"
+platform = "apple2plus"
+clock = "ntsc"
+scanner = "apple2"
+builtin = false
+
+[[cards]]
+slot = 5
+card = "bazfast3"

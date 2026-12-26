@@ -7,6 +7,7 @@
 #include "AppleIIgsColors.hpp"
 #include "frame/Frames.hpp"
 #include "CharRom.hpp"
+#include "GsRasterTiming.hpp"
 #include "ScanBuffer.hpp"
 #include "generate/AppleIIgs.hpp"
 #include "render/GSRGB_LUT.hpp"
@@ -26,12 +27,13 @@ public:
         uint8_t clock16;  // 16 dots per 1 MHz cycle (SHR) instead of 14
     };
 
+    using RgbTiming = GsRasterTiming::RgbTiming;
+
 private:
+    class PixelCursor;
 
     CharRom *char_rom = nullptr;
     uint16_t char_set = 0;
-    bool flash_state = false;
-    uint32_t flash_counter = 0;
 
     bool display_shift_enabled = true;
 
@@ -48,14 +50,18 @@ private:
     RGBA_t lastpixel = {0};
     uint64_t shiftreg = 0;
     RingBuffer<uint8_t, 32> bit_stream;
-    int phase_offset = 0;
+    int hires_lookahead = 0; // Zero when the color decoder is inactive.
 
     uint32_t hcount = 0; // count of pixel data cycles processed on this scanline (excludes border). Counts from 0 to 39.
     uint32_t vcount = 0; // where we're at in content area of frame. Counts from 0 to 199.
-    uint32_t beam_h = 0;
-    uint32_t beam_v = 0;
     bool sawdata = false;
-    uint16_t scanner_freq = 14;
+    GsRasterTiming raster_;
+    // Only the CPU fallback moves the write cursor and fills exposed pixels.
+    struct CpuLine {
+        bool have_border = false;
+        int blank_adjust = 0;
+        RGBA_t last_border = {0};
+    } cpu_line_;
 
     uint8_t lastByte = 0x00; // for hires
     color_mode_t color_mode = {};
@@ -87,11 +93,12 @@ private:
     void build_hires40Font(bool delayEnabled);
     void add_hires_bits(uint8_t hires_byte);
     void add_dhires_bits(uint8_t main_byte, uint8_t aux_byte);
-    //void render_hires(bool start_of_line, bool end_of_line);
-    void render_hires();
-    void hires_start();
-    void emit_hires_pixels(uint16_t shift);
-    void render_hires_mono();
+    void render_hires(PixelCursor &cursor, bool double_hires);
+    void shift_hires_bits(int count);
+    void hires_flush(PixelCursor &cursor);
+    void emit_hires_pixels(PixelCursor &cursor, int first = 0, int end = 4);
+    void render_hires_mono(PixelCursor &cursor);
+    void preview_hires(PixelCursor cursor);
     void build_mono_lut(RGBA_t *ct, RGBA_t *mt);
     inline bool pregray() const { return mono_mode && !composite_encode; }
     inline RGBA_t palette_rgb(SHRColor c) const {
@@ -99,9 +106,12 @@ private:
     }
     inline void record_line() {
         if (beam_v < FrameVSG::max_height()) {
-            line_info[beam_v] = { (uint8_t)(line_burst && !mono_mode), (uint8_t)(scanner_freq == 16) };
+            line_info[beam_v] = { (uint8_t)(line_burst && !mono_mode), (uint8_t)raster_.last_clock16() };
         }
     }
+    void clear_vsync_tail();
+    void pll_rebase(PixelCursor &cursor, int slot, int dots_per_cycle);
+    int raster_dots(PixelCursor &cursor, const Scan_t &scan);
     inline void update_mono_lut() { 
         for (int i = 0; i < 16; i++) palette.active[i] = palette_rgb(palette.colors[i]);
         if (pregray()) {
@@ -120,7 +130,9 @@ private:
 public:
     VideoScanGenerator_RGB(CharRom *charrom, bool border_enabled = false, FrameVSG *frame_vsg = nullptr);
 
-    virtual void generate_frame(ScanBuffer *frame_scan);
+    virtual ScanResult generate_frame(ScanBuffer *frame_scan);
+    // Consume all queued scans for a debugger repaint. Returns true if pixels changed.
+    bool generate_step(ScanBuffer *frame_scan);
     virtual void set_display_shift(bool enable) { display_shift_enabled = enable; }
     virtual void set_dhgr_mono_mode(bool mono) { dhgr_mono_mode = mono; }
     virtual bool get_dhgr_mono_mode() const { return dhgr_mono_mode; }
@@ -130,10 +142,18 @@ public:
         if (on != composite_encode) { composite_encode = on; update_mono_lut(); }
     }
     const LineInfo *get_line_info() const { return line_info; }
+    const RgbTiming &get_rgb_timing() const { return raster_.timing(); }
     virtual void set_char_set(uint16_t char_set) { this->char_set = char_set; }
     /* void saveScanBufferToFile(ScanBuffer *frame_scan, const char *filename);*/
     virtual void setDumpNextFrame(bool dump) { dump_next_frame = dump; }
     virtual void set_render(Render *render) { this->render = render; }
-    virtual uint32_t get_h() const { return beam_h; }
-    virtual uint32_t get_v() const { return beam_v; }
+
+    // In packed mode the GPU applies the phase, never the CPU writer.
+    void set_pll_enabled(bool on, bool packed = false) { raster_.set_enabled(on, packed); }
+    void set_pll_pal(bool pal) { raster_.set_pal(pal); }
+    void set_pll_hold(bool on) { raster_.set_hold(on); }
+    void reset_pll() { raster_.reset(); cpu_line_ = {}; }
+    double pll_phase() const { return raster_.phase(); }
+    bool pll_initialized() const { return raster_.initialized(); }
+
 };

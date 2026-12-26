@@ -27,6 +27,7 @@
 #include <SDL3/SDL.h>
 
 #include "gs2.hpp"
+#include "paths.hpp"
 #include "util/ResourceFile.hpp"
 #include "util/dialog.hpp"
 
@@ -36,9 +37,7 @@ ResourceFile::ResourceFile(const char *filename, file_mode_t mode) {
     file_size = -1; // haven't read it yet.
     file_data = nullptr;
 
-    // generate the full path based on system values
-    filename_t.assign(gs2_app_values.base_path);
-    filename_t.append(filename);
+    filename_t = Paths::resource(filename);
 }
 
 ResourceFile::~ResourceFile() {

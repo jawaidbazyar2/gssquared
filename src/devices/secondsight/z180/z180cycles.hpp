@@ -10,15 +10,14 @@
  *   BUSACK grants it. The card worker keeps an instruction on its own stack
  *   across scheduler deadlines. A scheduler grant is the available CPU time
  *   up to the next deadline. Fast paths combine bus phases when inputs cannot
- *   change during that interval. Test execution records completed accesses so
- *   restarting a handler does not read or write a device twice.
+ *   change during that interval.
  *
  *   Sources: Zilog UM005004-0918 pp. 19-30 for bus edges, pp. 65-115 for
  *   interrupt/DMA timing, and pp. 251-280 for instruction cycle sequences.
  *   FRC is the free-running divider counter; PRTs are the two programmable
  *   reload timers. TIF records a timeout and TOUT is the timer output pin,
  *   which can replace address pin A18. These counters follow pp. 157-164.
- *   Direct-read pointers, test access records and fast-path flags are emulator
+ *   Direct-read pointers and fast-path flags are emulator
  *   bookkeeping, not processor registers.
  */
 
@@ -42,19 +41,6 @@ enum class cycle_kind : uint8_t {
     release
 };
 enum class cycle_owner : uint8_t { cpu, dma, refresh };
-// Test-engine suspension signal; caught on the same CPU execution thread.
-#ifdef GS2_SS_TESTING
-struct cycle_yield {};
-#endif
-// Test-only access record. Address is logical; nominal is whole PHI excluding waits.
-#ifdef GS2_SS_TESTING
-struct cycle_record {
-    cycle_kind kind = cycle_kind::internal;
-    uint32_t address = 0;
-    uint8_t data = 0;
-    uint8_t nominal = 0;
-};
-#endif
 // One in-flight bus operation owned by Z180, retained when its thread yields.
 // address is physical for memory. phase is the resume label in cycle_run;
 // waits/trailing/nominal count whole PHI, elapsed counts half-PHI. sampled
@@ -76,15 +62,6 @@ struct cycle_job {
     bool ttp = false;
     bool no_arbitration = false;
 };
-// Test replay register snapshot from before instruction fetch. Only test
-// replay restores register arithmetic; device state, DMA and time are not rewound.
-// regs holds PC, SP, AF, BC, DE, HL, IX, IY and the four alternate pairs.
-// control holds R, R2, IFF1, IFF2, HALT, IM, I, after_EI and a reserved zero
-// as assigned by cycle_save_state; both methods must keep the same order.
-struct instruction_state {
-    uint32_t regs[12]{};
-    uint8_t control[9]{};
-};
 bool cycle_executing = false;
 bool instruction_fast = false;
 // Recheck whether the rest of the instruction can use the fast path after
@@ -92,7 +69,6 @@ bool instruction_fast = false;
 bool instruction_whole = false;
 bool fast_irq_valid = false;
 int fast_interrupt = -1;
-bool instruction_active = false;
 // Reset can cancel only after the available CPU time is exhausted. Cycles
 // that fit do not test this flag; reset drains the remaining handler without clocks.
 bool reset_cancelled = false;
@@ -123,22 +99,9 @@ uint64_t timer_limit = UINT64_MAX;
 uint64_t budget_end = 0;
 uint64_t retired = 0;
 cycle_job cycle;
-#ifdef GS2_SS_TESTING
-instruction_state instruction_start;
-cycle_record history[40]{};
-uint8_t history_count = 0;
-unsigned cursor = 0;
-#else
-static constexpr unsigned history_count = 0, cursor = 0;
-#endif
 unsigned bus_number = 0, nominal = 0;
 unsigned family = 0, opcode = 0;
 bool trapping = false, third_trap = false;
-#ifdef GS2_SS_TESTING
-bool reti_notified = false;
-bool trap_started = false;
-bool interrupt_started = false;
-#endif
 int sampled_interrupt = -1;
 bool interrupt_recovery = false;
 bool dma_nmi = false;
@@ -187,17 +150,8 @@ void execute_machine_cycles();
 void ldd_registers(uint8_t data);
 // Service a scheduler deadline and continue the same handler on this stack.
 void cycle_suspend();
-// Save pre-fetch CPU registers for replay, without copying peripheral or bus state.
-#ifdef GS2_SS_TESTING
-void cycle_save_state();
-#endif
-// Restore pre-fetch registers and restart replay; completed device accesses
-// are not repeated.
-#ifdef GS2_SS_TESTING
-void cycle_restore_state();
-#endif
 
-// Discard partial cycles, replay records and pending bus ownership on reset.
+// Discard partial cycles and pending bus ownership on reset.
 void cycle_reset();
 // Choose family/opcode timing and Ti insertion positions (UM0050 pp. 251-280).
 void cycle_decode(unsigned family_arg, unsigned opcode_arg);
@@ -212,7 +166,6 @@ uint8_t cycle_access_slow(cycle_kind kind, uint32_t address, uint8_t data, unsig
 // Perform a complete logical access after prelude Ti clocks when the deadline permits it.
 inline uint8_t cycle_whole_access(cycle_kind kind, uint32_t address, uint8_t data, unsigned prelude);
 // Read a stable board-approved pointer, drive its byte on the bus and return it.
-// Only the test engine also records the logical address for replay.
 inline uint8_t cycle_certified_read(cycle_kind kind, uint32_t address, uint8_t const *direct);
 // Read/write physical address while retaining the logical address for bookkeeping.
 uint8_t cycle_mapped_access(cycle_kind kind, uint32_t address, uint32_t physical, uint8_t data);
@@ -222,23 +175,11 @@ void cycle_whole_internal(unsigned count, bool no_arbitration = false);
 void cycle_clock_span(unsigned phi);
 // Retain the completed bus state after a completed fast cycle.
 void cycle_completed_record(cycle_kind kind, uint32_t address, uint8_t data, bool no_arbitration);
-// Test-only completed access: retain its logical address, byte and nominal
-// whole-PHI duration. Production does not retain replay records.
-void cycle_record_access(cycle_kind kind, uint32_t address, uint8_t data, uint8_t duration) {
-#ifdef GS2_SS_TESTING
-    assert(history_count < std::size(history));
-    history[history_count++] = {kind, address, data, duration};
-    ++cursor;
-#else
-    (void)kind; (void)address; (void)data; (void)duration;
-#endif
-}
 // Retire a CPU bus access after its final edge, regardless of how the
-// preceding phases were executed. Keep test replay records and arbitration
+// preceding phases were executed. Keep the arbitration
 // bookkeeping together so fast and observed paths use the same completion rule.
 [[gnu::always_inline]] inline void cycle_finish_access(cycle_kind kind, uint32_t address, uint8_t data,
                                                       uint8_t duration, bool no_arbitration) {
-    cycle_record_access(kind, address, data, duration);
     nominal += duration;
     boundary_allowed = !no_arbitration;
     dma_allowed = !dma_start_pending;
@@ -253,11 +194,7 @@ void advance_dividers(unsigned phi);
 // Materialize the FRC and PRT counters and schedule the next timeout.
 void sync_timers();
 void schedule_timers();
-// Return the next timer stop in absolute half-PHI, or UINT64_MAX for none.
-// Production stops at every timeout; test replay can omit those that do
-// not affect an enabled interrupt or TOUT. Its counters must be up to date.
-uint64_t timer_horizon() const;
-// Limit the fast span to timer_horizon(); return false if the edge is too close.
+// Limit the fast span to timer_deadline; return false if the edge is too close.
 bool admit_timers();
 // Copy current pins and interrupt priority once for a span guaranteed to have no input changes.
 void cycle_sample_stable_inputs();
@@ -292,7 +229,7 @@ void cycle_clock_step(unsigned ticks);
 void cycle_advance_quiet(unsigned ticks);
 // Avoid the resumable path only when the whole step fits before the deadline.
 bool cycle_advance_granted(unsigned ticks);
-// Perform one access; test execution can replay it. Memory addresses are logical.
+// Perform one access. Memory addresses are logical.
 uint8_t cycle_transaction(cycle_kind kind, uint32_t address, uint8_t data, bool no_arbitration = false);
 // Initialize the common physical cycle record before either edge execution
 // or reconstruction of a fast span with no observer.
@@ -340,7 +277,7 @@ bool cycle_dma_ready(unsigned channel) const;
 bool dma_request(unsigned channel, uint32_t lines, uint64_t edge) const;
 // Return true when no DMA transfer is active and no enabled channel requests.
 bool dma_idle() const;
-// Fill Ti clocks up to nominal_arg whole PHI; verify test replay is consumed.
+// Fill Ti clocks up to nominal_arg whole PHI.
 void cycle_finish_cpu(int nominal_arg);
 // Send edge number 0-5 and current bus state to the optional observer.
 void cycle_emit(uint8_t edge);
@@ -350,5 +287,5 @@ int cycle_interrupt();
 int cycle_choose_interrupt();
 // Latch the current highest-priority input at a CPU sampling edge (UM0050 pp. 73-81).
 void cycle_sample_interrupts();
-// Notify the board once that return-from-interrupt completed; test replay stays silent.
+// Notify the board once that return-from-interrupt completed.
 void cycle_reti();

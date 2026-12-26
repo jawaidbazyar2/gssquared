@@ -74,7 +74,7 @@ From [Documentation.md](Documentation.md), [AppleIIgs.md](AppleIIgs.md), [AppleI
 
 From [Documentation.md](Documentation.md), [Woz.md](Woz.md), [IWM.md](IWM.md), [DiskII.md](DiskII.md), [DevelopLog.md](DevelopLog.md):
 
-- [ ] WOZ 2.1 support
+- [x] WOZ 2.1 flux track playback (read-only)
 - [X] Respect WOZ bit-timing field (Border Zone disk 2 is very slow)
 - [ ] .nib 13-sector disks (size collision with DOS 3.3 .nib; need better detection)
 - [ ] DOS 3.2 Disk II ROM variant + import conversion for 116K images
@@ -117,6 +117,8 @@ From [DevelopLog.md](DevelopLog.md), [AppleIIgs.md](AppleIIgs.md), [Compatibilit
 - [ ] PAL //e broken (needs more scanlines; garbage/overrun)
 - [ ] Implement PAL timing on GS; re-run irqtest
 - [ ] Test RGB monitor colors
+- [ ] Profile IIgs RGB TEXT40 and TEXT80 against full-screen GR and HGR with mixed mode off. Measure `generate_frame()` separately from total frame time.
+- [ ] Benchmark a 128-entry glyph-row expansion table in `VideoScanGenerator_RGB` to avoid seven conditional foreground/background lookups per character. Verify identical pixels for both text widths, flash, inverse, and alternate characters.
 - [X] Lower Planes: right border offset by 1–2 scanlines ([CompatibilityGS.md](CompatibilityGS.md))
 - [ ] FTA XMAS: slight cycle timing defect on lower-right border
 - [X] Phosphor persistence effect (multi-texture fade)
@@ -315,7 +317,7 @@ When closing an item, prefer also updating the source doc checkbox (and closing 
 
 ## V1.x Features
 
-The goal of 1.X train features is: only one major feature per release. Slow the Releases to maybe 6 or 4 per year (maybe 4) so I can reduce the time I'm spending on the emulator.
+The goal of 1.X train features is: only one major feature per release. (ok, well I blew that up, lol) Slow the Releases to maybe 6 or 4 per year (maybe 4) so I can reduce the time I'm spending on the emulator.
 
 Shaders Galore to move a lot of rendering into GPU:
 
@@ -325,15 +327,15 @@ Shaders Galore to move a lot of rendering into GPU:
 
     [X] Switch monochrome render to shader and handle phosphor persistence on green/amber/white displays. Implemented as a single GPU history texture: each frame it is faded by a per-color factor (mono_persistence_table) and the new mono frame is max-blended in (PhosphorPersist).
 
-    [ ] SHR Shader to correctly render 14/16mhz pixel dot rate speed shifts
+    [X] SHR Shader to correctly render 14/16mhz pixel dot rate speed shifts
 
-    [ ] IIgs PAL timing mode (50Hz/60Hz switching)
+    [X] IIgs PAL timing mode (50Hz/60Hz switching)
 
     [ ] Bunch of postprocessor shaders (the ones I like!)
 
     [ ] Model unique shadow masks for Composite, RGB, and green screen
 
-[ ] ProDOS 8 host "FST".
+[X] Expose the shared host folder as an AppleShare-style `/HOST` volume in ProDOS 8 through [BazFast 3 MLI interception](ProdosHostFiles.md).
 
 [X] Implement the new fixed-point mockingboard AY synths
 
@@ -349,7 +351,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
 [ ] IIgs Virtual Memory: memory protection, paging
 
-[ ] IIgs other foreign language keyboard layouts
+[x] IIgs other foreign language keyboard layouts ([mapping and tests](KeyboardShortcuts.md#apple-iigs-adb))
 
 [ ] IIgs ADB - emulate the microcontroller itself
 
@@ -357,9 +359,11 @@ Shaders Galore to move a lot of rendering into GPU:
 
 [ ] Debug enhancements (see Debugger.md)
 
+[X] [Native GS/OS driver for BazFast](BazFastDriver.md)
+
 ## V1.x Bug Fixes
 
-[ ] debugger single-step video desynchronize
+[X] debugger single-step video desynchronize
 
 [ ] Eliminate some Code Smells (display could use some reorg)
 
@@ -367,7 +371,7 @@ Shaders Galore to move a lot of rendering into GPU:
 
 [X] correctly model colorburst change latency
 
-[ ] pass IWM test suite
+[X] pass IWM test suite (minus a few test cases that are done wrong by iwmtest)
 
 [ ] pass Ensoniq test suite
 

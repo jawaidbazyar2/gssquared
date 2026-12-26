@@ -162,31 +162,12 @@ void MMU_II::compose_c1cf() {
 }
 
 // A slot card can watch the bus of an Apple II or IIe, where each CPU access
-// is one bus cycle. This reports one access to the observer before the access
-// completes: the card may supply a read byte or hold RDY (Ready) low to make
-// the CPU wait. Return true only when the card supplies read data. These
-// machines have no M2SEL or M2B0: slot pin 39 carries SYNC, which is not
-// modelled, so each cycle is selected.
+// is one bus cycle. These machines have no M2SEL or M2B0: slot pin 39 carries
+// SYNC, which is not modelled, so each cycle is selected.
 bool MMU_II::observe_bus_access(uint16_t address, uint8_t &value, bool read) {
     slot_bus_transfer_t transfer;
     transfer.address = address;
-    transfer.data = value;
-    if (debug_access) {
-        // The debugger's access is not a bus cycle. A read may still show
-        // what the card would drive.
-        if (!read) return false;
-        transfer.inspect = true;
-        bus_observer(transfer);
-        value = transfer.data;
-        return transfer.driven;
-    }
-    // The CPU's own clock step, which follows the access, ends this cycle.
-    transfer.ticks = clock ? slot_bus_cycle_end(clock->get_c14m()) : 0;
-    transfer.read = read;
-    const uint64_t held_ticks = bus_observer(transfer);
-    if (held_ticks) advance_bus_hold(transfer.ticks + held_ticks);
-    value = transfer.data;
-    return transfer.driven;
+    return observe(transfer, value, read, clock ? clock->get_c14m() : 0);
 }
 
 // While RDY is low the CPU repeats its bus cycle, so each held period is one

@@ -1,0 +1,3 @@
+disks/*.po binary
+src/*.S -text
+Read_me.txt -text

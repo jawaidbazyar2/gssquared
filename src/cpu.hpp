@@ -26,8 +26,7 @@
 #include "debugger/trace.hpp"
 #include "cpus/processor_type.hpp"
 #include "cpus/cpu_traits.hpp"
-
-class MMU;
+#include "mmus/mmu.hpp"
 
 #define MAX_CPUS 1
 
@@ -56,7 +55,7 @@ struct wdm_handler_t {
     void *context = nullptr;
 };
 
-struct cpu_state {
+struct cpu_regs {
     union {
         struct {
             #if SDL_BYTEORDER == SDL_LIL_ENDIAN
@@ -187,13 +186,18 @@ struct cpu_state {
         uint8_t p;  /* Processor Status Register */
     };
     uint8_t E : 1;  /* Emulation Flag */
+};
 
+struct cpu_state : public cpu_regs {
     bool clock_stopped = false; /* if set, the clock is stopped */
 
     uint8_t halt = 0; /* == 1 is HLT instruction halt; == 2 is user halt */
 
-    bool irq_asserted = 0; /** bits 0-7 correspond to various IRQ sources */
-    uint8_t irq_pipe = 0;
+    bool irq_asserted = false; /* live IRQ line */
+    bool irq_active = false; /* a stamp may still disagree with the live level at the penultimate */
+    uint64_t irq_change_cycle = 0; /* architectural cycle of the last real IRQ-line edge */
+    uint64_t irq_change_cycle_prev = 0; /* stamp restored when a same-cycle edge cancels */
+    uint64_t i_change_cycle = 0; /* architectural cycle of the last I-bit edge */
     uint64_t reset_asserted = 0; /** bits 0-10 correspond to various RESET sources. */
     bool _reset_pending = false; /* if set, the CPU is in the process of resetting */
 
@@ -205,6 +209,27 @@ struct cpu_state {
     bool rdy = false; /* if set, the RDY signal is asserted */
 
     MMU *mmu = nullptr; // cpu only needs to know about base interface with read() and write().
+
+    // Range slots live here, not in the CPU register snapshot. The cold miss
+    // path updates them through this pointer so fetch_pc/bus_read stay small
+    // enough to inline, and so the miss call does not take the address of the
+    // architectural registers.
+    struct ReadCaches {
+        ReadRange icache0{};
+        ReadRange icache1{};
+        ReadRange dread0{};
+        ReadRange dread1{};
+        uint32_t icache_epoch = 0;
+        uint32_t dread_epoch = 0;
+    };
+    ReadCaches read_caches;
+
+    void invalidate_read_caches() {
+        read_caches.icache0.len = 0;
+        read_caches.icache1.len = 0;
+        read_caches.dread0.len = 0;
+        read_caches.dread1.len = 0;
+    }
     
     processor_type cpu_type = PROCESSOR_6502;
 
@@ -226,7 +251,10 @@ struct cpu_state {
     void set_processor(processor_type new_cpu_type);
     void reset();
     
-    void set_mmu(MMU *mmu) { this->mmu = mmu; }
+    void set_mmu(MMU *mmu) {
+        this->mmu = mmu;
+        invalidate_read_caches();
+    }
     void set_wdm_handler(uint8_t operand, wdm_handler_t handler);
 };
 
@@ -241,6 +269,30 @@ struct cpu_state {
 #define FLAG_UNUSED   0b00100000 /* 0x20 */
 #define FLAG_V        0b01000000 /* 0x40 */
 #define FLAG_N        0b10000000 /* 0x80 */
+
+inline void BaseCPU::set_irq_level(cpu_state *cpu, bool level) {
+    if (level == cpu->irq_asserted)
+        return;
+    const uint64_t c = clock->get_cycles();
+    if (c == cpu->irq_change_cycle) {
+        cpu->irq_asserted = level;
+        cpu->irq_change_cycle = cpu->irq_change_cycle_prev;
+        cpu->irq_active = true;
+        return;
+    }
+    cpu->irq_change_cycle_prev = cpu->irq_change_cycle;
+    cpu->irq_asserted = level;
+    cpu->irq_change_cycle = c;
+    cpu->irq_active = true;
+}
+
+inline void BaseCPU::note_i_changed(cpu_state *cpu, bool old_i) {
+    const bool now = (cpu->p & FLAG_I) != 0;
+    if (now == old_i)
+        return;
+    cpu->i_change_cycle = clock->get_cycles();
+    cpu->irq_active = true;
+}
 
 extern struct cpu_state *CPUs[MAX_CPUS];
 

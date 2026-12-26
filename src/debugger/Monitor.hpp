@@ -40,6 +40,7 @@ enum mon_cmd_type_t {
     MON_CMD_BP,
     MON_CMD_BPD,
     MON_CMD_BPI,
+    MON_CMD_BPR,
     MON_CMD_NOBP,
     MON_CMD_LIST,
     MON_CMD_MAP,
@@ -129,6 +130,7 @@ private:
     void cmd_watch();
     void cmd_nowatch();
     void cmd_bp();
+    void cmd_bpr();
     void cmd_bpd_bpi(uint8_t kind);
     void cmd_nobp();
     void cmd_list();

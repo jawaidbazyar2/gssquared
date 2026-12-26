@@ -91,8 +91,10 @@ struct woz_info_t {
 // A regular data nibble is 8 bits (high bit first), since nibbles always have
 // the high bit set and contain no more than two consecutive zero bits.
 struct woz_track_t {
-    std::vector<uint8_t> bits;     // bit-packed stream, MSB-first per byte
-    uint32_t             bit_count = 0;
+    std::vector<uint8_t> bits;     // MSB-first bits or raw flux intervals
+    uint32_t             bit_count = 0; // TRK field counts bytes for flux
+    std::vector<uint32_t> transitions; // cumulative 125 ns ticks, last is one revolution
+    bool is_flux() const { return !transitions.empty(); }
 };
 
 // ─── Full in-memory WOZ image ─────────────────────────────────────────────────
@@ -100,11 +102,19 @@ struct woz_image_t {
     int                              file_version = 2;  // from magic: 1 or 2
     woz_info_t                       info;
     uint8_t                          tmap[160];         // 0xFF = empty quarter-track
+    uint8_t                          flux_map[160];
+    bool                             has_flux = false;
+    uint8_t track_index(int slot) const {
+        return flux_map[slot] != 0xFF ? flux_map[slot] : tmap[slot];
+    }
     std::vector<woz_track_t>         tracks;            // indexed by TMAP entry value
     std::map<std::string,std::string> meta;             // optional META chunk k/v pairs
 
     // tmap must be initialised to 0xFF (empty track sentinel per spec).
-    woz_image_t() { std::fill(std::begin(tmap), std::end(tmap), 0xFF); }
+    woz_image_t() {
+        std::fill(std::begin(tmap), std::end(tmap), 0xFF);
+        std::fill(std::begin(flux_map), std::end(flux_map), 0xFF);
+    }
 };
 
 // ─── Woz class ────────────────────────────────────────────────────────────────
@@ -149,8 +159,8 @@ public:
     woz_image_t&        image()       { return m_image; }
     const woz_image_t&  image() const { return m_image; }
 
-    // Returns a pointer to the bit-stream for the given quarter-track index
-    // (0–159).  Returns nullptr if the TMAP entry is 0xFF (empty track).
+    // Returns a pointer to the track for the given quarter-track index
+    // (0–159).  Returns nullptr if both map entries are 0xFF (empty track).
     woz_track_t*       get_track_ptr(int quarter_track);
     const woz_track_t* get_track_ptr(int quarter_track) const;
 

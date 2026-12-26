@@ -1,0 +1,11 @@
+{
+  "id":"gs-diag","suite":"diagnostics","version":"3.1","scoring":"1",
+  "platforms":[5,6],"tags":["accuracy","diagnostics"],"timeout":210,
+  "completion":"Selected IIgs diagnostic sequence terminates or reports a specific failure",
+  "inputs":{"boot":{"path":"IIgsDisks/Apple IIGS Diagnostic/Apple IIgs Diagnostic v3_1.po","sha256":"d17426693a0efa193db53d244e7b4b4597b9e056555a37b0f6dcab8a300047ac"}},
+  "checks":{
+    "mmu":{"description":"MMU/IOU","source":"Apple IIgs Diagnostic 3.1 selected sequence","expected":true},
+    "rom":{"description":"ROM","source":"Apple IIgs Diagnostic 3.1 selected sequence","expected":true},
+    "speed":{"description":"System Speed/Interrupts","source":"Apple IIgs Diagnostic 3.1 selected sequence","expected":true}
+  }
+}

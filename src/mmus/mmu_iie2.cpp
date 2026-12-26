@@ -266,8 +266,12 @@ void MMU_IIe2::lc_write(void *context, uint32_t address, uint8_t value) {
 }
 
 void MMU_IIe2::install_slot_rom() {
-    set_C0XX_write_handler(0xC006, {c00x_write, this});
-    set_C0XX_write_handler(0xC007, {c00x_write, this});
+    // The IIgs FPI already forwards these switches to the Mega II.
+    // Leave the second handler available for slot visibility observers.
+    if (install_memory_switches_) {
+        set_C0XX_write_handler(0xC006, {c00x_write, this});
+        set_C0XX_write_handler(0xC007, {c00x_write, this});
+    }
     set_C0XX_write_handler(0xC00A, {c00x_write, this});
     set_C0XX_write_handler(0xC00B, {c00x_write, this});
     set_C8xx_handler(SLOT_3, map_rom_slot3, this);

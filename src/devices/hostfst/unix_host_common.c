@@ -164,6 +164,10 @@ time_t host_get_date_time(word32 ptr) {
 
   word16 a = get_memory16_c(ptr + 0, 0);
   word16 b = get_memory16_c(ptr + 2, 0);
+  return host_decode_date_time(a, b);
+}
+
+time_t host_decode_date_time(word16 a, word16 b) {
   if (!a && !b) return 0;
 
   struct tm tm;
@@ -316,7 +320,7 @@ word32 host_get_file_info(const char *path, struct file_info *fi) {
   // 0x40 = rename enable
   // 0x80 = destroy enable
 
-  fi->access = 0xc3;       // placeholder...
+  fi->access = g_cfg_host_read_only ? readEnable : 0xc3;
 
   if (S_ISREG(st.st_mode)) {
     host_get_file_xinfo(path, fi);

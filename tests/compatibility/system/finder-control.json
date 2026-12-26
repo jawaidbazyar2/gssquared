@@ -1,0 +1,36 @@
+{
+  "id": "finder-control",
+  "suite": "issue125",
+  "version": "1",
+  "scoring": "1",
+  "platforms": [
+    5
+  ],
+  "tags": [
+    "system",
+    "finder",
+    "disk"
+  ],
+  "timeout": 390,
+  "completion": "Classify IWM activity after BASIC.SYSTEM BYE on Bellina GSHD1",
+  "host_sensitive": true,
+  "disabled": [
+    "System:FinderExtras:ReadOnly"
+  ],
+  "inputs": {
+    "boot": {
+      "path": "IIgsDisks/iss125hd/GGSHD1.hdv",
+      "sha256": "c175001e0588d01c878ea754d8af9d73171323e601e7414fb0e1adb8b4afbdd4",
+      "writable": true
+    }
+  },
+  "capture_only": false,
+  "checks": {
+    "activity": {
+      "description": "ReadOnly disabled control returns to quiet activity",
+      "expected": "quiet",
+      "source": "tests/system/issue125/README.md, two recorded control trials"
+    }
+  },
+  "collector": "finder.py"
+}

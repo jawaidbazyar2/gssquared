@@ -1,0 +1,13 @@
+{
+  "id":"cpu-cycles","suite":"arekkusu","version":"260818","scoring":"1",
+  "platforms":[5,6],"tags":["accuracy","cpu","timing"],"timeout":240,
+  "completion":"CPUCYCLES tests five CPU modes and returns to Applesoft",
+  "inputs":{"boot":{"path":"disks/CpuTest_260818.po","sha256":"db9a032480a00646fef89efddd32f6e51bb0883cc67a3492f32049c9476f9cdf"}},
+  "checks":{
+    "mx00":{"description":"Native M=0 X=0 timing","expected":true,"source":"CPUCYCLES.S rslt page $40"},
+    "mx01":{"description":"Native M=0 X=1 timing","expected":true,"source":"CPUCYCLES.S rslt page $41"},
+    "mx10":{"description":"Native M=1 X=0 timing","expected":true,"source":"CPUCYCLES.S rslt page $42"},
+    "mx11":{"description":"Native M=1 X=1 timing","expected":true,"source":"CPUCYCLES.S rslt page $43"},
+    "emu":{"description":"Emulation mode timing","expected":true,"source":"CPUCYCLES.S rslt page $44"}
+  }
+}

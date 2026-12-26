@@ -1,0 +1,17 @@
+{
+  "id": "iiemmu2test",
+  "suite": "mmu",
+  "tags": [
+    "native",
+    "mmu",
+    "accuracy",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "iiemmu2test": {"description": "IIe golden memory map and setters", "source": "CTest iiemmu2test", "expected": true}
+  }
+}

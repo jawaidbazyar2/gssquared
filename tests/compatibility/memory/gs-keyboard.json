@@ -1,0 +1,60 @@
+{
+  "id": "gs-keyboard",
+  "suite": "diagnostics",
+  "version": "3.1",
+  "scoring": "1",
+  "platforms": [
+    5,
+    6
+  ],
+  "tags": [
+    "accuracy",
+    "diagnostics",
+    "keyboard"
+  ],
+  "timeout": 150,
+  "completion": "Diagnostic reports ADB failure or exercises the US chart and Control-A prompt",
+  "inputs": {
+    "boot": {
+      "path": "IIgsDisks/Apple IIGS Diagnostic/Apple IIgs Diagnostic v3_1.po",
+      "sha256": "d17426693a0efa193db53d244e7b4b4597b9e056555a37b0f6dcab8a300047ac"
+    }
+  },
+  "checks": {
+    "startup": {
+      "description": "ADB keyboard diagnostic reaches interactive chart",
+      "source": "IIgs Diagnostic 3.1 ADB Keyboard Test",
+      "expected": true
+    },
+    "numbers": {
+      "description": "Escape, number row and Delete",
+      "expected": true,
+      "source": "IIgs Diagnostic 3.1 ADB keyboard highlighted key indicators"
+    },
+    "upper": {
+      "description": "Tab and QWERTY row",
+      "expected": true,
+      "source": "IIgs Diagnostic 3.1 ADB keyboard highlighted key indicators"
+    },
+    "home": {
+      "description": "Home row and Return",
+      "expected": true,
+      "source": "IIgs Diagnostic 3.1 ADB keyboard highlighted key indicators"
+    },
+    "lower": {
+      "description": "ZXCV row",
+      "expected": true,
+      "source": "IIgs Diagnostic 3.1 ADB keyboard highlighted key indicators"
+    },
+    "bottom": {
+      "description": "Grave, Space, backslash and arrows",
+      "expected": true,
+      "source": "IIgs Diagnostic 3.1 ADB keyboard highlighted key indicators"
+    },
+    "control": {
+      "description": "Control-A prompt",
+      "expected": true,
+      "source": "IIgs Diagnostic 3.1 ADB keyboard highlighted key indicators"
+    }
+  }
+}

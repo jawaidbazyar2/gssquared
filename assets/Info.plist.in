@@ -20,6 +20,8 @@
     <string>12.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>GSSquared uses the camera as the Video Overlay Card's NTSC video input.</string>
     <key>LSMultipleInstancesProhibited</key>
     <false/>
     <key>NSHumanReadableCopyright</key>

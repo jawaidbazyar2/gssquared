@@ -18,10 +18,11 @@ struct SSSettings {
     int firmware = FW_14;
     bool lattice_v2 = false;
     bool int0_pullup = false;
-    // AppleColor RGB is the IIgs's own monitor. Both monitors show by default,
-    // so the firmware's startup does not hide the Apple screen.
+    // AppleColor RGB is the IIgs's own monitor.
     int monitor = MONITOR_RGB;
-    int view = VIEW_BOTH;
+    // The card's picture shows, in place of the Apple's or beside it. The
+    // application's Card Monitor setting selects which: Separate is VIEW_BOTH.
+    bool card_shown = true;
 
     // Read the stored preferences. A missing or unknown value keeps its default.
     void load();
@@ -29,6 +30,7 @@ struct SSSettings {
     void set_lattice_v2(bool value);
     void set_int0_pullup(bool value);
     void set_monitor(int value);
+    int view() const;
     void set_view(int value);
     // The EPROM image of the selected firmware.
     const char *rom_filename() const;

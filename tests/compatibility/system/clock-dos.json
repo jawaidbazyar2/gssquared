@@ -1,0 +1,42 @@
+{
+  "id": "clock-dos",
+  "suite": "thunderclock",
+  "version": "1",
+  "scoring": "1",
+  "tags": [
+    "clock",
+    "system"
+  ],
+  "platforms": [
+    3
+  ],
+  "timeout": 220,
+  "completion": "Record clock detection and diagnostic observations",
+  "collector": "thunderclock.py",
+  "inputs": {
+    "example": {
+      "path": "gssquared/clients/python/examples/test_thunderclock.py",
+      "sha256": "8661f20249e13247a91e010758a0238707264ed89f8c3dd0940df74bcd6a94bf"
+    },
+    "config": {
+      "path": "gssquared/assets/gs2/IIe_ThunderClock.gs2",
+      "sha256": "c96fc0a99fa9c512553ac806c14583ce15d6273b2d1c12cc92dc793fa5c563ab"
+    },
+    "boot": {
+      "path": "AppleIIDisks/thunderclock1.dsk",
+      "sha256": "9007ddf4dd3e9eec40e45dd55aa68766fad84a246949f865373ed321ddb655e1"
+    }
+  },
+  "checks": {
+    "recognized": {
+      "expected": true,
+      "description": "DOS disk recognizes ThunderClock in slot 5",
+      "source": "clients/python/examples/test_thunderclock.py"
+    },
+    "test": {
+      "expected": true,
+      "description": "DOS TEST reports APPEARS TO BE OK",
+      "source": "clients/python/examples/test_thunderclock.py"
+    }
+  }
+}

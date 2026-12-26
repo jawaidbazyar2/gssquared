@@ -17,21 +17,34 @@
 #include "util/SystemSettings.hpp"
 
 #include <cstdio>
+#include <filesystem>
 #include <string>
-
-#if defined(__EMSCRIPTEN__)
+#ifdef __APPLE__
+#include "p8/p8host.hpp"
+#endif
 
 std::string hostfst_resolved_dir() {
-    const std::string &configured = SystemSettings::instance().host_fst_dir();
-    if (!configured.empty()) {
-        return configured;
-    }
-    return Paths::documents_folder();
+    const auto &configured = SystemSettings::instance().host_fst_dir();
+    if (!configured.empty()) return configured;
+    std::string dir;
+    Paths::calc_docs(dir, "GS2HostFiles");
+    return dir;
 }
 
-void hostfst_apply_dir(const std::string &path) {
-    SystemSettings::instance().set_host_fst_dir(path);
+bool hostfst_prepare_dir() {
+    namespace fs = std::filesystem;
+    const auto path = hostfst_resolved_dir();
+    std::error_code ec;
+    if (SystemSettings::instance().host_fst_dir().empty()) {
+        fs::create_directories(path, ec);
+        if (ec || fs::is_symlink(path, ec) || ec) return false;
+    }
+    return fs::is_directory(path, ec);
 }
+
+#if defined(__EMSCRIPTEN__)
+std::string hostfst_apply_dir(const std::string &) { return "Host Folder unavailable"; }
+std::string hostfst_apply_access(HostOS, HostAccess) { return "Host Folder unavailable"; }
 
 void init_hostfst(computer_t * /*computer*/, SlotType_t /*slot*/) {
     fprintf(stderr, "Host FST: not available on this platform\n");
@@ -110,20 +123,13 @@ struct hostfst_state_t {
 
 hostfst_state_t *g_hostfst = nullptr;
 
-std::string resolve_host_dir() {
-    const std::string &configured = SystemSettings::instance().host_fst_dir();
-    if (!configured.empty()) {
-        return configured;
-    }
-    return Paths::documents_folder();
-}
-
-void apply_resolved_path_to_cfg(bool log = false) {
-    const std::string dir = resolve_host_dir();
-    hostfst_set_host_path(dir.c_str());
-    if (log) {
-        fprintf(stderr, "Host FST: host directory = %s\n", dir.c_str());
-    }
+void configure_gsos() {
+    const auto mode = SystemSettings::instance().host_access(HostOS::GSOS);
+    g_cfg_host_read_only = mode != HostAccess::ReadWrite;
+    g_cfg_host_enabled = mode != HostAccess::Off && hostfst_prepare_dir();
+    hostfst_set_host_path(g_cfg_host_enabled ? hostfst_resolved_dir().c_str() : "");
+    if (mode != HostAccess::Off && !g_cfg_host_enabled)
+        fprintf(stderr, "Host Folder unavailable: %s\n", hostfst_resolved_dir().c_str());
 }
 
 int hostfst_worker_main(void *userdata) {
@@ -176,7 +182,6 @@ void hostfst_wdm(cpu_state *cpu, void *context) {
         return;
     }
 
-    apply_resolved_path_to_cfg(false);
     hostfst_bind_cpu(cpu);
     hostfst_sync_engine_from_cpu(cpu);
 
@@ -189,20 +194,55 @@ void hostfst_wdm(cpu_state *cpu, void *context) {
 
 }  // namespace
 
-std::string hostfst_resolved_dir() {
-    return resolve_host_dir();
+// WDM calls wait for the worker, so its file list is stable between
+// guest operations on the main thread. Never remount for a mode change
+// that can preserve the existing references.
+std::string hostfst_apply_access(HostOS os, HostAccess mode) {
+    const auto old = SystemSettings::instance().host_access(os);
+    if (old == mode) return {};
+    if (os == HostOS::GSOS) {
+        if (mode == HostAccess::Off && host_fst_busy(false))
+            return "Close open GS/OS Host files first";
+        if (mode == HostAccess::ReadOnly && host_fst_busy(true))
+            return "Close writable GS/OS Host files first";
+    }
+    if (old == HostAccess::Off && !hostfst_prepare_dir())
+        return "Host Folder unavailable";
+#ifdef __APPLE__
+    if (os == HostOS::ProDOS8) {
+        auto error = p8_change_host(hostfst_resolved_dir(), mode, false);
+        if (!error.empty()) return error;
+    }
+#endif
+    SystemSettings::instance().set_host_access(os,mode);
+    if (os == HostOS::GSOS && g_hostfst) {
+        if (old == HostAccess::Off || mode == HostAccess::Off) {
+            configure_gsos();
+            hostfst_submit(g_hostfst, HostFstMsg::Remount);
+        } else {
+            g_cfg_host_read_only = mode == HostAccess::ReadOnly;
+        }
+    }
+    return {};
 }
 
-void hostfst_apply_dir(const std::string &path) {
-    SystemSettings::instance().set_host_fst_dir(path);
-    apply_resolved_path_to_cfg(true);
-    // Previous code only host_shutdown()'d, leaving host_root NULL so every
-    // subsequent WDM call returned networkError until GS/OS reloaded the FST.
-    if (g_hostfst != nullptr) {
-        hostfst_submit(g_hostfst, HostFstMsg::Remount);
-    } else {
-        host_fst_remount();
+std::string hostfst_apply_dir(const std::string &path) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const auto dir = fs::canonical(path,ec);
+    if (ec || !fs::is_directory(dir,ec)) return "Host Folder unavailable";
+    if (fs::equivalent(dir,hostfst_resolved_dir(),ec)) return {};
+    if (host_fst_busy(false)) return "Close open GS/OS Host files first";
+#ifdef __APPLE__
+    auto error = p8_change_host(dir.string(),SystemSettings::instance().host_access(HostOS::ProDOS8),true);
+    if (!error.empty()) return error;
+#endif
+    SystemSettings::instance().set_host_fst_dir(dir.string());
+    if (g_hostfst) {
+        configure_gsos();
+        if (g_cfg_host_enabled) hostfst_submit(g_hostfst, HostFstMsg::Remount);
     }
+    return {};
 }
 
 void init_hostfst(computer_t *computer, SlotType_t /*slot*/) {
@@ -221,7 +261,7 @@ void init_hostfst(computer_t *computer, SlotType_t /*slot*/) {
     }
 
     g_hostfst = st;
-    apply_resolved_path_to_cfg(true);
+    configure_gsos();
 
     computer->cpu->set_wdm_handler(0xFF, {hostfst_wdm, st});
 
@@ -231,6 +271,7 @@ void init_hostfst(computer_t *computer, SlotType_t /*slot*/) {
         st->requests.send(req);
         SDL_SignalSemaphore(st->wake);
         SDL_WaitThread(st->worker, nullptr);
+        host_fst_close_all();
         host_shutdown();
         SDL_DestroySemaphore(st->wake);
         SDL_DestroySemaphore(st->done);

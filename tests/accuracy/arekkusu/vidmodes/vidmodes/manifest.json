@@ -1,0 +1,27 @@
+{
+  "id": "vidmodes",
+  "suite": "arekkusu",
+  "version": "260421",
+  "scoring": "1",
+  "tags": [
+    "vidmodes",
+    "informational",
+    "video"
+  ],
+  "platforms": [
+    3,
+    5,
+    6
+  ],
+  "timeout": 150,
+  "completion": "VIDMODES display loop at entries 1, 9 and 18",
+  "inputs": {
+    "boot": {
+      "path": "../disks/VidModes_260421.po",
+      "sha256": "c71c5e0cff2708c804580404ab6b1b981b90f91c4b0d107f54544a138a844bba",
+      "writable": false
+    }
+  },
+  "checks": {},
+  "capture_only": true
+}

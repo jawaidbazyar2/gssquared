@@ -44,9 +44,9 @@ void NtscGpu::decode(const FrameBits &bits, SDL_Texture *target, uint32_t shift,
     SDL_RenderClear(renderer);
 
     SDL_FRect dst = { (float)(168 - shift), 35.0f, (float)(560 + shift), (float)FrameBits::LINES };
-    SDL_SetRenderGPUState(renderer, pass.state);
+    SDL_SetGPURenderState(renderer, pass.state);
     SDL_RenderTexture(renderer, bits_tex, nullptr, &dst);
-    SDL_SetRenderGPUState(renderer, nullptr);
+    SDL_SetGPURenderState(renderer, nullptr);
 
     SDL_SetRenderTarget(renderer, saved_target);
     SDL_SetRenderDrawColor(renderer, cr, cg, cb, ca);

@@ -1,0 +1,12 @@
+{
+  "id":"a2audit","suite":"a2audit","version":"1.07","scoring":"1",
+  "platforms":[3],"timeout":75,"tags":["accuracy","memory"],
+  "inputs":{"boot":{"path":"AppleIIDisks/audit.dsk","sha256":"1760f64a90eb42c7a7bb58073cbf57313f66d415fb805a4cd7a1faa241fe168f"}},
+  "completion":"Apple II Audit reaches the interactive prompt",
+  "checks":{
+    "main-lc":{"description":"Main language card","expected":true,"source":"Apple II Audit 1.07 first language card verdict"},
+    "aux-lc":{"description":"Auxiliary language card","expected":true,"source":"Apple II Audit 1.07 second language card verdict"},
+    "aux":{"description":"Auxiliary memory","expected":true,"source":"Apple II Audit 1.07 AUXMEM verdict"},
+    "switches":{"description":"Softswitches","expected":true,"source":"Apple II Audit 1.07 SOFTSWITCH verdict"}
+  }
+}

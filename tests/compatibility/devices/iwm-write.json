@@ -1,0 +1,31 @@
+{
+  "id": "iwm-write",
+  "suite": "peripherals",
+  "version": "1",
+  "scoring": "1",
+  "tags": [
+    "informational",
+    "iwm"
+  ],
+  "platforms": [
+    5,
+    6
+  ],
+  "timeout": 120,
+  "completion": "IWM Probe 2 handshake report with disposable scratch disk",
+  "inputs": {
+    "boot": {
+      "path": "gssquared/tests/accuracy/iwmprobe/iwmwrite800.hdv",
+      "sha256": "c1ce659b0ba88c2240558d4544912f15bd025e9c06943fd0097b07b7e27127d3",
+      "writable": false
+    },
+    "blank": {
+      "path": "gssquared/assets/floppyimages/blank-35-prodos.woz",
+      "sha256": "21057210856a52ee5ec7fbde1f9de2050bf418277a47ac4845d2fc223431133c",
+      "writable": false
+    }
+  },
+  "checks": {},
+  "capture_only": true,
+  "collector": "iwm.py"
+}

@@ -1,0 +1,30 @@
+{
+  "id": "beampos-iie",
+  "suite": "arekkusu",
+  "version": "260421",
+  "scoring": "1",
+  "tags": [
+    "vidmodes",
+    "accuracy",
+    "beampos"
+  ],
+  "platforms": [
+    3
+  ],
+  "timeout": 150,
+  "completion": "BEAMPOS displays all verdicts and returns to BASIC",
+  "inputs": {
+    "boot": {
+      "path": "../disks/VidModes_260421.po",
+      "sha256": "c71c5e0cff2708c804580404ab6b1b981b90f91c4b0d107f54544a138a844bba",
+      "writable": false
+    }
+  },
+  "checks": {
+    "alignment": {
+      "description": "Video blanking and bus alignment",
+      "source": "BEAMPOS BASIC lines 35–98",
+      "expected": "PASS"
+    }
+  }
+}

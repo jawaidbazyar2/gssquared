@@ -1,0 +1,37 @@
+ 6  PRINT  CHR$ (4)"BLOAD LANGSEL.B"
+ 7  REM  AREKKUSU 2025-2026
+ 8  REM  LANGSEL CHARSET DISPLAY
+ 9  REM  C02B BITS
+ 15 LA$(0) = "English (USA)":LA$(1) = "English (UK)":LA$(2) = "French":LA$(3) = "Danish":LA$(4) = "Spanish":LA$(5) = "Italian":LA$(6) = "German":LA$(7) = "Swedish":LA$(8) = "Dvorak"
+ 16 SM(0) = 201:SM(1) = 197:SM(2) = 213:SM(3) = 198:SM(4) = 214:VT$(0) = "VAPOR":VT$(1) = "VBL  "
+ 17 ID = 24576:PR = ID + 3:T1 = ID + 426:T2 = T1 + 4:K1 = ID + 19:K0 = ID + 33
+ 18 PB = 350:PO = 0: REM PHASE BASE TWO CYCLES LATE FOR TEXT
+ 19 DB = 0: REM DEBUG
+ 20  PRINT  CHR$ (21): HOME : CALL ID:GS =  PEEK (975) > 127:V = GS
+ 21 EE =  PEEK (972) = 6:JP =  PEEK (972) = 201:MT = EE OR JP:VB = EE AND  PEEK (973): REM //E OR LATER, NOT //C
+ 30  PRINT "TEXT":B = 1032: GOSUB 80
+ 32  IF MT THEN  VTAB 9: FLASH : PRINT "?";: NORMAL : PRINT "ALT":B = 1072: GOSUB 80
+ 34  IF DB THEN  VTAB 19: HTAB 26: PRINT "(ARROWS)"
+ 36  IF GS THEN  VTAB 20: HTAB 1: FOR C = 0 TO 7: GOSUB 85: NEXT
+ 37  IF  NOT MT THEN  VTAB 9: END
+ 38  IF JP THEN  POKE K1,92: POKE K0,93: VTAB 9: INVERSE : PRINT "6@6E": NORMAL : REM AN2 KATAKANA
+ 39  GOTO 60
+ 40  IF  NOT GS THEN 50
+ 42 B =  PEEK (49195):L =  INT (B / 32):H =  INT ((B - L * 32) / 16):P =  INT ((B - L * 32 - H * 16) / 8):HZ = 60 - H * 10
+ 44  VTAB 17: PRINT "(L)ang: ";L;" ";LA$(L * P + 8 * (1 - P) * (L < 1)); SPC( 7): HTAB 29: PRINT "(P)rimary: ";P
+ 46  VTAB 18: PRINT "(H) Hz: ";HZ
+ 50  CALL PR:K =  PEEK (49152): POKE 49168,0: IF K > 223 THEN K = K - 32
+ 51  IF K = 155 OR K = 209 THEN  VTAB 22: END
+ 52  IF GS AND K = 200 THEN H =  NOT H
+ 53  IF GS AND K = 204 THEN L = L + 1: IF L > 7 THEN L = 0
+ 54  IF GS AND K = 208 THEN P =  NOT P
+ 55  IF GS THEN  POKE 49195,L * 32 + H * 16 + P * 8
+ 56  IF DB THEN PO = PO + (K = 149) - (K = 136) + ((K = 138) - (K = 139)) * 65
+ 60 PH = PB + PO
+ 61 PC = PH:LO = PB -  INT (PB / 65) * 65: IF PH < LO THEN PH = LO
+ 62 HI =  INT ((1274 - PB) / 65) * 65 + PB: IF PH > HI THEN PH = HI
+ 63 PO = PO - (PC - PH):X =  INT (PH / 5): POKE T1,X + 1:X = PH - X * 5: POKE T2,SM(X)
+ 64  IF DB THEN  VTAB 19: HTAB 7: PRINT VT$(V);: HTAB 15: PRINT "PHASE     ";: HTAB 21 + ( ABS (PO) < 100) + ( ABS (PO) < 10) - (PO < 0): PRINT PO
+ 65  GOTO 40
+ 80  FOR Y = 0 TO 7: FOR C = 0 TO 31:A = B + Y * 128 + C: POKE A,Y * 32 + C: NEXT : NEXT : RETURN
+ 85  PRINT "@[\]#`{|}~";: RETURN

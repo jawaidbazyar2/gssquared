@@ -233,7 +233,7 @@ class ModemDevice : public SerialDevice {
         }
 
         void start_listen() {
-            server = NET_CreateServer(nullptr, LISTEN_PORT);
+            server = NET_CreateServer(nullptr, LISTEN_PORT, 0);
             if (!server) {
                 hud_listening_.store(false, std::memory_order_relaxed);
                 printf("ModemDevice: listen %u failed: %s (outbound only)\n",
@@ -558,7 +558,7 @@ class ModemDevice : public SerialDevice {
             }
 
             // Create client socket (starts connection asynchronously)
-            socket = NET_CreateClient(addr, remote_port);
+            socket = NET_CreateClient(addr, remote_port, 0);
             NET_UnrefAddress(addr);
 
             if (!socket) {

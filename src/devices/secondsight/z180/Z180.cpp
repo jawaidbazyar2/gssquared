@@ -35,8 +35,7 @@
  *   The scheduler grants a bounded interval of CPU time, ending at a board
  *   event or another execution deadline. Fast paths combine bus phases only
  *   when the interval and input state allow it. Direct reads use board-provided
- *   memory pointers only where reads have no device side effects. Test replay
- *   records completed accesses so restarting a handler does not repeat them.
+ *   memory pointers only where reads have no device side effects.
  *   These are emulator mechanisms, not extra processor registers. K/N revision
  *   differences use Zilog TN0053
  *   and the Z8S180 data sheets cited at the affected operation.
@@ -1287,16 +1286,7 @@ void Z180::handle_io_timers(int cycles) {
 
 // Run the machine-cycle engine for the current budget.
 void Z180::execute_run() {
-#ifdef GS2_SS_TESTING
-    // Direct cycle fixtures can change private register fields between runs.
-    if (!executing)
-        schedule_timers();
-#endif
     execute_machine_cycles();
-#ifdef GS2_SS_TESTING
-    if (!executing)
-        sync_timers();
-#endif
 }
 
 // Latch external interrupt/DMA pin changes; NMI edge memory is distinct
@@ -1335,9 +1325,7 @@ void Z180::execute_set_input(int irqline, int state) {
 
 // Z180 machine-cycle execution, UM0050 Tables 51-52 and Figs 9-18,32-49.
 // Instruction handlers remain the only implementation of ISA arithmetic.
-// Production handlers stay on their worker stack. Test execution can suspend
-// at a clock edge and replay completed reads; completed writes and peripheral
-// reads never repeat.
+// A handler stays on the card thread's stack until its instruction retires.
 
 // Rebuild direct-read pages after MMU or board-overlay changes. Pages without
 // board-provided pointers continue through the memory callbacks.
@@ -1354,51 +1342,16 @@ void Z180::cycle_update_direct_reads() {
     }
 }
 
-// Save instruction-entry registers for replay after a mid-instruction deadline.
-#ifdef GS2_SS_TESTING
-void Z180::cycle_save_state() {
-    Z180Register const *r[] = {&PC, &SP, &AF, &BC, &DE, &HL, &IX, &IY, &AF2, &BC2, &DE2, &HL2};
-    for (unsigned n = 0; n < 12; ++n)
-        instruction_start.regs[n] = r[n]->d;
-    uint8_t const c[] = {R, R2, IFF1, IFF2, HALT, IM, I, after_EI, 0};
-    std::copy(std::begin(c), std::end(c), instruction_start.control);
-}
-
-// Restore the instruction-entry registers while retaining recorded bus accesses;
-// replay consumes recorded reads and must not repeat completed writes.
-void Z180::cycle_restore_state() {
-    Z180Register *r[] = {&PC, &SP, &AF, &BC, &DE, &HL, &IX, &IY, &AF2, &BC2, &DE2, &HL2};
-    for (unsigned n = 0; n < 12; ++n)
-        r[n]->d = instruction_start.regs[n];
-    uint8_t *c[] = {&R, &R2, &IFF1, &IFF2, &HALT, &IM, &I, &after_EI};
-    for (unsigned n = 0; n < 8; ++n)
-        *c[n] = instruction_start.control[n];
-    previous_pc = instruction_start.regs[0];
-    cursor = bus_number = nominal = 0;
-    family = Z180_TABLE_op;
-    opcode = 0;
-    extra_cycles = 0;
-    trapping = third_trap = false;
-}
-
-#endif
 // Clear the resumable bus-cycle state at processor reset.
 void Z180::cycle_reset() {
     board_edge_at = UINT64_MAX;
     cycle = {};
-    instruction_fast = instruction_whole = instruction_active = cycle_executing = false;
+    instruction_fast = instruction_whole = cycle_executing = false;
     reset_cancelled = scheduler_in_handler = false;
     fast_irq_valid = false;
     // No decoded instruction survives reset, including a cancelled tail.
     family = opcode = extra_cycles = 0;
     trapping = third_trap = false;
-#ifdef GS2_SS_TESTING
-    history_count = cursor = 0;
-    // Discard the test continuation and its recorded bus accesses on reset.
-    instruction_start = {};
-    std::fill(std::begin(history), std::end(history), cycle_record{});
-    reti_notified = trap_started = interrupt_started = false;
-#endif
     bus_number = nominal = 0;
     bus_ack = sampled_bus_request = false;
     boundary_allowed = true;
@@ -1410,8 +1363,6 @@ void Z180::cycle_reset() {
     timer_deadline = UINT64_MAX;
     power_mode = 0;
     wake_remaining = 0;
-#ifdef GS2_SS_TESTING
-#endif
     dma_channel = dma_continue = 0xff;
     dma_stage = dma_byte = 0;
     dma_edge[0] = dma_edge[1] = false;
@@ -1426,10 +1377,6 @@ void Z180::cycle_reset() {
 // Publish the selected bus edge to the board and optional test observer.
 // IORQ assertion/release is distinct from the data sample (UM0050 pp. 16-17).
 inline void Z180::cycle_emit(uint8_t edge) {
-#ifdef GS2_SS_TESTING
-    if (cycle_observer || io_strobe)
-        sync_timers();
-#endif
     // UM0050 p108 Fig49: TEND is low from T1 falling through T3
     // falling of the last write cycle, including all inserted waits.
     if (cycle.owner == cycle_owner::dma && dma_stage && dma_bcr[dma_channel].w == 1 && (edge == 1 || edge == 4)) {
@@ -1446,10 +1393,6 @@ inline void Z180::cycle_emit(uint8_t edge) {
         io_strobe(cycle.address, cycle.kind == cycle_kind::output, cycle.data, edge != 4);
     if (cycle_observer)
         cycle_observer(half_phi, uint8_t(cycle.kind) + 16 * uint8_t(cycle.owner), edge, cycle.address, cycle.data);
-#ifdef GS2_SS_TESTING
-    if (cycle_observer || io_strobe)
-        schedule_timers();
-#endif
 }
 
 // Meet the board at an exact half-PHI boundary. The card worker services
@@ -1486,13 +1429,8 @@ void Z180::cycle_suspend() {
         if (refill_budget(true) || reset_cancelled)
             return;
     }
-    // Test execution can suspend in the middle of an instruction handler.
-    // Production execution stays on this stack until more CPU time is available.
-#ifdef GS2_SS_TESTING
-    throw cycle_yield{};
-#else
+    // The handler stays on this stack until more CPU time is available.
     z180_error("%s", "Z180: active instruction has no scheduler grant");
-#endif
 }
 
 // Retain the completed bus state so an observer can inspect it.
@@ -1549,12 +1487,6 @@ inline void Z180::advance_dividers(unsigned phi) {
         sync_timers();
 }
 
-// Find the next timer edge that limits fast execution: the cached timer
-// timeout. UINT64_MAX means no timer stop is needed.
-uint64_t Z180::timer_horizon() const {
-    return timer_deadline;
-}
-
 // Limit CPU time so a fast opcode fetch cannot cross a timer change. Return
 // false to use individual bus phases when the next edge is too close.
 bool Z180::admit_timers() {
@@ -1566,7 +1498,7 @@ bool Z180::admit_timers() {
     }
     if (!(tcr & 3))
         return true;
-    uint64_t const horizon = timer_horizon();
+    uint64_t const horizon = timer_deadline;
     if (horizon == UINT64_MAX)
         return true;
     // Each machine cycle samples inputs before it ends, so a fast span ending
@@ -1674,9 +1606,6 @@ void Z180::cycle_begin(cycle_owner owner, cycle_kind kind, uint32_t address, uin
         }
         if (bus_wait && !(io && is_internal_io_address(address)) &&
             (io || write || force_memory_wait || !cycle_direct_read(address))) {
-#ifdef GS2_SS_TESTING
-            sync_timers();
-#endif
             cycle.waits = std::max<unsigned>(cycle.waits, bus_wait(address, write, io));
         }
     }
@@ -1695,7 +1624,7 @@ inline void Z180::cycle_sample_memory() {
         cycle.data = read_memory(cycle.address);
 }
 
-// Sample a fetched opcode once; test execution can replay the recorded value.
+// Sample a fetched opcode once.
 void Z180::cycle_sample_opcode() {
     if (cycle.kind == cycle_kind::fetch || cycle.kind == cycle_kind::halt || cycle.kind == cycle_kind::nmi) {
         cycle_sample_memory();
@@ -1712,7 +1641,7 @@ void Z180::cycle_sample_opcode() {
 }
 
 // Perform the read/write callback at the bus data edge, not at instruction
-// retirement. Test replay records completed effects across a suspension.
+// retirement.
 void Z180::cycle_sample_data() {
     if (!cycle.sampled) {
         // Set the guard before a handler that can abort this timeslice.
@@ -1904,23 +1833,12 @@ uint8_t Z180::cycle_access_slow(cycle_kind kind, uint32_t address, uint8_t data,
 
 // Advance internal instruction clocks while preserving arbitration boundaries.
 void Z180::cycle_whole_internal(unsigned count, bool no_arbitration) {
-    assert(count && cursor == history_count && !cycle.active);
-#ifdef GS2_SS_TESTING
-    if (history_count + count > std::size(history))
-        z180_error("Z180 instruction journal overflow at %04x", previous_pc);
-
-#endif
+    assert(count && !cycle.active);
     // These Ti boundaries have identical sampled inputs and no requester.
-    // The exact divider recurrence covers the span. Test builds record each
-    // Ti clock in case test execution later suspends.
+    // The exact divider recurrence covers the span.
     if (!fast_irq_valid)
         cycle_sample_stable_inputs();
     cycle_clock_span(count);
-#ifdef GS2_SS_TESTING
-    for (unsigned n = 0; n < count; ++n)
-        cycle_record_access(cycle_kind::internal, 0, 0, 1);
-#else
-#endif
     cycle_completed_record(cycle_kind::internal, 0, 0, no_arbitration);
     nominal += count;
     boundary_allowed = !no_arbitration;
@@ -1943,13 +1861,13 @@ uint8_t Z180::cycle_mapped_access(cycle_kind kind, uint32_t address, uint32_t ph
 
 // Restore pending arbitration before resuming an instruction access.
 void Z180::cycle_resume_admission(bool interrupt) {
-    // The pending cycle and any test replay are finished. Check again whether
+    // The pending cycle is finished. Check again whether
     // the rest of the instruction can run before the next event. Invalidate, but do
     // not take a new pin sample here: a late IRQ after T2 must wait for the
     // next real Ti/memory cycle, if this instruction has one at all.
     if (icount >= 2 && !cycle_observer && !trapping && (interrupt || instruction_interrupt < 0) &&
         !cycle.active &&
-        cursor == history_count && boundary_allowed &&
+        boundary_allowed &&
         !bus_released && !sampled_bus_request && !bus_ack && !nmi_pending && !refresh_pending &&
         (!(dstat & 0xc0) || dma_idle()) && ((!(tcr & 3) && timer_limit == UINT64_MAX) || admit_timers())) {
         instruction_fast = true;
@@ -1958,7 +1876,7 @@ void Z180::cycle_resume_admission(bool interrupt) {
 }
 
 // Perform a port cycle of a fast instruction with the begin, edges and
-// callbacks of cycle_transaction, without its test replay and arbitration layers.
+// callbacks of cycle_transaction, without its arbitration layer.
 // Fast execution has no DMA, refresh or BUSREQ requester at this boundary.
 uint8_t Z180::cycle_whole_io(cycle_kind kind, uint32_t port, uint8_t data, unsigned pre) {
     if (pre)
@@ -1970,21 +1888,10 @@ uint8_t Z180::cycle_whole_io(cycle_kind kind, uint32_t port, uint8_t data, unsig
     return cycle.data;
 }
 
-// Perform one bus operation; test execution can replay a completed access
-// without repeating device effects. address is logical for CPU memory (ports
+// Perform one bus operation. address is logical for CPU memory (ports
 // remain 16-bit); data is the outgoing byte and the return is the sampled byte.
 // no_arbitration suppresses a bus hand-off where instruction timing requires it.
 uint8_t Z180::cycle_transaction(cycle_kind kind, uint32_t address, uint8_t data, bool no_arbitration) {
-#ifdef GS2_SS_TESTING
-    if (cursor < history_count) {
-        auto const &h = history[cursor++];
-        if (h.kind != kind || h.address != address)
-            z180_error("Z180 continuation diverged at %04x transaction %u", previous_pc, cursor - 1);
-        nominal += h.nominal;
-        return h.data;
-    }
-
-#endif
     if (icount <= 0 && reset_cancelled) {
         // Let a cancelled handler finish its finite Ti accounting loop,
         // without clocking the processor or producing an external edge.
@@ -1994,7 +1901,7 @@ uint8_t Z180::cycle_transaction(cycle_kind kind, uint32_t address, uint8_t data,
     if (!cycle.active || cycle.owner != cycle_owner::cpu || cycle.kind == cycle_kind::release) {
         // The instruction's stable-input path has no DMA/refresh requester.
         // I/O or external input changes invalidate that condition. Arbitrate
-        // explicitly for observed edges or test replay.
+        // explicitly for observed edges.
         if (!instruction_fast || cycle_observer || sampled_bus_request || refresh_pending)
             cycle_arbitrate();
         if (icount <= 0) {
@@ -2040,30 +1947,20 @@ void Z180::cycle_finish_cpu(int nominal_arg) {
     if (nominal > unsigned(nominal_arg))
         z180_error("Z180 cycle table overrun at %04x: %u > %u", previous_pc, nominal, nominal_arg);
     bool const admitted =
-        instruction_whole || (!cycle_observer && !cycle.active && cursor == history_count && !trapping);
+        instruction_whole || (!cycle_observer && !cycle.active && !trapping);
     if (admitted && instruction_fast && !(rcr & 0x80) && nominal < unsigned(nominal_arg) &&
         icount >= int(2 * (nominal_arg - nominal)))
         cycle_whole_internal(nominal_arg - nominal);
     while (nominal < unsigned(nominal_arg))
         cycle_transaction(cycle_kind::internal, 0, 0);
-    if (cursor != history_count)
-        z180_error("Z180 unused continuation at %04x", previous_pc);
 }
 
-// Notify the board once for RETI (return from interrupt); test replay stays
-// silent. A peripheral interrupt chain may release its in-service state.
+// Notify the board once for RETI (return from interrupt).
+// A peripheral interrupt chain may release its in-service state.
 void Z180::cycle_reti() {
     if (icount <= 0 && reset_cancelled) return;
-#ifdef GS2_SS_TESTING
-    if (!cycle_executing || !reti_notified)
-#endif
-    {
-        if (bus.reti)
-            bus.reti();
-#ifdef GS2_SS_TESTING
-        reti_notified = true;
-#endif
-    }
+    if (bus.reti)
+        bus.reti();
 }
 
 // Check whether DMA is enabled and requested without consuming the request edge.
@@ -2349,7 +2246,7 @@ int Z180::cycle_choose_interrupt() {
 
 // Run one Ti of an interrupt sequence, using the fast path when it fits.
 void Z180::cycle_interrupt_internal() {
-    if (instruction_fast && !cycle_observer && !cycle.active && cursor == history_count && icount >= 2 &&
+    if (instruction_fast && !cycle_observer && !cycle.active && icount >= 2 &&
         !(rcr & 0x80))
         cycle_whole_internal(1);
     else
@@ -2364,14 +2261,7 @@ int Z180::cycle_interrupt() {
     if (irq == 1) {
         IFF2 = IFF1;
         IFF1 = 0;
-#ifdef GS2_SS_TESTING
-        if (!interrupt_started) {
-            interrupt_started = true;
-            dstat &= ~1;
-        }
-#else
         dstat &= ~1;
-#endif
         cycle_transaction(cycle_kind::nmi, pc16, 0);
         cycle_resume_admission(true);
         cycle_interrupt_internal();
@@ -2409,7 +2299,6 @@ int Z180::cycle_interrupt() {
 // Run instructions, low-power states and DMA within the supplied half-PHI
 // budget; meet the board before crossing any external deadline.
 // The worker keeps the instruction handler on its stack across bus callbacks.
-// Test execution records accesses for replay; production handlers never restart.
 // Each iteration retires an instruction, advances an idle/bus cycle, or leaves
 // when the half-PHI budget is exhausted. No external deadline may be crossed.
 void Z180::execute_machine_cycles() {
@@ -2424,136 +2313,97 @@ void Z180::execute_machine_cycles() {
     while (icount > 0) {
         // A board time slice can end here without suspending an instruction handler.
         // An unfinished instruction still obeys the hard half-PHI budget.
-        if (!instruction_active && half_phi >= run_soft_target)
+        if (half_phi >= run_soft_target)
             break;
-#ifdef GS2_SS_TESTING
-        try {
-#endif
-#ifdef GS2_SS_TESTING
-            bool const resuming = instruction_active;
-#endif
-            if (!instruction_active) {
-                // run_low_power() acts only in SLP; test that before the call.
-                if (HALT == 2 && run_low_power())
-                    continue;
-                // Finish an idle HALT/SLP cycle before testing interrupts.
-                if (cycle.active && cycle.owner == cycle_owner::cpu && cycle.kind != cycle_kind::release) {
-                    cycle_run();
-                    boundary_allowed = true;
-                    dma_allowed = HALT != 2;
-                }
-                if (!instruction_fast || cycle_observer || sampled_bus_request || refresh_pending)
-                    cycle_arbitrate();
-                if (icount <= 0) {
-                    return;
-                }
-                instruction_interrupt = cycle_choose_interrupt();
-                if (instruction_interrupt == 1)
-                    nmi_pending = 0;
-                if (instruction_interrupt < 0 && HALT) {
-                    if (HALT == 2) {
-                        refresh_after_sleep = true;
-                        if (!cycle.active)
-                            cycle_begin(cycle_owner::cpu, cycle_kind::internal, 0);
-                    } else if (!cycle.active)
-                        cycle_begin(cycle_owner::cpu, cycle_kind::halt, MMU_REMAP_ADDR(uint16_t(pc16 + 1)));
-                    cycle_run();
-                    boundary_allowed = true;
-                    dma_allowed = HALT != 2;
-                    continue;
-                }
-                after_EI = 0;
-#ifdef GS2_SS_TESTING
-                cycle_save_state();
-                history_count = 0;
-#endif
-                previous_pc = pc16;
-                instruction_active = true;
-                ack_vector = -1;
-#ifdef GS2_SS_TESTING
-                reti_notified = trap_started = interrupt_started = false;
-#endif
-                if (instruction_interrupt < 0 && (trace != nullptr)) {
-                    if (trace)
-                        trace(get_state());
-                    // Debugger state entries can change divider/pin registers
-                    // without passing through the CPU's external-input API.
-                    instruction_fast = false;
-                }
-                // The CPU time budget ends at the next external pin or timer event.
-                // cycle_run checks it before each machine cycle and services
-                // the board before the handler can perform a later access.
-                if (instruction_fast && !cycle_observer) {
-                    // No callback or timed source has changed these inputs
-                    // since the previous fast instruction. Only the budget and
-                    // instruction-boundary interrupt decision are new.
-                    instruction_fast = instruction_interrupt < 0 && icount >= int(6 + 2 * memory_wait_states());
-                } else {
-                    fast_irq_valid = false;
-                    instruction_fast = instruction_interrupt < 0 &&
-                                       icount >= int(6 + 2 * memory_wait_states()) &&
-                                       !bus_released &&
-                                       !nmi_pending && (!(dstat & 0xc0) || dma_idle()) &&
-                                       ((!(tcr & 3) && timer_limit == UINT64_MAX) || admit_timers());
-                }
-            }
-#ifdef GS2_SS_TESTING
-            else {
-                instruction_fast = false;
-            }
-#endif
-            instruction_whole = false;
-#ifdef GS2_SS_TESTING
-            if (resuming || (trace != nullptr))
-                cycle_restore_state();
-            else
-#endif
-            {
-#ifdef GS2_SS_TESTING
-                previous_pc = instruction_start.regs[0];
-                cursor = 0;
-#endif
-                bus_number = nominal = 0;
-                family = Z180_TABLE_op;
-                opcode = 0;
-                extra_cycles = 0;
-                trapping = third_trap = false;
-            }
-            cycle_executing = true;
-            int nominal_arg;
-            if (instruction_interrupt >= 0)
-                nominal_arg = cycle_interrupt();
-            else {
-                uint8_t opcode_arg;
-                if (instruction_fast && !cycle_observer) {
-                    ++R;
-                    uint16_t const pc = pc16++;
-                    opcode_arg = cycle_whole_access(cycle_kind::fetch, pc, 0, 0);
-                } else
-                    opcode_arg = ROP();
-                nominal_arg = exec_op(opcode_arg);
-                nominal_arg += extra_cycles;
-            }
-            if (icount <= 0 && reset_cancelled) {
-                cycle_executing = instruction_active = false;
-                break;
-            }
-            // When both counts already match, finish_cpu only rechecks them.
-            // Keep its internal-cycle and error paths for every other case.
-            if (nominal != unsigned(nominal_arg) || cursor != history_count)
-                cycle_finish_cpu(nominal_arg);
-            cycle_executing = false;
-            instruction_active = false;
-            ++retired;
-            interrupt_recovery = instruction_interrupt >= 0;
-            if (cycle_observer && !reset_cancelled)
-                cycle_observer(half_phi, 0, 6, pc16, 0);
-
-#ifdef GS2_SS_TESTING
-        } catch (cycle_yield const &) {
-            cycle_executing = false;
+        // run_low_power() acts only in SLP; test that before the call.
+        if (HALT == 2 && run_low_power())
+            continue;
+        // Finish an idle HALT/SLP cycle before testing interrupts.
+        if (cycle.active && cycle.owner == cycle_owner::cpu && cycle.kind != cycle_kind::release) {
+            cycle_run();
+            boundary_allowed = true;
+            dma_allowed = HALT != 2;
         }
-#endif
+        if (!instruction_fast || cycle_observer || sampled_bus_request || refresh_pending)
+            cycle_arbitrate();
+        if (icount <= 0) {
+            return;
+        }
+        instruction_interrupt = cycle_choose_interrupt();
+        if (instruction_interrupt == 1)
+            nmi_pending = 0;
+        if (instruction_interrupt < 0 && HALT) {
+            if (HALT == 2) {
+                refresh_after_sleep = true;
+                if (!cycle.active)
+                    cycle_begin(cycle_owner::cpu, cycle_kind::internal, 0);
+            } else if (!cycle.active)
+                cycle_begin(cycle_owner::cpu, cycle_kind::halt, MMU_REMAP_ADDR(uint16_t(pc16 + 1)));
+            cycle_run();
+            boundary_allowed = true;
+            dma_allowed = HALT != 2;
+            continue;
+        }
+        after_EI = 0;
+        previous_pc = pc16;
+        ack_vector = -1;
+        if (instruction_interrupt < 0 && (trace != nullptr)) {
+            if (trace)
+                trace(get_state());
+            // Debugger state entries can change divider/pin registers
+            // without passing through the CPU's external-input API.
+            instruction_fast = false;
+        }
+        // The CPU time budget ends at the next external pin or timer event.
+        // cycle_run checks it before each machine cycle and services
+        // the board before the handler can perform a later access.
+        if (instruction_fast && !cycle_observer) {
+            // No callback or timed source has changed these inputs
+            // since the previous fast instruction. Only the budget and
+            // instruction-boundary interrupt decision are new.
+            instruction_fast = instruction_interrupt < 0 && icount >= int(6 + 2 * memory_wait_states());
+        } else {
+            fast_irq_valid = false;
+            instruction_fast = instruction_interrupt < 0 &&
+                               icount >= int(6 + 2 * memory_wait_states()) &&
+                               !bus_released &&
+                               !nmi_pending && (!(dstat & 0xc0) || dma_idle()) &&
+                               ((!(tcr & 3) && timer_limit == UINT64_MAX) || admit_timers());
+        }
+        instruction_whole = false;
+        bus_number = nominal = 0;
+        family = Z180_TABLE_op;
+        opcode = 0;
+        extra_cycles = 0;
+        trapping = third_trap = false;
+        cycle_executing = true;
+        int nominal_arg;
+        if (instruction_interrupt >= 0)
+            nominal_arg = cycle_interrupt();
+        else {
+            uint8_t opcode_arg;
+            if (instruction_fast && !cycle_observer) {
+                ++R;
+                uint16_t const pc = pc16++;
+                opcode_arg = cycle_whole_access(cycle_kind::fetch, pc, 0, 0);
+            } else
+                opcode_arg = ROP();
+            nominal_arg = exec_op(opcode_arg);
+            nominal_arg += extra_cycles;
+        }
+        if (icount <= 0 && reset_cancelled) {
+            cycle_executing = false;
+            break;
+        }
+        // When both counts already match, finish_cpu only rechecks them.
+        // Keep its internal-cycle and error paths for every other case.
+        if (nominal != unsigned(nominal_arg))
+            cycle_finish_cpu(nominal_arg);
+        cycle_executing = false;
+        ++retired;
+        interrupt_recovery = instruction_interrupt >= 0;
+        if (cycle_observer && !reset_cancelled)
+            cycle_observer(half_phi, 0, 6, pc16, 0);
     }
 }
 
@@ -2635,55 +2485,17 @@ void Z180::reset() {
     csio.reset();
     notify_clock_changed();
 }
-// Use one absolute half-PHI time as both the soft and hard deadline.
-// Production must have enough grant to reach an instruction boundary.
-void Z180::run_half_until(uint64_t target) {
-    run_half_until(target, target);
-}
-
-// Stop starting instructions at soft_end without granting past hard_limit.
-// Production keeps an active handler on the stack through board meetings;
-// only the test engine can yield and replay a partial instruction.
-void Z180::run_half_until(uint64_t soft_end, uint64_t hard_limit) {
-    assert(!executing);
-    assert(soft_end <= hard_limit);
+// Run instructions in the grants of the board scheduler. Return at an
+// instruction boundary when a grant is empty, the board asked for a yield or
+// stop_after_instruction() was called.
+void Z180::run() {
+    assert(scheduler && !executing);
     executing = true;
-    run_target = hard_limit;
-    run_soft_target = soft_end;
     yield_requested = false;
-    while (half_phi < run_soft_target && !yield_requested) {
-        if (scheduler) {
-            if (!refill_budget())
-                break;
-            execute_run();
-            continue;
-        }
-        auto next = std::min({asci[0].next_event(), asci[1].next_event(), csio.next_event()});
-        uint64_t span = std::min<uint64_t>(hard_limit - half_phi, 0x3fffffff);
-        if (!next.is_never()) {
-            auto now = time();
-            if (next <= now) {
-                for (auto &a : asci)
-                    a.dispatch(now);
-                csio.dispatch(now);
-                continue;
-            }
-            auto delta = next - now;
-            uint64_t ticks = delta.ceil_ticks(epoch_rate);
-            span = std::min(span, ticks);
-        }
-        icount = int(span);
-        budget_end = half_phi + span;
-        uint64_t before = half_phi;
+    while (half_phi < run_soft_target && !yield_requested && refill_budget())
         execute_run();
-        assert(half_phi > before || yield_requested);
-    }
-    // Direct test/debug execution has only its icount grant, not a board limit.
     run_soft_target = UINT64_MAX;
     executing = false;
-#ifdef GS2_SS_TESTING
-    sync_timers();
-#endif
 }
 
 // Meet the board scheduler at the current deadline and accept its next
@@ -2693,7 +2505,7 @@ bool Z180::refill_budget(bool in_handler) {
     instruction_fast = false;
     yield_requested = false;
     scheduler_in_handler = in_handler;
-    uint64_t limit = std::min(run_target, scheduler());
+    uint64_t limit = scheduler();
     scheduler_in_handler = false;
     if (limit <= half_phi) {
         yield_requested = true;
@@ -2733,20 +2545,6 @@ bool Z180::schedule_board_edge(uint64_t half_deadline) {
         icount = int(half_deadline - half_phi);
     return true;
 }
-#ifdef GS2_SS_TESTING
-// Test execution can step through part of an instruction. The production
-// card owns execution and requests stops at instruction boundaries.
-void Z180::step() {
-    uint64_t const goal = retired + 1, stop = half_phi + 2'000'000;
-    do {
-        run_half_until(half_phi + 1);
-        if (!instruction_active && HALT)
-            break;
-        if (bus_ack)
-            break;
-    } while (retired < goal && half_phi < stop);
-}
-#endif
 // Translate the public pin name to the internal input index. asserted is the
 // logical active state, not voltage; a new NMI assertion is latched once.
 void Z180::set_input(Input input, bool asserted) {
@@ -2754,7 +2552,7 @@ void Z180::set_input(Input input, bool asserted) {
                              INPUT_LINE_NMI,       Z180_INPUT_LINE_DREQ0, Z180_INPUT_LINE_DREQ1};
     execute_set_input(lines[unsigned(input)], asserted);
 }
-// Export CPU registers separately from the test replay records.
+// Export the CPU registers.
 Z180::State Z180::get_state() const {
     return {PC.w.l,
             SP.w.l,
@@ -2798,14 +2596,6 @@ void Z180::set_state(const State &s) {
     IFF1 = s.iff1;
     IFF2 = s.iff2;
     HALT = s.halt;
-#ifdef GS2_SS_TESTING
-    if (instruction_active) {
-        instruction_start.control[2] = IFF1;
-        instruction_start.control[3] = IFF2;
-        instruction_start.control[4] = HALT;
-    }
-
-#endif
     instruction_fast = false;
 }
 

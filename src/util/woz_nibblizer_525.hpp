@@ -140,7 +140,7 @@ protected:
     int import_from_nib(Woz& woz, const media_descriptor* media);
 
     int load_disk_image(const media_descriptor *media, disk_image_t& disk_image);
-    int write_disk_image_po_do(const media_descriptor *media, const disk_image_t *disk_image);
+    bool write_disk_image_po_do(const media_descriptor *media, const disk_image_t *disk_image);
 
 public:
     /* Woz_Nibblizer_525()  {};

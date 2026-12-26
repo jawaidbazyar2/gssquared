@@ -81,7 +81,7 @@ private:
     void wake_bridge_locked();
 
     static void fill_live_trace(computer_t *computer, system_trace_entry_t *out);
-    static void pack_stopped_event(std::vector<uint8_t> &out, const StopHit &hit,
+    static void pack_stopped_event(std::vector<uint8_t> &out, computer_t *computer, const StopHit &hit,
                                    uint32_t execution_mode, const system_trace_entry_t &trace);
 
     std::string socket_path_;
@@ -97,6 +97,9 @@ private:
     bool bridge_pending_{false};
     bool bridge_done_{false};
     uint32_t bridge_type_{0};
+    // Last MOUSEEVENT position (protocol thread), for motion xrel/yrel.
+    float mouse_x_{0.0f};
+    float mouse_y_{0.0f};
     uint32_t bridge_seq_{0};
     uint32_t bridge_arg0_{0};
     uint32_t bridge_arg1_{0};

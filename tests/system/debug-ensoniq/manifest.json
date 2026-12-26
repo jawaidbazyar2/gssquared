@@ -1,0 +1,12 @@
+{
+  "id": "debug-ensoniq", "suite": "debug", "version": "1", "scoring": "1",
+  "tags": ["protocol", "system", "ensoniq"], "platforms": [5, 6], "timeout": 30,
+  "completion": "Read DOC RAM, round-trip marker bytes and inspect the Ensoniq snapshot before QUIT",
+  "checks": {
+    "read": {"description": "DOC RAM read length at $0000", "source": "Docs/DebugProtocol.md READMEM", "expected": 16, "units": "bytes"},
+    "marker": {"description": "DOC RAM readback matches bytes written at $0100", "source": "clients/python/examples/test_ensoniq_debug.py", "expected": true},
+    "client": {"description": "Python DEVICE_ID_ENSONIQ requests the Ensoniq v1 snapshot", "source": "clients/python/examples/test_ensoniq_debug.py", "expected": true},
+    "size": {"description": "Ensoniq v1 snapshot length", "source": "Docs/DebugProtocol.md STATE_GET", "expected": 784, "units": "bytes"},
+    "version": {"description": "Ensoniq snapshot version", "source": "Docs/DebugProtocol.md STATE_GET", "expected": 1}
+  }
+}

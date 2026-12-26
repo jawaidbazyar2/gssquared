@@ -1,0 +1,22 @@
+{
+  "id": "memstate",
+  "suite": "arekkusu",
+  "version": "260731",
+  "scoring": "1",
+  "tags": ["accuracy", "mmu", "banking"],
+  "platforms": [3, 5, 6],
+  "timeout": 150,
+  "completion": "MEMSTATE displays PASS or FAIL and returns to the BASIC prompt",
+  "inputs": {
+    "boot": {
+      "path": "disks/MemState_260731.po",
+      "sha256": "dbe693179523790bf0995f14876d6aff80990298fba9b0763a75a144926dbecd",
+      "writable": false
+    }
+  },
+  "checks": {
+    "result": {"description": "Guest memory banking verdict", "source": "MEMSTATE BASIC lines 70–80", "expected": "PASS"},
+    "lcro": {"description": "Language card write protection", "source": "MEMSTATE BASIC line 60", "expected": true},
+    "lcrw": {"description": "Language card writes", "source": "MEMSTATE BASIC line 61", "expected": true}
+  }
+}

@@ -102,7 +102,7 @@ struct sp_cmd_control_st : public sp_cmd_standard {
     uint8_t code;
 };
 
-struct sp_cmd_control_ex {
+struct sp_cmd_control_ex : public sp_cmd_standard {
     uint8_t unit;
     uint8_t cl_addr_0;
     uint8_t cl_addr_1;

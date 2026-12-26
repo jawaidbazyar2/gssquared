@@ -21,7 +21,8 @@ The page must be served with cross-origin isolation headers (`Cross-Origin-Opene
 | **No Net Printer / printer sidecar** | Raw TCP Net Printer and the gs2print ticket are native-only. File capture still works. |
 | **No Host Folder** | Host FST’s folder picker is native-only. |
 | **No Uthernet II path** | Slirp networking is not available in the browser. |
-| **No debugger window** | F10 / hover Debug does not open a second window. |
+| **One display window** | Use the primary window for Videx or Video Overlay Card output. Live camera input requires the desktop app. |
+| **No debugger window or CPU trace** | Use the desktop app for interactive debugging and instruction tracing. |
 
 ## Related
 

@@ -1,0 +1,9 @@
+{
+  "id":"mmuprobe","suite":"mmuprobe","version":"1","scoring":"1",
+  "platforms":[5,6],"tags":["memory","accuracy"],"capture_only":true,"checks":{},
+  "timeout":330,"completion":"MMU1 terminal loop after rendering a CRC-verified diagnostic packet",
+  "inputs":{
+    "boot":{"path":"IIgsDisks/iss125hd/GGSHD1.hdv","sha256":"c175001e0588d01c878ea754d8af9d73171323e601e7414fb0e1adb8b4afbdd4","writable":true},
+    "probe":{"path":"../Downloads/MMUPROBE2.po","sha256":"dd824a9e6df0ee3daad6840c16896bb4427d2e2aa51af4a33aa4a1cc3a5e91f3","writable":true}
+  }
+}

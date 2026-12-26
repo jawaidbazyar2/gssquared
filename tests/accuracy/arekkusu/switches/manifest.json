@@ -1,0 +1,26 @@
+{
+  "id": "switches",
+  "suite": "arekkusu",
+  "version": "260731",
+  "scoring": "1",
+  "tags": [
+    "informational",
+    "io"
+  ],
+  "platforms": [
+    3,
+    5,
+    6
+  ],
+  "timeout": 210,
+  "completion": "SWITCHES table and BASIC prompt captured",
+  "inputs": {
+    "boot": {
+      "path": "../memstate/disks/MemState_260731.po",
+      "sha256": "dbe693179523790bf0995f14876d6aff80990298fba9b0763a75a144926dbecd",
+      "writable": false
+    }
+  },
+  "checks": {},
+  "capture_only": true
+}

@@ -29,17 +29,21 @@ Displays what virtual cards are present in slots.
 
 If you are seeing the Control Panel from the System Select screen, it's because you asked to create or edit a System Config, and you will be able to change what is in the slots. Otherwise, it is display-only.
 
-### Connections: Serial / Parallel / Host Folder
+### Connections
 
-A row of cards for each serial or parallel port on the machine (IIgs built-in SCC, Super Serial, Parallel, etc.). Click a port card to attach **None**, **File**, **Printer**, **Clipboard**, **Modem**, **Net Printer**, or a listed host serial port. **Net Printer** shows the current host:port under the button. See [Serial & Parallel Connections](SerialConnections.md).
+Press **F4** and look under **Connections**. The controls depend on the machine and installed cards. If the list extends past the bottom of the panel, move the pointer over it and scroll with the mouse wheel.
 
-On Apple IIgs systems, a **Host Folder** card sits in the same section. Click the pencil to choose which real-computer directory is shared through Host FST (volume `:Host`). If you never pick a folder, GSSquared shares your **Documents** folder. Not available in the [browser build](Web.md). See [Host FST](HostFST.md).
+* **Serial and parallel ports** — Click a port to choose an attachment. See [Serial & Parallel Connections](SerialConnections.md) for the options on each port.
+* **Video Overlay Card** — On desktop, click the input to choose a camera or capture device. **Automatic** uses the first camera in the list. **Off** closes the camera. GSSquared remembers the selection. See [Video Overlay Card](Cards_VOC.md) for permission and device status.
+* **Host Folder** — On desktop, click the path to choose the folder shared with [GS/OS](HostFST.md) or, on macOS, [ProDOS 8](ProdosHostFiles.md). On Windows and Linux, only the IIgs shows this card and only GS/OS has an access selector. Each selector defaults to **Read/Write**, so guest programs can change or delete real files. Choose **Read Only** or **Off** to prevent changes.
+* **BazFast 3** — Choose **8** or **32** [SmartPort units](ConfigFiles.md#bazfast-smartport-units), then reboot the guest to rescan devices.
 
 ### Disk Drives / Storage
 
 Drive icons show slot, drive, and the mounted filename (if any).
 
 * Click an **empty** drive to open a file picker and mount an image.
+* On desktop, select multiple images for an empty BazFast icon to mount them in filename order. Click the icon again to eject the group.
 * Click a **mounted** floppy to unmount. If the image has buffered writes, you are asked to Save, Discard, or Cancel.
 * Drag a disk image onto the window: the Control Panel opens so you can drop the file on the drive you want.
 

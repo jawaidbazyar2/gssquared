@@ -30,6 +30,8 @@ from gs2debug.client import StoppedEvent
 from gs2debug.types import (
     BP_ACCESS_RW,
     BP_FLAG_ENABLED,
+    BP_FLAG_TEMPORARY,
+    BP_KIND_RASTER,
     BP_KIND_EXEC,
     BP_KIND_IO,
     EVT_RUN_STATE,
@@ -38,6 +40,7 @@ from gs2debug.types import (
     EXEC_STEP_INTO,
     STOP_BP_EXEC,
     STOP_BP_IO,
+    STOP_BP_RASTER,
     STOP_PAUSE,
     STOP_STEP,
 )
@@ -55,9 +58,18 @@ def drain_events(c: Client, seconds: float = 0.2) -> None:
             break
 
 
+def check_timing(st: StoppedEvent) -> None:
+    assert st.h is not None and 0 <= st.h < 65, st
+    assert st.v is not None and 0 <= st.v < 312, st
+    assert st.c14m is not None and st.c14m >= 0, st
+    if st.reason == STOP_BP_RASTER:
+        assert st.value == (st.v << 16) | st.h, st
+
+
 def test_pause_continue(c: Client) -> None:
     c.pause()
     st = c.wait_stopped(timeout=2.0)
+    check_timing(st)
     assert st.reason == STOP_PAUSE, st
     assert st.execution_mode == EXEC_PAUSED, st
     c.continue_()
@@ -73,6 +85,45 @@ def test_pause_continue(c: Client) -> None:
     status = c.get_status()
     assert status.execution_mode == EXEC_NORMAL, status
     print("  pause/continue ok")
+
+
+def test_raster_bp(c: Client) -> None:
+    c.bp_clear_all()
+    c.pause()
+    assert c.wait_stopped(timeout=2).reason == STOP_PAUSE
+    for address in (65, 312 << 16):
+        try:
+            c.bp_set(kind=BP_KIND_RASTER, address=address)
+        except ProtocolError as exc:
+            assert exc.code == 2, exc
+        else:
+            raise AssertionError("invalid raster coordinate accepted")
+
+    line = c.bp_raster(0, flags=0)
+    every = c.bp_raster(None, 35, ignore_count=1)
+    assert c.bp_list()[1].address == 0xFFFF0023
+    for count in (2, 3):
+        c.continue_()
+        hit = c.wait_stopped(timeout=3)
+        check_timing(hit)
+        assert hit.reason == STOP_BP_RASTER and hit.bp_id == every, hit
+        assert hit.kind == BP_KIND_RASTER and hit.access == 0
+        assert hit.eaddr & 0xFFFF == 35 and 35 <= (hit.value & 0xFFFF) < 65, hit
+        assert hit.eaddr >> 16 == hit.value >> 16
+        assert c.bp_list()[1].hit_count == count
+    c.bp_clear(every)
+    c.bp_enable(line)
+    c.continue_()
+    hit = c.wait_stopped(timeout=3)
+    assert hit.bp_id == line and hit.eaddr == 0 and hit.value < 65, hit
+    c.bp_clear(line)
+    once = c.bp_raster(100, 35, flags=BP_FLAG_ENABLED | BP_FLAG_TEMPORARY)
+    c.continue_()
+    hit = c.wait_stopped(timeout=3)
+    assert hit.bp_id == once and hit.eaddr == (100 << 16) | 35, hit
+    assert hit.eaddr <= hit.value < (101 << 16) and not c.bp_list(), hit
+    print(f"  RASTER trigger 100,35 stopped {hit.value >> 16},{hit.value & 0xFFFF}")
+    c.continue_()
 
 
 def test_exec_bp(c: Client) -> None:
@@ -100,6 +151,8 @@ def test_exec_bp(c: Client) -> None:
             break
     if hit is None:
         raise RuntimeError(f"EXEC breakpoint at ${addr:06X} did not fire")
+    check_timing(hit)
+    assert hit.c14m == paused.c14m
     assert hit.execution_mode == EXEC_STEP_INTO
     print(f"  EXEC hit id={bp_id} pc=${hit.pc:06X}")
 
@@ -137,6 +190,7 @@ def test_io_bp(c: Client, platform_id: int) -> None:
     if hit is None:
         print("  IO bp set/list (no hit within timeout — ok)")
     else:
+        check_timing(hit)
         bank = (hit.eaddr >> 16) & 0xFF
         if platform_id == PLATFORM_APPLE_IIGS:
             assert bank in (0x00, 0x01, 0xE0, 0xE1), hex(hit.eaddr)
@@ -151,6 +205,8 @@ def test_step_into(c: Client) -> None:
     assert paused.reason == STOP_PAUSE
     c.step_into(1)
     stepped = c.wait_stopped(timeout=3.0)
+    check_timing(stepped)
+    assert stepped.c14m > paused.c14m
     assert stepped.reason == STOP_STEP, stepped
     assert stepped.execution_mode == EXEC_STEP_INTO, stepped
     assert len(stepped.trace) == 40, len(stepped.trace)
@@ -213,7 +269,15 @@ def main() -> int:
             )
         print(f"platform_id={status.platform_id} mode={status.execution_mode}", flush=True)
 
+        # The boot ROM starts after the debug socket becomes available.
+        deadline = time.monotonic() + 3
+        while struct.unpack_from("<H", c.get_regs(), 16)[0] == 0:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("CPU still in reset")
+            time.sleep(0.01)
+
         test_pause_continue(c)
+        test_raster_bp(c)
         test_exec_bp(c)
         test_io_bp(c, want_platform)
         test_step_into(c)

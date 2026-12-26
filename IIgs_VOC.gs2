@@ -5,6 +5,8 @@ description = "Apple IIgs; Video Overlay Card in slot 3; odds-orig.po on BazFast
 platform = "apple2gs"
 clock = "ntsc"
 scanner = "apple2gs"
+builtin = false
+bram = "0000000100000d060201010001000000000007060201010000000f06060005060100000000000001000000000302020200000000000000000800010203040506070a000102030405060708090a0b0c0d0e0fffffffffffffffffffffffffff81ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff5204f8ae"
 
 [[cards]]
 slot = 3
@@ -17,4 +19,4 @@ card = "bazfast3"
 [[storage]]
 slot = 7
 drive = 1
-image = "/Users/bazyar/src/IIgsDisks/odds-orig.po"
+image = "../IIgsDisks/odds-orig.po"

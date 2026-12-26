@@ -199,8 +199,8 @@ static int cmd_export(const std::string& input_woz,
                interleave == INTERLEAVE_PO ? "PO (ProDOS)" : "DO (DOS 3.3)"); */
     }
 
-    Woz_Nibblizer *nibblizer = new Woz_Nibblizer_35();
-    nibblizer->export_block_image(woz, &md);
+    Woz_Nibblizer_35 nibblizer;
+    return nibblizer.export_block_image(woz, &md) == 0 ? 0 : 1;
 
 #if 0
     disk_image_t out{};

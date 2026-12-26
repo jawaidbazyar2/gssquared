@@ -1,0 +1,17 @@
+{
+  "id": "adbtest",
+  "suite": "devices",
+  "tags": [
+    "native",
+    "devices",
+    "keyboard",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "adb_layouts": {"description": "ADB keyboard layouts", "source": "CTest adb_layouts", "expected": true}
+  }
+}

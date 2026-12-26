@@ -34,11 +34,11 @@ Use `card = "second_sight"` for the simulated card. Monitor and screen choices b
 
 **Display → Second Sight → Monitor → AppleColor RGB** is the default. **VGA CRT** selects a VGA monitor, and **VGA LCD** puts a current LCD monitor on the same VGA cable (see [Displays](Displays.md)). The firmware uses this choice to select its supported modes; some VGA modes are unavailable on RGB. The ROM reads the monitor sense at each card mode change, so the choice takes effect then. **Machine → Restart** shows the change at once.
 
-**Display → Second Sight → View → IIgs monitor** (**IIe monitor** on a IIe) shows the Apple's own output in the main window. **Second Sight monitor** shows the card output there instead. **Both** (the default) keeps the Apple's output in the main window and opens a separate Second Sight window. In the browser, both pictures appear side by side. Full screen shows the selected view. **F11** cycles IIgs → Second Sight → both.
+**Display → Second Sight → View → IIgs monitor** (**IIe monitor** on a IIe) shows the Apple's own output in the main window. **Second Sight monitor** shows the card output there instead. **Both** (the default) keeps the Apple's output in the main window and opens a separate Second Sight window, the same as [**Display → Card Monitor → Separate**](Displays.md#two-monitors). In the browser, both pictures appear side by side. Full screen shows the selected view. **F11** cycles IIgs → Second Sight → both.
 
 The two outputs are independent and keep running in all three views. The Apple's output uses its normal renderer and **Display → Monitor** choice. The Second Sight monitor uses only the card's VRAM and DAC. When its firmware mirrors the Apple's screen, it renders the card's captured copy.
 
-The **Second Sight** menu shows only when the machine has **Second Sight (with Z180)**. Monitor type and view are remembered in app settings. In the browser they last for the page session, like the other browser app settings. Closing the separate card window selects **IIgs monitor**.
+The **Second Sight** menu shows only when the machine has **Second Sight (with Z180)**. Monitor type and view are remembered in app settings. In the browser they last for the page session, like the other browser app settings. Closing the separate card window shows the card in the main window.
 
 ## Display → Second Sight Text
 

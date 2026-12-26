@@ -11,6 +11,8 @@
 #include "util/TextRenderer.hpp"
 #include "util/HexDecode.hpp"
 #include "computer.hpp"
+#include "Module_ID.hpp"
+#include "display/display.hpp"
 #include "videosystem.hpp"
 #include "ui/Container.hpp"
 #include "ui/WrapContainer.hpp"
@@ -70,9 +72,9 @@ debug_window_t::debug_window_t(computer_t *computer) {
     tab_container->set_position(25, 15);
     tab_container->size(400, 35);
     containers.push_back(tab_container);
-    step_container = new Container_t(&ui_ctx, CS);
-    step_container->set_position(600, 15);
-    step_container->size(400, 35);
+    step_container = new WrapContainer_t(&ui_ctx, CS);
+    step_container->set_position(510, 15);
+    step_container->size(250, 35);
     containers.push_back(step_container);
     debug_display_container = new WrapContainer_t(&ui_ctx, CS);
     debug_display_container->set_position(25, 15);
@@ -137,9 +139,15 @@ debug_window_t::debug_window_t(computer_t *computer) {
     tab_container->add(s4);
     tab_container->layout();
 
-    /* Button_t *b4 = new Button_t(&ui_ctx, "||", SS);
-    b4->size(35, 22);
-    step_container->add(b4); */
+    scanner_button = new Button_t(&ui_ctx, "Scanner", SS);
+    scanner_button->size(88, 22);
+    scanner_button->on_click([this](const SDL_Event&) {
+        auto *ds = static_cast<display_state_t *>(this->computer->get_module_state(MODULE_DISPLAY));
+        if (ds && apple_scanner_available(ds)) ds->step_scanner = !ds->step_scanner;
+        return true;
+    });
+    step_container->add(scanner_button);
+
     Button_t *b7 = new Button_t(&ui_ctx, ">", SS);
     b7->size(35, 22);
     b7->on_click([this](const SDL_Event& event) -> bool {
@@ -204,8 +212,8 @@ debug_window_t::debug_window_t(computer_t *computer) {
 }
 
 debug_window_t::~debug_window_t() {
-    SDL_DestroyWindow(window);
-    SDL_DestroyRenderer(renderer);
+    // Drop video textures while the renderer is still alive.
+    video_views_.clear();
     delete text_renderer;
     delete tab_container;
     delete step_container;
@@ -218,13 +226,19 @@ debug_window_t::~debug_window_t() {
     delete video_scroll_;
     if (disasm) delete disasm;
     if (step_disasm) delete step_disasm;
+    if (renderer) {
+        SDL_DestroyRenderer(renderer);
+        renderer = nullptr;
+    }
+    if (window) {
+        SDL_DestroyWindow(window);
+        window = nullptr;
+    }
 }
 
 #include "debugger/disasm.hpp"
 #include "debugger/BreakpointTable.hpp"
 #include "debugger/DebugProtocolServer.hpp"
-#include "Module_ID.hpp"
-#include "display/display.hpp"
 
 bool debug_window_t::check_pre_breakpoint(cpu_state *cpu, StopHit *hit_out) {
     uint32_t fullpc = cpu->full_pc;
@@ -264,6 +278,15 @@ bool debug_window_t::check_post_breakpoint(cpu_state *cpu, system_trace_entry_t 
     if (computer && computer->breakpoints) {
         auto hit = computer->breakpoints->check_post(cpu, entry);
         if (hit) {
+            if (hit->reason == STOP_BP_RASTER && window_open) {
+                char line[128];
+                snprintf(line, sizeof(line), "[%u] raster V=%u H=%u, stopped V=%u H=%u",
+                         hit->bp_id, hit->eaddr >> 16, hit->eaddr & 0xFFFF,
+                         hit->value >> 16, hit->value & 0xFFFF);
+                mon_display_buffer.push_back(line);
+                mon_view_position = 0;
+                if (mon_scroll_) mon_scroll_->set_position(0);
+            }
             if (hit_out) {
                 *hit_out = *hit;
             }
@@ -1015,10 +1038,10 @@ void debug_window_t::render_pane_video() {
         if (ds) {
             opts.char_rom = ds->char_rom;
             opts.flash_state = ds->flash_state;
-            opts.altcharset = ds->f_altcharset;
-            opts.char_set = (ds->f_langsel & 0xE0) >> 5;
-            opts.text_fg = ds->text_color >> 4;
-            opts.text_bg = ds->text_color & 0x0F;
+            opts.altcharset = ds->ss.altcharset;
+            opts.char_set = (ds->ss.langsel & 0xE0) >> 5;
+            opts.text_fg = ds->ss.text_color >> 4;
+            opts.text_bg = ds->ss.text_color & 0x0F;
         }
     }
 
@@ -1276,7 +1299,10 @@ void debug_window_t::render() {
         }
     }
 
-    // end of update
+    auto *ds = static_cast<display_state_t *>(computer->get_module_state(MODULE_DISPLAY));
+    const bool available = ds && apple_scanner_available(ds);
+    scanner_button->set_enabled(available);
+    scanner_button->style.background_color = available && ds->step_scanner ? 0x00A1F0FF : 0x00426340;
 
     // Step controls / scrollbar belong to the Trace pane; hide them when Trace is off
     // so they don't draw into whatever pane is to the right.

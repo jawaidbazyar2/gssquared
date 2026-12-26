@@ -9,9 +9,7 @@
 CharRom::CharRom(const char *filename) {
     data = new(std::align_val_t(64)) uint8_t[16386]; // max char rom size
 
-    std::string fullfilename;
-    fullfilename.assign(get_base_path(false));
-    fullfilename.append(filename);
+    const auto fullfilename = Paths::resource(filename);
 
     FILE *f = fopen(fullfilename.c_str(), "rb");
     if (!f) {

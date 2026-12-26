@@ -15,6 +15,7 @@
  *   along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 
@@ -54,6 +55,7 @@ bool Floppy35_woz::mount(uint64_t key, media_descriptor *media_in) {
     // Start at track 0 side 0; angular position irrelevant at mount time.
     // TODO: should not reset track or side here.
     track_num = 0;
+    stepping_cycles_end = track0_cycles_end = 0;
     side      = 0;
     track_side_changed();
 
@@ -64,6 +66,7 @@ bool Floppy35_woz::mount(uint64_t key, media_descriptor *media_in) {
 bool Floppy35_woz::unmount(uint64_t key) {
     disk_in_place = false;
     motor_on      = false;
+    coast_end = spindle_ready_at = head_ready_at = 0;
     disk_switched = true;
 
     update_spinning();
@@ -113,20 +116,54 @@ void Floppy35_woz::set_phase(uint8_t phase, uint8_t onoff) {
     refresh_sense();
 }
 
+void Floppy35_woz::set_spindle_motor(bool on) {
+    if (on == motor_on) return;
+    const uint64_t now = clock->get_vid_cycles();
+    const uint64_t rate = clock->get_vid_cycles_per_second();
+    // IWMTest 0B gives about 200 ms from rest and 85 ms on a quick
+    // restart. Estimate the remaining acceleration from a 60 ms coast.
+    const uint64_t coast = rate * 60 / 1000;
+    const uint64_t hot = rate * 85 / 1000;
+    const uint64_t cold = rate * 200 / 1000;
+    if (on) {
+        const uint64_t remaining = coast_end > now ? coast_end - now : 0;
+        spindle_ready_at = now + cold - (cold - hot) * remaining / coast;
+        last_cycle = tach_last_cycle = now;
+        last_c14m = clock->get_c14m();
+        tach_phase = 0;
+    } else {
+        // A stop during spin-up starts coasting from partial speed.
+        const uint64_t pending = spindle_ready_at > now ? spindle_ready_at - now : 0;
+        const uint64_t gained = cold - std::max(hot, pending);
+        coast_end = now + coast * gained / (cold - hot);
+    }
+    motor_on = on;
+    update_spinning();
+}
+
 void Floppy35_woz::motor_off_callback(uint64_t cycles, void *userData) {
     Floppy35_woz *floppy = static_cast<Floppy35_woz *>(userData);
-    floppy->motor_on = false;
-    floppy->ready_cycles_end = 0;
-    floppy->disk_ready = false;
+    floppy->set_spindle_motor(false);
     floppy->stepping_cycles_end = 0;
-    floppy->disk_stepping = false;
-    floppy->update_spinning();
     floppy->refresh_sense();
 }
 
 void Floppy35_woz::schedule_motor_off() {
     clock->c14m.schedule_after(C14mTicks{clock->get_c14m_per_second() / 2},
                                motor_off_callback, instanceID, this);
+}
+
+// 60 pulses per revolution makes the pulse frequency in Hz equal to RPM.
+// Use the spindle clock even on unformatted tracks. Accumulate fractional
+// pulses so neither polling frequency nor a zone change resets the phase.
+uint8_t Floppy35_woz::sample_tachometer() {
+    if (!motor_on) return 0;
+    static constexpr uint16_t rpm[] = {394, 429, 472, 525, 590};
+    const uint64_t now = clock->get_vid_cycles();
+    const uint64_t rate = clock->get_vid_cycles_per_second();
+    tach_phase = (tach_phase + (now - tach_last_cycle) * rpm[track_num / 16]) % rate;
+    tach_last_cycle = now;
+    return tach_phase * 2 >= rate;
 }
 
 // ─── 16-way status decode (CA2|CA1|CA0|SEL) ────────────────────────────────
@@ -138,7 +175,7 @@ void Floppy35_woz::refresh_sense() {
     // condition (drive empty / motor off / not at track 0 / ...), as
     // documented at the foot of the status table.
     uint8_t out = 0;
-    update_timers(clock->get_vid_cycles());
+    const uint64_t now = clock->get_vid_cycles();
     switch (select_index()) {
         case 0b0000:  // step direction: 0 = inward, 1 = outward
             out = step_dir ? 1 : 0;
@@ -146,26 +183,24 @@ void Floppy35_woz::refresh_sense() {
         case 0b0001:  // disk-in-place: 0 = present, 1 = empty
             out = disk_in_place ? 0 : 1;
             break;
-        case 0b0010:  // disk-is-stepping: 0 = stepping, 1 = done. We
-            // emulate head motion synchronously so we are never
-            // "stepping": always return 1 (done).
-            out = disk_stepping ? 0 : 1;
+        case 0b0010:  // STEP pulse: 0 = active, 1 = done
+            out = now >= stepping_cycles_end;
             break;
         case 0b0011:  // write-protect: 0 = WP, 1 = writable
             out = write_protect ? 0 : 1;
             break;
         case 0b0100:  // motor on: 0 = spinning, 1 = off
-            out = motor_on ? 0 : 1;
+            out = !enable || !motor_on;
             break;
         case 0b0101:  // at track 0: 0 = at T0, 1 = elsewhere
-            out = (track_num == 0) ? 0 : 1;
+            out = track_num != 0 || now < track0_cycles_end;
             break;
         case 0b0110:  // disk-switched: 0 = user ejected, 1 = not ejected
         // TODO: the documentation may be wrong here. This is "normal sense" and it seems to be working..
             out = disk_switched ? 1 : 0; // reversed sense.
             break;
-        case 0b0111:  // tachometer pulses (60/rev). Stubbed to 0 this phase.
-            out = 0;
+        case 0b0111:  // tachometer
+            out = sample_tachometer();
             break;
         case 0b1000:  // instantaneous lower-head data: reading also
                    // latches side = 0 per the Neil Parker note that
@@ -186,10 +221,8 @@ void Floppy35_woz::refresh_sense() {
         case 0b1100:  // number of sides: 0 = SS, 1 = DS
             out = double_sided ? 1 : 0;
             break;
-        case 0b1101:  // disk-ready-for-reading. Stubbed to 0 = ready so
-                   // firmware's READYT wait loop returns immediately.
-           
-            out = disk_ready ? 0 : 1;
+        case 0b1101:  // READY is active low once both spindle and head settle
+            out = !motor_on || now < spindle_ready_at || now < head_ready_at;
             break;
         case 0b1111:  // drive installed: 0 = connected
             out = 0;
@@ -218,7 +251,7 @@ void Floppy35_woz::trigger_control() {
         case 0b1000:  // set step direction outward (toward lower tracks)
             step_dir = 1;
             break;
-        case 0x1001:  // reset disk-switched flag (firmware clears the
+        case 0b1001:  // reset disk-switched flag (firmware clears the
                       // "user ejected while mounted" latch here)
             disk_switched = false;
             break;
@@ -227,33 +260,27 @@ void Floppy35_woz::trigger_control() {
             if (new_track < 0)  new_track = 0;
             if (new_track > 79) new_track = 79;
             if (new_track != track_num) {
-                if (new_track/0x10 != track_num/0x10) {
-                    ready_cycles_end = clock->get_vid_cycles() + 5000; disk_ready = false;
-                } else {
-                    ready_cycles_end = clock->get_vid_cycles() + 1000; disk_ready = false;
-                }
-                stepping_cycles_end = clock->get_vid_cycles() + 5000; disk_stepping = true;
+                const uint64_t now = clock->get_vid_cycles();
+                const bool zone_change = new_track / 16 != track_num / 16;
+                if (zone_change) sample_tachometer(); // finish the old speed interval
+                head_ready_at = now + (zone_change ? 5000 : 1000);
+
+                // Approximate video ticks from IWMTest 04 and 0A. The STEP
+                // pulse ends well before the track-zero sensor asserts.
+                // Repeated outward strobes at zero must not restart the delay.
+                stepping_cycles_end = now + 32;
+                if (new_track == 0) track0_cycles_end = now + 6000;
                 track_num = new_track;
                 track_side_changed();
             }
-            /* ready_counter = 3; disk_ready = false; */
-            
             break;
         }
-        case 0b0100: { // spindle motor on
-            if (!motor_on) last_cycle = get_current_time();
-            motor_on = true;
-            clock->c14m.cancel(instanceID); // cancel any pending motor off event
-            update_spinning();
-            ready_cycles_end = clock->get_vid_cycles() + 5000; disk_ready = false;
-        }
+        case 0b0100:  // spindle motor on
+            clock->c14m.cancel(instanceID);
+            set_spindle_motor(true);
             break;
-        case 0b1100: { // spindle motor off
-            motor_on = false;
-            update_spinning();
-            ready_cycles_end = 0;
-            disk_ready = false;
-        }
+        case 0b1100:  // spindle motor off
+            set_spindle_motor(false);
             break;
         case 0b1110:  // eject disk: Phase 1 flags only, no auto-unmount
             disk_in_place = false;

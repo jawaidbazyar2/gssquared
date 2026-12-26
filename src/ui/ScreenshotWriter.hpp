@@ -18,10 +18,8 @@
 
 #include "util/EventQueue.hpp"
 
-// screencap_texture is 910x263; PNG output doubles scanlines for aspect.
-#define MAX_SCREENSHOT_WIDTH 910
-#define MAX_SCREENSHOT_SRC_HEIGHT 263
-#define MAX_SCREENSHOT_HEIGHT (MAX_SCREENSHOT_SRC_HEIGHT * 2)
+// Hard cap on PNG pixel dimensions after optional scanline doubling.
+constexpr int MAX_SCREENSHOT_DIM = 2048;
 
 /** Status message from worker → main. Copied by value into the SPSC ring. */
 struct ScreenshotStatusMsg {
@@ -67,7 +65,7 @@ public:
 
 class ScreenshotWriter {
     uint8_t *buffer_ = nullptr;
-    size_t buffer_size_ = 0;
+    size_t buffer_capacity_ = 0;
     int width_ = 0;
     int height_ = 0;
     std::string path_;
@@ -88,11 +86,11 @@ public:
     ScreenshotWriter(const ScreenshotWriter &) = delete;
     ScreenshotWriter &operator=(const ScreenshotWriter &) = delete;
 
-    /** Copy surface into the buffer and wake the worker. The emulated display
-     *  gets scanline doubling; a card monitor's picture passes false.
-     *  Returns false if a write is already pending.
+    /** Copy surface into the worker buffer and wake the writer.
+     *  Doubles rows when double_scanlines is set (Apple Mega II).
+     *  Returns false if a write is already pending or the surface is too large.
      *  Main thread only. */
-    bool try_submit(SDL_Surface *surface, const std::string &path, bool double_scanlines = true);
+    bool try_submit(SDL_Surface *surface, const std::string &path, bool double_scanlines);
     bool is_pending() const { return pending_.load(std::memory_order_acquire); }
 
     /** Drain worker status messages into EventQueue. Main thread only; never blocks. */

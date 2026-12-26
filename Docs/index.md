@@ -8,13 +8,17 @@
 
 * [OSD - On Screen Display](OSD.md)
 
-* [Using a Keyboard](KeyboardShortcuts.md)
+* [Using a Keyboard](KeyboardShortcuts.md) — IIe Backspace, international IIgs layouts and on-screen keyboard
 
 * [Using a Mouse](Mouse.md)
 
-* [Displays](Displays.md) — Composite, GS Composite, RGB, mono, Shadow Mask, phosphor persistence
+* [Displays](Displays.md) — monitor types, Adjust Picture, two windows and PAL timing
 
-* [Storage & Disks](Storage.md)
+* [Storage & Disks](Storage.md) — WOZ flux tracks, BazFast units and mounting multiple images
+
+* [BazFast driver](BazFastDriver.md) — faster GS/OS transfers
+
+* [ProDOS 8 host files](ProdosHostFiles.md) — share a macOS folder as `/HOST` on an enhanced IIe or IIgs
 
 * [Blank Disk Images](BlankFloppy.md) — File → New Disk Image (create a new .woz or 32M .hdv)
 
@@ -32,13 +36,15 @@
 
 * [Writing Config Files Manually](ConfigFiles.md)
 
-* [Arqyv Integration](Arqyv.md) — play a Collection title in GSSquared and save it back
+* [arQyv integration](Arqyv.md) — find Apple II software, play a Collection title in GSSquared and save it back
 
 * [GS2 Packs](Gs2Pack.md) — `.gs2pack`: a machine config and its disk images in one ustar file
 
 * [File types and URL protocols](ProtocolHandlers.md) — `.gs2` associations and document icons (macOS / Windows / Linux), `gssquared:` pack links
 
-* [Using the Debugger](UsingTheDebugger.md)
+* [Using the Debugger](UsingTheDebugger.md) — single-step video and raster breakpoints
+
+* [Python client](gs2debug.md) and [debug protocol](DebugProtocol.md) — control the mouse, capture video frames and save floppies
 
 ## Cards
 
@@ -52,7 +58,7 @@ Slot cards and how to use them:
 
 * [Parallel Interface](Cards_Parallel.md) — printer / parallel capture to file or clipboard (no ImageWriter)
 
-* [Video Overlay Card](Cards_VOC.md) — IIgs 640×400 SHR interlace
+* [Video Overlay Card](Cards_VOC.md) — IIgs camera input, chroma key and 640×400 SHR interlace
 
 * [Second Sight](Cards_SecondSight.md) — IIgs VGA path and Second Sight Text
 

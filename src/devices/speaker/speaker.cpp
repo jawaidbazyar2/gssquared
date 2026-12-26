@@ -42,6 +42,14 @@ inline uint32_t next_power_of_2(uint32_t value) {
     return value;
 }
 
+static void update_speaker_timing(speaker_state_t *state) {
+    const double frame_rate = double(state->clock->get_c14m_per_second()) / state->clock->get_c14m_per_frame();
+    state->frame_rate = frame_rate;
+    state->samples_per_frame = 44100.0 / frame_rate;
+    state->samples_per_frame_int = int32_t(state->samples_per_frame);
+    state->samples_per_frame_remainder = state->samples_per_frame - state->samples_per_frame_int;
+}
+
 uint64_t audio_generate_frame(speaker_state_t *speaker_state) {
     
     NClock *clock = speaker_state->clock;
@@ -65,24 +73,17 @@ uint64_t audio_generate_frame(speaker_state_t *speaker_state) {
         speaker_state->sp->reset(end_frame_c14M - clock->get_c14m_per_frame());
     }
 
-    // This really doesn't do much of anything now. C14m (frame rate) calc is always the same.
+    // LANGSEL can change the frame duration without changing CPU speed.
+    // Preserve the fractional sample carried over from the preceding frame.
+    update_speaker_timing(speaker_state);
     if (speaker_state->last_clock_mode != clock->get_clock_mode()) { // this will always trigger the 1st time through.
         if (DEBUG(DEBUG_SPEAKER)) printf("Old clock mode: %d, New clock mode: %d\n", speaker_state->last_clock_mode, clock->get_clock_mode());
         //if (speaker_state->last_clock_mode == CLOCK_FREE_RUN) speaker_state->sp->reset(end_frame_c14M - computer->clock->c14M_per_frame); // coming out of LS.
         
         speaker_state->last_clock_mode = clock->get_clock_mode();
-        double frame_rate = (double)clock->get_c14m_per_second() / (double)clock->get_c14m_per_frame();
     
         if (DEBUG(DEBUG_SPEAKER)) speaker_state->sp->print();
     }
-
-    // we can only generate and queue whole number of samples. But each Apple II frame here is not a whole number of samples.
-    // sometimes we need to emit 735 samples, sometimes 736. This is done by tracking the remainder of samples_per_frame calculation,
-    // adding it to an accumulator each frame. If we ever exceed 1.0f, then we need 1 extra sample this frame.
-    // This is only necessary when using Apple II frame rate of 59.9227 fps and a sample rate of 44100 Hz.
-    // In an environment where the frame rate is e.g. 60Hz even, 44100Hz divides evenly into 60 (735 samples per frame) so
-    // no remainder and you probably don't need to do this trick.
-    // So if you're using this code in a hardware device you can just peg everything at 60fps and 44100Hz and not worry about it.
 
     size_t queued = speaker_state->sp->get_queued_samples();
     const size_t MAX_QUEUE = 4410;  // ~100ms at 44.1kHz, adjust as needed
@@ -95,7 +96,6 @@ uint64_t audio_generate_frame(speaker_state_t *speaker_state) {
             speaker_state->samples_accumulated -= 1.0f;
         }
 
-        // Generate and queue your 735 samples
         uint64_t samps = speaker_state->sp->generate_and_queue(samples_this_frame, end_frame_c14M);
         speaker_state->samples_added += samps;
         speaker_state->sample_frames ++;
@@ -166,8 +166,6 @@ void init_mb_speaker(computer_t *computer,  SlotType_t slot) {
     speaker_state->audio_system = computer->audio_system;
     speaker_state->mmu = computer->mmu;
 
-    double frame_rate = (double)speaker_state->clock->get_c14m_per_second() / (double)speaker_state->clock->get_c14m_per_frame();
-
     speaker_state->sp = new SpeakerFX(speaker_state->audio_system, speaker_state->clock->get_c14m_per_second(), 44100, 128*1024, 4096);
     speaker_state->event_buffer = speaker_state->sp->event_buffer;
     
@@ -175,11 +173,8 @@ void init_mb_speaker(computer_t *computer,  SlotType_t slot) {
 
     computer->set_module_state(MODULE_SPEAKER, speaker_state);
 	
-    printf("frame rate: %f\n", frame_rate);
-    speaker_state->frame_rate = frame_rate;
-    speaker_state->samples_per_frame = 44100.0f / frame_rate;
-    speaker_state->samples_per_frame_int = (int32_t)speaker_state->samples_per_frame;
-    speaker_state->samples_per_frame_remainder = speaker_state->samples_per_frame - speaker_state->samples_per_frame_int;
+    update_speaker_timing(speaker_state);
+    printf("frame rate: %f\n", speaker_state->frame_rate);
     speaker_state->samples_accumulated = 0.0f;
 
     // prime the pump with a few frames of silence - make sure we use the correct frame size so we pass the check in generate.

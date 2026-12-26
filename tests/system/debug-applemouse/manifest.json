@@ -1,0 +1,48 @@
+{
+  "id": "debug-applemouse",
+  "suite": "debug",
+  "version": "1",
+  "scoring": "1",
+  "tags": [
+    "protocol",
+    "system",
+    "mouse"
+  ],
+  "platforms": [
+    3
+  ],
+  "timeout": 90,
+  "completion": "Record all applemouse checks followed by clean QUIT",
+  "inputs": {
+    "example": {
+      "path": "../../../clients/python/examples/test_applemouseiii_in4.py",
+      "sha256": "64f0674c0b9ab4c6245362d81f54bc42561ae81c69f236603b6fc50192bca41c"
+    },
+    "config": {
+      "path": "../../../assets/gs2/IIe_AppleMouseIII.gs2",
+      "sha256": "d9ce3cc8ce1f00e9452f576986e9cb324f3368cfe4eb222cd24a72cd8a32f339"
+    }
+  },
+  "checks": {
+    "client": {
+      "description": "Python mouse ID returns a v1 snapshot",
+      "expected": true,
+      "source": "clients/python/examples/test_applemouseiii_in4.py"
+    },
+    "state": {
+      "description": "AppleMouse III in slot 4 has 1023 coordinate limits",
+      "expected": true,
+      "source": "clients/python/examples/test_applemouseiii_in4.py"
+    },
+    "motion": {
+      "description": "Injected motion changes the pointer",
+      "expected": true,
+      "source": "clients/python/examples/test_applemouseiii_in4.py"
+    },
+    "applesoft": {
+      "description": "Applesoft IN#4 prints updated coordinates",
+      "expected": true,
+      "source": "clients/python/examples/test_applemouseiii_in4.py"
+    }
+  }
+}

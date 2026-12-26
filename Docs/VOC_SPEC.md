@@ -269,7 +269,7 @@ within `$C0B0`–`$C0BF` are undocumented in KEGS.
 | NonKeyDissolve | 6:4 | 0 = 100% graphics, 7 = 100% video |
 | OutputSetupDisabled | 7 | 0 = output setup enabled |
 
-**Reset:** `$07`. **Register-defined** — stored, not rendered.
+**Reset (hardware / KEGS):** `$07`. **GSSquared:** `$00` (both dissolves 100% graphics) so the host camera stays idle until guest software writes a non-zero dissolve. VideoMix / Tool 33 still program `$07` when they want punch-through.
 
 ### `$C0B4` — Key Color (Green / Blue)
 
@@ -287,10 +287,18 @@ within `$C0B0`–`$C0BF` are undocumented in KEGS.
 | 3:0 | KeyColorRed | Key color red component |
 | 4 | OutExtBlank | 0 = graphics blanking; 1 = external blanking |
 | 5 | GenLockDisable | 0 = genlock enabled; 1 = disabled |
-| 6 | KeyColorDisable | 0 = key color enabled |
+| 6 | KeyColorEnable | 1 = key color enabled (see note) |
 | 7 | InterlaceEnable | 1 = interlace mode (requires `$C0B1` 5:4 = `11`) |
 
 **Reset:** `$40`.
+
+**Bit 6 polarity (observed, contradicts KEGS):** KEGS comments call bit 6
+`KeyColorDisable` with 0 = enabled. Apple's software says otherwise. Tool 33
+writes `$4F` to `$C0B5` at GS/OS startup, and the VideoMix NDA never calls
+`VDKeyControl`, yet VideoMix's Key slider works on hardware. VideoMix's white
+pick leaves `$C0B3=$07 $C0B4=$FF $C0B5=$4F`. The reset trio `$C0B3=$07`,
+`$C0B4=$00`, `$C0B5=$40` is the owner's-guide default: key black, Key = video,
+Non-Key = graphics. GSSquared treats bit 6 set as key enabled.
 
 ### `$C0B6` — Hue / Saturation Adjust
 
@@ -414,20 +422,123 @@ $C0B5 ← $80    ; InterlaceEnable (bit 7)
 Resolution: 640×400 (2 bits/pixel) or 320×400 (4 bits/pixel) per standard SHR
 scan-byte format.
 
-### 5.5 Video Input Mixing (Stub — Future Work)
+### 5.5 Video Input Mixing
 
-**Register-defined** — registers stored; compositing not rendered.
+**KEGS:** Register-defined — registers stored; compositing not rendered.
 
-Intended overlay pipeline for future implementation:
+**GSSquared:** compositor case C — host camera as **base**, Mega II as
+**overlay**, guest chroma-key + dissolve in a GPU fragment shader. 640×400
+interlace remains exclusive case A and does not use this path.
+
+Hardware overlay pipeline (real VOC):
 
 1. External NTSC/RGB input digitized; `$C0B0` bits 3–4 report VideoDetected /
    GenLocked.
-2. Genlock controlled by `$C0B5` bit 5 (`GenLockDisable`).
+2. Genlock (`$C0B5` bit 5, `GenLockDisable`) **slaves the VOC output’s H/V**
+   to the incoming signal. Overlay then punches Apple graphics through that
+   picture.
 3. Key color (`$C0B4`/`$C0B5`) marks transparent pixels.
 4. KeyDissolve / NonKeyDissolve (`$C0B3`) blend graphics and live video.
 5. `$C0B5` bit 4 (OutExtBlank) selects graphics vs external blanking.
 6. **Optional loopback** (**Inferred**): VOC output fed back as input to build
    a sprite/overlay layer.
+
+Typical education use: live camera / tape / laserdisc as the picture, Apple
+text or graphics on top.
+
+#### GSSquared: camera (not hardware genlock)
+
+Do **not** slave the 14M clock to the camera. GSSquared stays at Apple NTSC
+frame rate (~59.9227 Hz, `16688154` ns/frame). The camera is sampled once per
+Apple frame.
+
+**Host capture** is SDL3 camera (`SDL_OpenCamera` / `SDL_AcquireCameraFrame` /
+`SDL_ReleaseCameraFrame`). HDMI grabbers show up as cameras. A `.mp4` is a
+decoder, not this API. First device, native spec closest to **640×480** at
+60 Hz or 59.94 Hz (`60000/1001`). No picker. Web/emscripten has no camera.
+
+`SDL_CameraSpec` lets software **request** a rate as
+`framerate_numerator` / `framerate_denominator`. `SDL_OpenCamera` picks the
+**closest hardware mode**. SDL will not drop or duplicate frames to hit the
+request; `SDL_GetCameraFormat` is the actual rate. `SDL_AcquireCameraFrame` is
+non-blocking. Common menus: 30/1, 60/1, 60000/1001 (59.94). Almost nothing
+offers 59.9226. HDMI capture follows the *source*, not the spec.
+
+**59.9227 vs source rate is a queue, not a clock:**
+
+| Source | vs Apple frame | Policy |
+|--------|----------------|--------|
+| 60.00 | ~0.13% fast (one extra frame ~every 13 s) | Drain to latest; drop extras |
+| 59.94 | ~0.03% fast | Same, rarer |
+| 30 | half rate | Hold last frame for two Apple frames |
+
+Each `compose_output`, acquire until empty, keep the newest surface, blit as
+base. If nothing new, reuse last. Do not stall the emu waiting for the camera.
+`$C0B0` VideoDetected / GenLocked mean “device open and permitted” / “got a
+frame recently,” not true H/V lock.
+
+The camera stays open while the VOC is installed. Frames are acquired only
+when genlock is on, 640×400 is off, and some dissolve would show video (key
+on with `KeyDissolve` > 0, or `NonKeyDissolve` > 0). Cold-start `$C0B3=$00`
+so both dissolves are 100% graphics until guest software writes a mix.
+macOS camera permission applies (`NSCameraUsageDescription`); denied
+permission or unplug does not stall — overlay simply does not run.
+
+**Compositor:** Mega II exclusive yields unless 640×400 is on. Camera `base`
+into the bordered content hole; Mega II `overlay`. Overlay-active forces the
+RGB color engine so the key sees VGC DAC palette values, not NTSC/GS-composite
+decode.
+
+#### GSSquared: chroma-key shader
+
+Keying is **shader-only**. No CPU `RenderReadPixels` path, no classic-renderer
+fallback. Without an SDL GPU renderer (Metal / D3D12 / Vulkan) the overlay
+does not mix: opaque Apple or skip-Apple only. A second CPU implementation
+would be unused on every shippable host and doubles the mix logic.
+
+**Pass:** not a CRT-style post. Camera is already the opaque dest (possibly
+into `scene_target` if the CRT shader is on). Bind a VOC `GpuFragmentPass`
+for the Mega II overlay blit, then unbind. One sampler: the Apple texture
+being drawn. Camera is not sampled. CRT still runs later on the whole scene.
+
+**Fragment job:** RGB unchanged; rewrite alpha; `SDL_BLENDMODE_BLEND`
+(`src * a + dest * (1 - a)`).
+
+| Condition | Dissolve |
+|-----------|----------|
+| `$C0B5` bit 6 set and pixel matches key | `KeyDissolve` (`$C0B3[2:0]`) |
+| else | `NonKeyDissolve` (`$C0B3[6:4]`) |
+
+Match is RGB444 from `$C0B4` (green/blue nibbles) and `$C0B5[3:0]` (red).
+Palette RGB is `n << 4 | n` (`n * 17`). A pixel matches if each 8-bit
+channel is within **20** of that reconstructed key. Alpha is
+`a = ((7 - d) * 255) / 7` (`0` = opaque graphics, `7` = full video).
+
+**Sampling:** key at Apple texel size (1:1 TARGET, nearest). Then blit that
+RGBA with the normal dest scale (`LINEAR` / FUZZ or `PIXELART`). Linear on
+the keyed pass itself would filter 640 dither into mid-grays that miss the
+key. Scaling after the compare keeps punch-through and the FUZZ look.
+
+**Uniforms** (16-byte padded cbuffer, same SDL GPU layout as CRT/NTSC):
+
+| Field | Meaning |
+|-------|---------|
+| `key_rgb` | `(nibble * 17) / 255` |
+| `slop` | `20 / 255` |
+| `key_alpha` / `nonkey_alpha` | precomputed `((7-d)*255/7)/255` |
+| `key_on` | 0 or 1 |
+
+**C++ shortcuts (no shader):** key off and NonKey = 0 → ordinary opaque blit;
+key off and NonKey = 7 → skip Apple (100% video); key on and both dissolves
+0 → opaque blit.
+
+**Assets:** `assets/shaders/voc.frag.hlsl` (TEXCOORD0/TEXCOORD1, cbuffer
+space3, texture space2). Commit `voc.frag.metal` from
+`scripts/compile_shaders_macos.sh voc`; `voc.frag.dxil` / `.spv` from
+Windows `scripts/compile_crt_shader.sh all voc`.
+
+**Out of scope:** enhanced dissolve, analog YUV key, hue/sat, two-texture
+mix (camera is already dest).
 
 ### 5.6 Dual-Monitor Mode
 
@@ -439,6 +550,14 @@ Intended overlay pipeline for future implementation:
 
 **Implemented in KEGS:** Single emulator window; no dual physical monitor
 support.
+
+**GSSquared:** Display → Card Monitor. **Primary** is the KEGS-style single
+window (VOC exclusive/overlay on the Apple window). **Separate** opens an extra
+window as the VOC monitor: 640×400 exclusive, or camera base + Mega II overlay,
+or opaque Mega II pass-through. The Apple window keeps Mega II (`overlay_active`
+is cleared while composing primary). Extra outputs cannot sample another
+window's SDL textures; `render_frame` copies into that output's upload texture
+and runs its own VOC chroma-key shader.
 
 ---
 
@@ -465,7 +584,7 @@ From `voc_reset()`:
 | Register | Value | Notes |
 |----------|-------|-------|
 | `$C0B1` | `$0D` | GG Bus + MainPageLin |
-| `$C0B3` | `$07` | |
+| `$C0B3` | `$07` hardware / `$00` GSSquared | Hardware punch-through; GSSquared idle until guest mixes |
 | `$C0B4` | `$00` | |
 | `$C0B5` | `$40` | |
 | `$C0B6` | `$00` | |
@@ -526,3 +645,8 @@ or Second Sight signatures.
 - Apple IIgs Technical Note #70 (Fast Graphics Hints) — VOC video timing independence
 - Apple II Video Overlay Card product description (discontinued Apple hardware)
 - KEGS `doc/README.kegs.txt`, `doc/CHANGES.txt`
+
+## 11. Todo List
+
+- Build the shader on windows and linux
+- Need UI for selecting the video source to overlay/mix
