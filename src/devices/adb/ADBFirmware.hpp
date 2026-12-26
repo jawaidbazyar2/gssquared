@@ -3,6 +3,7 @@
 #include "cpus/m740/M5074x.hpp"
 #include "KeyGLU.hpp"
 #include "ADB_Bus.hpp"
+#include <algorithm>
 #include <utility>
 
 // IIgs board wiring. All host timestamps are absolute C14M ticks.
@@ -15,24 +16,26 @@ class ADBFirmware final : private m740::M5074x::Pins {
     uint64_t epoch = 0, deadline = 0;
     uint8_t p0 = 0, direction = 0;
     bool strobe = false;
-    enum class Action { Read, Write, Drive };
+    bool reset_low = false;
+    enum class Action { Read, Write, Drive, ResetOnly };
     struct Transfer {
         uint64_t cycle;
         uint8_t reg, value;
         Action action;
+        bool reset = false;
     };
     Transfer pending{};
     bool deferred = false;
 
     void transfer(Transfer t) {
+        if (t.action != Action::Drive) reset_low = t.reset;
         switch (t.action) {
+            case Action::ResetOnly: break;
             case Action::Read: cpu.set_input(MCU::Port::P0, glu.micro_read(t.reg)); break;
             case Action::Write: glu.micro_write(t.reg, t.value); break;
             case Action::Drive:
-                if (bus.drive(ADBBus::Driver::Host, t.value != 0, epoch + t.cycle * 16)) {
-                    cpu.set_input(MCU::Port::P2, p2_input | (bus.high() ? 0x80 : 0));
-                    cpu.set_cntr(bus.high());
-                }
+                bus.drive(ADBBus::Driver::Host, t.value != 0, epoch + t.cycle * 16);
+                if (bus.next_event() != UINT64_MAX) cpu.request_yield();
                 break;
         }
     }
@@ -52,8 +55,14 @@ class ADBFirmware final : private m740::M5074x::Pins {
             direction = mask;
         } else if (port == MCU::Port::P2) {
             const bool low = (mask & 0x10) && !(levels & 0x10);
+            // P2.5 is an active-low motherboard reset. Both direction and
+            // latch changes matter, including writes that also strobe KeyGLU.
+            const bool reset = (mask & 0x20) && !(levels & 0x20);
             if (low && !strobe) {
-                commit({cycle, uint8_t(levels & 15), p0, direction == 0xFF ? Action::Write : Action::Read});
+                commit({cycle, uint8_t(levels & 15), p0,
+                        direction == 0xFF ? Action::Write : Action::Read, reset});
+            } else if (reset != reset_low) {
+                commit({cycle, 0, 0, Action::ResetOnly, reset});
             }
             strobe = low;
         } else if (port == MCU::Port::P3) {
@@ -71,7 +80,13 @@ class ADBFirmware final : private m740::M5074x::Pins {
     void cntr_changed(bool, bool, uint64_t) override {}
 
 public:
-    ADBFirmware() = default;
+    ADBFirmware() {
+        bus.line_changed = [this](bool high) {
+            cpu.set_input(MCU::Port::P2, p2_input | (high ? 0x80 : 0));
+            cpu.set_cntr(high);
+        };
+    }
+    void attach(ADBBus::Driver driver, ADBEndpoint &device) { bus.attach(driver, device); }
     ADBFirmware(const ADBFirmware &) = delete;
     ADBFirmware &operator=(const ADBFirmware &) = delete;
 
@@ -103,7 +118,16 @@ public:
             transfer(pending);
             deferred = false;
         }
-        cpu.run_until(deadline);
+        while (cpu.cycles() < deadline) {
+            // Use the same whole-cycle boundary as sync(edge) would.
+            // Otherwise a short batch ending just after an edge can sample
+            // a different level from a long batch spanning the same edge.
+            const auto until = std::min(now, bus.next_event());
+            const auto limit = (until - epoch) / 16;
+            auto state = cpu.run_until(limit);
+            bus.advance(cpu.cycles() >= limit ? until : epoch + cpu.cycles() * 16);
+            if (state == MCU::State::InvalidOpcode || state == MCU::State::NoRom) break;
+        }
         bus.advance(now);
     }
 
@@ -136,6 +160,7 @@ public:
 
     void set_trace(ADBBus::Trace trace) { bus.trace = std::move(trace); }
     const ADBBus &adb_bus() const { return bus; }
+    bool reset_asserted() const { return reset_low; }
     const KeyGLU &registers() const { return glu; }
     const MCU &controller() const { return cpu; }
 };

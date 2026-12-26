@@ -1,4 +1,5 @@
 #include "ADB_Bus.hpp"
+#include <algorithm>
 
 // Apple IIgs Hardware Reference, table 6-8. The final stop bit has no
 // following falling edge, so check its low time against the full cell range.
@@ -8,7 +9,21 @@ bool between(uint64_t duration, unsigned min_us, unsigned max_us) {
 }
 }
 
+void ADBBus::attach(Driver driver, ADBEndpoint &device) {
+    for (auto &slot : slots)
+        if (slot.driver == driver) slot.device = &device;
+}
+
+ADBBus::Slot *ADBBus::addressed() {
+    for (auto &slot : slots)
+        if (slot.device && slot.device->wire_address() == packet.address()) return &slot;
+    return nullptr;
+}
+
 void ADBBus::reset() {
+    next = UINT64_MAX;
+    transmitting = 0;
+    for (auto &slot : slots) if (slot.device) slot.device->wire_reset();
     phase = Phase::Idle;
     counts = {};
     packet = {};
@@ -23,12 +38,60 @@ void ADBBus::malformed(uint64_t now) {
     emit(now, Event::Malformed);
 }
 
+void ADBBus::notify(uint64_t now) {
+    if (line_changed) line_changed(high());
+    emit(now, high() ? Event::High : Event::Low);
+}
+
+// Schedule from the command stop edge to avoid accumulating rounding errors.
+// Only one transmission can be active, so no event queue is needed.
+void ADBBus::transmit() {
+    const auto now = next;
+    const unsigned cell = edge / 2;
+    const unsigned stop = 1 + packet.size * 8;
+    if (edge++ % 2 == 0) {
+        const bool one = cell == 0 || (cell < stop &&
+            (packet.data[(cell - 1) / 8] & (0x80 >> ((cell - 1) % 8))));
+        drivers |= transmitting;
+        next = origin + ticks(200 + cell * 100 + (one ? 35 : 65));
+    } else {
+        drivers &= ~transmitting;
+        if (cell == stop) {
+            next = UINT64_MAX;
+            transmitting = 0;
+            phase = Phase::Idle;
+            ++counts.replies;
+        } else next = origin + ticks(200 + (cell + 1) * 100);
+    }
+    notify(now);
+    if (phase == Phase::Idle) emit(now, Event::Reply);
+}
+
 void ADBBus::advance(uint64_t now) {
+    while (next != UINT64_MAX && next <= now) {
+        if (phase == Phase::Reply) {
+            transmit();
+        } else {
+            // Release the extended command stop bit. The host may still
+            // be holding the line low, for instance during a reset.
+            const auto release = next;
+            next = UINT64_MAX;
+            drivers &= ~transmitting;
+            transmitting = 0;
+            if (high()) {
+                notify(release);
+                rising = release;
+                on_rise(release);
+            }
+        }
+    }
+    if (phase == Phase::Reply) return;
     if (!high()) {
         if (!reset_seen && now - falling >= ticks(2800)) {
             reset_seen = true;
             phase = Phase::Idle;
             packet = {};
+            for (auto &slot : slots) if (slot.device) slot.device->wire_reset();
             ++counts.resets;
             emit(falling + ticks(2800), Event::GlobalReset);
         }
@@ -52,6 +115,11 @@ void ADBBus::advance(uint64_t now) {
     if (phase == Phase::Data && bits >= 16 && bits % 8 == 0 &&
         between(rising - falling, 42, 91)) {
         phase = Phase::Idle;
+        if (auto *slot = addressed()) {
+            ADB_Register data{packet.size};
+            std::copy_n(packet.data.begin(), packet.size, data.data);
+            slot->device->wire_listen(packet.reg(), data);
+        }
         emit(end, Event::Payload);
     } else malformed(end);
 }
@@ -61,8 +129,17 @@ bool ADBBus::drive(Driver source, bool low, uint64_t now) {
     bool previous = high();
     if (low) drivers |= static_cast<uint8_t>(source);
     else drivers &= ~static_cast<uint8_t>(source);
+    if (low && phase == Phase::Reply) {
+        // A new host assertion interrupts a response.
+        drivers &= ~transmitting;
+        transmitting = 0;
+        next = UINT64_MAX;
+        phase = Phase::Idle;
+        falling = now;
+        reset_seen = false;
+    }
     if (previous == high()) return false;
-    emit(now, high() ? Event::High : Event::Low);
+    notify(now);
     if (high()) {
         rising = now;
         on_rise(now);
@@ -87,7 +164,7 @@ void ADBBus::on_fall(uint64_t now) {
             phase = Phase::StartBit;
             return;
         case Phase::TalkWait:
-            // No responding peripherals yet. Do not decode replies as commands.
+            // An externally driven reply is not a new command.
             phase = Phase::Idle;
             return;
         case Phase::Stop: return malformed(now);
@@ -106,7 +183,20 @@ void ADBBus::on_fall(uint64_t now) {
 
     if (phase == Phase::Command) {
         packet.command = (packet.command << 1) | one;
-        if (++bits == 8) phase = Phase::Stop;
+        if (++bits == 8) {
+            phase = Phase::Stop;
+            for (auto &slot : slots) {
+                if (slot.device && slot.device->wire_address() != packet.address() &&
+                    slot.device->service_requested())
+                    transmitting |= static_cast<uint8_t>(slot.driver);
+            }
+            if (transmitting) {
+                drivers |= transmitting;
+                next = now + ticks(200);
+                ++counts.requests;
+                emit(now, Event::ServiceRequest);
+            }
+        }
     } else if (phase == Phase::StartBit) {
         if (!one) return malformed(now);
         phase = Phase::Data;
@@ -141,10 +231,25 @@ void ADBBus::command(uint64_t now) {
     if (op >= 12) {
         phase = Phase::TalkWait;
         emit(now, Event::Talk);
+        if (auto *slot = addressed()) {
+            const auto reply = slot->device->wire_talk(packet.reg());
+            if (reply.size < 2 || reply.size > packet.data.size()) return;
+            packet.size = reply.size;
+            std::copy_n(reply.data, reply.size, packet.data.begin());
+            phase = Phase::Reply;
+            transmitting = static_cast<uint8_t>(slot->driver);
+            origin = now;
+            edge = 0;
+            next = now + ticks(200);
+        }
     } else if (op >= 8) {
         phase = Phase::ListenStart;
         emit(now, Event::Listen);
-    } else if (op == 1) emit(now, Event::Flush);
-    else if (op == 0) emit(now, Event::DeviceReset);
-    else emit(now, Event::Reserved);
+    } else if (op == 1) {
+        if (auto *slot = addressed()) slot->device->wire_flush();
+        emit(now, Event::Flush);
+    } else if (op == 0) {
+        if (auto *slot = addressed()) slot->device->wire_reset();
+        emit(now, Event::DeviceReset);
+    } else emit(now, Event::Reserved);
 }

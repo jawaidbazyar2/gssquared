@@ -39,8 +39,11 @@ public:
     unsigned step();
     // Absolute MCU cycle target. A final instruction can cross the deadline.
     State run_until(uint64_t target);
+    // A pin callback can introduce an earlier external event mid-batch.
+    void request_yield() { yield_requested = true; }
 
 private:
+    bool yield_requested = false;
     Registers r;
     State status = State::NoRom;
     uint64_t elapsed = 0;

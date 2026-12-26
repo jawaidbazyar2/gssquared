@@ -86,8 +86,3 @@ void EventTimer::cancelEvents(uint64_t instanceID) {
 bool EventTimer::hasPendingEvents() const {
     return !events.empty();
 }
-
-// Get the cycle count of the next event
-uint64_t EventTimer::getNextEventCycle() const {
-    return next_event_cycle;
-}

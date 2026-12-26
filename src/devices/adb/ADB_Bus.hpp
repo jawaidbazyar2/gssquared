@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ADB_Endpoint.hpp"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -10,7 +11,7 @@ class ADBBus {
 public:
     enum class Driver : uint8_t { Host = 1, Keyboard = 2, Mouse = 4 };
     enum class Event { Low, High, GlobalReset, DeviceReset, Flush, Reserved,
-                       Listen, Talk, Payload, NoResponse, Malformed };
+                       Listen, Talk, Payload, Reply, ServiceRequest, NoResponse, Malformed };
     struct Packet {
         uint8_t command = 0;
         std::array<uint8_t, 8> data{};
@@ -20,7 +21,12 @@ public:
     };
     using Trace = std::function<void(uint64_t, Event, const Packet &)>;
     Trace trace;
+    std::function<void(bool)> line_changed;
+    // Devices must outlive the bus.
+    void attach(Driver driver, ADBEndpoint &device);
+    uint64_t next_event() const { return next; }
     struct Stats {
+        unsigned replies = 0, requests = 0;
         unsigned commands = 0, resets = 0, timeouts = 0, errors = 0;
         uint8_t last_command = 0;
     };
@@ -37,7 +43,15 @@ public:
     }
 
 private:
-    enum class Phase { Idle, Sync, Command, Stop, ListenStart, StartBit, Data, TalkWait };
+    enum class Phase { Idle, Sync, Command, Stop, ListenStart, StartBit, Data, TalkWait, Reply };
+    struct Slot { Driver driver; ADBEndpoint *device; };
+    Slot slots[2]{{Driver::Keyboard, nullptr}, {Driver::Mouse, nullptr}};
+    Slot *addressed();
+    uint64_t next = UINT64_MAX, origin = 0;
+    unsigned edge = 0;
+    uint8_t transmitting = 0;
+    void transmit();
+    void notify(uint64_t now);
     Phase phase = Phase::Idle;
     Stats counts;
     Packet packet;

@@ -228,7 +228,8 @@ uint8_t M5074x::arithmetic(uint8_t lhs, uint8_t rhs, bool subtract) {
 }
 
 M5074x::State M5074x::run_until(uint64_t target) {
-    while (elapsed < target) {
+    yield_requested = false;
+    while (elapsed < target && !yield_requested) {
         if (status == State::Stopped) {
             if (!restarting && pending_vector() && !(control & 0x20)) restarting = true;
             if (!restarting) {

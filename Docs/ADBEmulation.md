@@ -93,8 +93,12 @@ Run whole instructions with documented timing. Start with instruction-boundary I
 
 - In [keygloo.cpp](../src/devices/adb/keygloo.cpp), catch up **before both reads and writes**. For a command written at T, run the firmware through T with the old latch contents, then publish the command. A later status read sees only work completed by that read.
 - Catch up before changing VBL, reset or external input state. This prevents the firmware from seeing a newly queued key during earlier polling.
-- Start with one recurring C14M event per scanline for background progress. The existing [host batch loop](../src/gs2.cpp) already limits batches using the earliest rail deadline. Avoid a new per-instruction host check.
-- Measure host IRQ latency. An IRQ first discovered during catch-up cannot interrupt instructions the host has already executed. One scanline is an initial performance experiment, not an accuracy guarantee. Schedule predictable deadlines earlier and shorten the quantum where measurements require it. Very short recurring deadlines can defeat host batching because `max_safe_batch_insns()` budgets 128 C14M ticks per worst-case instruction.
+- Start with one recurring C14M event per scanline for background progress. The [host batch loop](../src/gs2.cpp) dispatches events between batches.
+- Measure host IRQ latency. An IRQ first discovered during catch-up cannot interrupt instructions the host has already executed. One scanline is an initial performance experiment, not an accuracy guarantee. Schedule predictable deadlines earlier and shorten the quantum where measurements require it. The conservative batch calculation budgets 128 C14M ticks per worst-case instruction. A 912-tick timer therefore caps a batch at seven instructions, even in fast RAM.
+
+In IIgs Ludicrous mode, [the clock](../src/NClock.hpp) retains the conservative frame, video and CPU limits. [The CPU](../src/cpus/base_6502.cpp) checks C14M timers whenever a clock tick advances C14M, including slow accesses. It finishes the current instruction and returns to the dispatcher if a timer is due. Fast RAM can use a full 128-instruction batch without postponing the MCU callback. The [65816 cycle harness](../tests/harnesses/cycletest/main816.cpp) checks long batches, deadline crossings and a simultaneous register-width change.
+
+To compare throughput, switch the IWM motor off via `$C0E8`, select status with `$C0ED` and wait for bit 5 of `$C0EE` to clear. Enable fast CPU with bit 7 of `$C036`, preserving the motor-detect bits. Run `JML $02:0800` at `$00:0800` and `JMP $0800` at `$02:0800`. Compare steady Ludicrous rates with firmware enabled and disabled after calibration. Leave ADB tracing disabled during measurement.
 
 ## KeyGloo and IIgs wiring
 
@@ -127,9 +131,7 @@ Use one protocol state machine for attached peripherals. Track the phase, last e
 
 Nominal timings for initial traces are 800 µs attention, 70 µs sync and 100 µs per bit. A zero holds low for about 65 µs and a one for about 35 µs. Decode with protocol tolerance windows. Generate replies from cumulative deadlines to avoid rounding drift. Verify turnaround and service-request timing against the references below.
 
-Reuse [ADB_Device](../src/devices/adb/ADB_Device.hpp)'s reset, flush, listen and talk operations and the device lookup in [ADB_Host](../src/devices/adb/ADB_Host.hpp). Audit wire command decoding, address selection and byte order before routing packets through the existing dispatcher. Keep SDL events and on-screen source metadata off the wire.
-
-The [keyboard](../src/devices/adb/ADB_Keyboard.hpp) and [mouse](../src/devices/adb/ADB_Mouse.hpp) currently have empty reset and flush handlers. The mouse Talk path currently consumes register 0 data regardless of the requested register. Complete those behaviors, register 3 identification and addressing, service-request enable handling and a non-consuming pending-data query before testing discovery.
+The firmware path reuses the keyboard and mouse input queues through [ADBEndpoint](../src/devices/adb/ADB_Endpoint.hpp). The bus looks up the wire address directly. The high-level [ADB_Host](../src/devices/adb/ADB_Host.hpp) broadcasts Flush and Reset and uses different command and register conventions. Keeping its dispatch separate preserves the fallback controller's behavior. Only report bytes go onto the wire.
 
 ## Implementation and verification
 
@@ -178,12 +180,12 @@ The [M5074x core](../src/cpus/m740/M5074x.cpp) shares its [opcode table](../src/
 These are interpreter checkpoints starting at the reset vector with zeroed RAM and external input pins held low in the standalone core test. Neither firmware receives a KeyGLU reply during this test. Both time out, set defaults and enter the main loop. The totals exclude reset entry cycles and are not hardware measurements.
 
 ```sh
-cmake --build build --target m740test adb_layouts adb_firmware adb_bus --parallel
-ctest --test-dir build -R '^(m740_|adb_)' --output-on-failure
+cmake --build build --target m740test adb_layouts adb_firmware adb_bus osktest --parallel
+ctest --test-dir build -R '^(m740_|adb_|osk)' --output-on-failure
 python3 utils/adb-listings.py
 ```
 
-The interpreter stops at unknown instructions with the PC on the offending byte. Unmapped reads return `$FF`. Decimal arithmetic uses adjusted N/Z and binary overflow, and indirect JMP reads consecutive addresses. These choices still need hardware confirmation. The emulator still runs the high-level ADB implementation.
+The interpreter stops at unknown instructions with the PC on the offending byte. Unmapped reads return `$FF`. Decimal arithmetic uses adjusted N/Z and binary overflow, and indirect JMP reads consecutive addresses. These choices still need hardware confirmation.
 
 ### Phase 2. Ports, timers and interrupts
 
@@ -198,20 +200,24 @@ The synthetic test uses five distinct RTI handlers to check simultaneous request
 
 ### Phase 3. Firmware and KeyGLU
 
-The firmware path is opt-in. Run either IIgs platform from the repository root after building GSSquared.
+Firmware emulation is the default on ROM 01 and ROM 03. Run either IIgs platform from the repository root after building GSSquared.
 
 ```sh
-GS2_ADB_FIRMWARE=1 ./build/GSSquared -p 5  # ROM 01
-GS2_ADB_FIRMWARE=1 ./build/GSSquared -p 6  # ROM 03
+./build/GSSquared -p 5  # ROM 01
+./build/GSSquared -p 6  # ROM 03
 ```
 
-Leave the variable unset for normal use. In firmware mode, the controller drives an ADB line with no responding peripherals and sees an inactive IIe keyboard connector. SDL keyboard, mouse, paste and control-panel shortcuts do not reach the firmware yet. The existing high-level input handlers and delayed keycode callback stay disabled. Use the `adb` debug display to inspect MCU registers, cycles and host status.
+Leave the variable unset for normal use. Firmware mode connects the ADB keyboard and mouse and leaves the IIe keyboard connector inactive. Physical SDL keyboard and mouse events enter the device queues after synchronization. Phase 6 connects the on-screen keyboard, paste, control-panel shortcut and Event Manager mouse tracking. The existing high-level input handlers and delayed keycode callback stay disabled. Use the `adb` debug display to inspect MCU registers, cycles and host status.
 
-[ADBFirmware](../src/devices/adb/ADBFirmware.hpp) samples P0 and the low four P2 bits on the falling edge of P2.4. A fully driven P0 writes the selected register. Otherwise the register supplies P0 input. A strobe beyond a host deadline is deferred until its completion time, including the side effects of a read. The [IIgs adapter](../src/devices/adb/keygloo.cpp) synchronizes on every MMU access and schedules background catch-up every 912 C14M ticks. VBL is sampled at those synchronization points, so asynchronous IRQ delivery can lag by roughly one scanline. The board does not yet drive host reset from P2.5.
+[ADBFirmware](../src/devices/adb/ADBFirmware.hpp) samples P0 and the low four P2 bits on the falling edge of P2.4. A fully driven P0 writes the selected register. Otherwise the register supplies P0 input. A strobe beyond a host deadline is deferred until its completion time, including the side effects of a read. The [IIgs adapter](../src/devices/adb/keygloo.cpp) synchronizes on every MMU access and schedules background catch-up every 912 C14M ticks. VBL is sampled at those synchronization points, so asynchronous IRQ delivery can lag by roughly one scanline.
+
+P2.5 drives motherboard `/RESET` through `RST_ID_KEYMICRO`. The firmware recognizes Control–Reset from keyboard reports and drives the pin low. Returning P2.5 to input releases the line. Pin changes follow the same instruction deadlines as KeyGLU strobes. The adapter publishes the level from its scanline callback between 65816 batches. An MMU access can synchronize the MCU in the middle of a 65816 instruction. Calling the motherboard reset handlers there would let the CPU write its pre-reset registers back at batch exit. The MCU continues polling while the 65816 is held in reset, so it can receive the power-key release.
 
 [KeyGLU](../src/devices/adb/KeyGLU.hpp) maintains separate command and response latches. The MCU acknowledges a command by reading status then command. The host acknowledges a response by reading `$C027` then `$C026`. A new byte cancels a previous acknowledgement sequence. Accessing `$C010` clears the key strobe. Mouse reads alternate X then Y, releasing the pair on Y. The model gates mouse IRQs with VBL. Warm reset clears the interface while preserving MCU execution and RAM. Cold reset restarts the MCU with a new clock epoch.
 
 The [bridge tests](../tests/harnesses/adbtest/firmware.cpp) run each firmware with 16-, 113- and 912-tick polling intervals. They exercise Sync, GetVersion, RAM and ROM reads, a write to RAM byte `$51`, SendInfo, IRQ acknowledgement and reset. The ROM 01 and ROM 03 GetVersion responses are `$F5` and `$F6` respectively. The same bytes were observed with a 65816 polling program in the emulator. Synthetic cases check deferred strobe timing, register mirrors, mouse ordering and VBL gating.
+
+In firmware mode the IIgs clock limits Ludicrous acceleration to 14.3 MHz for the first 32 video frame boundaries after startup or reset. For Control–Reset the countdown starts on release. ROM 03 performs a second Sync (`$07`) around frame 13 and continues configuring ADB through roughly frame 26. At full acceleration the host can exhaust its polling loop while the MCU resets the bus, causing `$0911`. After the window the calibrated multiplier resumes. ADB commands and status reads never start or extend the window. Standard clock speeds and ADB timing are unchanged.
 
 ### Phase 4. ADB line and packet capture
 
@@ -219,14 +225,16 @@ The [bridge tests](../tests/harnesses/adbtest/firmware.cpp) run each firmware wi
 
 The [decoder](../src/devices/adb/ADB_Bus.cpp) measures absolute C14M timestamps using the nominal 14.31818 MHz clock. It follows [Apple IIgs Hardware Reference, chapter 6, table 6-8](https://www.applelogic.org/files/GSHARDWAREREF.pdf#page=80). It checks the low fraction of each complete bit cell with two MCU cycles of tolerance. It recognizes global reset after 2.8 ms low and allows 140–260 µs for turnaround. A Listen stop pulse resembles a zero data bit, so the decoder waits until the maximum 91 µs high interval has passed before reporting a complete 2–8 byte payload. Timeout timestamps are the first tick outside the window, independent of polling frequency.
 
-Enable the optional stderr trace with both environment variables. Use platform 6 for ROM 03.
+Enable the optional stderr trace with GS2_ADB_TRACE. Use platform 6 for ROM 03.
 
 ```sh
-GS2_ADB_FIRMWARE=1 GS2_ADB_TRACE=1 ./build/GSSquared -p 5 2>adb.log
+GS2_ADB_TRACE=1 ./build/GSSquared -p 5 2>adb.log
 grep '^ADB ' adb.log | grep -vE ' (low|high)$'
 ```
 
-Each line begins with `ADB` and an absolute C14M timestamp. Remove the second filter to see individual edges. The `adb` debug display also reports the current level, last command, and counts of resets, commands, missing responses and framing errors.
+For intermittent reset failures use `GS2_ADB_TRACE=host` with firmware enabled. This records host writes to `$C026`, reads while data is full and transitions of the MCU's `/RESET` output. Each record includes the pre-access `$C027` status and MCU PC. The full trace includes these records too.
+
+Each line begins with `ADB` and an absolute C14M timestamp. Remove the second filter to see individual edges. The `adb` debug display also reports the current level, last command, and counts of resets, commands, replies, service requests, missing responses and framing errors.
 
 | Both ROMs, no devices attached | Interpretation |
 |---|---|
@@ -236,7 +244,43 @@ Each line begins with `ADB` and an absolute C14M timestamp. Remove the second fi
 | `$2E` | Talk to keyboard register 2, then timeout |
 | Repeated `$2C` | Poll keyboard register 0, then timeout |
 
-[Bus tests](../tests/harnesses/adbtest/bus.cpp) compare the complete startup trace at 113-tick, 912-tick and single-batch synchronization. They also check overlapping drivers, deferred pin transitions, invalid packets, reset during a transfer and recovery. Phase 5 will supply peripheral responses and service requests. At this stage timeouts on an empty bus are expected.
+[Bus tests](../tests/harnesses/adbtest/bus.cpp) compare the complete startup trace at 113-tick, 912-tick and single-batch synchronization. They also check overlapping drivers, deferred pin transitions, invalid packets, reset during a transfer and recovery. Timeouts are expected on an empty bus and when a device has no pending report.
+
+### Phase 5. Peripheral responses
+
+The bus starts a reply 200 µs after command stop release. It sends a one start bit, 2–8 bytes most significant bit first and a zero stop bit. Each 100 µs cell holds the line low for 35 µs for a one or 65 µs for a zero. Deadlines are relative to the same stop edge. An enabled device with pending input can extend another address's command stop low to 200 µs without consuming its report.
+
+The bus holds only the next transition. When a port write schedules one, the MCU yields after that instruction. The bridge runs to each edge using the same whole-cycle conversion as a host synchronization, then updates P2.7 and /CNTR before continuing. A host assertion during a reply cancels its remaining edges.
+
+[Register 3](https://downloads.reactivemicro.com/Apple%20II%20Items/Documentation/Manuals/IIgs/IIgs%20Hardware%20Reference.pdf#page=85) carries the address and service enable in the first byte and the handler ID in the second. Startup Listen $3B with bytes $03 $00 disables mouse service requests and preserves handler 1. Flush discards pending reports. Reset also restores the default address, service enable and handler. The model assumes unique device addresses and omits collision arbitration and self-test. Keyboard register 2 currently reports Command and Option.
+
+| Test on ROM 01 and ROM 03 | Wire reply | Host result |
+|---|---|---|
+| Keyboard identification | `$22 $01` | `$C026` returns `$81 $01 $22` |
+| Mouse identification after startup | `$03 $01` | `$C026` returns `$81 $01 $03` |
+| A down | `$00 $FF` | `$C000` returns `$E1` |
+| Mouse X +5, Y −3 | `$FD $85` | `$C024` returns `$85 $FD` |
+
+The [response tests](../tests/harnesses/adbtest/bus.cpp) check a single mouse's identification waveform, reassignment, Flush and reset during transmission. With both devices attached they compare timestamped traces across 16-, 113- and 912-tick synchronization and a run with no intermediate synchronization between host actions. The keyboard requests service during a mouse poll, then both reports reach KeyGLU through the firmware.
+
+#### Reset in SRQ mode
+
+With keyboard autopoll disabled, software can service SRQ, read keyboard register 0 with `$C2`, forward selected keys via `$11` and issue ResetSys (`$10`). [The Wolf 3D presentation](https://www.kansasfest.org/wp-content/uploads/2004-sheppy-wolf3d.pdf#page=54) describes a separate reset handler. ResetSys produces a timed pulse through P2.5. In a synthetic run on both ROMs, a pending key release produced SRQ status `$08` after the pulse. The motherboard ROM drained the status during synchronization (`$07`) and continued startup. The bus tests exercise this sequence, including GetVersion after Sync. They do not reproduce the intermittent in-game `$0911` error.
+
+### Phase 6. Host input integration
+
+[ADBFirmwareInput](../src/devices/adb/ADBFirmwareInput.hpp) attaches the keyboard and mouse to the firmware bus. Set `GS2_ADB_FIRMWARE=0` to use the original C++ controller on either IIgs model.
+
+- The on-screen keyboard uses the same validated input events and keyboard-state message as the fallback controller. The snapshot combines physical and on-screen ownership with the firmware layout (RAM `$00`, low nibble) and KeyGLU modifier latch. The ROM handles repeat.
+- Firmware mode models a locking Caps Lock switch. Each completed physical or on-screen press alternates the ADB make and break codes. The fallback controller retains its existing toggle on release.
+- Sync clears the MCU modifier state and resets the bus. The keyboard re-reports still-held modifiers on the first register 0 poll after the startup Flush. A release before the poll cancels the corresponding pending press. This allows repeated Control–Reset without releasing Control.
+- The control-panel menu action queues Control–Open Apple–Escape. It releases only the modifiers it added. The firmware signals Desk Accessories with `$20` at `$C026`.
+- Menu paste, Shift–Insert and debug paste use the original IIgs layout to generate key presses and releases. Paste waits for held keys, queued reports and the `$C000` strobe to clear. It sends at most one character per frame, treats CRLF as one Return and skips bytes without a supported key mapping. A new paste replaces the remaining text. Reset cancels the remaining text.
+- [Event Manager tracking](../src/devices/adb/keygloo_mouse_sync.hpp) shares cursor targeting and button filtering with the high-level controller. In firmware mode relative steps enter mouse register 0. The tracker waits for the mouse queue and the KeyGLU pair to drain. The mouse combines motion with unchanged buttons when the result fits one report. The queue holds up to 64 reports to preserve quick clicks between polls.
+
+[Integration tests](../tests/harnesses/adbtest/bus.cpp) exercise both ROMs with on-screen Shift and repeat, the control-panel shortcut with and without a held modifier, unread strobes, US and French paste, motion and a press/release between polls. In emulator checks, both models reached Applesoft after Control–Reset and opened Desk Accessories. A guest RAM program read the pasted bytes and received X `$A9`, Y `$97` for a synthetic Event Manager target of (41, 23) from (0, 0). That test uses a fixed cursor and a synthetic tool table. The user also reports good mouse tracking and a passing ROM 03 built-in self-test.
+
+For a ROM 03 reset regression check, wait for Check Startup Device, press Control–Reset, release, press Return at the Applesoft prompt and repeat. Check for a new prompt each time, including when holding Control between resets. With `GS2_ADB_TRACE=host` each reset should produce a low and high transition and the following Sync should proceed past the mouse and keyboard address byte.
 
 ### Emulation stages
 

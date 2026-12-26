@@ -15,6 +15,7 @@ class KeyGLU {
     bool vbl = false;
 
 public:
+    uint8_t modifiers() const { return regs[Modifiers]; }
     void set_vbl(bool active) { vbl = active; }
     bool input_irq() const {
         return ((enables & 4) && (regs[Status] & KeyFull)) ||

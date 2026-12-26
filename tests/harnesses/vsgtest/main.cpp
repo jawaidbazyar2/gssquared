@@ -545,6 +545,25 @@ void check_iigs_timing(Context &ctx) {
             ++failures;
         }
     };
+    // Reset can arrive mid-frame, and the calibrator may change the
+    // multiplier before the countdown expires.
+    {
+        NClockIIgs accelerated(CLOCK_SET_US, CLOCK_FREE_RUN);
+        accelerated.set_cpu_per_14m(4);
+        accelerated.limit_acceleration_for_frames(2);
+        auto finish_frame = [&] {
+            while (accelerated.get_c14m() < accelerated.get_frame_end_c14M())
+                accelerated.incr_cycles();
+            accelerated.next_frame();
+        };
+        finish_frame();
+        accelerated.limit_acceleration_for_frames(2);
+        accelerated.set_cpu_per_14m(6);
+        finish_frame();
+        check(accelerated.begin_fast_cycles() == 1, "reset restarts acceleration hold");
+        finish_frame();
+        check(accelerated.begin_fast_cycles() == 6, "resume calibrated speed after reset");
+    }
     auto select = [&](bool pal) {
         scanner.set_pal(pal);
         clock.sync_video_timing();
