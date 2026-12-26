@@ -300,7 +300,7 @@ void frame_sleep(computer_t *computer, uint64_t last_cycle_time, uint64_t ns_per
         // Sleep most of it, but sneak up on the target more aggressively than
         // SDL_DelayPrecise does itself.
         if (gs2_app_values.sleep_mode || !emulator_or_debugger_focused(computer)) {
-            SDL_DelayPrecise((wakeup_time - SDL_GetTicksNS())*0.95);
+            SDL_DelayPrecise((wakeup_time - current_time)*0.95);
         }
         // busy wait sync cycle time
         do {
