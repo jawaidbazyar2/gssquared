@@ -56,6 +56,7 @@ public:
             executed += current_core->execute_batch_core(cpu, max_insns - executed, &reason);
             if (reason == BatchExit::ModeChange) {
                 update_current_core_if_needed(cpu);
+                if (clock->batch_event_due()) break;
                 continue;
             }
             break;

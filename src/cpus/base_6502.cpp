@@ -292,8 +292,10 @@ private:
     }
 
     GS2_COLD
-    static uint32_t clock_slow_tick(NClock *clk) {
-        return clk->slow_tick_fast_cycles();
+    static uint32_t clock_slow_tick(const BusCtx *bus) {
+        const auto remaining = bus->clk->slow_tick_fast_cycles();
+        if (bus->clk->batch_event_due()) *bus->reason = BatchExit::EventChanged;
+        return remaining;
     }
 
     GS2_COLD
@@ -470,7 +472,7 @@ class CPU6502Core<CPUTraits, TraceTraits, FetchCacheTraits>::Batch {
             phase0_high(bus->clk);
         } else if (__builtin_expect(--r.fast_cycles_rem == 0, 0)) {
             // Accelerated clocks and the IIgs charge the cycle after the MMU.
-            r.fast_cycles_rem = clock_slow_tick(bus->clk);
+            r.fast_cycles_rem = clock_slow_tick(bus);
         }
     }
 
@@ -2464,6 +2466,7 @@ int run(cpu_state *ext_cpu, NClock *clock, int max_insns, BatchExit *exit_reason
         // pull vector - cycles 6-7
         r.pc = read_word_bank0(r, bus, RESET_VECTOR);
         rem--;
+        if (reason != BatchExit::Limit) break;
         continue;
     }
 
@@ -2526,6 +2529,7 @@ int run(cpu_state *ext_cpu, NClock *clock, int max_insns, BatchExit *exit_reason
         TRACE ( tb->eaddr = r.pc; tb->f_irq = 1;);
         TRACE(if (bus->state->trace) bus->state->trace_buffer->add_entry(bus->trace_entry);)
         rem--;
+        if (reason != BatchExit::Limit) break;
         continue;
     }
 

@@ -206,6 +206,16 @@ public:
         cpu.process_due();
     }
 
+    // In IIgs Ludicrous mode a single C14M tick can span many instructions.
+    // Check C14M events when the tick actually advances, including slow I/O
+    // cycles. The CPU finishes the current instruction before yielding.
+    inline bool checks_c14m_on_tick() const {
+        return gs_cycle_type && clock_mode == CLOCK_FREE_RUN;
+    }
+    inline bool batch_event_due() const {
+        return checks_c14m_on_tick() && c14m.due();
+    }
+
     // Maximum instructions safe to run in one execute_batch() without
     // overshooting any scheduled ClockRail event or frame_end_c14M.
     // Conservative worst-case per 8-cycle 65816 instruction:
@@ -213,8 +223,10 @@ public:
     //   c14m <= 128 (>> 7; actual max 127 incl. IIgs SYNC + scanline stretch).
     inline int max_safe_batch_insns(int cap) const {
         uint64_t c14m_limit = frame_end_c14M;
-        const uint64_t c14m_evt = c14m.next_event().v;
-        if (c14m_evt < c14m_limit) c14m_limit = c14m_evt;
+        if (!checks_c14m_on_tick()) {
+            const uint64_t c14m_evt = c14m.next_event().v;
+            if (c14m_evt < c14m_limit) c14m_limit = c14m_evt;
+        }
 
         const uint64_t c14m_now = c14m.now().v;
         if (c14m_now >= c14m_limit) return 1;
@@ -475,12 +487,20 @@ protected:
     uint64_t vidlinecycles = 0;
     uint64_t video_c14m = 0;
     clock_mode_info_t iigs_pal[NUM_CLOCK_MODES];
+    unsigned acceleration_hold_frames = 0;
 
     void reload_fast_cycles() override {
-        fast_cycles_rem = (slow_mode || current.hz_rate == 1020484 || cycle_type == CYCLE_TYPE_SYNC) ? 1 : cpu_per_14m;
+        fast_cycles_rem = (slow_mode || acceleration_hold_frames || current.hz_rate == 1020484 || cycle_type == CYCLE_TYPE_SYNC) ? 1 : cpu_per_14m;
     }
 
     public:
+    // Temporarily suppress the Ludicrous multiplier without changing the
+    // configured speed or the multiplier owned by the calibrator.
+    void limit_acceleration_for_frames(unsigned frames) {
+        acceleration_hold_frames = frames;
+        reload_fast_cycles();
+    }
+
     NClockIIgs(clock_set_t clock_set = CLOCK_SET_US, clock_mode_t clock_mode = CLOCK_2_8MHZ) : NClockII(clock_set, clock_mode) {
         // Even at 1 MHz the IIgs MMU selects the cycle type during access.
         // TODO(timing) Remove this exception once IIgs PH2 and Mega II timing are modeled.
@@ -515,6 +535,7 @@ protected:
 
     void next_frame() override {
         NClock::next_frame();
+        if (acceleration_hold_frames && --acceleration_hold_frames == 0) reload_fast_cycles();
         // A LANGSEL write after the preset takes effect only in the next frame.
         sync_video_timing();
     }
@@ -593,7 +614,7 @@ protected:
             }
         }
         cycle_type = CYCLE_TYPE_FAST; // reset here so MMU doesn't have to set for all possible addresses
-        fast_cycles_rem = (slow_mode || current.hz_rate == 1020484) ? 1 : cpu_per_14m;
+        fast_cycles_rem = (slow_mode || acceleration_hold_frames || current.hz_rate == 1020484) ? 1 : cpu_per_14m;
     }
 
     virtual DebugFormatter *debug() override {
