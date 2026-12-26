@@ -1693,10 +1693,11 @@ void Z180::cycle_run() {
     // operation is committed until its documented sample/WR release edge.
     while (cycle.active) {
         // The same phase rules below can combine adjacent unobserved edges
-        // only within the current grant. TEND, I/O and live clocks stay exact.
+        // only within the current grant, and only before the next PRT timeout.
+        // TEND and the I/O strobes stay on their own edges.
         bool const span = !cycle_observer && icount > 0 && !advance_left &&
             cycle.nominal == 3 && cycle.kind < cycle_kind::internal && !cycle.ttp && !cycle.trailing &&
-            !cycle.io_select_edge && !(tcr & 3) && cycle.waits <= 32765 &&
+            cycle.waits <= 32765 && half_phi + 6 + 2 * cycle.waits < timer_deadline &&
             !(cycle.owner == cycle_owner::dma && dma_stage && dma_bcr[dma_channel].w == 1);
         bool const internal = cycle.kind == cycle_kind::internal || cycle.kind == cycle_kind::release;
         if (internal || cycle.kind == cycle_kind::refresh) {
@@ -1719,7 +1720,7 @@ void Z180::cycle_run() {
         }
         switch (cycle.phase) {
         case 0:
-            if (span && icount >= 2) {
+            if (span && !cycle.io_select_edge && icount >= 2) {
                 cycle_advance_quiet(2);
                 cycle.phase = 2;
                 cycle_sample_dma_inputs();
@@ -1736,6 +1737,27 @@ void Z180::cycle_run() {
             cycle_emit(2);
             break;
         case 2:
+            if (span && !reset_cancelled && !yield_requested && icount >= int(3 + 2 * cycle.waits)) {
+                // No input can change before the data edge. Sample the pins
+                // once for the T2 falling edge and every TW.
+                cycle_advance_quiet(1 + 2 * cycle.waits);
+                if (cycle.waits) {
+                    cycle.waits = 0;
+                    cycle_sample_dma_inputs();
+                }
+                sampled_bus_request = bus_released;
+                cycle_sample_irq_edge();
+                cycle_advance_quiet(1);
+                cycle.phase = 5;
+                if (cycle.kind == cycle_kind::fetch) {
+                    cycle_sample_opcode();
+                    break;
+                }
+                cycle_advance_quiet(1);
+                cycle.phase = 6;
+                cycle_sample_data();
+                break;
+            }
             if (!cycle_advance_granted(1)) return;
             cycle.phase = 3;
             break;

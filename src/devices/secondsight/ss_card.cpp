@@ -1067,8 +1067,8 @@ void SSCard::strobe(unsigned port, uint8_t data) {
 // Return the Apple data-in latch at $A0 or capture status at $A4-$A7.
 // Other VGA-selected ports go to Oak; unselected bits retain the data bus.
 uint8_t SSCard::io_read(uint16_t port) {
-    vga.advance(double(cpu_time()));
     if ((port & 0xf0) == 0xa0) {
+        vga.advance(double(cpu_time()));
         const unsigned reg = port & 15;
         const uint8_t data = reg == 0 ? capture.host_input
                              : reg >= 4 && reg <= 7
@@ -1080,6 +1080,7 @@ uint8_t SSCard::io_read(uint16_t port) {
         if (reg == 0 || (reg >= 4 && reg <= 7))
             bus_valid = true;
     } else if (vga.io_read_selected(port)) {
+        vga.advance(double(cpu_time()));
         bus_data = vga.io_r(port);
         bus_valid = true;
     }

@@ -81,6 +81,15 @@ public:
     int64_t attoseconds() const { return whole < 0 && fraction ? fraction - units_per_second : fraction; }
     // Convert integer time for the VGA model with nearest-even binary64 rounding.
     double as_seconds() const {
+        if (whole > 0) {
+            // rest is the exact rounding error of the sum. The quotient is
+            // less than 1.25 * 2^-53 from its true value: 64e-18 from the
+            // integer conversion and 2^-54 from the division. When both ends
+            // of that range round to sum, sum is the nearest binary64 value.
+            const double seconds = double(whole), quotient = double(fraction) / units_per_second;
+            const double sum = seconds + quotient, rest = quotient - (sum - seconds);
+            if (sum + (rest + 0x1.4p-53) == sum && sum + (rest - 0x1.4p-53) == sum) return sum;
+        }
         // Preserve the binary64 integer-conversion rounding before division.
         // Wasm long double is software binary128, unlike Apple Silicon's double.
         const bool negative = whole < 0;
