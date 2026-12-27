@@ -300,11 +300,11 @@ inline bool compute_em_active(keygloo_state_t *kb_state) {
 
 inline KeyGloo::~KeyGloo() = default;
 
-inline void KeyGloo::set_host_context(keygloo_state_t *ctx) {
+inline void ADBMouseSync::set_host_context(keygloo_state_t *ctx) {
     host_ctx = ctx;
 }
 
-inline void KeyGloo::detect_and_update_em_active() {
+inline void ADBMouseSync::detect_and_update_em_active() {
     if (!host_ctx) {
         return;
     }
@@ -337,7 +337,7 @@ inline void KeyGloo::detect_and_update_em_active() {
     em_active = new_active;
 }
 
-inline void KeyGloo::seed_reported_from_em() {
+inline void ADBMouseSync::seed_reported_from_em() {
     if (!host_ctx) {
         return;
     }
@@ -352,11 +352,11 @@ inline void KeyGloo::seed_reported_from_em() {
 }
 
 
-inline void KeyGloo::step_em_closed_loop() {
+inline void ADBMouseSync::step_em_closed_loop() {
     if (!keygloo_mouse_sync::closed_loop_enabled()) {
         return;
     }
-    if (!host_ctx || !em_active || !pending_target || !adb_mouse) {
+    if (!host_ctx || !em_active || !pending_target) {
         return;
     }
 
@@ -378,7 +378,7 @@ inline void KeyGloo::step_em_closed_loop() {
     }
 
     // The previous injected event has not been fully read by the guest yet.
-    if (mouse_data_full) {
+    if (motion_busy()) {
         return;
     }
 
@@ -408,11 +408,10 @@ inline void KeyGloo::step_em_closed_loop() {
     stale_frames = 0;
     step_outstanding = true;
 
-    if (!adb_mouse->inject_relative_motion(dx, dy)) {
+    if (!inject_motion(dx, dy)) {
         step_outstanding = false;
         return;
     }
-    deliver_mouse_reg0();
 
     if (keygloo_mouse_sync::sync_trace_enabled()) {
         printf("KeyGloo sync: closed-loop step EM (%d,%d) target (%d,%d) inject (%d,%d)\n",
@@ -430,34 +429,33 @@ inline void KeyGloo::deliver_mouse_reg0() {
     update_interrupt_status();
 }
 
-inline void KeyGloo::drain_motion_queue() {
-    if (mouse_data_full || motion_queue.empty() || !adb_mouse) {
+inline void ADBMouseSync::drain_motion_queue() {
+    if (motion_busy() || motion_queue.empty()) {
         return;
     }
 
     MotionChunk chunk = motion_queue.front();
     motion_queue.erase(motion_queue.begin());
 
-    if (!adb_mouse->inject_relative_motion(chunk.dx, chunk.dy)) {
+    if (!inject_motion(chunk.dx, chunk.dy)) {
         return;
     }
     pending_dx = chunk.dx;
     pending_dy = chunk.dy;
-    deliver_mouse_reg0();
     if (keygloo_mouse_sync::sync_trace_enabled()) {
-        printf("KeyGloo sync: inject chunk (%d,%d) queue_remain=%zu mouse_data=(%02X,%02X)\n",
-            chunk.dx, chunk.dy, motion_queue.size(), mouse_data[0], mouse_data[1]);
+        printf("KeyGloo sync: inject chunk (%d,%d) queue_remain=%zu\n",
+            chunk.dx, chunk.dy, motion_queue.size());
     }
 }
 
-inline void KeyGloo::restore_em_host_cursor() {
+inline void ADBMouseSync::restore_em_host_cursor() {
     if (em_host_cursor_hidden) {
         SDL_ShowCursor();
         em_host_cursor_hidden = false;
     }
 }
 
-inline void KeyGloo::update_em_host_cursor(float wx, float wy) {
+inline void ADBMouseSync::update_em_host_cursor(float wx, float wy) {
     if (!host_ctx) {
         restore_em_host_cursor();
         return;
@@ -496,7 +494,7 @@ inline void KeyGloo::update_em_host_cursor(float wx, float wy) {
     }
 }
 
-inline bool KeyGloo::em_mouse_button_should_deliver(const SDL_Event &event) {
+inline bool ADBMouseSync::em_mouse_button_should_deliver(const SDL_Event &event) {
     if (!host_ctx || !host_ctx->computer || !host_ctx->computer->video_system) {
         return true;
     }
@@ -525,7 +523,7 @@ inline bool KeyGloo::em_mouse_button_should_deliver(const SDL_Event &event) {
     return true;
 }
 
-inline void KeyGloo::handle_em_mouse_motion(float wx, float wy) {
+inline void ADBMouseSync::handle_em_mouse_motion(float wx, float wy) {
     if (!host_ctx) {
         return;
     }
@@ -563,7 +561,7 @@ inline void KeyGloo::handle_em_mouse_motion(float wx, float wy) {
         return;
     }
 
-    if (mouse_data_full) {
+    if (motion_busy()) {
         if (keygloo_mouse_sync::sync_trace_enabled()) {
             printf("KeyGloo sync: SDL window (%.0f,%.0f) render (%.0f,%.0f) "
                 "target (%d,%d) pending guest read\n",

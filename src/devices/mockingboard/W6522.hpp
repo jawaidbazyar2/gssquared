@@ -221,19 +221,9 @@ public:
             // decrement on the cycle that immediately follows a T1C_H write.
             t1_skip_next_decrement = false;
         } else {
-            // Real-6522 underflow has two observable effects across two
-            // consecutive cycles:
-            //   Cycle A (counter enters as 0): IRQ asserts, counter goes to
-            //          $FFFF. This is the cycle the CPU sees the interrupt.
-            //   Cycle B (counter is $FFFF, rollover pending): continuous
-            //          mode reloads the counter from the latch; one-shot
-            //          mode simply continues decrementing ($FFFF -> $FFFE).
-            // Previously both effects happened on Cycle B, delaying the
-            // IRQ by one cycle. That delay was masked by an older
-            // "decrement on load cycle" bug; with the load-cycle skip in
-            // place it must be corrected here. Preserving the two-cycle
-            // underflow keeps the canonical "T1L=$0000 alternates between
-            // $00 and $FF" behavior (mb-audit T6522_B).
+            // Underflow sets IFR and exposes $FFFF for one video tick.
+            // Reload on the next tick in either mode. Only IRQ generation
+            // differs between one-shot and continuous operation.
             if (t1_counter == 0) {
                 if (acr & 0x40) { // continuous mode
                     ifr.bits.timer1 = 1; // "Set by 'time out of T1'"
@@ -356,6 +346,9 @@ public:
                 ifr.bits.timer1 = 0;
                 update_interrupt();
                 t1_latch = (t1_latch & 0x00FF) | (data << 8);
+                // An explicit load supersedes a pending underflow reload.
+                // In particular, a written $FFFF is not the rollover slot.
+                t1_rollover = false;
                 t1_counter = t1_latch;
                 t1_oneshot_pending = 1;
                 // The cycle in which T1C_H is written is a pure load cycle on
@@ -370,6 +363,7 @@ public:
                 break;
             case MB_6522_T2C_H:
                 t2_latch = (t2_latch & 0x00FF) | (data << 8);
+                t2_rollover = false;
                 t2_counter = t2_latch;
                 ifr.bits.timer2 = 0;
                 update_interrupt();

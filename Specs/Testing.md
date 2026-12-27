@@ -231,7 +231,7 @@ The [inventory](TestInventory.md) identifies source material and dependencies.
 
 | Phase | Current coverage and next step |
 | --- | --- |
-| 11. Video | [VidModes](../tests/accuracy/arekkusu/vidmodes/README.md) collects VIDSYNC timing, LANGSEL settings, FLASHHZ delay and VIDMODES frame samples. Keep these visual observations unscored. |
+| 11. Video | [VidModes](../tests/accuracy/arekkusu/vidmodes/README.md) collects VIDSYNC timing, LANGSEL settings, FLASHHZ delay and VIDMODES frame samples. The II Plus VPR, VIDSYNC and VIDMODES runs record undimmed scanner PNGs at breakpoints and live PNGs after resuming. Keep these visual observations unscored. |
 | 12. FloatBus | [FloatBus](../tests/accuracy/floatbus/README.md) uses the intact 260630 release. Keep sanity, per-mode spot checks and snapshot review distinct. |
 | 13. CPU and IRQ | [6502IRQ](../tests/compatibility/IRQ.md) covers profiles 3, 5 and 6. [CPUCYCLES](../tests/accuracy/arekkusu/cputest/README.md) evaluates five CPU modes on each IIgs. |
 | 14. Memory | [Memory runners](../tests/compatibility/memory/NOTES.md) cover Apple II Audit, truegs quick mode and CRC-verified MMU1 captures. Hardware comparison of MMU1 and the informational MemState tables remains open. |

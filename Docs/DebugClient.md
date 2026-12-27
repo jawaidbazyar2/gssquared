@@ -43,7 +43,7 @@ clients/python/
                           # READMEM / WRITEMEM / BP_* / KEYEVENT / PASTE_TEXT / EVT_* / STOP_* / MEM_* constants
     keys.py               # SDL scancodes / keymods + ASCII→key map for type_text
     frame.py              # pack / unpack 12-byte header + payload
-    client.py             # Client, HelloInfo, StatusInfo, BpInfo, StoppedEvent, TraceWindow
+    client.py             # Client, HelloInfo, StatusInfo, ScannerInfo, BpInfo, StoppedEvent, TraceWindow
     errors.py             # ProtocolError from ERROR frames
   examples/               # hello_ping, read/write text40, type_to_emu, test_breakpoints,
                           # watch_data_iigs, watch_c010_iie, …
@@ -69,6 +69,12 @@ class HelloInfo:
 class StatusInfo:
     execution_mode: int  # 0=NORMAL, 1=STEP_INTO, 2=PAUSED
     platform_id: int     # PlatformId_t / -p N (0=II … 5=IIgs)
+
+@dataclass(frozen=True)
+class ScannerInfo:
+    enabled: bool
+    available: bool
+    dimming: bool
 
 @dataclass(frozen=True)
 class BpInfo:
@@ -123,6 +129,15 @@ class Client:
     def get_status(self) -> StatusInfo:
         """Send GET_STATUS; return execution_mode and platform_id.
         Handled on the emulator main thread. Reply is 8 bytes on the wire."""
+
+    def get_scanner(self) -> ScannerInfo:
+        """Return the debugger's scanner state and current availability."""
+
+    def set_scanner(self, enabled: bool, *, dimming: bool | None = None) -> ScannerInfo:
+        """Select the stopped raster view. None preserves the dimming preference."""
+
+    def video_png(self) -> bytes:
+        """Capture the primary guest frame, synchronizing a stopped scanner."""
 
     def reset(self, cold_start: bool = False) -> None:
         """Send RESET; call computer_t::reset(cold_start) on the main thread.
