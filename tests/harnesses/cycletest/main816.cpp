@@ -1505,6 +1505,49 @@ bool test_instruction(std::unique_ptr<BaseCPU> &cpux, cpu_state *cpu, test_recor
  * Main
  */
 
+// A scanline timer must allow long batches in fast RAM, yet stop the
+// batch at the first instruction boundary after the actual deadline.
+static int check_batch_deadline(MMU *mmu) {
+    NClockIIgs clock(CLOCK_SET_US, CLOCK_FREE_RUN);
+    cpu_state cpu(PROCESSOR_65816);
+    cpu.cpun = createCPU(PROCESSOR_65816, &clock);
+    cpu.core = cpu.cpun.get();
+    cpu.set_mmu(mmu);
+    cpu.reset();
+    cpu._reset_pending = false;
+    cpu.trace = false;
+    cpu.E = 0;
+    cpu.pc = 0x800;
+    mmu->write(0x800, 0x4c); // JMP $0800
+    mmu->write(0x801, 0);
+    mmu->write(0x802, 8);
+    clock.process_due();
+    clock.set_cpu_per_14m(8);
+    unsigned callbacks = 0;
+    auto schedule = [&](unsigned ticks) {
+        clock.c14m.schedule_after(C14mTicks{ticks}, [](uint64_t, void *p) {
+            ++*static_cast<unsigned *>(p);
+        }, 1, &callbacks);
+    };
+    auto run = [&] { return cpu.core->execute_batch(&cpu, clock.max_safe_batch_insns(128)); };
+    schedule(912);
+    if (run() != 128 || callbacks || clock.get_c14m() != 48) return 1;
+    schedule(8); // 64 fast cycles, so the 22nd JMP crosses the deadline.
+    if (run() != 22 || callbacks || !clock.c14m.due()) return 1;
+    clock.process_due();
+    if (callbacks != 1) return 1;
+
+    // REP changes the active CPU template on the same instruction as
+    // the deadline. The dispatcher must yield before the next opcode.
+    mmu->write(0x800, 0xc2);
+    mmu->write(0x801, 0x20);
+    clock.set_cpu_per_14m(2);
+    schedule(1);
+    if (run() != 1 || cpu.pc != 0x802 || cpu._M || !clock.c14m.due()) return 1;
+    clock.process_due();
+    return callbacks != 2;
+}
+
 int main(int argc, char **argv) {
     bool trace_on = true;
     bool verbose = false;
@@ -1613,6 +1656,10 @@ int main(int argc, char **argv) {
         printf("\n");
     }
 
+    if (cputype == PROCESSOR_65816 && check_batch_deadline(mmu)) {
+        fprintf(stderr, "Failed IIgs accelerated batch deadline test\n");
+        ++failedtests;
+    }
     printf("Failed tests: %d\n", failedtests);
 
     return failedtests ? 1 : 0;
