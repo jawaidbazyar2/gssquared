@@ -12,7 +12,8 @@ def collect(ctx):
     from gs2debug import MEM_MAIN, VIDEO_MODE_TEXT40
     name, length, digest = MB if ctx.platform == 3 else GS
     rom = ctx.build / "resources/roms" / PROFILES[ctx.platform][0] / "main.rom"
-    os.environ.update(SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software")
+    if os.getenv("GS2_COMPAT_VISIBLE") != "1":
+        os.environ.update(SDL_VIDEO_DRIVER="dummy", SDL_RENDER_DRIVER="software")
     with ctx.emulator("-s", f"-ds6d1={ctx.inputs['boot']}", rom=rom) as c:
         if c.get_status().platform_id != ctx.platform:
             raise ValueError("unexpected machine")

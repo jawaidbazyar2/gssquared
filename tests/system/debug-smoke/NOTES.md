@@ -25,10 +25,8 @@ depend on earlier state. A failed assertion records its source line.
 
 ## Open findings and limits
 
-- Python's Ensoniq ID 22 and mouse ID 17 returned unknown device in the initial
-  runs. Direct requests with the [C++ enum](../../../src/Device_ID.hpp) IDs
-  21 and 16 succeeded. These checks remain independent. Review the pinned
-  numeric probes if the enum changes.
+- The Ensoniq and mouse checks independently probe wire IDs 21 and 16
+  to catch client and emulator numbering regressions.
 - The speaker test executes a known LDA $C030 in guest RAM and sets
   a second execution breakpoint after the read to detect missed I/O stops.
   The optional mouse desktop and gallery workflows need their specific screens.

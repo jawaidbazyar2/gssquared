@@ -33,6 +33,10 @@ The intermediary is therefore a **stateful adapter**, not a thin opcode translat
 
 ---
 
+A bridge that adds a raster view can use `GET_SCANNER` and `SET_SCANNER`
+with `VIDEO_PNG` after a stop. Restore the prior settings when leaving the
+view because the local debugger shares them.
+
 ## Command mapping (C2K → DebugProtocol)
 
 | Cyrene (C2K) | GS2 | Notes |

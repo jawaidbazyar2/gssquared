@@ -5,23 +5,18 @@
 
 #include "util/DebugFormatter.hpp"
 
-struct ADB_Register 
-{
-    uint32_t size;
-    uint8_t data[8];
-    uint8_t onscreen_mask = 0; // One source bit per byte, never transmitted.
-};
+#include "ADB_Endpoint.hpp"
 
 #define ADB_SR_ENABLE 0x20
 
-class ADB_Device
+class ADB_Device : public ADBEndpoint
 {
 protected:
     uint8_t id;
     ADB_Register registers[4];
 
 public:
-    ADB_Device(uint8_t id) : id(id) { 
+    ADB_Device(uint8_t id) : ADBEndpoint(id), id(id) {
         registers[1].size = 0;
         registers[2].size = 0;
 
