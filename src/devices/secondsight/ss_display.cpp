@@ -69,39 +69,9 @@ void SecondSightDisplay::release(Texture &texture) {
     texture = Texture();
 }
 
-// Recreate the texture when Oak changes geometry; force a full upload when
-// switching renderers because each texture has its own retained pixels.
-// refresh requires ownership of stopped Oak state. Otherwise return the last
-// shown texture without reading the card. Null means no drawable texture.
-SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &texture, bool refresh, const SDL_FRect &area) {
-    // Retained SDL textures are host-owned. Reusing one must not inspect Oak,
-    // including its dimensions, current field or dirty-line bookkeeping.
-    if (!refresh) return texture.shown;
-    texture.shown = nullptr;
-    // dest owns this texture; its dimensions come from the programmed card
-    // raster. Reject incomplete or excessive modes before allocating pixels.
+// Take the monitor's lock and its messages from the current signal.
+void SecondSightDisplay::follow_signal(const ss_monitor::Scan &scan, bool on_lcd, bool present) {
     const auto &timing = video.display_timing();
-    texture.timing = timing;
-    if (timing.width < 1 || timing.height < 1 || timing.width > OTI087::MAX_FRAME_DIMENSION || timing.height > OTI087::MAX_FRAME_DIMENSION)
-        return nullptr;
-    bool full = shown_texture != &texture;
-    // The web build shows the LCD only with its GPU filter; the CPU filter is
-    // too slow for a browser.
-    bool on_lcd = video.vga_monitor() && settings.monitor == SSSettings::MONITOR_VGA_LCD && ss_lcd_offered();
-#if defined(__EMSCRIPTEN__)
-    on_lcd = on_lcd && use_lcd_gpu(dest);
-#endif
-    const auto signal = on_lcd ? ss_monitor::lcd_signal(video) : ss_monitor::LcdSignal{};
-    lcd.follow(signal.present, signal.timing);
-    if (on_lcd) {
-        const auto shape = ss_monitor::lcd_shape(video, signal);
-        if (lcd.needs_picture() || !(shape == lcd_shape)) {
-            lcd_shape = shape;
-            lcd.picture(ss_monitor::lcd_picture(video, signal));
-        }
-    }
-    const auto scan = on_lcd ? ss_monitor::lcd_scan(video, lcd, signal) : ss_monitor::scan(video);
-    texture.aspect = on_lcd ? ss_lcd::aspect : 0;
     const double line_hz = 1.0 / timing.line_period();
     const int fields = timing.interlaced ? 2 : 1;
     // A monitor locks to timing that holds for a whole frame. The states that
@@ -118,7 +88,7 @@ SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &te
         out_of_range = !lock_candidate;
         if (out_of_range) {
             const char *name = on_lcd ? "VGA LCD" : video.vga_monitor() ? "VGA CRT" : "AppleColor RGB";
-            if (on_lcd && !signal.present) {
+            if (on_lcd && !present) {
                 snprintf(message, sizeof message, "Second Sight %s: no signal", name);
             } else if (scan.no_sync) {
                 snprintf(message, sizeof message, "Second Sight %s: no sync, the card sends no sync pulses", name);
@@ -169,6 +139,42 @@ SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &te
         fprintf(stderr, "%s\n", notice);
         show_notice(notice);
     }
+}
+
+// Recreate the texture when Oak changes geometry; force a full upload when
+// switching renderers because each texture has its own retained pixels.
+// refresh requires ownership of stopped Oak state. Otherwise return the last
+// shown texture without reading the card. Null means no drawable texture.
+SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &texture, bool refresh, const SDL_FRect &area) {
+    // Retained SDL textures are host-owned. Reusing one must not inspect Oak,
+    // including its dimensions, current field or dirty-line bookkeeping.
+    if (!refresh) return texture.shown;
+    texture.shown = nullptr;
+    // dest owns this texture; its dimensions come from the programmed card
+    // raster. Reject incomplete or excessive modes before allocating pixels.
+    const auto &timing = video.display_timing();
+    texture.timing = timing;
+    if (timing.width < 1 || timing.height < 1 || timing.width > OTI087::MAX_FRAME_DIMENSION || timing.height > OTI087::MAX_FRAME_DIMENSION)
+        return nullptr;
+    bool full = shown_texture != &texture;
+    // The web build shows the LCD only with its GPU filter; the CPU filter is
+    // too slow for a browser.
+    bool on_lcd = video.vga_monitor() && settings.monitor == SSSettings::MONITOR_VGA_LCD && ss_lcd_offered();
+#if defined(__EMSCRIPTEN__)
+    on_lcd = on_lcd && use_lcd_gpu(dest);
+#endif
+    const auto signal = on_lcd ? ss_monitor::lcd_signal(video) : ss_monitor::LcdSignal{};
+    lcd.follow(signal.present, signal.timing);
+    if (on_lcd) {
+        const auto shape = ss_monitor::lcd_shape(video, signal);
+        if (lcd.needs_picture() || !(shape == lcd_shape)) {
+            lcd_shape = shape;
+            lcd.picture(ss_monitor::lcd_picture(video, signal));
+        }
+    }
+    const auto scan = on_lcd ? ss_monitor::lcd_scan(video, lcd, signal) : ss_monitor::scan(video);
+    texture.aspect = on_lcd ? ss_lcd::aspect : 0;
+    follow_signal(scan, on_lcd, signal.present);
     const auto &horizontal = scan.horizontal, &vertical = scan.vertical;
     const int phase = timing.interlaced ? video.odd_field_sync_phase() : 0;
     const bool odd = timing.interlaced && video.vpos() >= timing.total_height / 2;

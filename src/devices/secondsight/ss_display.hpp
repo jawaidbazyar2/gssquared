@@ -128,6 +128,8 @@ private:
     double hold_line = 0, hold_field = 0;
     uint64_t hold_since = 0;
     bool hold_shown = false;
+    // present: the LCD's controller measures a signal. A CRT does not use it.
+    void follow_signal(const ss_monitor::Scan &scan, bool on_lcd, bool present);
     // The LCD monitor's controller and the picture shape of its last Auto.
     ss_lcd::Monitor lcd;
     ss_monitor::LcdShape lcd_shape;
