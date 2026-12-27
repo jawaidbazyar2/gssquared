@@ -173,8 +173,6 @@ uint8_t cycle_mapped_access(cycle_kind kind, uint32_t address, uint32_t physical
 void cycle_whole_internal(unsigned count, bool no_arbitration = false);
 // Advance whole PHI and peripheral clocks up to the scheduler deadline (UM0050 pp. 86, 157-164).
 void cycle_clock_span(unsigned phi);
-// Retain the completed bus state after a completed fast cycle.
-void cycle_completed_record(cycle_kind kind, uint32_t address, uint8_t data, bool no_arbitration);
 // Retire a CPU bus access after its final edge, regardless of how the
 // preceding phases were executed. Keep the arbitration
 // bookkeeping together so fast and observed paths use the same completion rule.
@@ -231,8 +229,7 @@ void cycle_advance_quiet(unsigned ticks);
 bool cycle_advance_granted(unsigned ticks);
 // Perform one access. Memory addresses are logical.
 uint8_t cycle_transaction(cycle_kind kind, uint32_t address, uint8_t data, bool no_arbitration = false);
-// Initialize the common physical cycle record before either edge execution
-// or reconstruction of a fast span with no observer.
+// Initialize the physical cycle record before edge execution.
 inline void cycle_initialize(cycle_owner owner, cycle_kind kind, uint32_t address, uint8_t data,
                              bool no_arbitration) {
     cycle = {};
@@ -243,7 +240,7 @@ inline void cycle_initialize(cycle_owner owner, cycle_kind kind, uint32_t addres
     cycle.no_arbitration = no_arbitration;
     cycle.active = true;
 }
-// Complete the phase cursor, including a fast span brought up to date.
+// Complete the phase cursor.
 inline void cycle_complete(uint8_t phase) {
     cycle.phase = phase;
     cycle.active = false;

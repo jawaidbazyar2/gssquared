@@ -133,13 +133,12 @@ inline void Z180::cycle_sample_stable_inputs() {
 [[gnu::always_inline]] inline uint8_t Z180::cycle_certified_read(cycle_kind kind, uint32_t address, uint8_t const *direct) {
     // Inputs stay fixed until the deadline, and the page needs no
     // device callback or external WAIT. Include programmed memory waits,
-    // drive the bus once and retain the completed-cycle state.
+    // and drive the bus once.
     if (!fast_irq_valid)
         cycle_sample_stable_inputs();
     uint8_t const data = *direct;
     drive_direct_read(data);
     cycle_clock_span(3 + memory_wait_states());
-    cycle_completed_record(kind, address, data, false);
     cycle_finish_access(kind, address, data, 3, false);
     return data;
 }

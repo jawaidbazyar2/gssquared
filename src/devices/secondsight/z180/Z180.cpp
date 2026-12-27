@@ -1433,16 +1433,6 @@ void Z180::cycle_suspend() {
     z180_error("%s", "Z180: active instruction has no scheduler grant");
 }
 
-// Retain the completed bus state so an observer can inspect it.
-void Z180::cycle_completed_record(cycle_kind kind, uint32_t address, uint8_t data, bool no_arbitration) {
-    bool const internal = kind == cycle_kind::internal;
-    cycle_initialize(cycle_owner::cpu, kind, internal ? 0 : MMU_REMAP_ADDR(address), data, no_arbitration);
-    cycle.nominal = internal ? 1 : 3;
-    cycle.elapsed = internal ? 2 : 6 + 2 * memory_wait_states();
-    cycle.sampled = !internal;
-    cycle_complete(internal ? 1 : 9);
-}
-
 // Derive the next PRT timeout from the materialized FRC phase. Each timeout
 // can set TIF or change TOUT, even before the CPU next reads a register
 // (UM0050 pp. 157-164). Both PRTs share the FRC's divide-by-20 clock.
@@ -1861,7 +1851,6 @@ void Z180::cycle_whole_internal(unsigned count, bool no_arbitration) {
     if (!fast_irq_valid)
         cycle_sample_stable_inputs();
     cycle_clock_span(count);
-    cycle_completed_record(cycle_kind::internal, 0, 0, no_arbitration);
     nominal += count;
     boundary_allowed = !no_arbitration;
     dma_allowed = true;
