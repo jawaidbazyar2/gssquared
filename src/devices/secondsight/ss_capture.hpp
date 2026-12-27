@@ -29,7 +29,7 @@
 #include <cstdint>
 #include "mmus/slot_bus.hpp"
 
-// One decode result, returned by value to SSCard on the card execution thread.
+// One decode result, returned by value to SSCard.
 struct ss_capture_result_t {
     bool copy = false;  // Copy this write into the card's Apple video-memory image.
     bool bank = false;  // Destination: false = main 64 KiB, true = auxiliary 64 KiB.
@@ -38,8 +38,7 @@ struct ss_capture_result_t {
     bool stall = false; // An older event must be acknowledged before this access.
 };
 
-// Owned by SSCard. Only the card execution thread mutates it; host inspection
-// must wait for the worker. No Apple RAM pointer is retained here.
+// Owned by SSCard. No Apple RAM pointer is retained here.
 class SSCapture {
 public:
     // BE8C selects the shipped equations; V2 selects the BBB1 revised equations.
@@ -84,7 +83,7 @@ public:
     bool run = true, stall = false, event_latch = false;
     bool data_in_active = false, catch_active = false;
 
-    // Changes returned by value to SSCard on the card thread. copy starts
+    // Changes returned by value to SSCard. copy starts
     // a U17 copy controller grant; event counts a newly latched request;
     // interrupt tells SSCard to update the Z180 INT1 and DREQ1 input levels.
     struct Edge {

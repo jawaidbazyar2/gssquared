@@ -3,7 +3,7 @@
  *   DMA (direct memory access) transfers bytes without CPU instructions.
  *   VGA means Video Graphics Array; its CRTC (cathode-ray-tube controller)
  *   generates scan addresses and timing. CGA is the older Color Graphics
- *   Adapter pixel format retained by VGA. Each single-threaded fixture
+ *   Adapter pixel format retained by VGA. Each fixture
  *   owns its card and inspects registers, memory or rendered pixels.
  *   The checks run without firmware or an SDL window. Main takes no arguments
  *   and returns zero after all assertions pass.
@@ -26,7 +26,7 @@
  *   modes, four logical functions, eight rotations, four bit masks and sixteen
  *   map masks in planar and packed modes. Other checks cover read comparison,
  *   banks, odd/even and chain-4 addressing, apertures, expansion, wide latches,
- *   CRTC timing/addressing, simultaneous READY/raster events, register changes
+ *   CRTC timing/addressing, raster events, register changes
  *   within a frame, text/CGA serialization, palettes, cursor clipping and DMA0.
  *   Bt481 checks cover every 15/16-bit input word, every pixel mask/index pair,
  *   6/8-bit palette sequencing, 24/32-bit formats and command-register access.
@@ -322,10 +322,10 @@ static void oak_checks() {
             }
         }
     }
-    // Content-addressable byte selection, auto-increment, non-destructive peek.
+    // Content-addressable byte selection and auto-increment.
     oak(v, 0x22, 1); oak(v, 0x30, 0); seq(v, 2, 15);
     for (unsigned i = 0; i < 8; ++i) { v.memory_w(0xa0200+i, 0); EQ(v.mem_linear_r(0x200+i), 0x40+i); }
-    oak(v, 0x35, 7); v.io_w(0x3de, 0x36); EQ(v.io_r(0x3df, false), 0x47); EQ(v.io_r(0x3df), 0x47);
+    oak(v, 0x35, 7); v.io_w(0x3de, 0x36); EQ(v.io_r(0x3df), 0x47);
     EQ(read(v, 0x3de, 0x35), 0);
     // Swap is orthogonal to content-addressable selection (Oak p42).
     // Second Sight reference, docs/15-oak-drawing.md, "Filling from the latch
@@ -444,29 +444,24 @@ static void deadline_checks() {
     OTI087 v; mode(v,true);
     double edge = v.time() + v.time_until_pos(8);
     EQ(std::abs(v.next_event()-edge)<1e-12,true);
-    // READY may precede a raster edge without moving it. A timing-register
-    // write must immediately replace the pending raster deadline.
+    // A memory access must not move the pending raster deadline. A
+    // timing-register write must immediately replace it.
     v.memory_r(0xa0000);
-    EQ(std::abs(v.next_event()-v.time()-v.access_wait())<1e-12,true);
-    v.advance(v.next_event());
     EQ(std::abs(v.next_event()-edge)<1e-12,true);
     seq(v,1,9);
     beam(v,0);
     edge = v.time() + v.time_until_pos(8);
     EQ(std::abs(v.next_event()-edge)<1e-12,true);
-    // Give READY the same deadline as display end. Both signals must fire,
-    // followed by retrace's independent address latch (IBM pp2-67/70).
-    v.set_access_wait(edge-v.time());
-    unsigned ready_edges=0;
-    v.ready_callback=[&](bool ready) { if(ready) ++ready_edges; };
-    v.memory_r(0xa0000); cr(v,0x0d,0x20);
+    // Display end sets the interrupt; retrace latches the address on its own
+    // (IBM pp2-67/70).
+    cr(v,0x0d,0x20);
     v.advance(edge);
-    EQ(ready_edges,1); EQ(v.cint_r(),true); EQ(v.display_state().start,0);
+    EQ(v.cint_r(),true); EQ(v.display_state().start,0);
     EQ(std::abs(v.next_event()-v.time()-v.time_until_pos(12))<1e-12,true);
     v.advance(v.next_event()); EQ(v.display_state().start,0x100);
     v.reset(); EQ(v.next_event()>v.time(),true);
     v.advance(v.next_event()); EQ(v.next_event()>v.time(),true);
-    std::puts("PASS raster deadline retiming, READY overlap, retrace latch and reset");
+    std::puts("PASS raster deadline retiming, retrace latch and reset");
 }
 
 static void raster_checks() {
@@ -538,7 +533,6 @@ static void dac_checks() {
             d.address_w(index); d.palette_w(index); d.palette_w(index^0x55); d.palette_w(index^0xaa);
             EQ(d.address_r(),(index+1)&255);
             d.address_read_w(index); EQ(d.address_r(),(index+1)&255);
-            EQ(d.palette_r(false),index & (depth==8 ? 255 : 63));
             EQ(d.palette_r(),index & (depth==8 ? 255 : 63));
             EQ(d.palette_r(),(index^0x55) & (depth==8 ? 255 : 63));
             EQ(d.palette_r(),(index^0xaa) & (depth==8 ? 255 : 63));
@@ -566,10 +560,8 @@ static void dac_checks() {
         EQ(d.direct_color(0x00123456),format&2 ? 0xff123456 : 0xff563412);
         EQ(d.direct_color(0x80123456),format&32 ? (format&2 ? 0xff123456 : 0xff563412) : uint32_t(d.get_color(128)));
     }
-    // Hidden command access consumes four reads, not debugger peeks.
-    d.command_w(0);
-    for (unsigned i=0;i<8;++i) d.vga_r(2,false);
-    d.vga_w(2,0x7f); EQ(d.command_r(),0); EQ(d.pixel_mask(),0x7f);
+    // Hidden command access needs four reads.
+    d.command_w(0); d.vga_w(2,0x7f); EQ(d.command_r(),0); EQ(d.pixel_mask(),0x7f);
     for (unsigned i=0;i<4;++i) d.vga_r(2);
     d.vga_w(2,0x84); EQ(d.command_r(),0x84); EQ(d.vga_r(2),0x84);
     d.vga_w(2,0); EQ(d.command_r(),0);
@@ -577,12 +569,7 @@ static void dac_checks() {
     d.command_w(1); d.address_w(1); d.mask_w(5); EQ(d.overlay_pixel_mask(),15);
     d.address_w(0); d.mask_w(255); EQ(d.overlay_pixel_mask(),5);
     d.set_color(261,VideoColor(0x12,0x34,0x56)); EQ(d.pixel_select(0,15),0xff123456);
-    // Passive snapshots cannot consume palette components or hidden reads.
-    d.command_w(0); d.address_read_w(37);
-    auto state=d.access_state(); const Bt481 &view=d;
-    for(unsigned i=0;i<8;++i) { EQ(view.access_state().component,state.component); EQ(view.pixel_mask(),255); }
-    EQ(d.palette_r(),37);
-    std::puts("PASS Bt481 palette sequencing/precision, all masks, direct formats, command access and passive snapshots");
+    std::puts("PASS Bt481 palette sequencing/precision, all masks, direct formats, and command access");
 }
 
 static void address_checks() {
@@ -1203,7 +1190,6 @@ static void test_register_checks() {
     for (unsigned data = 0; data < 256; ++data) {
         oak(v, 3, data);
         EQ(read(v, 0x3de, 3), data);
-        EQ(v.extended_read(3), data);
     }
     v.reset(); enable(v); EQ(read(v, 0x3de, 3), 0);
 

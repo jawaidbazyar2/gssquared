@@ -1,26 +1,57 @@
 /*
- * The monitor attached to the Second Sight card: the window of the signal
- * it shows, from the signal's timing, and whether it can lock to it.
+ * The monitors that can be attached to a video card: the window of the signal
+ * that each one shows, from the signal's timing, and whether it can lock to
+ * it. A card gives its signal as ss_monitor::Signal; nothing here reads a chip.
  */
 #pragma once
 
-#include "oti087.hpp"
 #include "ss_crt.hpp"
 #include "ss_lcd.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 
-struct SecondSightMonitorWindow {
-    int width = 0, height = 0;
-    bool locked = false;
-    // The lock needs H-HOLD or V-HOLD turned away from its factory setting.
-    bool h_hold = false, v_hold = false;
-    // The card's composite sync has the wrong polarity for the monitor.
-    bool bad_sync = false;
+namespace ss_monitor {
+
+// The output blanking in pixels and lines of the frame, from the start of
+// the active display.
+struct Blanking {
+    int hfirst = 0, hlength = 0, vfirst = 0, vlength = 0;
+    bool operator==(const Blanking &o) const {
+        return hfirst == o.hfirst && hlength == o.hlength && vfirst == o.vfirst && vlength == o.vlength;
+    }
 };
 
-namespace ss_monitor {
+// The signal at a card's monitor connector. Positions count from the start of
+// the active display. A frame has both fields when it is interlaced.
+struct Signal {
+    int width = 0, height = 0, total_width = 0, total_height = 0;
+    bool interlaced = false;
+    // In seconds.
+    double line_period = 0, frame_period = 0, pixel_period = 0;
+    Blanking blank;
+    // The color outside the active display, as 0xAARRGGBB.
+    uint32_t border = 0;
+    bool hsync_negative = false, vsync_negative = false;
+    // Both sync pulses are present. Without them the monitor has nothing to
+    // lock to, and the four values below stay 0: the leading edges and the
+    // widths, HSync in pixels and VSync in lines of a field.
+    bool sync = false;
+    int hsync = 0, vsync = 0;
+    double hsync_width = 0;
+    int vsync_width = 0;
+    // The composite sync for an RGB monitor is negative.
+    bool composite_negative = false;
+    // The rise and fall time of the video outputs from 10% to 90%, in seconds.
+    double edge_time = 0;
+    // The active display has the shape of the IIgs screen: text of 24 rows, or
+    // graphics of 192 or 200 lines.
+    bool iigs_screen = false;
+
+    int fields() const { return interlaced ? 2 : 1; }
+    double line_hz() const { return 1.0 / line_period; }
+    double field_hz() const { return fields() / frame_period; }
+};
 
 // The CRT monitors place the picture by the signal's timing. On the VGA CRT
 // the user sets the size and position controls for the best picture of each
@@ -102,49 +133,6 @@ inline constexpr Limits applecolor_limits{applecolor_line_min - applecolor_h_hol
                                           applecolor_line_max + applecolor_h_hold, applecolor_v_hold_min,
                                           applecolor_v_hold_max};
 
-// The signal's line, field and pixel rates, its line in pixels, its frame in
-// lines (both fields when interlaced), its unblanked and active pixels and
-// lines, fields per frame and sync polarities.
-inline SecondSightMonitorWindow card_monitor(bool vga, double line_hz, double field_hz, double pixel_hz,
-                                             int total_width, int total_height, int unblanked_width,
-                                             int unblanked_height, int active_width, int active_height, int fields,
-                                             bool h_negative, bool v_negative) {
-    double width, height;
-    bool locked, h_hold = false, v_hold = false, bad_sync = false;
-    if (vga) {
-        double part = 496.0 / 525.0;
-        if (std::abs(line_hz / vga_line - 1.0) <= vga_tolerance && h_negative != v_negative)
-            part = (v_negative ? 362.0 : 414.0) / 449.0;
-        width = total_width * vga_window_part;
-        height = total_height * part;
-        locked = line_hz >= vga_limits.line_min && line_hz <= vga_limits.line_max &&
-                 field_hz >= vga_limits.field_min && field_hz <= vga_limits.field_max;
-    } else {
-        width = applecolor_window_time * pixel_hz;
-        height = applecolor_window_frame * line_hz * fields;
-        // A firmware mode on a band edge locks despite rounding.
-        constexpr double rounding = 1e-6;
-        const auto within = [](double value, double min, double max) {
-            return value >= min * (1 - rounding) && value <= max * (1 + rounding);
-        };
-        // U12 makes the monitor's composite sync from HSync and VSync. Only
-        // HSync negative with VSync positive, as every firmware RGB mode sets,
-        // is sure to give the negative composite sync that the monitor takes
-        // (TIL01930). Both negative or both positive give no usable sync with
-        // either equation that fits the firmware. U12's equation is not
-        // recovered: this takes XOR, which also passes HSync positive with
-        // VSync negative.
-        bad_sync = h_negative == v_negative;
-        locked = !bad_sync && within(line_hz, applecolor_limits.line_min, applecolor_limits.line_max) &&
-                 within(field_hz, applecolor_limits.field_min, applecolor_limits.field_max);
-        h_hold = locked && !within(line_hz, applecolor_line_min, applecolor_line_max);
-        v_hold = locked && !within(field_hz, applecolor_field_min, applecolor_field_max);
-    }
-    const double scale = std::max({std::min(unblanked_width / width, unblanked_height / height),
-                                   active_width / width, active_height / height});
-    return {int(width * scale + 0.5), int(height * scale + 0.5), locked, h_hold, v_hold, bad_sync};
-}
-
 // Floor of half a signed difference, so both directions round the same way.
 inline int floor_half(int value) {
     return value >= 0 ? value / 2 : -((1 - value) / 2);
@@ -171,93 +159,96 @@ inline int active_offset(int window, int active, Unblanked span) {
     return std::clamp(centered, 0, std::max(0, window - active));
 }
 
-// On the AppleColor RGB, a mode with the IIgs screen's shape mirrors the IIgs
-// screen: text of 24 rows, or graphics of 192 or 200 lines. The user sets the
-// monitor to show it as GSSquared shows the IIgs screen (content_rec_vsg2 in
-// display.cpp): the 19 lines above the picture and 240 lines in all, the lines
-// with border in the IIgs RGB signal (Apple A2M6014 RGB Monitor timing chart),
-// and 3/40 of the width at each side. The whole frame is border color, also
-// where the card's signal blanks.
-struct Frame {
+// A monitor's window in pixels and lines, and the offset of the active display
+// in it.
+struct Placement {
     int width, height, left, top;
 };
-inline bool iigs_mirror(const OTI087 &video) {
-    const auto &timing = video.display_timing();
-    if (video.vga_monitor() || timing.interlaced) return false;
-    if (video.gc_read(6) & 1) return timing.height == 192 || timing.height == 200;
-    const int row = video.crtc_state().maximum_scan_line;
-    return row > 0 && timing.height == 24 * row;
-}
-inline Frame iigs_frame(int active_width, int active_height) {
+
+// On the AppleColor RGB, a mode with the shape of the IIgs screen mirrors that
+// screen. The user sets the monitor to show it as GSSquared shows the IIgs
+// screen (content_rec_vsg2 in display.cpp): the 19 lines above the picture and
+// 240 lines in all, the lines with border in the IIgs RGB signal (Apple
+// A2M6014 RGB Monitor timing chart), and 3/40 of the width at each side. The
+// whole frame is border color, also where the signal blanks.
+inline Placement iigs_frame(int active_width, int active_height) {
     const int side = (active_width * 3 + 20) / 40;
     return {side + active_width + side, std::max(240, active_height + 19), side, 19};
 }
 
-// The part of the card's signal that the monitor shows, and whether the
-// monitor locks to it. Reads stopped Oak state only.
+// The part of the signal that the monitor shows, and whether the monitor
+// locks to it.
 struct Scan {
     SecondSightCrt::Axis horizontal, vertical;
     bool locked;
-    bool h_hold = false, v_hold = false, v_height = false, bad_sync = false;
-    // The card sends no sync pulses, so the monitor has nothing to lock to.
-    bool no_sync = false;
+    // The lock needs H-HOLD or V-HOLD turned away from its factory setting, or
+    // the picture V-HEIGHT.
+    bool h_hold = false, v_hold = false, v_height = false;
+    // The composite sync does not have the polarity that the monitor takes.
+    bool bad_sync = false;
 };
 
-// Whether the card sends both sync pulses: a pulse that never starts or never
-// ends gives no sync edge.
-inline bool sync_present(const OTI087 &video) {
-    const auto &timing = video.display_timing();
-    const auto &crtc = video.crtc_state();
-    if (!crtc.sync_en || !crtc.horz_total || !crtc.horz_disp_end || !crtc.vert_disp_end) return false;
-    const int characters = int(timing.line_characters), line_total = crtc.vert_total + 2;
-    return crtc.horz_retrace_start < characters && crtc.vert_retrace_start < line_total &&
-        OTI087::retrace_length(crtc.horz_retrace_start, crtc.horz_retrace_end & 31, 31, characters) &&
-        OTI087::retrace_length(crtc.vert_retrace_start, crtc.vert_retrace_end & 15, 15, line_total);
+// The scan of a CRT that shows this window. blanked: the picture is black
+// where the signal blanks.
+inline Scan crt_scan(const Signal &signal, const Placement &window, bool locked, bool blanked = true) {
+    const auto &blank = signal.blank;
+    return {{signal.total_width, (signal.total_width - window.left) % signal.total_width, window.width,
+             blank.hfirst, blanked ? blank.hlength : 0},
+            {signal.total_height, (signal.total_height - window.top) % signal.total_height, window.height,
+             blank.vfirst, blanked ? blank.vlength : 0},
+            locked};
 }
-// The output blanking in pixels and lines of the frame, from the start of
-// the active display.
-struct Blanking {
-    int hfirst, hlength, vfirst, vlength;
-};
-inline Blanking blanking(const OTI087 &video) {
-    const auto &timing = video.display_timing();
-    // IBM VGA/XGA CRTC blanking excludes retrace, while attribute $11 colors
-    // every visible overscan sample. Read stored state after synchronization;
-    // neither monitor sense nor native image dimensions select a cosmetic mode.
-    const auto &crtc = video.crtc_state();
-    const int rows = timing.height / (crtc.vert_disp_end + 1);
-    return {int(video.horizontal_blank_first() * timing.total_width / timing.line_characters) % timing.total_width,
-            std::min(timing.total_width,
-                int(video.horizontal_blank_length() * timing.total_width / timing.line_characters)),
-            int(video.vertical_blank_first()) * rows % timing.total_height,
-            std::min(timing.total_height, int(video.vertical_blank_length()) * rows)};
+// No picture, as on a monitor that cannot lock.
+inline Scan unlocked_scan(const Signal &signal) {
+    const int width = std::clamp(signal.width, 1, signal.total_width);
+    const int height = std::clamp(signal.height, 1, signal.total_height);
+    return crt_scan(signal, {width, height, floor_half(width - signal.width), floor_half(height - signal.height)}, false);
+}
+inline Unblanked unblanked_pixels(const Signal &signal) {
+    return unblanked(signal.total_width, signal.width, signal.blank.hfirst, signal.blank.hlength);
+}
+inline Unblanked unblanked_lines(const Signal &signal) {
+    return unblanked(signal.total_height, signal.height, signal.blank.vfirst, signal.blank.vlength);
 }
 
-// The AppleColor RGB's window at the factory position, in pixels and lines,
-// and the offset of the active display in it. V-HEIGHT is set as the user
-// would, within its range: the unblanked signal fills the screen height,
-// unless the active display needs more.
-struct Placement {
-    int width, height, left, top;
-    bool heavy;
-};
-inline int connector_hsync(const OTI087 &video);
-inline Placement applecolor_placement(const OTI087 &video, Unblanked vspan) {
-    const auto &timing = video.display_timing();
-    const auto &crtc = video.crtc_state();
-    const int fields = timing.interlaced ? 2 : 1, lines = timing.total_height / fields;
-    const int active = (timing.height + fields - 1) / fields, characters = int(timing.line_characters);
-    const double line = timing.line_period(), pixel = timing.pixel_period();
-    const int hsync = OTI087::retrace_length(crtc.horz_retrace_start, crtc.horz_retrace_end & 31, 31, characters);
+// The VGA CRT.
+inline Scan vga_scan(const Signal &signal) {
+    const double line_hz = signal.line_hz(), field_hz = signal.field_hz();
+    if (!signal.sync || !(line_hz >= vga_limits.line_min && line_hz <= vga_limits.line_max &&
+                          field_hz >= vga_limits.field_min && field_hz <= vga_limits.field_max))
+        return unlocked_scan(signal);
+    double part = 496.0 / 525.0;
+    if (std::abs(line_hz / vga_line - 1.0) <= vga_tolerance && signal.hsync_negative != signal.vsync_negative)
+        part = (signal.vsync_negative ? 362.0 : 414.0) / 449.0;
+    const auto hspan = unblanked_pixels(signal), vspan = unblanked_lines(signal);
+    const double width = signal.total_width * vga_window_part, height = signal.total_height * part;
+    const double scale = std::max({std::min((hspan.length > 0 ? hspan.length : signal.width) / width,
+                                            (vspan.length > 0 ? vspan.length : signal.height) / height),
+                                   signal.width / width, signal.height / height});
+    Placement window;
+    window.width = std::clamp(int(width * scale + 0.5), 1, signal.total_width);
+    window.height = std::clamp(int(height * scale + 0.5), 1, signal.total_height);
+    window.left = active_offset(window.width, signal.width, hspan);
+    window.top = active_offset(window.height, signal.height, vspan);
+    return crt_scan(signal, window, true);
+}
+
+// The AppleColor RGB's window at the factory position. V-HEIGHT is set as the
+// user would, within its range: the unblanked signal fills the screen height,
+// unless the active display needs more. heavy: that is a heavy adjustment.
+inline Placement applecolor_placement(const Signal &signal, bool &heavy) {
+    const auto vspan = unblanked_lines(signal);
+    const int fields = signal.fields(), lines = signal.total_height / fields;
+    const int active = (signal.height + fields - 1) / fields;
+    const double line = signal.line_period, pixel = signal.pixel_period;
     // The middle of the screen, in pixels from the start of the active display
     // and in lines of a field from its first line, nearest the active middle.
     const auto nearest = [](double value, double size, int period) {
         return value - period * std::round((value - size / 2) / period);
     };
-    const double x = nearest(connector_hsync(video) + 0.5 * hsync * timing.total_width / characters +
-        (applecolor_middle_x + (line - 1 / iigs_line) / 2) / pixel, timing.width, timing.total_width);
-    const double y = nearest(crtc.vert_retrace_start * (crtc.sldiv ? 2 : 1) +
-        (applecolor_middle_y + (lines * line - iigs_frame_time) / 2) / line, active, lines);
+    const double x = nearest(signal.hsync + 0.5 * signal.hsync_width +
+        (applecolor_middle_x + (line - 1 / iigs_line) / 2) / pixel, signal.width, signal.total_width);
+    const double y = nearest(signal.vsync + (applecolor_middle_y + (lines * line - iigs_frame_time) / 2) / line, active, lines);
     // Half heights in lines: the active display's need, the unblanked signal's
     // fill and the screen's at the factory height.
     const double need = std::max(y, active - y);
@@ -266,132 +257,66 @@ inline Placement applecolor_placement(const OTI087 &video, Unblanked vspan) {
     const double screen = applecolor_window_frame / line / 2;
     const double gain = std::clamp(screen / std::max(need, fill), applecolor_height(1), applecolor_height(0));
     const double half = screen / gain, width = applecolor_window_time / pixel;
-    return {int(std::lround(width)), int(std::lround(2 * half * fields)), int(std::lround(width / 2 - x)),
-            int(std::lround((half - y) * fields)), gain < applecolor_height(0.75) || gain > applecolor_height(0.25)};
+    heavy = gain < applecolor_height(0.75) || gain > applecolor_height(0.25);
+    return {std::clamp(int(std::lround(width)), 1, signal.total_width),
+            std::clamp(int(std::lround(2 * half * fields)), 1, signal.total_height),
+            int(std::lround(width / 2 - x)), int(std::lround((half - y) * fields))};
 }
 
-inline Scan scan(const OTI087 &video) {
-    const auto &timing = video.display_timing();
-    const auto [hfirst, hlength, vfirst, vlength] = blanking(video);
-    const auto hspan = unblanked(timing.total_width, timing.width, hfirst, hlength);
-    const auto vspan = unblanked(timing.total_height, timing.height, vfirst, vlength);
-    // The monitor window, as the user's controls would set it.
-    const int fields = timing.interlaced ? 2 : 1;
-    SecondSightMonitorWindow window = card_monitor(video.vga_monitor(), 1.0 / timing.line_period(),
-        fields / timing.frame_period(), 1.0 / timing.pixel_period(), timing.total_width, timing.total_height,
-        hspan.length > 0 ? hspan.length : timing.width, vspan.length > 0 ? vspan.length : timing.height,
-        timing.width, timing.height, fields, video.misc_output() & 0x40,
-        ((video.misc_output() >> 7) ^ (video.extended_read(3, true) >> 5)) & 1);
-    const bool no_sync = !sync_present(video);
-    if (no_sync) window.locked = false;
-    if (!window.locked) {
-        // No picture, as on a monitor that cannot lock.
-        window.width = timing.width;
-        window.height = timing.height;
+// The AppleColor RGB.
+inline Scan applecolor_scan(const Signal &signal) {
+    const double line_hz = signal.line_hz(), field_hz = signal.field_hz();
+    // A firmware mode on a band edge locks despite rounding.
+    constexpr double rounding = 1e-6;
+    const auto within = [](double value, double min, double max) {
+        return value >= min * (1 - rounding) && value <= max * (1 + rounding);
+    };
+    // It takes a negative composite sync (TIL01930).
+    const bool bad_sync = !signal.composite_negative;
+    const bool in_range = !bad_sync && within(line_hz, applecolor_limits.line_min, applecolor_limits.line_max) &&
+        within(field_hz, applecolor_limits.field_min, applecolor_limits.field_max);
+    const bool locked = in_range && signal.sync;
+    Scan scan;
+    if (locked && signal.iigs_screen) {
+        auto frame = iigs_frame(signal.width, signal.height);
+        frame.width = std::min(frame.width, signal.total_width);
+        frame.height = std::min(frame.height, signal.total_height);
+        scan = crt_scan(signal, frame, true, false);
+    } else if (locked) {
+        bool heavy;
+        const auto window = applecolor_placement(signal, heavy);
+        scan = crt_scan(signal, window, true);
+        scan.v_height = heavy;
+    } else {
+        scan = unlocked_scan(signal);
     }
-    int window_width = std::clamp(window.width, 1, timing.total_width);
-    int window_height = std::clamp(window.height, 1, timing.total_height);
-    int left = window.locked ? active_offset(window_width, timing.width, hspan) : floor_half(window_width - timing.width);
-    int top = window.locked ? active_offset(window_height, timing.height, vspan) : floor_half(window_height - timing.height);
-    const bool mirror = window.locked && iigs_mirror(video);
-    if (mirror) {
-        const auto frame = iigs_frame(timing.width, timing.height);
-        window_width = std::min(frame.width, timing.total_width);
-        window_height = std::min(frame.height, timing.total_height);
-        left = frame.left;
-        top = frame.top;
-    }
-    bool heavy = false;
-    if (window.locked && !mirror && !video.vga_monitor()) {
-        const auto placement = applecolor_placement(video, vspan);
-        window_width = std::clamp(placement.width, 1, timing.total_width);
-        window_height = std::clamp(placement.height, 1, timing.total_height);
-        left = placement.left;
-        top = placement.top;
-        heavy = placement.heavy;
-    }
-    return {{timing.total_width, (timing.total_width - left) % timing.total_width, window_width,
-             hfirst, mirror ? 0 : hlength},
-            {timing.total_height, (timing.total_height - top) % timing.total_height, window_height,
-             vfirst, mirror ? 0 : vlength},
-            window.locked, window.h_hold, window.v_hold, heavy, window.bad_sync, no_sync};
+    scan.h_hold = in_range && !within(line_hz, applecolor_line_min, applecolor_line_max);
+    scan.v_hold = in_range && !within(field_hz, applecolor_field_min, applecolor_field_max);
+    scan.bad_sync = bad_sync;
+    return scan;
 }
 
-// The HSYNC leading edge at the card's VGA connector, in pixels from the
-// start of the active display there; U12 makes the RGB connector's composite
-// sync from the same HSYNC. HSYNC and VSYNC go from the Oak to the VGA
-// connector through 22 ohm resistors only; the pixels and blanking go through
-// the Bt481, which the Oak's PCLK clocks. PCLK passes VCLK through on this
-// board's Type 0 color-chip interface (OTI-087 data book p. 37).
-// IBM's VGA, with the registers that IBM programs, starts HSync one border
-// and one front porch after the active display (VGA/XGA TRM pp. 4-4, 4-5,
-// timing set 1): its video leaves 2 characters after the CRTC count in
-// graphics and 3 in text, which also reads the character generator. 3 dot
-// clocks of that are IBM's DAC (TRM Fig. 2-97, T8). No source gives the
-// Oak's own delay; this takes IBM's, because the Oak BIOS and the card's
-// firmware program IBM's horizontal values unchanged. The Bt481 takes
-// pipeline_clocks().
-inline int connector_hsync(const OTI087 &video) {
-    const auto &timing = video.display_timing();
-    const auto &crtc = video.crtc_state();
-    const int characters = int(timing.line_characters), pixels = timing.total_width;
-    const int delay = (video.gc_read(6) & 1) ? 2 : 3;
-    const int start = ((crtc.horz_retrace_start + crtc.horz_retrace_skew - delay) % characters + characters) %
-        characters;
-    // The Bt481 runs on the Oak's clock input, which U12 halves on the RGB path.
-    const double clock = double(timing.oscillator_clock) / (timing.board_half_clock ? 2 : 1);
-    const int dac = int(std::lround((int(video.dac().pipeline_clocks()) - 3) / (clock * timing.pixel_period())));
-    return ((start * pixels / characters - dac) % pixels + pixels) % pixels;
-}
-
-// The card's VGA output on the LCD monitor: its sync as the monitor's
-// controller measures it, and the leading edges of HSync and VSync in pixels
-// and lines of a field from the start of the active display.
-struct LcdSignal {
-    bool present = false;
-    ss_lcd::Timing timing;
-    int hsync = 0, vsync = 0;
-};
-inline LcdSignal lcd_signal(const OTI087 &video) {
-    LcdSignal signal;
-    const auto &timing = video.display_timing();
-    const auto &crtc = video.crtc_state();
-    if (!sync_present(video)) return signal;
-    const int characters = int(timing.line_characters), pixels = timing.total_width;
-    const int line_total = crtc.vert_total + 2;
-    const int hwidth =
-        OTI087::retrace_length(crtc.horz_retrace_start, crtc.horz_retrace_end & 31, 31, characters);
-    const int vwidth =
-        OTI087::retrace_length(crtc.vert_retrace_start, crtc.vert_retrace_end & 15, 15, line_total);
-    const int divisor = crtc.sldiv ? 2 : 1;
-    const int fields = timing.interlaced ? 2 : 1;
-    // VSYNC is the retrace XOR Miscellaneous Output bit 7 XOR the Oak ext03
-    // bit 5 toggle (vsync_r); HSYNC is the retrace XOR bit 6 (hsync_r).
-    const bool v_negative = ((video.misc_output() >> 7) ^ (video.extended_read(3, true) >> 5)) & 1;
-    signal.hsync = connector_hsync(video);
-    signal.vsync = crtc.vert_retrace_start * divisor;
-    signal.present = ss_lcd::measure(1.0 / timing.line_period(), timing.total_height / fields,
-        double(hwidth) * pixels / characters * timing.pixel_period(), vwidth * divisor,
-        !(video.misc_output() & 0x40), !v_negative, timing.interlaced, signal.timing);
-    return signal;
+// The sync as the LCD monitor's controller measures it. False when it finds
+// no signal.
+inline bool lcd_measure(const Signal &signal, ss_lcd::Timing &timing) {
+    return signal.sync && ss_lcd::measure(signal.line_hz(), signal.total_height / signal.fields(),
+        signal.hsync_width * signal.pixel_period, signal.vsync_width, !signal.hsync_negative, !signal.vsync_negative,
+        signal.interlaced, timing);
 }
 
 // The window of the LCD monitor: the capture of the preset its controller
 // picks, sampled with the preset's ADC clock and phase. An interlaced signal
 // shows both fields woven.
-inline Scan lcd_scan(const OTI087 &video, const ss_lcd::Monitor &lcd, const LcdSignal &signal) {
-    const auto &timing = video.display_timing();
-    const auto [hfirst, hlength, vfirst, vlength] = blanking(video);
+inline Scan lcd_scan(const Signal &signal, const ss_lcd::Monitor &lcd) {
     const auto &capture = lcd.capture();
+    const int total_width = signal.total_width, total_height = signal.total_height;
     if (!lcd.supported())
-        return {SecondSightCrt::Axis::visible(timing.total_width, timing.width, timing.total_width - timing.width),
-                SecondSightCrt::Axis::visible(timing.total_height, timing.height, timing.total_height - timing.height),
-                false};
-    const int fields = timing.interlaced ? 2 : 1;
-    return {{timing.total_width, signal.hsync % timing.total_width, capture.width, hfirst, hlength,
+        return {SecondSightCrt::Axis::visible(total_width, signal.width, total_width - signal.width),
+                SecondSightCrt::Axis::visible(total_height, signal.height, total_height - signal.height), false};
+    return {{total_width, signal.hsync % total_width, capture.width, signal.blank.hfirst, signal.blank.hlength,
              capture.samples, capture.hstart, capture.phase},
-            {timing.total_height, (signal.vsync + capture.vstart + 1) * fields % timing.total_height,
-             capture.height * fields, vfirst, vlength},
+            {total_height, (signal.vsync + capture.vstart + 1) * signal.fields() % total_height,
+             capture.height * signal.fields(), signal.blank.vfirst, signal.blank.vlength},
             true};
 }
 
@@ -399,57 +324,52 @@ inline Scan lcd_scan(const OTI087 &video, const ss_lcd::Monitor &lcd, const LcdS
 // border's brightness and the sync leading edges.
 struct LcdShape {
     int width = 0, height = 0, total_width = 0, total_height = 0;
-    Blanking blank = {};
+    Blanking blank;
     bool border = false;
     int hsync = 0, vsync = 0;
     bool operator==(const LcdShape &o) const {
         return width == o.width && height == o.height && total_width == o.total_width &&
-            total_height == o.total_height && blank.hfirst == o.blank.hfirst && blank.hlength == o.blank.hlength &&
-            blank.vfirst == o.blank.vfirst && blank.vlength == o.blank.vlength && border == o.border &&
-            hsync == o.hsync && vsync == o.vsync;
+            total_height == o.total_height && blank == o.blank && border == o.border && hsync == o.hsync &&
+            vsync == o.vsync;
     }
 };
 inline bool lcd_lit(uint32_t color) {
     return ((color >> 16) & 255) > 0x40 || ((color >> 8) & 255) > 0x40 || (color & 255) > 0x40;
 }
-inline LcdShape lcd_shape(const OTI087 &video, const LcdSignal &signal) {
-    const auto &timing = video.display_timing();
-    return {timing.width, timing.height, timing.total_width, timing.total_height, blanking(video),
-            lcd_lit(video.border_color().value), signal.hsync, signal.vsync};
+inline LcdShape lcd_shape(const Signal &signal) {
+    return {signal.width, signal.height, signal.total_width, signal.total_height, signal.blank,
+            lcd_lit(signal.border), signal.hsync, signal.vsync};
 }
 
 // The screen that the user runs Auto on, one field: the finest detail that
 // the mode can show, white and black columns one pixel wide with white at both
 // ends of the active display, the border in its color, and black where the
 // card blanks. Auto finds a sharp clock only on a screen with detail; on a
-// plain screen the clock it finds depends on the edges of the signal. The
-// edges take the Bt481's rise and fall time, 3 ns from 10% to 90% (L481A_C
-// Table 13).
-inline ss_lcd::Picture lcd_picture(const OTI087 &video, const LcdSignal &signal) {
-    const auto &timing = video.display_timing();
-    const auto [hfirst, hlength, vfirst, vlength] = blanking(video);
-    const int fields = timing.interlaced ? 2 : 1;
+// plain screen the clock it finds depends on the edges of the signal.
+inline ss_lcd::Picture lcd_picture(const Signal &signal) {
+    const auto [hfirst, hlength, vfirst, vlength] = signal.blank;
+    const int fields = signal.fields();
     ss_lcd::Picture picture;
-    picture.width = timing.total_width;
-    picture.lines = timing.total_height / fields;
+    picture.width = signal.total_width;
+    picture.lines = signal.total_height / fields;
     picture.hsync = signal.hsync;
     picture.vsync = signal.vsync;
-    picture.edge = 3e-9 / 0.8 / timing.pixel_period();
-    picture.active_width = timing.width;
-    picture.active_lines = (timing.height + fields - 1) / fields;
+    picture.edge = signal.edge_time / 0.8 / signal.pixel_period;
+    picture.active_width = signal.width;
+    picture.active_lines = (signal.height + fields - 1) / fields;
     picture.level.assign(size_t(picture.width) * picture.lines, 0);
     picture.blue.assign(size_t(picture.width) * picture.lines, 0);
-    const uint32_t border = video.border_color().value;
+    const uint32_t border = signal.border;
     const uint8_t border_level = std::max({uint8_t(border >> 16), uint8_t(border >> 8), uint8_t(border)});
     for (int line = 0; line < picture.lines; ++line) {
         const int y = line * fields;
-        if ((y + timing.total_height - vfirst) % timing.total_height < vlength) continue;
+        if ((y + signal.total_height - vfirst) % signal.total_height < vlength) continue;
         uint8_t *level = picture.level.data() + size_t(line) * picture.width;
         uint8_t *blue = picture.blue.data() + size_t(line) * picture.width;
         for (int x = 0; x < picture.width; ++x) {
-            if ((x + timing.total_width - hfirst) % timing.total_width < hlength) continue;
-            if (x < timing.width && y < timing.height) {
-                level[x] = blue[x] = (x % 2 == 0 || x == timing.width - 1) ? 255 : 0;
+            if ((x + signal.total_width - hfirst) % signal.total_width < hlength) continue;
+            if (x < signal.width && y < signal.height) {
+                level[x] = blue[x] = (x % 2 == 0 || x == signal.width - 1) ? 255 : 0;
             } else {
                 level[x] = border_level;
                 blue[x] = uint8_t(border);

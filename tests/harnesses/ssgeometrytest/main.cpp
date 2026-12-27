@@ -4,8 +4,6 @@
  *   set each mode through captured Apple switches or the SetMode byte protocol
  *   in Sequential Systems' VGALOW.ASM. Oak timing defines the scan window;
  *   the host-selected aspect fits that whole window into the destination.
- *   The worker owns card state; this test thread inspects it only after
- *   catch_up() stops the worker at the requested host time.
  *
  *   One run visits text40, lores, hires, IIgs super-high-resolution (SHR), and
  *   the 640x480 mode used by picture viewers. It checks native and browser
@@ -25,7 +23,7 @@
 #include <fstream>
 #include <string>
 
-// This test-thread bus source borrows the card owned by main(). RDY (Ready)
+// This bus source borrows the card owned by main(). RDY (Ready)
 // holds make the Apple wait; charge them to the same 14.31818 MHz host clock
 // as subsequent transfers. A bounded poll prevents an unending firmware wait.
 struct Host {
@@ -96,8 +94,7 @@ static void check_crt() {
         0xff778899, 0xffabcdef, 0xff123456, 0xff987654
     };
     for (bool interlaced : {false, true}) {
-        // Each scan belongs to this test thread. It reads a
-        // completed image; no card state or worker is involved here.
+        // Each scan reads a completed image; no card state is involved here.
         SecondSightCrt crt;
         auto source = original;
         uint32_t border = 0xff936a25;

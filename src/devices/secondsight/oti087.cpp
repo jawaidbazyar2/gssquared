@@ -11,9 +11,7 @@
  *   is the Brooktree Bt481 palette memory and digital-to-analog converter;
  *   the model returns RGB (red, green, blue) colors rather than voltages.
  *
- *   SSCard owns OTI087. Its execution thread changes registers and advances
- *   time. The main thread reads it while card execution is stopped, either
- *   after synchronization or after claiming a completed scan for presentation.
+ *   SSCard owns OTI087: it changes registers and advances time.
  *   A latch retains a value for later use; register writes can prepare a new
  *   screen address before the display latches it. An event is a scheduled
  *   change such as the start of vertical blanking. Time is in emulated seconds;
@@ -30,9 +28,9 @@
 
 #include "oti087.hpp"
 #include <cstdio>
-#include <type_traits>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace {
 // Extract bit n as zero or one when decoding a documented register field.
@@ -76,7 +74,7 @@ bool OTI087::io_read_selected(uint16_t port) const {
 
 // Read indexed VGA/Oak registers and forward DAC ports to the Bt481;
 // status reads also control the attribute-controller index/data flip-flop.
-uint8_t OTI087::io_read_impl(uint32_t port) {
+uint8_t OTI087::io_r(uint32_t port) {
     port &= 0xffff;
     if (port == 0x102)
         return bit(setup, 4) ? enable : 0xff;
@@ -87,17 +85,17 @@ uint8_t OTI087::io_read_impl(uint32_t port) {
     if (port == 0x3df)
         return extended_r();
     if (port >= 0x3c6 && port <= 0x3c9)
-        return dac_r(port & 3);
+        return ramdac.vga_r(port & 3);
     // OTI p41: this range is in addition to the standard palette addresses.
     if (ext[0x19] != 15 && (port & 0xfff0) == (0x300 | (ext[0x19] << 4)))
-        return dac_r(port & 3); // Second Sight grounds the RAMDAC RS2 input.
+        return ramdac.vga_r(port & 3); // Second Sight grounds the RAMDAC RS2 input.
     switch (port) {
         case 0x3c0:
             return attribute.index;
         case 0x3c1:
             return attribute_read(attribute.index);
         case 0x3c2:
-            return 0x60 | (((monitor_override < 0 ? 1 : monitor_override) & 1) << 4) | (crtc.irq_latch << 7);
+            return 0x60 | (vga_cable << 4) | (crtc.irq_latch << 7);
         case 0x3c4:
             return sequencer.index;
         case 0x3c5:
@@ -118,9 +116,7 @@ uint8_t OTI087::io_read_impl(uint32_t port) {
             case 5:
                 return crtc_read(crtc.index);
             case 10: {
-                // Read side effects must not occur for debugger inspections.
-                if (side_effects)
-                    attribute.state = 0;
+                attribute.state = 0;
                 int const vt = crtc.vert_total + 2;
                 int const field_y = (vpos() % field_total()) / vertical_divisor();
                 unsigned const char_width = char_dots() * horizontal_multiplier();
@@ -269,40 +265,30 @@ void OTI087::io_w(uint32_t port, uint8_t data) {
 // 4A/4B cursor colors; 4C cursor enable/order/blink. Others read as $FF.
 // FIFO is the chip's first-in-first-out pixel queue; this model stores its
 // control fields but does not simulate individual queue entries.
-// Const inspection and port access instantiate the same decoder. Only the
-// mutable port instance performs EEPROM/latch side effects; the choice is made
-// at compile time, so normal I/O keeps its existing dispatch cost.
-template<class Video>
-uint8_t OTI087::extended_read_impl(Video &video, unsigned offset) {
+uint8_t OTI087::extended_r() {
     // Only the OTI-087X (revision E) is fitted (second-sight-reference
     // docs/06-video.md, "Which Oak chip"). Oak INSTALL.EXE identifies it by 00=1,
     // 01 high nibble=2. The low nibble uses zero as a model convention.
-    switch (offset) {
+    switch (index) {
         case 0:
         case 1:
-            return video.ext[offset];
+            return ext[index];
         case 2:
-            return video.ext[2] & 6;
+            return ext[2] & 6;
         case 0x0d:
-            return (video.ext[0x20] & 7) | ((video.ext[0x21] & 12) << 1) | ((video.ext[6] & 4) << 3);
+            return (ext[0x20] & 7) | ((ext[0x21] & 12) << 1) | ((ext[6] & 4) << 3);
         case 0x11:
-            return (video.ext[0x23] & 15) | ((video.ext[0x24] & 15) << 4);
+            return (ext[0x23] & 15) | ((ext[0x24] & 15) << 4);
         case 0x14:
-            return (video.ext[0x14] & 0x87) | ((video.ext[0x17] & 1) << 3);
+            return (ext[0x14] & 0x87) | ((ext[0x17] & 1) << 3);
         case 0x18:
-            if constexpr (!std::is_const_v<Video>) {
-                if (video.side_effects)
-                    video.recompute_params(); // READY/BUSY can change between clocks
-            }
-            return (video.ext[0x18] & 14) | bit(video.csel_pins(), 0);
+            recompute_params(); // READY/BUSY can change between clocks
+            return (ext[0x18] & 14) | bit(csel_pins(), 0);
         case 0x25:
-            return video.ext[0x24];
+            return ext[0x24];
         case 0x36: {
-            uint8_t const data = video.latch[video.ext[0x35]];
-            if constexpr (!std::is_const_v<Video>) {
-                if (video.side_effects)
-                    video.ext[0x35] = (video.ext[0x35] + 1) & 7;
-            }
+            uint8_t const data = latch[ext[0x35]];
+            ext[0x35] = (ext[0x35] + 1) & 7;
             return data;
         }
         case 0x0c:
@@ -349,25 +335,10 @@ uint8_t OTI087::extended_read_impl(Video &video, unsigned offset) {
         case 0x4a:
         case 0x4b:
         case 0x4c:
-            return video.ext[offset];
+            return ext[index];
         default:
             return 0xff;
     }
-}
-
-// Debuggers pass an explicit register offset. backing selects stored bytes,
-// including write-only aliases; otherwise return the port value without
-// consuming it (Oak pp. 31-46).
-uint8_t OTI087::extended_read(unsigned offset, bool backing) const {
-    if (backing)
-        return offset < sizeof(ext) ? ext[offset] : 0xff;
-    return extended_read_impl(*this, offset);
-}
-
-// Read the selected register, including EEPROM refresh and automatic
-// wide-latch byte-index increment when side effects are enabled (Oak pp. 41, 46).
-uint8_t OTI087::extended_r() {
-    return extended_read_impl(*this, index);
 }
 
 // Mask reserved Oak register bits and apply bank, clock, cursor and EEPROM
@@ -566,7 +537,7 @@ int OTI087::hsync_r() const {
     int const width = retrace_length(crtc.horz_retrace_start, crtc.horz_retrace_end & 31, 31, total);
     bool const active = crtc.sync_en && crtc.horz_retrace_start < total &&
                         (!width || (h + total - start) % total < width);
-    return active ^ bit(miscellaneous_output, 6);
+    return active ^ hsync_negative();
 }
 
 // Apply Oak VSYNC polarity/toggle controls to the beam retrace state
@@ -579,7 +550,7 @@ int OTI087::vsync_r() {
     // only the VGA pin and downstream composite sync see the toggle.
     // Second-sight-reference docs/reference/oti087-registers.md,
     // extended register $03.
-    return vertical_retrace() ^ bit(miscellaneous_output, 7) ^ bit(ext[3], 5);
+    return vertical_retrace() ^ vsync_negative();
 }
 
 // Test the output blank intervals (horizontal_blank_first) with their
@@ -628,7 +599,6 @@ void OTI087::reset() {
     rendering_snapshot = false;
     test_data = 0xff;
     update_memory_mapping();
-    ready_until = now;
     next_latch = std::numeric_limits<double>::infinity();
     next_interrupt = std::numeric_limits<double>::infinity();
     update_raster_deadline();
@@ -639,45 +609,9 @@ void OTI087::reset() {
     packed_valid = false;
     packed_addresses_valid = false;
     ramdac.reset();
-    if (ready_callback)
-        ready_callback(true);
     if (cint_callback)
         cint_callback(false);
     eeprom_update();
-}
-
-// Allow debugger inspection without advancing port-read latches or counters.
-uint8_t OTI087::io_r(uint32_t port, bool effects) {
-    side_effects = effects;
-    uint8_t value = io_read_impl(port);
-    side_effects = true;
-    return value;
-}
-
-// Perform a selected bus read and report its access wait requirement.
-ss_video_access_t OTI087::memory_read(uint32_t address) {
-    uint32_t offset;
-    unsigned waits = decode_memory(address, false, offset) ? unsigned(std::ceil(access_wait() * 18000000 - 1e-9)) : 0;
-    return {bus_memory_r(address), waits};
-}
-
-// Perform a bus write and report waits to the board memory decoder.
-unsigned OTI087::memory_write(uint32_t address, uint8_t data) {
-    uint32_t offset;
-    unsigned waits =
-        decode_memory(address, true, offset) ? unsigned(std::ceil(access_wait(true) * 18000000 - 1e-9)) : 0;
-    bus_memory_w(address, data);
-    return waits;
-}
-
-// Hold IOCHRDY until the modeled memory access completes; the board converts
-// this deadline to Z180 WAIT sampling.
-void OTI087::access_begin(bool write) {
-    if (!side_effects)
-        return;
-    ready_until = now + access_wait(write);
-    if (ready_callback)
-        ready_callback(false);
 }
 
 // Read palette/control state selected by the VGA attribute index.
@@ -742,8 +676,6 @@ void OTI087::eeprom_update() {
     bool di = enabled ? bit(ext[0x18], 0) : bit(ext[6], 1);
     bool sk = enabled ? bit(ext[0x18], 3) : bit(ext[6], 2);
     eeprom.drive(di, cs, sk, now);
-    if (eeprom_callback)
-        eeprom_callback(di, cs, sk);
 }
 
 // Select the board pixel-clock frequency from the four Oak CSEL outputs.
@@ -783,12 +715,9 @@ void OTI087::recompute_params() {
     if (!hd || hd >= ht || !vd || vd >= vt)
         return;
     uint32_t clock = vclk_hz() / (bit(sequencer.data[1], 3) ? 2 : 1) / (output_divider ? 2 : 1);
-    // Retain the unrounded CRTC counts for host monitor scaling only. Update
-    // them with the same valid raster snapshot used by frame presentation.
     if (timing.width != hd || timing.height != vd || timing.total_width != ht || timing.total_height != vt)
         display_changes.clear();
-    timing = {hd, vd, ht, vt, clock, div, unsigned(crtc.horz_disp_end + 1), unsigned(crtc.horz_total + 5),
-              vclk_hz(), interlace == 2, bool(bit(sequencer.data[1], 3)), output_divider};
+    timing = {hd, vd, ht, vt, clock, div, unsigned(crtc.horz_total + 5), vclk_hz(), interlace == 2, output_divider};
     // Keep the last blank-start time when firmware retimes the raster.
     // Only a shortened period that has already elapsed starts a new blank.
     // This is the model's phase convention during partial mode programming.
@@ -878,14 +807,13 @@ void OTI087::update_raster_deadline() {
     next_raster = std::min({next_frame, next_blank, next_line_zero, next_latch, next_interrupt});
 }
 
-// Return the earliest raster, IOCHRDY or EEPROM deadline to the card scheduler.
+// Return the earliest raster or EEPROM deadline to the card scheduler.
 double OTI087::next_event() const {
-    double ready = ready_until > now ? ready_until : std::numeric_limits<double>::infinity();
-    return std::min({next_raster, ready, eeprom.deadline(now)});
+    return std::min(next_raster, eeprom.deadline(now));
 }
 
 // Dispatch all chip events through the requested emulated time, preserving
-// simultaneous raster, ready and EEPROM transitions.
+// simultaneous raster and EEPROM transitions.
 void OTI087::advance(double seconds) {
     if (seconds < now)
         return;
@@ -895,7 +823,6 @@ void OTI087::advance(double seconds) {
     while (next_event() <= seconds) {
         double event = next_event();
         bool ee = event == eeprom.deadline(now);
-        bool ready = ready_until > now && event == ready_until;
         now = event;
         ramdac.advance(now);
         if (event == next_raster) {
@@ -919,8 +846,6 @@ void OTI087::advance(double seconds) {
                 vertical_interrupt();
             update_raster_deadline();
         }
-        if (ready && ready_callback)
-            ready_callback(true);
         if (ee && (ext[0x18] & 4))
             recompute_params();
     }

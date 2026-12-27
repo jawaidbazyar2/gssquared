@@ -2,8 +2,7 @@
  *   Connect the Second Sight card model to a GSSquared machine: an Apple
  *   IIgs or IIe. The card's Z8S180 runs its firmware in SSCard; this adapter
  *   supplies the ROM, observes Apple bus accesses, saves configuration memory
- *   and attaches the monitor. All callbacks here run on the application's
- *   main thread.
+ *   and attaches the monitor.
  *
  *   The machine's MMU reports each slot bus access to the card: on a IIgs the
  *   accesses of the Mega II, the chip supplying the slow Apple II memory and
@@ -27,7 +26,6 @@
 #include "videosystem.hpp"
 #include "util/DebugHandlerIDs.hpp"
 #include "util/ResourceFile.hpp"
-#include <atomic>
 #include <memory>
 #include <stdexcept>
 #include <filesystem>
@@ -35,8 +33,7 @@
 #include "paths.hpp"
 
 // Lifetime bundle owned by the machine's shutdown hook. It owns SSCard and
-// its display; the saved EEPROM snapshot detects changes on exit. Only main-
-// thread callbacks access this bundle, and card accessors drain worker jobs.
+// its display; the saved EEPROM snapshot detects changes on exit.
 struct secondsight_z180_state_t {
     std::unique_ptr<SSCard> card;
     std::unique_ptr<SecondSightDisplay> display;
@@ -50,9 +47,7 @@ struct secondsight_z180_state_t {
     std::string eeprom_path;
     std::array<uint16_t, 64> eeprom_initial;
     // Card for the clock's cycle hook; cleared before the card goes.
-    std::shared_ptr<std::atomic<SSCard *>> time_target;
-    // Set when a stopped card is first seen and reported.
-    bool failure_reported = false;
+    std::shared_ptr<SSCard *> time_target;
 };
 
 // Restore the serial EEPROM words without clocking its serial interface.
@@ -94,7 +89,7 @@ static void secondsight_save_eeprom(secondsight_z180_state_t *st) {
 }
 
 // Catch st up to computer's host clock and allocate a debugger panel snapshot.
-// The caller owns the returned formatter; no live worker references escape.
+// The caller owns the returned formatter.
 static DebugFormatter *secondsight_z180_debug(secondsight_z180_state_t *st, computer_t *computer) {
     st->card->catch_up(computer->clock->get_c14m());
     auto *df = new DebugFormatter;
@@ -102,8 +97,6 @@ static DebugFormatter *secondsight_z180_debug(secondsight_z180_state_t *st, comp
     const auto state = card.processor().get_state();
     const auto &capture = card.capture_state();
     df->addLine("Second Sight (with Z180)");
-    if (card.failed())
-        df->addLine("Stopped: %s", card.failure().c_str());
     df->addLine("Z180 PC: %04X physical: %05X clock: %u T states: %llu", state.pc,
                 card.processor().physical_address(state.pc), card.processor().clock_hz(), state.tstates);
     df->addLine("Apple data in: %02X out: %02X event: %02X pending: %d bands: %02X", capture.host_input, card.output_latch(),
@@ -113,17 +106,6 @@ static DebugFormatter *secondsight_z180_debug(secondsight_z180_state_t *st, comp
     df->addLine("Copies: %llu events: %llu stalls: %llu held 14M ticks: %llu", card.copies, card.events, card.stalls,
                 card.stall_ticks);
     return df;
-}
-
-// A card timing check failed. Report it once, then take the stopped card off
-// the Apple bus and the clock. This runs between frames, never inside the
-// observer that it removes.
-static void secondsight_z180_stopped(secondsight_z180_state_t *st, MMU *mmu, SlotType_t slot) {
-    if (st->failure_reported) return;
-    st->failure_reported = true;
-    fprintf(stderr, "Second Sight stopped: %s\n", st->card->failure().c_str());
-    mmu->remove_bus_observer(slot);
-    st->time_target->store(nullptr, std::memory_order_relaxed);
 }
 
 // Load the selected 128 KiB EPROM through the normal resource path; reject
@@ -220,22 +202,14 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     if (computer->get_config_path().empty()) Paths::calc_pref(st->eeprom_path, "secondsight.eeprom");
     else st->eeprom_path = computer->get_config_path() + ".secondsight.eeprom";
     secondsight_load_eeprom(st);
-    // The card worker records IRQ edges; this callback runs on the host
-    // when they are delivered. Relaxed synchronization can make that delivery
-    // later than the card-edge timestamp; the Apple CPU is not rewound.
     st->card->irq_handler = [computer, slot](bool asserted) {
         computer->irq_control->set_irq((device_irq_id)slot, asserted);
     };
-    // RDY progress advances motherboard devices on the host thread while
-    // the CPU retains its current access. It does not deliver card IRQs.
     st->card->held_progress = [mmu](uint64_t ticks) { mmu->advance_bus_hold(ticks); };
-    st->card->host_clock_ticks = [clock = computer->clock] { return clock->get_c14m(); };
-    // Every slot bus access before the current cycle has been observed, so
-    // the card thread may run up to this time without waiting for a request.
-    st->time_target = std::make_shared<std::atomic<SSCard *>>(st->card.get());
+    // Every slot bus access before the current cycle has been observed.
+    st->time_target = std::make_shared<SSCard *>(st->card.get());
     computer->clock->set_cycle_handler([target = st->time_target, clock = computer->clock] {
-        if (SSCard *card = target->load(std::memory_order_relaxed))
-            card->publish_time(clock->get_c14m());
+        if (SSCard *card = *target) card->advance(clock->get_c14m());
     });
 
     // The MMU gives M2B0, the original Apple bank bit, as this slot gets it
@@ -250,24 +224,13 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
         return st->card->observe(transfer);
     });
 
-    // Offer the current card scan while the Apple picture is drawn. Inspection
-    // and stepping retain exact fences. This is also where a monitor choice
-    // becomes a cable-sense input. The firmware samples it when setting a
-    // mode, so it cannot rescale an active mode immediately (ROM_BEEF.asm
-    // monitor/mode initialization).
-    computer->device_frame_dispatcher->registerHandler([st, computer, mmu, slot]() {
-        // The card monitor shows why it went black.
-        if (st->card->failed()) {
-            secondsight_z180_stopped(st, mmu, slot);
-            return true;
-        }
-        // SecondSightDisplay claims stopped Oak state or reuses its previous
-        // texture. Stepping may skip rendering and therefore synchronizes here.
-        st->card->request_presentation(computer->clock->get_c14m(), computer->execution_mode != EXEC_NORMAL);
+    // This is where a monitor choice becomes a cable-sense input. The firmware
+    // samples it when setting a mode, so it cannot rescale an active mode
+    // immediately (ROM_BEEF.asm monitor/mode initialization).
+    computer->device_frame_dispatcher->registerHandler([st, computer]() {
         const bool rgb = st->settings.monitor == SSSettings::MONITOR_RGB;
         if (st->rgb_monitor != rgb) {
-            // A changed cable sense is an input at this host time, including
-            // paused/stepping frames whose presentation may be skipped.
+            // A changed cable sense is an input at this host time.
             st->card->catch_up(computer->clock->get_c14m());
             st->rgb_monitor = rgb;
             st->card->video().monitor_type_w(rgb);
@@ -282,8 +245,6 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     // a card power cycle. An ordinary Apple reset preserves the U7 Lattice chip
     // and captured RAM.
     computer->register_reset_handler([st, computer](bool cold_start) {
-        // A stopped card stays stopped until the machine starts again.
-        if (st->card->failed()) return true;
         const SSSettings &settings = st->settings;
         if (cold_start && (st->firmware != settings.firmware || st->lattice_v2 != settings.lattice_v2 ||
                            st->int0_pullup != settings.int0_pullup)) {
@@ -302,13 +263,13 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
         st->card->video().monitor_type_w(st->rgb_monitor);
         return true;
     });
-    // Stop new bus submissions first, finish work, detach the display, then
-    // save EEPROM while the chip still exists. Deleting st joins its worker.
+    // Stop new bus accesses first, detach the display, then save EEPROM while
+    // the chip still exists.
     computer->register_shutdown_handler([st, computer, mmu, slot]() {
         // Detach both host inputs before destroying the card. The clock
         // retains its callback, so its shared target must become null.
         mmu->remove_bus_observer(slot);
-        st->time_target->store(nullptr, std::memory_order_relaxed);
+        *st->time_target = nullptr;
         st->card->catch_up(computer->clock->get_c14m());
         st->display.reset();
         secondsight_save_eeprom(st);

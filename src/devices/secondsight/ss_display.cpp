@@ -1,22 +1,20 @@
 /*
  *   Present the Second Sight monitor using pixels from its Oak OTI-087X
  *   video controller. The card has its own screen, even when the Apple's own
- *   display shows something different. SSCard offers a stopped scan;
- *   video_system_t then calls this adapter to upload and draw it.
+ *   display shows something different. video_system_t calls this adapter to
+ *   upload and draw the card's present scan.
  *
  *   video_system_t owns the windows and presents them. This adapter is the
  *   card picture that Display > Card Monitor places in the main window or in
  *   a second one. A browser has one canvas, so it shows both side by side.
- *   All methods run on the main thread; render owns stopped Oak state before
- *   reading it, or reuses its last texture. Input from either monitor feeds
- *   the same emulated Apple.
+ *   Input from either monitor feeds the same emulated Apple.
  *   Source: Second Sight manual, monitor installation; Oak OTI-087 databook
  *   pp. 39-40 describes the screen timing extensions. Window layout and input mapping
  *   are application choices, not card registers.
  */
 
 #include "ss_display.hpp"
-#include "ss_monitor.hpp"
+#include "ss_signal.hpp"
 #include "ss_card.hpp"
 #include "oti087.hpp"
 #include "computer.hpp"
@@ -70,10 +68,9 @@ void SecondSightDisplay::release(Texture &texture) {
 }
 
 // Take the monitor's lock and its messages from the current signal.
-void SecondSightDisplay::follow_signal(const ss_monitor::Scan &scan, bool on_lcd, bool present) {
-    const auto &timing = video.display_timing();
-    const double line_hz = 1.0 / timing.line_period();
-    const int fields = timing.interlaced ? 2 : 1;
+void SecondSightDisplay::follow_signal(const ss_monitor::Signal &signal, const ss_monitor::Scan &scan, bool on_lcd,
+                                       bool present) {
+    const double line_hz = signal.line_hz(), field_hz = signal.field_hz();
     // A monitor locks to timing that holds for a whole frame. The states that
     // pass while a mode is programmed never reach the screen. A CRTC with no
     // programmed totals, as after reset, gives no timing to lock to or reject.
@@ -82,7 +79,6 @@ void SecondSightDisplay::follow_signal(const ss_monitor::Scan &scan, bool on_lcd
         lock_candidate = scan.locked;
         lock_since = video.frame_number();
     }
-    const double field_hz = fields / timing.frame_period();
     char message[128];
     if (lock_candidate == out_of_range && video.frame_number() >= lock_since + 2) {
         out_of_range = !lock_candidate;
@@ -90,11 +86,11 @@ void SecondSightDisplay::follow_signal(const ss_monitor::Scan &scan, bool on_lcd
             const char *name = on_lcd ? "VGA LCD" : video.vga_monitor() ? "VGA CRT" : "AppleColor RGB";
             if (on_lcd && !present) {
                 snprintf(message, sizeof message, "Second Sight %s: no signal", name);
-            } else if (scan.no_sync) {
+            } else if (!signal.sync) {
                 snprintf(message, sizeof message, "Second Sight %s: no sync, the card sends no sync pulses", name);
             } else if (scan.bad_sync) {
                 snprintf(message, sizeof message, "Second Sight %s: no sync, %s", name,
-                    (video.misc_output() & 0x40) ? "VSync must be positive" : "HSync must be negative");
+                    signal.hsync_negative ? "VSync must be positive" : "HSync must be negative");
             } else if (on_lcd) {
                 snprintf(message, sizeof message, "Second Sight %s: out of range (%.2f kHz, %.2f Hz)", name,
                     line_hz / 1000.0, field_hz);
@@ -143,17 +139,11 @@ void SecondSightDisplay::follow_signal(const ss_monitor::Scan &scan, bool on_lcd
 
 // Recreate the texture when Oak changes geometry; force a full upload when
 // switching renderers because each texture has its own retained pixels.
-// refresh requires ownership of stopped Oak state. Otherwise return the last
-// shown texture without reading the card. Null means no drawable texture.
-SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &texture, bool refresh, const SDL_FRect &area) {
-    // Retained SDL textures are host-owned. Reusing one must not inspect Oak,
-    // including its dimensions, current field or dirty-line bookkeeping.
-    if (!refresh) return texture.shown;
-    texture.shown = nullptr;
+// Null means no drawable texture.
+SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &texture, const SDL_FRect &area) {
     // dest owns this texture; its dimensions come from the programmed card
     // raster. Reject incomplete or excessive modes before allocating pixels.
     const auto &timing = video.display_timing();
-    texture.timing = timing;
     if (timing.width < 1 || timing.height < 1 || timing.width > OTI087::MAX_FRAME_DIMENSION || timing.height > OTI087::MAX_FRAME_DIMENSION)
         return nullptr;
     bool full = shown_texture != &texture;
@@ -163,18 +153,21 @@ SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &te
 #if defined(__EMSCRIPTEN__)
     on_lcd = on_lcd && use_lcd_gpu(dest);
 #endif
-    const auto signal = on_lcd ? ss_monitor::lcd_signal(video) : ss_monitor::LcdSignal{};
-    lcd.follow(signal.present, signal.timing);
+    const auto signal = ss_signal::read(video);
+    ss_lcd::Timing measured;
+    const bool present = on_lcd && ss_monitor::lcd_measure(signal, measured);
+    lcd.follow(present, measured);
     if (on_lcd) {
-        const auto shape = ss_monitor::lcd_shape(video, signal);
+        const auto shape = ss_monitor::lcd_shape(signal);
         if (lcd.needs_picture() || !(shape == lcd_shape)) {
             lcd_shape = shape;
-            lcd.picture(ss_monitor::lcd_picture(video, signal));
+            lcd.picture(ss_monitor::lcd_picture(signal));
         }
     }
-    const auto scan = on_lcd ? ss_monitor::lcd_scan(video, lcd, signal) : ss_monitor::scan(video);
+    const auto scan = on_lcd ? ss_monitor::lcd_scan(signal, lcd) :
+        video.vga_monitor() ? ss_monitor::vga_scan(signal) : ss_monitor::applecolor_scan(signal);
     texture.aspect = on_lcd ? ss_lcd::aspect : 0;
-    follow_signal(scan, on_lcd, signal.present);
+    follow_signal(signal, scan, on_lcd, present);
     const auto &horizontal = scan.horizontal, &vertical = scan.vertical;
     const int phase = timing.interlaced ? video.odd_field_sync_phase() : 0;
     const bool odd = timing.interlaced && video.vpos() >= timing.total_height / 2;
@@ -239,7 +232,7 @@ SDL_Texture *SecondSightDisplay::prepare_texture(SDL_Renderer *dest, Texture &te
         if (!lcd_gpu.run(texture.lcd_source, texture.value, {texture.crt.height(), width, height})) return nullptr;
     }
     shown_texture = &texture;
-    return texture.shown = texture.value;
+    return texture.value;
 }
 
 // The GPU filter works on the main window's renderer. Set it up on first use.
@@ -290,13 +283,6 @@ bool SecondSightDisplay::prepare_lcd_source(SDL_Renderer *dest, Texture &texture
 // Draw the card's monitor on the output that the video system composes. Return
 // false to leave the main window to the Apple's own picture.
 bool SecondSightDisplay::render(bool force_full_frame) {
-    // Claim the requested scan without joining its host-frame deadline. A
-    // paused machine, the first texture and a missed whole frame still fence.
-    // Every return releases ownership, including a hidden/failed monitor.
-    struct Release {
-        SSCard &card;
-        ~Release() { card.end_presentation(); }
-    } release_scan{card};
     auto *vs = computer->video_system;
     video_output_t &out = *vs->active_compose_output();
     const SDL_WindowID id = SDL_GetWindowID(out.window);
@@ -307,17 +293,7 @@ bool SecondSightDisplay::render(bool force_full_frame) {
     if (view == SSSettings::VIEW_APPLE) return false;
 
     Texture &texture = out.primary ? main_texture : window_texture;
-    // A stopped card sends no picture; its monitor goes black and says why.
-    if (card.failed()) {
-        texture.shown = nullptr;
-        if (!failure_shown) {
-            failure_shown = true;
-            steady_message = "Second Sight stopped: " + card.failure() + ". Start the machine again.";
-        }
-    }
-    const bool exact = !texture.value || missed_frame || computer->execution_mode != EXEC_NORMAL;
-    const bool refresh = card.begin_presentation(computer->clock->get_c14m(), exact);
-    missed_frame = !refresh;
+    card.catch_up(computer->clock->get_c14m());
 
     SDL_FRect area = out.target;
 #if defined(__linux__) || defined(__EMSCRIPTEN__)
@@ -342,7 +318,7 @@ bool SecondSightDisplay::render(bool force_full_frame) {
 #endif
     // Only card pixels go in this monitor, even before its firmware sets a mode.
     card_content = {};
-    if (auto *picture = prepare_texture(out.renderer, texture, refresh, area)) {
+    if (auto *picture = prepare_texture(out.renderer, texture, area)) {
         card_content = picture_rect(area, texture.aspect);
         const SDL_FRect source = {0, 0, float(texture.width), float(texture.height)};
         SDL_RenderTexture(out.renderer, picture, &source, &card_content);

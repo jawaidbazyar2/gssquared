@@ -1,7 +1,7 @@
 /*
  *   Upload Second Sight's Oak image to a texture in SDL, the host graphics
  *   library. VRAM means the card's video memory. SecondSightDisplay
- *   calls upload_frame() on the main thread after SSCard has stopped its worker.
+ *   calls upload_frame().
  *   The Oak renderer supplies opaque pixels; SDL receives only rows that changed.
  *   A new texture or changed geometry forces a full copy.
  *

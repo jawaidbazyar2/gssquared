@@ -1,15 +1,13 @@
 /*
  *   Present the Second Sight monitor using pixels from its Oak OTI-087X
  *   video controller. The card has its own screen, even when the Apple's own
- *   display shows something different. SSCard offers a stopped scan;
- *   video_system_t then calls this adapter to upload and draw it.
+ *   display shows something different. video_system_t calls this adapter to
+ *   upload and draw the card's present scan.
  *
  *   video_system_t owns the windows and presents them. This adapter is the
  *   card picture that Display > Card Monitor places in the main window or in
  *   a second one. A browser has one canvas, so it shows both side by side.
- *   All methods run on the main thread; render owns stopped Oak state before
- *   reading it, or reuses its last texture. Input from either monitor feeds
- *   the same emulated Apple.
+ *   Input from either monitor feeds the same emulated Apple.
  *   Source: Second Sight manual, monitor installation; Oak OTI-087 databook
  *   pp. 39-40 describes the screen timing extensions. Window layout and input mapping
  *   are application choices, not card registers.
@@ -36,8 +34,7 @@ struct video_output_t;
 // Z180 time or changing video registers.
 class SecondSightDisplay {
 public:
-    // Borrow computer, card and settings; install main-thread render and
-    // input callbacks.
+    // Borrow computer, card and settings; install the render and input callbacks.
     SecondSightDisplay(computer_t *computer, SSCard &card, SSSettings &settings);
     // Detach the card picture, then release the main window's textures.
     ~SecondSightDisplay();
@@ -62,16 +59,12 @@ public:
     }
 
 private:
-    // One main-thread SDL texture plus its allocated pixel dimensions. Each
+    // One SDL texture plus its allocated pixel dimensions. Each
     // renderer needs its own copy because SDL textures cannot cross renderers.
     struct Texture {
         SDL_Texture *value = nullptr;
         int width = 0, height = 0;
         SecondSightCrt crt;
-        // These belong to the uploaded texture, so a missed worker handoff
-        // can draw it without reading any live Oak or interlace state.
-        SDL_Texture *shown = nullptr;
-        ss_video_timing_t timing;
         // The picture's aspect on an LCD panel; 0 fills the monitor frame.
         float aspect = 0;
         // The LCD panel's picture at the size it is shown, which the texture
@@ -120,7 +113,6 @@ private:
     std::string steady_message, notice;
     uint64_t notice_until = 0;
     std::unique_ptr<TextRenderer> text; // its font follows the picture size
-    bool failure_shown = false;
     void draw_screen_messages(SDL_Renderer *dest, const SDL_FRect &area);
     void draw_message_box(SDL_Renderer *dest, const std::string &message, const SDL_FRect &area, bool centered);
     // A mode that needs a back-panel control turned gets one short notice:
@@ -129,12 +121,10 @@ private:
     uint64_t hold_since = 0;
     bool hold_shown = false;
     // present: the LCD's controller measures a signal. A CRT does not use it.
-    void follow_signal(const ss_monitor::Scan &scan, bool on_lcd, bool present);
+    void follow_signal(const ss_monitor::Signal &signal, const ss_monitor::Scan &scan, bool on_lcd, bool present);
     // The LCD monitor's controller and the picture shape of its last Auto.
     ss_lcd::Monitor lcd;
     ss_monitor::LcdShape lcd_shape;
-
-    bool missed_frame = false;
 
     // Draw the card's monitor; false leaves the window to the Apple.
     bool render(bool force_full_frame);
@@ -142,5 +132,5 @@ private:
     void release(Texture &texture);
     // Update texture for dest; return it or null if geometry/upload/allocation fails.
     // area is the monitor's area in output pixels.
-    SDL_Texture *prepare_texture(SDL_Renderer *dest, Texture &texture, bool refresh, const SDL_FRect &area);
+    SDL_Texture *prepare_texture(SDL_Renderer *dest, Texture &texture, const SDL_FRect &area);
 };

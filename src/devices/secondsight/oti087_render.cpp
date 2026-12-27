@@ -10,8 +10,7 @@
  *   consecutive pixel bytes. The Brooktree Bt481 palette/converter supplies
  *   RGB (red, green, blue) colors. Scanout means these display-memory reads.
  *
- *   SecondSightDisplay calls the renderer on the main thread while SSCard
- *   has stopped card execution. OTI087 owns memory, registers and cached rows.
+ *   SecondSightDisplay calls the renderer. OTI087 owns memory, registers and cached rows.
  *   Callers own the destination surface. The output is opaque ARGB8888: eight bits each for
  *   alpha, red, green and blue. Rendering never advances the processor clock.
  *   A display-address latch retains the address until its scheduled load;
@@ -449,7 +448,7 @@ void OTI087::draw_text(ss_video_buffer_t &surface, ss_video_rect_t const &clip) 
     // Standard VGA character/attribute planes 0/1 and font plane2. Use the
     // same physical VRAM translation as CPU accesses, including odd/even mode.
     unsigned const dots = char_dots();
-    unsigned const count_shift = crtc.div4 ? 2 : crtc.div2 ? 1 : 0;
+    unsigned const count_shift = serializer_count_shift();
     unsigned const load_shift = serializer_load_shift();
     bool const fonts = bit(sequencer.data[4], 1);
     bool const font_select = fonts && sequencer.char_sel.A != sequencer.char_sel.B;
@@ -515,7 +514,7 @@ void OTI087::draw_scan_test(ss_video_buffer_t &surface, ss_video_rect_t const &c
 template<bool Nine>
 void OTI087::draw_planar(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
     constexpr unsigned dots = Nine ? 9 : 8;
-    unsigned const count_shift = crtc.div4 ? 2 : crtc.div2 ? 1 : 0;
+    unsigned const count_shift = serializer_count_shift();
     unsigned const load_shift = serializer_load_shift();
     auto colors = render_attribute_colors;
     // Monochrome attribute logic changes the palette index, not VRAM.
@@ -558,7 +557,7 @@ void OTI087::draw_vga256(ss_video_buffer_t &surface, ss_video_rect_t const &clip
     // The output geometry already accounts for attribute PW (pixel width),
     // so only the remaining shift-mode repetition is applied here.
     bool const eight_bit = bit(attribute.data[0x10], 6);
-    unsigned const count_shift = crtc.div4 ? 2 : crtc.div2 ? 1 : 0;
+    unsigned const count_shift = serializer_count_shift();
     unsigned const load_shift = serializer_load_shift();
     unsigned const pixel_shift = eight_bit ? 0 : 1;
     unsigned const group_width = eight_bit ? 4 : 8;
@@ -716,7 +715,7 @@ void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip
                         else if (packed())
                             index = linear_byte(row.address * 8 + dot);
                         else {
-                            unsigned const count_shift = crtc.div4 ? 2 : crtc.div2 ? 1 : 0;
+                            unsigned const count_shift = serializer_count_shift();
                             unsigned const load_shift = serializer_load_shift();
                             unsigned const plane_mask = (attribute.data[0x12] & 15) * 17;
                             index = linear_byte(serializer_address(row, dot >> 2, count_shift, load_shift) * 4 +
@@ -872,8 +871,8 @@ bool OTI087::render_packed_frame(ss_video_buffer_t surface) {
         packed_bytes(packed_row.data(), memory.data(), packed_addresses[y], row_bytes);
         uint8_t *previous = packed_source.data() + y * row_bytes;
         uint32_t *pixels = frame_pixels.data() + y * surface.width;
-    // Compare the displayed source bytes, after current address translation,
-    // so a page flip or stride change is detected without per-write dirty flags.
+        // Compare the displayed source bytes, after current address translation,
+        // so a page flip or stride change is detected without per-write dirty flags.
         if (redraw || std::memcmp(previous, packed_row.data(), row_bytes)) {
             std::memcpy(previous, packed_row.data(), row_bytes);
             packed_colors(pixels, packed_row.data(), surface.width, ramdac, palette.data());
@@ -962,7 +961,7 @@ void OTI087::draw_cga(ss_video_buffer_t &surface, const ss_video_rect_t &clip) {
     constexpr unsigned dots = Nine ? 9 : 8;
     // IBM p2-84: even/odd bits from maps 0/1 become C0/C1; maps 2/3
     // supply C2/C3. All four maps share the regular CRTC address mux.
-    unsigned const count_shift = crtc.div4 ? 2 : crtc.div2 ? 1 : 0;
+    unsigned const count_shift = serializer_count_shift();
     unsigned const load_shift = serializer_load_shift();
     for (int y = clip.top; y <= clip.bottom; y++) {
         auto const row = scan_row(y);

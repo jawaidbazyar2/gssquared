@@ -7,12 +7,12 @@
  */
 
 #include "devices/secondsight/ss_card.hpp"
-#include "devices/secondsight/ss_monitor.hpp"
+#include "devices/secondsight/ss_signal.hpp"
 #include <cassert>
 #include <cstdio>
 #include <fstream>
 
-// This test-thread bus source borrows the card owned by main(), as in the
+// This bus source borrows the card owned by main(), as in the
 // geometry test.
 struct Host {
     static constexpr uint64_t rate = 14'318'180;
@@ -87,11 +87,13 @@ int main(int argc, char **argv) {
         auto &video = card.video();
         const auto &timing = video.display_timing();
         ss_lcd::Monitor lcd;
-        const auto signal = ss_monitor::lcd_signal(video);
-        assert(lcd.follow(signal.present, signal.timing) && lcd.supported() && lcd.needs_picture());
-        lcd.picture(ss_monitor::lcd_picture(video, signal));
+        const auto signal = ss_signal::read(video);
+        ss_lcd::Timing measured;
+        assert(ss_monitor::lcd_measure(signal, measured));
+        assert(lcd.follow(true, measured) && lcd.supported() && lcd.needs_picture());
+        lcd.picture(ss_monitor::lcd_picture(signal));
         const auto &capture = lcd.capture();
-        const auto scan = ss_monitor::lcd_scan(video, lcd, signal);
+        const auto scan = ss_monitor::lcd_scan(signal, lcd);
         std::printf("SetMode $%02X: preset %d, %d samples, start %d,%d\n", c.mode, capture.index, capture.samples,
                     capture.hstart, capture.vstart);
         assert(capture.index == c.index && capture.samples == c.samples);

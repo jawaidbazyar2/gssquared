@@ -16,7 +16,7 @@
 #include <functional>
 #include <vector>
 
-// Owned by one SecondSightDisplay texture and used only on the render thread.
+// Owned by one SecondSightDisplay texture.
 // The active card image remains separate from these retained monitor pixels.
 class SecondSightCrt {
 public:
@@ -26,7 +26,7 @@ public:
     std::function<bool(const uint32_t *pixels, int top, int bottom)> sink;
     // CRTC (cathode-ray tube controller) counters wrap independently of the
     // monitor window. Horizontal units are pixels; vertical units are lines.
-    // Each value belongs to this scan and is used only on the render thread.
+    // Each value belongs to this scan.
     // IBM VGA/XGA TRM pp. 2-57/58, 2-73: blank end is a modulo comparator.
     struct Axis {
         // total is the counter period; start/count select the monitor window;

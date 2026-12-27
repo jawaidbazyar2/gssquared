@@ -13,8 +13,7 @@
  *   address, pixel/line totals, blank intervals and text cursor. The graphics
  *   controller chooses video-memory planes (separate arrays of pixel bits) and
  *   masked-write rules. Its latches retain bytes from a previous memory read.
- *   OTI087 owns all fields; only the card execution thread writes them. Host
- *   inspection waits for that thread. Source: IBM VGA/XGA Technical Reference,
+ *   OTI087 owns all fields. Source: IBM VGA/XGA Technical Reference,
  *   May 1992, pp. 2-64 to 2-95 (CRTC, graphics and attribute registers). Oak
  *   OTI-087 databook pp. 39-44 adds upper address bits and wide-latch controls.
  *   Register analysis: https://github.com/Webifi/second-sight-reference,

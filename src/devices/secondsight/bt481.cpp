@@ -10,9 +10,8 @@
  *   An overlay is a separate four-bit input that can replace the pixel color;
  *   Second Sight's normal rendering supplies zero on those inputs.
  *
- *   OTI087 owns this chip. Register accesses run on the card execution thread;
- *   main-thread rendering reads colors only after SSCard synchronizes. Palette
- *   entries and access counters belong to the chip; VideoColor values are copies.
+ *   OTI087 owns this chip. Palette entries and access counters belong to the
+ *   chip; VideoColor values are copies.
  *   Sources: Brooktree Bt481A datasheet L481A_C pp. 6-8 (palette and pixel
  *   formats), 14-20 (masks and command registers). The corresponding public
  *   scan is https://imrad.com.ua/userdata/modules/productFiles/JgfPJxY2_BT481AKPJ110.pdf .
@@ -57,15 +56,13 @@ void Bt481::command_b_w(uint8_t data) {
 }
 
 // Decode VGA-compatible DAC ports and count the hidden command-register
-// read sequence; debugger peeks must not advance that sequence.
-uint8_t Bt481::vga_r(uint32_t rs, bool effects) {
+// read sequence.
+uint8_t Bt481::vga_r(uint32_t rs) {
     rs &= 3;
-    if (effects) {
-        if (rs == 2 && !bit(cra, 2))
-            hidden_reads = std::min<unsigned>(4, hidden_reads + 1);
-        else if (hidden_reads < 4)
-            hidden_reads = 0;
-    }
+    if (rs == 2 && !bit(cra, 2))
+        hidden_reads = std::min<unsigned>(4, hidden_reads + 1);
+    else if (hidden_reads < 4)
+        hidden_reads = 0;
     if (bit(cra, 2))
         rs |= 4;
     switch (rs) {
@@ -73,14 +70,14 @@ uint8_t Bt481::vga_r(uint32_t rs, bool effects) {
         case 3:
             return address_r();
         case 1:
-            return palette_r(effects);
+            return palette_r();
         case 2:
             return mask_r();
         case 4:
         case 7:
             return overlay_address_r();
         case 5:
-            return overlay_r(effects);
+            return overlay_r();
         case 6:
             return command_r();
     }
@@ -197,14 +194,12 @@ void Bt481::address_w(uint8_t data) {
     addr_rgb = 0;
 }
 
-// Return the current RGB component and advance only for a side-effecting read.
-uint8_t Bt481::palette_r(bool effects) {
+// Return the current RGB component and advance to the next one.
+uint8_t Bt481::palette_r() {
     uint8_t const result = eight_bit() ? color[addr_rgb] : (color[addr_rgb] >> 2);
-    if (effects) {
-        addr_rgb = (addr_rgb + 1) % 3;
-        if (!addr_rgb)
-            palette_read_load(0);
-    }
+    addr_rgb = (addr_rgb + 1) % 3;
+    if (!addr_rgb)
+        palette_read_load(0);
     return result;
 }
 
@@ -231,29 +226,24 @@ void Bt481::mask_w(uint8_t data) {
     if (bit(cra, 0)) {
         switch (indirect_index) {
             case READ_MASK_REGISTER:
-
                 read_mask = data;
                 overlay_mask = overlay_mask_pending;
                 break;
 
             case OVERLAY_MASK_REGISTER:
-
                 // L481A_C p14: latch together with the next pixel-mask write.
                 overlay_mask_pending = data & 0x0f;
                 break;
 
             case COMMAND_REGISTER_B:
-
                 command_b_w(data);
                 break;
 
             case CURSOR_REGISTER:
-
                 cursor = data;
                 break;
 
             default:
-
                 break;
         }
     } else {
@@ -297,14 +287,12 @@ void Bt481::overlay_address_w(uint8_t data) {
     addr_rgb = 0;
 }
 
-// Read overlay RGB components without advancing on debugger peeks.
-uint8_t Bt481::overlay_r(bool effects) {
+// Return the current overlay component and advance to the next one.
+uint8_t Bt481::overlay_r() {
     uint8_t const result = eight_bit() ? color[addr_rgb] : (color[addr_rgb] >> 2);
-    if (effects) {
-        addr_rgb = (addr_rgb + 1) % 3;
-        if (!addr_rgb)
-            palette_read_load(256);
-    }
+    addr_rgb = (addr_rgb + 1) % 3;
+    if (!addr_rgb)
+        palette_read_load(256);
     return result;
 }
 
