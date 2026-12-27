@@ -77,14 +77,10 @@ struct MotionChunk {
     int dy;
 };
 
-class KeyGloo
-{
-    private:
-        ADB_Keyboard keyboard;
-        ADB_Host host;
-        ADB_Mouse mouse;
-        ADB_Host *adb_host = &host;
-        ADB_Mouse *adb_mouse = &mouse;
+// Shared Event Manager tracking. Each controller decides when another
+// relative step can be accepted and how to deliver it to its mouse.
+class ADBMouseSync {
+    protected:
         keygloo_state_t *host_ctx = nullptr;
         bool em_active = false;
         // SDL button bits forwarded to the guest while EM tracking is on.
@@ -108,6 +104,50 @@ class KeyGloo
         bool step_outstanding = false;
         int stale_frames = 0;
 
+        virtual bool motion_busy() const = 0;
+        virtual bool inject_motion(int dx, int dy) = 0;
+        ~ADBMouseSync() = default;
+
+    public:
+        void set_host_context(keygloo_state_t *ctx);
+        void detect_and_update_em_active();
+        void handle_em_mouse_motion(float wx, float wy);
+        bool em_mouse_button_should_deliver(const SDL_Event &event);
+        void drain_motion_queue();
+        void seed_reported_from_em();
+        void update_em_host_cursor(float wx, float wy);
+        void restore_em_host_cursor();
+        void step_em_closed_loop();
+
+        void mouse_frame() {
+            if (!host_ctx) return;
+            detect_and_update_em_active();
+            float wx, wy;
+            SDL_GetMouseState(&wx, &wy);
+            update_em_host_cursor(wx, wy);
+            if (em_active) step_em_closed_loop();
+        }
+
+        bool handle_mouse_event(const SDL_Event &event) {
+            if (!host_ctx) return false;
+            detect_and_update_em_active();
+            if (!em_active) return false;
+            if (event.type == SDL_EVENT_MOUSE_MOTION) {
+                handle_em_mouse_motion(event.motion.x, event.motion.y);
+                return true;
+            }
+            return !em_mouse_button_should_deliver(event);
+        }
+};
+
+class KeyGloo : public ADBMouseSync
+{
+    private:
+        ADB_Keyboard keyboard;
+        ADB_Host host;
+        ADB_Mouse mouse;
+        ADB_Host *adb_host = &host;
+        ADB_Mouse *adb_mouse = &mouse;
         uint8_t rom[4096];
         uint32_t uc_rom_bytes = 3072;
         bool uc_rom03 = false;
@@ -292,20 +332,14 @@ class KeyGloo
         }
         ~KeyGloo();
 
-        void set_host_context(keygloo_state_t *ctx);
-        void detect_and_update_em_active();
-        void handle_em_mouse_motion(float wx, float wy);
-        bool em_mouse_button_should_deliver(const SDL_Event &event);
-        void queue_motion_toward_target();
-        void drain_motion_queue();
         void deliver_mouse_reg0();
-        void seed_reported_from_em();
-        void update_em_host_cursor(float wx, float wy);
-        void restore_em_host_cursor();
-        /* void on_em_c024_x_read();
-        void on_em_c024_y_read(); */
-        void step_em_closed_loop();
-    
+        bool motion_busy() const override { return mouse_data_full; }
+        bool inject_motion(int dx, int dy) override {
+            if (!mouse.inject_relative_motion(dx, dy)) return false;
+            deliver_mouse_reg0();
+            return true;
+        }
+
         // zero out 0x51 to force a power-on reset.
         void zero_0x51() {
             ram[0x51] = 0;
@@ -927,21 +961,8 @@ class KeyGloo
             // if key event, and it's a repeat, ignore it.
             if ((event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) && (event.key.repeat)) return true; // ignore ANY repeated key events.
 
-            if (event.type == SDL_EVENT_MOUSE_MOTION && host_ctx) {
-                detect_and_update_em_active();
-                if (em_active) {
-                    handle_em_mouse_motion(event.motion.x, event.motion.y);
-                    return true;
-                }
-            }
-
-            if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-                 event.type == SDL_EVENT_MOUSE_BUTTON_UP) && host_ctx) {
-                detect_and_update_em_active();
-                if (em_active && !em_mouse_button_should_deliver(event)) {
-                    return true;
-                }
-            }
+            if ((event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                 event.type == SDL_EVENT_MOUSE_BUTTON_UP) && handle_mouse_event(event)) return true;
 
             keyboard.language = vars.lang;
             bool status = adb_host->process_event(event);
@@ -993,16 +1014,7 @@ class KeyGloo
         }
 
         void frame_handler() {
-            if (host_ctx) {
-                detect_and_update_em_active();
-                float wx = 0.0f;
-                float wy = 0.0f;
-                SDL_GetMouseState(&wx, &wy);
-                update_em_host_cursor(wx, wy);
-                if (em_active) {
-                    step_em_closed_loop();
-                }
-            }
+            mouse_frame();
             if (vars.dncntr) { // if there is a pending...
                 vars.dncntr--;
                 if (vars.dncntr == 0) {

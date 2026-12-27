@@ -13,10 +13,14 @@ class CaptureTests(unittest.TestCase):
         rows += [f"C0{i//2}{'XY'[i%2]} " + "00FF" * 8 for i in range(18)]
         rows += ["]", "", "", ""]
         rows = [row.ljust(40) for row in rows]
-        validate("switches", rows, 3)
+        # A constant read leaves the second byte blank.
+        rows[2] = rows[2][:5] + "31  " + rows[2][9:]
+        for platform in (1, 3):
+            validate("switches", rows, platform)
         rows[19] = rows[19][:33].ljust(40)
-        with self.assertRaises(ValueError):
-            validate("switches", rows, 3)
+        for platform in (1, 3):
+            with self.assertRaises(ValueError):
+                validate("switches", rows, platform)
 
     def test_slot_tables(self):
         for name, modes, header in [

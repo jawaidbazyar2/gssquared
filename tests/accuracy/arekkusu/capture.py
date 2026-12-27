@@ -15,7 +15,7 @@ def capture(ctx, *, vidmodes=False):
 
     name = "switches" if vidmodes else ctx.manifest["id"]
     key, entry = PROGRAMS[name]
-    wide = ctx.platform != 3 and name in ("slotrom", "intc8rom")
+    wide = ctx.platform in (5, 6) and name in ("slotrom", "intc8rom")
     mode = VIDEO_MODE_TEXT80 if wide else VIDEO_MODE_TEXT40
     with program(ctx, key, name.upper(), vidmodes=vidmodes) as c:
         def terminal():
@@ -34,7 +34,7 @@ def capture(ctx, *, vidmodes=False):
 
 def validate(name, rows, platform):
     """Require the complete table layout, leaving all sampled values ungraded."""
-    gs = platform != 3
+    gs = platform in (5, 6)
     width = 80 if gs and name in ("slotrom", "intc8rom") else 40
     if len(rows) != 24 or any(len(row) != width for row in rows):
         raise ValueError("incomplete text page")
