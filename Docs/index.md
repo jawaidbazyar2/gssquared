@@ -44,7 +44,7 @@
 
 * [Using the Debugger](UsingTheDebugger.md) — single-step video and raster breakpoints
 
-* [Python client](gs2debug.md) and [debug protocol](DebugProtocol.md) — control the mouse, capture video frames and save floppies
+* [Python client](gs2debug.md) and [debug protocol](DebugProtocol.md) — control the mouse, capture video frames and stopped scanner rasters, and save floppies
 
 ## Cards
 

@@ -83,6 +83,7 @@ class DiskII_WOZ_Controller : public StorageDevice {
 
     // controller data register
     uint8_t data_register = 0;
+    uint64_t last_access_vid = 0;
     // LSS QA-hold sub-state: tracks whether we are in the first or second
     // bit-cell after bit 7 of data_register went high.  Mirrors OpenEmulator's
     // `sequencerState` in the SEQUENCER_READSHIFT case. This is a helper to fast-forward lss state.
@@ -204,18 +205,34 @@ public:
     }
 
     void fast_forward() {
+        const uint64_t now = clock->get_vid_cycles();
+        const uint64_t elapsed = now - last_access_vid;
+        last_access_vid = now;
         if (!motor_on) {
             // Motor off: the LSS state machine is stopped.
             return;
         }
 
-        uint64_t now     = clock->get_cycles();
-
         // this updates the sim and tells us how many bits to update through the LSS.
         uint64_t bits_to_sim = drives[diskii_select].fast_forward(diskii_q7);
 
+        if (!diskii_q7 && diskii_q6) {
+            // READLOAD shifts the drive's write-protect input at the sequencer
+            // clock (two steps per 1 MHz cycle), even between disk bit cells.
+            // Four cycles replace all eight bits of the previous latch.
+            if (elapsed) {
+                const unsigned shifts = elapsed >= 4 ? 8 : unsigned(elapsed * 2);
+                const unsigned fill = drives[diskii_select].get_write_protect() ? 0xff00 : 0;
+                data_register = static_cast<uint8_t>((fill | data_register) >> shifts);
+                sequencer_state = false;
+            }
+            for (uint64_t i = 0; i < bits_to_sim; ++i)
+                drives[diskii_select].read_pulse();
+            return;
+        }
+
         for (uint64_t i = 0; i < bits_to_sim; i++) {
-            if (diskii_q7 == 0 && diskii_q6 == 0) {
+            if (!diskii_q7) {
                 // READSHIFT (mirrors OpenEmulator's
                 // AppleDiskIIInterfaceCard::updateSequencer SEQUENCER_READSHIFT
                 // case): while QA (bit 7) is 0, shift incoming RP bits left
@@ -234,16 +251,7 @@ public:
                 } else {
                     data_register = (data_register << 1) | bit;
                 }
-            } else if (diskii_q7 == 0 && diskii_q6 == 1) {
-                // READLOAD (SEQUENCER_READLOAD): the LSS executes SR every step,
-                // shifting the write-protect sense bit right into bit 7 of the
-                // data register.  Repeated reads while LOAD is held therefore
-                // saturate the register (FF for WP=1, 00 for WP=0).
-                drives[diskii_select].read_pulse(); // advance but discard.
-                uint8_t wp = drives[diskii_select].get_write_protect() & 1;
-                data_register = (data_register >> 1) | (wp << 7);
-                sequencer_state = false;
-            } else if (diskii_q7 == 1) {
+            } else {
                 // WRITESHIFT / WRITELOAD: per OE both Q6 sub-modes behave
                 // identically — shift QA (bit 7) of data_register out to disk,
                 // then shift data_register left.  The actual CPU-initiated load
@@ -302,10 +310,6 @@ public:
         fast_forward();
 
         decode(reg);
-
-        // Per-bit-cell write (and WP shift) handling is now entirely inside
-        // fast_forward(); reads of $C0EC no longer need an explicit
-        // "trigger write" hook here.
 
         if ((reg & 0x01) == 0) {
             return data_register;

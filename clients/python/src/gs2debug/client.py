@@ -27,6 +27,9 @@ from .types import (
     BP_LIST,
     BP_SET,
     CONTINUE,
+    DEVICE_ID_ENSONIQ,
+    DEVICE_ID_MOUSE,
+    E_INTERNAL,
     ERROR,
     EVENT,
     EVT_RUN_STATE,
@@ -67,6 +70,8 @@ from .types import (
     VIDEO_MODE_CURRENT,
     VIDEO_PAGE_CURRENT,
     VIDEO_PNG,
+    GET_SCANNER,
+    SET_SCANNER,
     VIDEO_TEXT,
     WRITEMEM,
 )
@@ -83,6 +88,13 @@ class HelloInfo:
 class StatusInfo:
     execution_mode: int
     platform_id: int
+
+
+@dataclass(frozen=True)
+class ScannerInfo:
+    enabled: bool
+    available: bool
+    dimming: bool
 
 
 @dataclass(frozen=True)
@@ -330,17 +342,32 @@ class Client:
         if reply:
             raise ProtocolError(0, f"SET_REGS reply not empty ({len(reply)} bytes)")
 
+    def _state_request(self, op: int, device_id: int, blob: bytes = b"") -> bytes:
+        try:
+            return self.request(op, struct.pack("<I", device_id) + blob)
+        except ProtocolError as exc:
+            # Pre-1.1 IDs. Only a rejected lookup is safe to retry for writes.
+            if exc.code != E_INTERNAL or exc.message != "unknown device":
+                raise
+            if device_id == DEVICE_ID_MOUSE:
+                legacy_id = 17
+            elif op == STATE_GET and device_id == DEVICE_ID_ENSONIQ:
+                legacy_id = 22
+            else:
+                raise
+        return self.request(op, struct.pack("<I", legacy_id) + blob)
+
     def state_get(self, device_id: int) -> bytes:
         """STATE_GET: device snapshot blob for ``device_id`` (DEVICE_ID_*)."""
         if not self._handshaked:
             raise RuntimeError("hello() required before state_get()")
-        return self.request(STATE_GET, struct.pack("<I", device_id))
+        return self._state_request(STATE_GET, device_id)
 
     def state_set(self, device_id: int, blob: bytes) -> bytes:
         """STATE_SET: apply device-specific blob for ``device_id`` (DEVICE_ID_*)."""
         if not self._handshaked:
             raise RuntimeError("hello() required before state_set()")
-        return self.request(STATE_SET, struct.pack("<I", device_id) + blob)
+        return self._state_request(STATE_SET, device_id, blob)
 
     def bp_set(
         self,
@@ -600,6 +627,30 @@ class Client:
             raise ProtocolError(0, f"UNMOUNT reply length {len(reply)}, expected 4")
         (status,) = struct.unpack("<I", reply)
         return status
+
+    def _scanner(self, command: int, payload: bytes) -> ScannerInfo:
+        if not self._handshaked:
+            raise RuntimeError("hello() required before scanner commands")
+        data = self.request(command, payload)
+        if len(data) != 12:
+            raise ProtocolError(0, "invalid scanner reply length")
+        values = struct.unpack("<III", data)
+        if any(v > 1 for v in values):
+            raise ProtocolError(0, "invalid scanner flags")
+        return ScannerInfo(*(bool(v) for v in values))
+
+    def get_scanner(self) -> ScannerInfo:
+        """Query the debugger's Apple video scanner preference and availability."""
+        return self._scanner(GET_SCANNER, b"")
+
+    def set_scanner(self, enabled: bool, *, dimming: bool | None = None) -> ScannerInfo:
+        """Set the stopped raster view. Omit dimming to preserve its setting."""
+        if not isinstance(enabled, bool) or (dimming is not None and not isinstance(dimming, bool)):
+            raise TypeError("scanner flags must be booleans")
+        payload = struct.pack("<I", enabled)
+        if dimming is not None:
+            payload += struct.pack("<I", dimming)
+        return self._scanner(SET_SCANNER, payload)
 
     def video_png(self) -> bytes:
         """Return the last rendered primary guest frame as a PNG."""

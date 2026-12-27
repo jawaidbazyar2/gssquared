@@ -1,5 +1,6 @@
 #pragma once
 #include <deque>
+#include <initializer_list>
 #include "mbus/KeyboardState.hpp"
 #include "util/KeyboardEvents.hpp"
 #include "ADB_ASCII.hpp"
@@ -32,6 +33,34 @@ class ADB_Keyboard : public ADB_Device
     std::array<unsigned, 128> owners{};
     KeyboardState state;
     std::bitset<128> reported;
+    const bool locking_caps;
+    std::bitset<128> rescan;
+
+    bool pending_input() const override { return !keyqueue.empty(); }
+    void discard_input() override { keyqueue.clear(); }
+    ADB_Register report(uint8_t reg) override {
+        if (reg == 0) {
+            // Sync clears the MCU modifier state, resets the bus, then
+            // flushes the keyboard. Re-sample switches still closed on
+            // the first poll, ahead of any new key presses.
+            if (rescan.any()) {
+                for (auto code : {ADB_CONTROL, ADB_LEFT_SHIFT, ADB_COMMAND, ADB_OPTION, ADB_CAPS_LOCK})
+                    if (rescan[code])
+                        keyqueue.push_front({uint8_t(code), KEY_STATUS_DOWN, state.onscreen[code]});
+                rescan.reset();
+            }
+            return talk(3, 0);
+        }
+        if (reg == 2) {
+            const auto held = state.physical | state.onscreen;
+            // Active-low Command and Option at power-up, sampled by the IIgs.
+            uint8_t modifiers = 0xFF;
+            if (held[ADB_COMMAND]) modifiers &= ~1;
+            if (held[ADB_OPTION]) modifiers &= ~2;
+            return {2, {modifiers, 0xFF}};
+        }
+        return {};
+    }
 
     bool transition(uint8_t code, bool down, bool onscreen) {
         auto &held = onscreen ? state.onscreen : state.physical;
@@ -39,6 +68,12 @@ class ADB_Keyboard : public ADB_Device
         held[code] = down;
         if (!onscreen && !down) state.translated[code] = {};
         if ((onscreen ? state.physical : state.onscreen)[code]) return false;
+        // The ROM expects a mechanically locking key. SDL and the OSK
+        // supply momentary presses, so alternate make and break on release.
+        if (locking_caps && code == ADB_CAPS_LOCK) {
+            if (down) return true;
+            down = !reported[code];
+        }
         // A guest can disable auto-poll indefinitely. Reserve room for releases
         // so an unread queue cannot grow forever or strand a reported down.
         if (down) {
@@ -48,6 +83,7 @@ class ADB_Keyboard : public ADB_Device
             if (!reported[code]) return false;
             reported.reset(code);
         }
+        rescan.reset(code);
         keyqueue.push_back({code, down ? KEY_STATUS_DOWN : KEY_STATUS_UP, onscreen});
         return true;
     }
@@ -289,12 +325,39 @@ class ADB_Keyboard : public ADB_Device
 
     public:
     uint8_t language = 0;
+
+    void wire_reset() override {
+        ADBEndpoint::wire_reset();
+        rescan = reported;
+    }
+
+    // Queue a complete synthetic gesture without changing physical or OSK
+    // ownership. Reserve the entire gesture plus outstanding key releases.
+    bool tap(uint8_t code, std::initializer_list<uint8_t> modifiers = {}) {
+        const auto held = state.physical | state.onscreen;
+        if (held[code] || keyqueue.size() + reported.count() + 2 * (1 + modifiers.size()) > 256)
+            return false;
+        for (auto mod : modifiers)
+            if (!held[mod]) keyqueue.push_back({mod, KEY_STATUS_DOWN, false});
+        keyqueue.push_back({code, KEY_STATUS_DOWN, false});
+        keyqueue.push_back({code, KEY_STATUS_UP, false});
+        for (auto it = modifiers.end(); it != modifiers.begin();) {
+            auto mod = *--it;
+            if (!held[mod]) keyqueue.push_back({mod, KEY_STATUS_UP, false});
+        }
+        return true;
+    }
+
+    bool ready_for_paste() const {
+        return keyqueue.empty() && state.physical.none() && state.onscreen.none();
+    }
+
     KeyboardState snapshot() const { return state; }
     void record(uint8_t code, uint8_t byte, adb_mod_key_t mods) {
         if (state.physical[code]) state.translated[code] = {byte, mods};
     }
 
-    ADB_Keyboard(uint8_t id = 0x02) : ADB_Device(id) {
+    ADB_Keyboard(uint8_t id = 0x02, bool locking_caps = false) : ADB_Device(id), locking_caps(locking_caps) {
         pressed.fill(0xff);
         // Unspecified aggregate entries default to zero, which means A on ADB.
         for (int scan = SDL_SCANCODE_RGUI + 1; scan < SDL_SCANCODE_COUNT; ++scan)
@@ -318,6 +381,9 @@ class ADB_Keyboard : public ADB_Device
             * Bit 12: Reserved, must be 0.
             * Bit 11-8: Device address.
             * Bit 7-0: Device handler. */
+        sdl_to_adb_key_map[SDL_SCANCODE_NUMLOCKCLEAR] = ADB_KEYPAD_CLEAR;
+        sdl_to_adb_key_map[SDL_SCANCODE_KP_CLEAR] = ADB_KEYPAD_CLEAR;
+        sdl_to_adb_key_map[SDL_SCANCODE_CLEAR] = ADB_KEYPAD_CLEAR;
         sdl_to_adb_key_map[KEY_RESET&(SDL_SCANCODE_COUNT-1)] = ADB_POWER;
         // ISO <> key (HID 0x64). Distinct from GRAVE (pos 1,1 → @/# on French).
         sdl_to_adb_key_map[SDL_SCANCODE_NONUSBACKSLASH] = ADB_ISO_102;

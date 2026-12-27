@@ -183,6 +183,8 @@ are informational and do not impose a release gate.
 ## Screenshot evidence
 
 Rebuild GSSquared with `VIDEO_PNG` support before running guest tests.
+II Plus VPR, VIDSYNC and VIDMODES also use `GET_SCANNER` and `SET_SCANNER`
+for undimmed raster captures at instruction stops.
 Find each image under the results directory using the path printed by the
 runner or stored in the case’s `screenshots` list. For example, a ROM 01
 MemState result lives at
@@ -232,7 +234,7 @@ tests/performance/cpuperftest/run-cpu-tests
 | --- | --- |
 | [IWMTest](accuracy/iwmtest/README.md) | 67 ROM 01 checks, live collection and historical import |
 | [Arekkusu MemState](accuracy/arekkusu/memstate/README.md) | MEMSTATE on IIe Enhanced and IIgs ROM 01 and 03, plus MUSTBE0, SHADOW and BANKMAP on both IIgs profiles and four informational programs on all three machines |
-| [Arekkusu VidModes](accuracy/arekkusu/vidmodes/README.md) | BEAMPOS on all three machines, IRQTEST on IIgs ROM 01 and 03, and five informational captures per machine |
+| [Arekkusu VidModes](accuracy/arekkusu/vidmodes/README.md) | SWITCHES, VIDMODES and VIDSYNC on II Plus, IIe Enhanced and IIgs ROM 01 and 03. The II Plus also runs CALIBRATE VPR. The IIe and IIgs also run BEAMPOS, FLASHHZ and LANGSEL. IRQTEST runs on both IIgs ROMs. |
 | [IWM probes](accuracy/iwmprobe/README.md) | Read and write diagnostics for IIgs hardware comparisons |
 | [ADB guest test](accuracy/adbtest/Makefile) | Build with `make -C tests/accuracy/adbtest SYSTEM=/path/to/system.dsk` using a disk with PRODOS and BASIC.SYSTEM |
 | [Issue 125](system/issue125/README.md) | Finder polling and ADB shift reproduction |
