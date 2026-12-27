@@ -148,3 +148,33 @@ init_diskii {
 
 Some of the softswitches are controller level. Some are drive level. 
 
+## Write-protect timing check
+
+With Q7 low and Q6 high, the Disk II sequencer shifts the selected drive's
+write-protect signal into bit 7. The sequencer runs twice per 1 MHz cycle.
+After four cycles the entire register should read $00 for writable media or
+$FF for protected media, regardless of disk rotation. See the
+[Apple Disk II maintenance manual, interface card logic](https://quartdepomme.fr/quartdepomme/Hardware_maintenance/Pages/5_1_4_Drives_for_Apple_II_files/Disk%20Drive%20II%20Maintenance.pdf#page=44).
+
+To exercise both polarities on a slot 6 Disk II, use disposable media.
+The following 6502 loop seeds the controller latch with the opposite
+polarity and reads it four cycles later. The loop takes 20 cycles per
+iteration so the sample moves relative to the disk bit cells.
+
+```asm
+        sei
+        lda $c0e9       ; motor on
+        lda $c0ea       ; drive 1, writable
+        lda $c0ee       ; read mode
+        ldx #0
+loop    lda #$ff
+        sta $c0ed       ; Q6 high
+        lda $c0ee       ; sample write protection
+        sta $0900,x
+        inx
+        bne loop
+done    jmp done
+```
+
+Check that all 256 bytes at $0900–$09FF are $00. Repeat with $C0EB
+(drive 2, protected) and a seed of $00. All 256 bytes should be $FF.

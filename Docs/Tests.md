@@ -87,7 +87,7 @@ See [Floppy regression tests](FloppyTests.md) for disk timing, write verificatio
 | [mb-audit](https://github.com/tomcw/mb-audit) | IIe | ✅ | Tom Charlesworth amazing Mockingboard Test |
 | Built-in Diag | IIe | ✅ | Passes |
 | ROM 01 Built-in Diag | IIgs | ✅ | Passes |
-| ROM 03 Built-in Diag | IIgs | ❌ | Fails due to missing ADB Sticky Keys |
+| ROM 03 Built-in Diag | IIgs | ✅ | Passes with ADB firmware emulation |
 | 6502_65C02_functional_tests | II+, IIe, IIe Enh | ✅ | 100% pass |
 | [snes-tests](https://github.com/gilyon/snes-tests) | IIgs | ✅ | A pretty good SNES emulation community 65816 test |
 | cycletest | IIe, IIgs | ✅ | I wrote this test, it passes 100% but it missed a few instructions, needs an update |
