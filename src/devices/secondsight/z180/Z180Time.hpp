@@ -26,6 +26,14 @@
 #include <functional>
 #include <cmath>
 
+// An oscillator rate in Hz with its period in attoseconds, truncated once.
+// Conversions use the stored period instead of a division for each call.
+struct Z180Rate {
+    uint32_t hz = 0;
+    uint64_t period = 0;
+    Z180Rate(uint32_t hz = 0) : hz(hz), period(hz ? 1'000'000'000'000'000'000ULL / hz : 0) {}
+};
+
 // A value containing an emulated instant or duration. Arithmetic returns new
 // values; it neither advances a device nor schedules a host-thread callback.
 class Z180Time {
@@ -40,8 +48,10 @@ public:
     }
     // Split whole seconds before multiplying a truncated tick period; this
     // keeps oscillator rounding independent of the caller execution batch size.
-    static Z180Time from_ticks(uint64_t ticks, uint32_t rate) {
-        return rate ? Z180Time(ticks / rate, (ticks % rate) * (units_per_second / rate)) : never;
+    static Z180Time from_ticks(uint64_t ticks, Z180Rate rate) {
+        if (!rate.hz) return never;
+        if (ticks < rate.hz) return normalized(0, ticks * rate.period);
+        return normalized(ticks / rate.hz, (ticks % rate.hz) * rate.period);
     }
     // Convert changed binary64 deadlines exactly; this is not a per-cycle path.
     static Z180Time from_seconds(double seconds) {
@@ -59,14 +69,12 @@ public:
         return from_raw((product >> shift) + ((product & (((unsigned __int128)1 << shift) - 1)) != 0));
     }
     // Round a deadline forward to a clock edge so an access cannot happen early.
-    uint64_t ceil_ticks(uint32_t rate) const {
-        uint64_t const period = units_per_second / rate;
-        return uint64_t(seconds()) * rate + (uint64_t(attoseconds()) + period - 1) / period;
+    uint64_t ceil_ticks(Z180Rate rate) const {
+        return uint64_t(seconds()) * rate.hz + (uint64_t(attoseconds()) + rate.period - 1) / rate.period;
     }
     // Count only complete periods when converting elapsed time to a clock budget.
-    uint64_t floor_ticks(uint64_t rate) const {
-        uint64_t const period = units_per_second / rate;
-        return uint64_t(seconds()) * rate + uint64_t(attoseconds()) / period;
+    uint64_t floor_ticks(Z180Rate rate) const {
+        return uint64_t(seconds()) * rate.hz + uint64_t(attoseconds()) / rate.period;
     }
     // Return the period of rate clocks per second; zero rate yields never.
     static Z180Time from_hz(uint32_t rate) { return from_ticks(1, rate); }

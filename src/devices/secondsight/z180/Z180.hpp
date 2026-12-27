@@ -267,8 +267,7 @@ private:
     bool refill_budget(bool in_handler = false);
     Z180Time epoch_time;
     uint64_t epoch_half = 0;
-    uint32_t epoch_rate = 0;
-    uint64_t attoseconds_per_cycle = 0;
+    Z180Rate epoch_rate;
     Z180ASCI asci[2] = {Z180ASCI(0), Z180ASCI(1)};
     Z180CSIO csio;
     uint8_t cmr = 0, ccr = 0;

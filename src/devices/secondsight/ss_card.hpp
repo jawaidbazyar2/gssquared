@@ -241,7 +241,8 @@ private:
     bool rom_overlay = true, vga_half = false, linear = false, rgb = false, apple_irq = false;
     uint8_t bus_data = 0xff, host_output = 0;
     bool bus_valid = false;
-    uint64_t ticks_per_second;
+    // The Apple 14.31818 MHz clock.
+    Z180Rate ticks_per_second;
     uint64_t next_transfer_tick = 0;
     bool bus_request = false, ax_selected = false, ack_selected = false;
     uint8_t ax_nibble = 0;
@@ -268,8 +269,9 @@ private:
     [[gnu::always_inline]] inline bool transfer_fall(slot_bus_transfer_t &transfer, Z180Time sample, uint64_t fall, bool held);
     [[gnu::always_inline]] inline void service_card_deadlines(Z180Time now);
     [[gnu::always_inline]] inline Z180Time limit_card_deadline(Z180Time end);
-    uint32_t cpu_hz = EXTAL_HZ / 2;
-    // Periods at cpu_hz: one execution tick, one PHI and the copy /WR. Each
+    // Half-PHI edges per second: twice the PHI rate.
+    Z180Rate edge_rate{EXTAL_HZ};
+    // Periods at this rate: one execution tick, one PHI and the copy /WR. Each
     // copy uses them several times; converting each time costs divisions.
     Z180Time tick_period, phi_period, copy_write_period;
     void update_periods();
@@ -279,7 +281,6 @@ private:
     double event_seconds = -1;
     Z180Time event_time;
     uint64_t transfer_epoch_tick = UINT64_MAX;
-    uint64_t transfer_period = 0;
     Z180Time transfer_epoch_time;
 
     // Absolute board time = host reset epoch + elapsed processor time.
@@ -328,9 +329,6 @@ private:
     void advance_vga();
     // Convert absolute host ticks to card time using a retained whole-second epoch.
     Z180Time transfer_deadline(uint64_t ticks);
-    // True if execution passed this host input by at least one half-PHI.
-    // A smaller difference is the rounding needed to reach a CPU clock edge.
-    bool input_passed(uint64_t ticks);
     // Accept a new processor PHI rate hz and invalidate cached wait conversions.
     void clock_changed(uint32_t hz);
     // Post one worker entry: a plain transfer, or a time with an optional

@@ -2450,11 +2450,6 @@ uint32_t Z180::clock_hz() const {
 uint64_t Z180::clocks_to_cycles(uint64_t clocks) const {
     return clock_multiplier_enabled() ? clocks * 4 : (ccr & 0x80) ? clocks * 2 : clocks;
 }
-// Invalidate derived time after restoring counters or changing clock rate.
-
-// Derive elapsed time from the current oscillator epoch without accumulating
-// rounding error per instruction.
-
 // Convert execution ticks to an elapsed emulated duration. Ticks are half-PHI
 // in the cycle engine and whole PHI in the optional instruction engine.
 Z180Time Z180::cycles_to_time(uint64_t n) const { return Z180Time::from_ticks(n, clocks_to_cycles(extal_hz)); }
@@ -2471,7 +2466,6 @@ void Z180::prepare_deferred_clock_change() {
 void Z180::notify_clock_changed() {
     board_edge_at = UINT64_MAX;
     epoch_rate = clock_hz() * 2;
-    attoseconds_per_cycle = Z180Time::units_per_second / clocks_to_cycles(extal_hz);
     for (auto &a : asci)
         a.set_clock(clock_hz());
     csio.set_clock(clock_hz());
@@ -2483,7 +2477,7 @@ void Z180::notify_clock_changed() {
 // Reset CPU execution and peripheral clocks together; board-retained latches
 // and SRAM are owned by SSCard rather than this processor reset.
 void Z180::reset() {
-    Z180Time const now = epoch_rate ? time() : Z180Time::zero;
+    Z180Time const now = epoch_rate.hz ? time() : Z180Time::zero;
     reset_core();
     power_mode = 0;
     wake_remaining = 0;
@@ -2516,6 +2510,12 @@ bool Z180::refill_budget(bool in_handler) {
     instruction_fast = false;
     yield_requested = false;
     scheduler_in_handler = in_handler;
+    // Move the epoch by whole seconds, so time() needs no division. The
+    // period is truncated within each second, so the time stays the same.
+    if (uint64_t const seconds = (half_phi - epoch_half) / epoch_rate.hz) {
+        epoch_time = epoch_time + Z180Time(int64_t(seconds));
+        epoch_half += seconds * epoch_rate.hz;
+    }
     uint64_t limit = scheduler();
     scheduler_in_handler = false;
     if (limit <= half_phi) {

@@ -86,11 +86,9 @@ struct SSCard::Worker {
         // A write whose only possible answer is its RDY hold: the result goes
         // to held_ticks, then held_sequence, since the host may not wait for it.
         bool conditional;
+        // False for a host time without an access.
+        bool transfers() const { return plain || access || conditional; }
     };
-    // Transfers present pins at PH0 high; stop-only entries name their stop tick.
-    static uint64_t input_time(Entry const &entry) {
-        return entry.plain || entry.access || entry.conditional ? slot_high(entry.transfer.ticks) : entry.ticks;
-    }
     // A bounded single-producer, single-consumer ring: the host thread alone
     // writes entries and posted, the card thread alone advances consumed and
     // completed. Release/acquire on the counters hands over the entries, the
@@ -147,10 +145,6 @@ static inline void cpu_relax() {
 SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattice_map, bool int0_pullup)
     : capture(lattice_map), host_lattice_map(lattice_map), int0_pullup(int0_pullup), ticks_per_second(rate) {
     // image supplies exactly ROM_SIZE bytes; rate is host ticks per second.
-    // Keep a truncated integer tick period, matching Z180Time::from_ticks.
-    // Zero rate is handled as an unreachable deadline by transfer_deadline().
-    if (uint32_t(rate))
-        transfer_period = Z180Time::units_per_second / uint32_t(rate);
     std::memcpy(rom.data(), image, rom.size());
     // SD7:0 is this bus; SD15:8 is open. Oak's scan-test convention borrows
     // the byte already retained by every CPU access, including direct reads.
@@ -281,6 +275,14 @@ void SSCard::stream_entries() {
     bool active = false, started = false, high = false, held = false;
     bool stopping = false, returning = false;
     uint64_t fall = 0, first = 0;
+    // Card times of the active entry: its PH0 rise and fall, or for a host
+    // time alone the stop, in both.
+    Z180Time rise, sample;
+    auto expect_fall = [&](uint64_t ticks) {
+        fall = ticks;
+        sample = transfer_deadline(ticks);
+        rise = entry.transfers() ? transfer_deadline(slot_high(ticks)) : sample;
+    };
 
     // Rendering may take the current scan at a scheduler edge, including an
     // idle edge. Release/acquire transfers Oak ownership; the host never waits
@@ -346,7 +348,7 @@ void SSCard::stream_entries() {
             }
             if (returning) {
                 auto end = std::min({now + cpu->phi_time(16), vga_deadline(vga.next_event()), copy_wake()});
-                return cpu->half_cycles() + std::max<uint64_t>(1, (end - now).ceil_ticks(cpu_hz * 2));
+                return cpu->half_cycles() + std::max<uint64_t>(1, (end - now).ceil_ticks(edge_rate));
             }
 
             present();
@@ -358,9 +360,12 @@ void SSCard::stream_entries() {
 
             if (!active && w.next != posted) {
                 entry = w.ring[w.next % Worker::RING_SIZE];
-                const uint64_t input = Worker::input_time(entry);
-                w.known = std::max(w.known, input);
-                if (input_passed(input))
+                expect_fall(first = entry.ticks);
+                w.known = std::max(w.known, entry.transfers() ? slot_high(first) : first);
+                // An exact run rounds to the first half-PHI at or after a pin
+                // edge. A soft retirement may pass that edge while still in
+                // the same whole host tick.
+                if (now >= rise + tick_period)
                     throw std::runtime_error("Second Sight: streamed transfer high already passed");
 
                 // The copied entry no longer needs its ring slot. Return
@@ -369,14 +374,11 @@ void SSCard::stream_entries() {
                     w.consumed.store(w.next + 1, std::memory_order_release);
                 active = true;
                 started = high = held = false;
-                fall = first = entry.transfer.ticks;
             }
             // An active entry supplies its full bus cycle, including the
             // repeated falls of a hold. The ordinary grant also rounds to
             // the first half-PHI at its deadline; that is not run-ahead.
-            if (active && (entry.plain || entry.access || entry.conditional)) {
-                const auto rise = transfer_deadline(slot_high(fall));
-                const auto sample = transfer_deadline(fall);
+            if (active && entry.transfers()) {
                 if (!high && now >= rise) {
                     transfer_rise(entry.transfer, now, rise, started, high);
                 }
@@ -405,10 +407,10 @@ void SSCard::stream_entries() {
                     }
                     if (!held) { held = true; ++stalls; }
                     w.horizon.store(fall, std::memory_order_release);
-                    fall = slot_bus_next_fall(fall);
+                    expect_fall(slot_bus_next_fall(fall));
                     high = false;
                 }
-            } else if (active && now >= transfer_deadline(entry.ticks)) {
+            } else if (active && now >= sample) {
                 ++w.next;
                 active = false;
                 advance_vga();
@@ -418,21 +420,15 @@ void SSCard::stream_entries() {
                 continue;
             }
 
-            auto end = transfer_deadline(w.known);
-
-            if (active) {
-                // RDY retains this same transfer; its later PH0 edges are
-                // known even while the host is held (Apple IIgs Technical Note 68 Fig.2).
-                end = entry.plain || entry.access || entry.conditional
-                    ? transfer_deadline(high ? fall : slot_high(fall))
-                    : transfer_deadline(entry.ticks);
-            }
+            // RDY retains this same transfer; its later PH0 edges are
+            // known even while the host is held (Apple IIgs Technical Note 68 Fig.2).
+            auto end = !active ? transfer_deadline(w.known) : high ? sample : rise;
             if (end <= now) {
                 park();
                 continue;
             }
             end = limit_card_deadline(end);
-            return cpu->half_cycles() + (end - now).ceil_ticks(cpu_hz * 2);
+            return cpu->half_cycles() + (end - now).ceil_ticks(edge_rate);
         }
     };
 
@@ -619,7 +615,7 @@ bool SSCard::begin_presentation(uint64_t ticks, bool exact) {
     // A slow card cannot leave a monitor arbitrarily far behind. This bound
     // is a presentation policy, not a change to either emulated oscillator.
     if (ticks > worker->presentation_ticks &&
-        ticks - worker->presentation_ticks > ticks_per_second / 60) {
+        ticks - worker->presentation_ticks > ticks_per_second.hz / 60) {
         end_presentation();
         catch_up(ticks);
     }
@@ -759,7 +755,7 @@ void SSCard::reset(uint64_t ticks, bool power_on) {
     cpu->set_input(Z180::Input::DREQ0, true);
     update_direct_reads();
     host_epoch = Z180Time::from_ticks(ticks, ticks_per_second) - cpu->time();
-    cpu_hz = cpu->clock_hz();
+    edge_rate = cpu->clock_hz() * 2;
     update_periods();
     vga.reset();
     vga.output_divider_w(rgb);
@@ -777,7 +773,7 @@ void SSCard::reset(uint64_t ticks, bool power_on) {
 // lengths and yield so the card can convert deadlines at that rate.
 // Zilog UM0050 pp. 34-41 describe the clock multiplier and divider.
 void SSCard::clock_changed(uint32_t hz) {
-    cpu_hz = hz;
+    edge_rate = hz * 2;
     wait_seconds[0] = wait_seconds[1] = -1;
     if (cpu) {
         update_periods();
@@ -814,7 +810,7 @@ bool SSCard::schedule_copy_edge(Z180Time at, Z180Time now) {
     if (at <= now)
         return false;
     copy_cpu_edge = at;
-    return cpu->schedule_board_edge(cpu->half_cycles() + (at - now).ceil_ticks(cpu_hz * 2));
+    return cpu->schedule_board_edge(cpu->half_cycles() + (at - now).ceil_ticks(edge_rate));
 }
 
 // Bridge the VGA raster clock to integer CPU time. Cache by the exact double
@@ -839,7 +835,7 @@ void SSCard::advance_vga() {
 Z180Time SSCard::transfer_deadline(uint64_t ticks) {
     // Retain from_ticks' whole-second boundary and truncated tick period.
     // Consecutive captured bytes normally share this host-clock second.
-    const uint32_t rate = ticks_per_second;
+    const uint32_t rate = ticks_per_second.hz;
     if (!rate)
         return Z180Time::never;
     if (ticks < transfer_epoch_tick || ticks - transfer_epoch_tick >= rate) {
@@ -847,7 +843,7 @@ Z180Time SSCard::transfer_deadline(uint64_t ticks) {
         transfer_epoch_tick = seconds * rate;
         transfer_epoch_time = Z180Time(seconds);
     }
-    return transfer_epoch_time + Z180Time(0, (ticks - transfer_epoch_tick) * transfer_period);
+    return transfer_epoch_time + Z180Time::from_ticks(ticks - transfer_epoch_tick, ticks_per_second);
 }
 
 // U17 copy controller edges. See UM0050 pp. 28-30 for BUSREQ/BUSACK.
@@ -1180,12 +1176,6 @@ inline bool SSCard::transfer_fall(slot_bus_transfer_t &transfer, Z180Time sample
         publish_event_state(fall);
     }
     return ready;
-}
-
-bool SSCard::input_passed(uint64_t ticks) {
-    // Exact runs round to the first half-PHI at or after a pin edge. A soft
-    // retirement may pass that edge while still in the same whole host tick.
-    return card_time() >= transfer_deadline(ticks) + cpu->cycles_to_time(1);
 }
 
 // Advance the host only through time with all earlier release/output edges resolved.
