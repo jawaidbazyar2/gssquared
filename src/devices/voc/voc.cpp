@@ -461,7 +461,9 @@ void init_voc(computer_t *computer, SlotType_t slot) {
     vs->register_card_picture(1, "GSSquared - Video Overlay Card",
         [d, computer](bool force_full_frame) -> bool {
             bool ret = voc_frame(d, force_full_frame);
-            if (ret && !force_full_frame && computer->clock && computer->clock->get_video_scanner()) {
+            // On an extra output the Apple window still draws from the scan.
+            if (ret && !force_full_frame && computer->video_system->active_compose_output()->primary
+                && computer->clock && computer->clock->get_video_scanner()) {
                 computer->clock->get_video_scanner()->get_frame_scan()->clear();
             }
             return ret;
