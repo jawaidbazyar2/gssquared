@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <functional>
 #include <vector>
+#include "display/CardMonitorRaster.hpp"
 #include "bt481.hpp"
 #include "ss_eeprom.hpp"
 
@@ -118,7 +119,6 @@ struct ss_video_frame_t {
 // the board supplies absolute time before accessing these devices.
 class OTI087 {
 public:
-    static constexpr int MAX_FRAME_DIMENSION = 4096;
     static constexpr uint32_t VRAM_SIZE = 0x100000;
     // Allocate one MiB of VRAM and initialize deterministic power-up state.
     OTI087();
@@ -214,9 +214,18 @@ public:
     void render(ss_video_buffer_t surface, ss_video_rect_t clip);
     // Draw all rows with the display-address changes recorded for this frame.
     void render_frame(ss_video_buffer_t surface);
-    // Copy changed rows to caller-owned SDL texture; true means upload succeeded.
-    // An optional monitor scan receives completed pixels, never chip state.
-    bool upload_frame(SDL_Texture *texture, bool full = false, class SecondSightCrt *crt = nullptr);
+    // The completed picture of the present raster, timing.width x timing.height
+    // opaque pixels: the rows that changed since frame_taken(), bottom < top for
+    // none, and the border color before each write of this frame if it varies.
+    // The pointers stay good until the next call.
+    struct frame_t {
+        const uint32_t *pixels;
+        int top, bottom;
+        const std::vector<CardMonitorRaster::BorderChange> *border_changes;
+    };
+    frame_t completed_frame();
+    // The monitor has the changed rows. Without this they stay pending.
+    void frame_taken() { present_top = 0; present_bottom = -1; }
     // Read-only interlace flag for host field presentation (Oak $14 bit 7).
     bool display_interlaced() const { return get_interlace_mode(); }
 
@@ -438,7 +447,7 @@ private:
     uint8_t packed_command = 0;
     bool packed_valid = false, packed_asleep = false;
     int present_top = 0, present_bottom = -1;
-    int present_width = 0, present_height = 0;
+    std::vector<CardMonitorRaster::BorderChange> border_changes;
 
     // Return whether Oak setup/enable bits permit VGA register and memory access (databook pp. 29-30).
     bool enabled() const;

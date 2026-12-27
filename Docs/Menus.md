@@ -156,10 +156,6 @@ Drive seek/activity sounds play in stereo (drive 1 toward the left, drive 2 towa
       * VGA CRT
       * VGA LCD
       * AppleColor RGB
-    * View
-      * IIgs monitor
-      * Second Sight monitor
-      * Both
 
 **HUD → Stats** toggles the small performance/stats overlay (off by default).  
 **HUD → Drives** toggles the drive-activity strip at the bottom of the screen (on by default).  
@@ -179,7 +175,7 @@ Both are useful when recording video and you want a clean picture. Preferences a
 
 **Second Sight → Monitor → VGA CRT / VGA LCD / AppleColor RGB** selects the monitor attached to **Second Sight (with Z180)**. AppleColor RGB is the default. VGA LCD is a current LCD monitor on the VGA cable; the web build shows it only with a hardware GPU. The ROM reads the monitor sense at each card mode change. A change of cable takes effect at the next card mode change; **Machine → Restart** shows it at once.
 
-**Second Sight → View → IIgs monitor / Second Sight monitor / Both** selects the main-window picture or shows both independent outputs. Native builds use a separate card window for both; the browser shows them side by side. **F11** cycles the three choices. Both is the default. On a IIe the first choice is **IIe monitor**. The menu shows only when the machine has Second Sight (with Z180), and the choices are remembered in app settings. See [Second Sight](Cards_SecondSight.md).
+The **Second Sight** menu shows only when the machine has Second Sight (with Z180), and the choice is remembered in app settings. See [Second Sight](Cards_SecondSight.md).
 
 Hover speed and display widgets appear automatically when the mouse is over the window and is not captured. There is no Hover Enable menu item. See [On-Screen Display](OSD.md).
 

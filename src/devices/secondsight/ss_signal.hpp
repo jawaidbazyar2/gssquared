@@ -1,11 +1,11 @@
 /*
  * The Second Sight card's signal at its monitor connector, from the registers
- * of its Oak OTI-087X and Bt481. ss_monitor.hpp has the monitors that show it.
+ * of its Oak OTI-087X and Bt481. CardMonitorModels.hpp has the monitors that show it.
  */
 #pragma once
 
 #include "oti087.hpp"
-#include "ss_monitor.hpp"
+#include "display/CardMonitorModels.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -33,7 +33,7 @@ inline bool sync_present(const OTI087 &video) {
         crtc.vert_retrace_start < crtc.vert_total + 2 && hsync_length(video) && vsync_length(video);
 }
 
-inline ss_monitor::Blanking blanking(const OTI087 &video) {
+inline card_monitor::Blanking blanking(const OTI087 &video) {
     const auto &timing = video.display_timing();
     const int rows = timing.height / (video.crtc_state().vert_disp_end + 1);
     return {int(video.horizontal_blank_first() * timing.total_width / timing.line_characters) % timing.total_width,
@@ -80,9 +80,9 @@ inline bool iigs_screen(const OTI087 &video) {
 }
 
 // Read the signal from the present Oak state.
-inline ss_monitor::Signal read(const OTI087 &video) {
+inline card_monitor::Signal read(const OTI087 &video) {
     const auto &timing = video.display_timing();
-    ss_monitor::Signal signal;
+    card_monitor::Signal signal;
     signal.width = timing.width;
     signal.height = timing.height;
     signal.total_width = timing.total_width;

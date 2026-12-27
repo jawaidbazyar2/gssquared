@@ -19,7 +19,6 @@
 #include "ss_card.hpp"
 #include "ss_display.hpp"
 #include "ss_settings.hpp"
-#include "ss_lcd_gpu.hpp"
 #include "computer.hpp"
 #include "cpu.hpp"
 #include "mmus/mmu.hpp"
@@ -121,7 +120,7 @@ static std::unique_ptr<uint8_t[]> secondsight_load_rom(const char *filename) {
 
 // Add the card's choices to the application menus (computer_t::
 // register_device_menu). A hardware choice waits for power-on or Restart; the
-// frame hook and the display take a monitor or view choice at once.
+// frame hook and the display take a monitor choice at once.
 static void secondsight_z180_menus(computer_t *computer, secondsight_z180_state_t *st) {
     SSSettings *settings = &st->settings;
     auto choice = [](const char *label, std::function<bool()> checked, std::function<void()> select) {
@@ -157,26 +156,18 @@ static void secondsight_z180_menus(computer_t *computer, secondsight_z180_state_
     }));
 
     // A stored VGA LCD shows as the VGA CRT where the LCD is not offered.
-    const bool lcd = ss_lcd_offered();
-    auto monitor = [&](const char *label, int value) {
+    const bool lcd = CardMonitor::offered(CardMonitor::VGA_LCD);
+    auto monitor = [&](const char *label, CardMonitor::Type value) {
         return choice(label, [=] {
-            const bool lcd_as_crt = settings->monitor == SSSettings::MONITOR_VGA_LCD && !lcd;
-            return (lcd_as_crt ? int(SSSettings::MONITOR_VGA_CRT) : settings->monitor) == value;
+            const bool lcd_as_crt = settings->monitor == CardMonitor::VGA_LCD && !lcd;
+            return (lcd_as_crt ? CardMonitor::VGA_CRT : settings->monitor) == value;
         }, [=] { settings->set_monitor(value); });
     };
-    auto view = [&](const char *label, int value) {
-        return choice(label, [=] { return settings->view() == value; }, [=] { settings->set_view(value); });
-    };
-    std::vector<device_menu_entry_t> monitors = {monitor("VGA CRT", SSSettings::MONITOR_VGA_CRT)};
-    if (lcd) monitors.push_back(monitor("VGA LCD", SSSettings::MONITOR_VGA_LCD));
-    monitors.push_back(monitor("AppleColor RGB", SSSettings::MONITOR_RGB));
+    std::vector<device_menu_entry_t> monitors = {monitor("VGA CRT", CardMonitor::VGA_CRT)};
+    if (lcd) monitors.push_back(monitor("VGA LCD", CardMonitor::VGA_LCD));
+    monitors.push_back(monitor("AppleColor RGB", CardMonitor::APPLECOLOR_RGB));
     computer->register_device_menu(DEVICE_MENU_DISPLAY, submenu("Second Sight", {
         submenu("Monitor", std::move(monitors)),
-        submenu("View", {
-            view(platform_is_iigs(computer->platform->id) ? "IIgs monitor" : "IIe monitor", SSSettings::VIEW_APPLE),
-            view("Second Sight monitor", SSSettings::VIEW_CARD),
-            view("Both", SSSettings::VIEW_BOTH),
-        }),
     }));
 }
 
@@ -197,7 +188,7 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     st->card = std::make_unique<SSCard>(image.get(), computer->clock->get_c14m_per_second(),
                                       st->lattice_v2 ? SSCapture::LatticeMap::V2 : SSCapture::LatticeMap::BE8C,
                                       st->int0_pullup);
-    st->rgb_monitor = settings.monitor == SSSettings::MONITOR_RGB;
+    st->rgb_monitor = settings.monitor == CardMonitor::APPLECOLOR_RGB;
     st->card->video().monitor_type_w(st->rgb_monitor);
     if (computer->get_config_path().empty()) Paths::calc_pref(st->eeprom_path, "secondsight.eeprom");
     else st->eeprom_path = computer->get_config_path() + ".secondsight.eeprom";
@@ -228,7 +219,7 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     // samples it when setting a mode, so it cannot rescale an active mode
     // immediately (ROM_BEEF.asm monitor/mode initialization).
     computer->device_frame_dispatcher->registerHandler([st, computer]() {
-        const bool rgb = st->settings.monitor == SSSettings::MONITOR_RGB;
+        const bool rgb = st->settings.monitor == CardMonitor::APPLECOLOR_RGB;
         if (st->rgb_monitor != rgb) {
             // A changed cable sense is an input at this host time.
             st->card->catch_up(computer->clock->get_c14m());
@@ -259,7 +250,7 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
             // With unchanged hardware, Apple restart does not power off U7 Lattice chip.
             st->card->reset(computer->clock->get_c14m());
         }
-        st->rgb_monitor = settings.monitor == SSSettings::MONITOR_RGB;
+        st->rgb_monitor = settings.monitor == CardMonitor::APPLECOLOR_RGB;
         st->card->video().monitor_type_w(st->rgb_monitor);
         return true;
     });
