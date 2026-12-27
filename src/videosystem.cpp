@@ -1109,32 +1109,38 @@ void video_system_t::toggle_crt_shader() {
     set_crt_shader_enabled(!crt_shader_enabled, true);
 }
 
+// GPU readback of part of a texture of any access type, with its color mod.
+// Caller owns the surface.
+static SDL_Surface *read_texture(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_FRect &srcrect) {
+    const int w = static_cast<int>(srcrect.w);
+    const int h = static_cast<int>(srcrect.h);
+    if (w <= 0 || h <= 0) {
+        return nullptr;
+    }
+
+    SDL_Texture *staging = SDL_CreateTexture(renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
+    if (!staging) {
+        return nullptr;
+    }
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
+    SDL_Texture *previous = SDL_GetRenderTarget(renderer);
+    SDL_Surface *surface = nullptr;
+    if (SDL_SetRenderTarget(renderer, staging)) {
+        if (SDL_RenderTexture(renderer, texture, &srcrect, nullptr)) {
+            surface = SDL_RenderReadPixels(renderer, nullptr);
+        }
+        SDL_SetRenderTarget(renderer, previous);
+    }
+    SDL_DestroyTexture(staging);
+    return surface;
+}
+
 // GPU readback of this output's last guest blit (not Shadow Mask). Caller owns the surface.
 SDL_Surface *video_system_t::capture_output_surface(video_output_t &out) {
     if (!out.last_texture || !out.renderer) {
         return nullptr;
     }
-    const int w = static_cast<int>(out.last_srcrect.w);
-    const int h = static_cast<int>(out.last_srcrect.h);
-    if (w <= 0 || h <= 0) {
-        return nullptr;
-    }
-
-    SDL_Texture *staging = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
-    if (!staging) {
-        return nullptr;
-    }
-    SDL_SetTextureBlendMode(out.last_texture, SDL_BLENDMODE_NONE);
-    SDL_Texture *previous = SDL_GetRenderTarget(out.renderer);
-    SDL_Surface *surface = nullptr;
-    if (SDL_SetRenderTarget(out.renderer, staging)) {
-        if (SDL_RenderTexture(out.renderer, out.last_texture, &out.last_srcrect, nullptr)) {
-            surface = SDL_RenderReadPixels(out.renderer, nullptr);
-        }
-        SDL_SetRenderTarget(out.renderer, previous);
-    }
-    SDL_DestroyTexture(staging);
-    return surface;
+    return read_texture(out.renderer, out.last_texture, out.last_srcrect);
 }
 
 // Debug captures always use the primary guest frame, independent of window focus.
@@ -1373,34 +1379,24 @@ SDL_Texture *video_system_t::adopt_texture(video_output_t &out, SDL_Texture *tex
         return nullptr;
     }
 
+    // Mega II's frame is a static or a target texture, and the surface can have
+    // the pixel format of the renderer.
     bool copied = false;
     void *pixels = nullptr;
     int pitch = 0;
-    if (SDL_LockTexture(texture, nullptr, &pixels, &pitch) && pixels) {
-        copied = SDL_UpdateTexture(out.upload_texture, nullptr, pixels, pitch);
-        SDL_UnlockTexture(texture);
+    SDL_Surface *surface = read_texture(renderer, texture, { 0.0f, 0.0f, tw, th });
+    if (surface && SDL_LockTexture(out.upload_texture, nullptr, &pixels, &pitch)) {
+        copied = SDL_ConvertPixels(w, h, surface->format, surface->pixels, surface->pitch,
+            PIXEL_FORMAT, pixels, pitch);
+        SDL_UnlockTexture(out.upload_texture);
     }
-    if (!copied && !outputs.empty() && outputs[0] && outputs[0]->renderer) {
-        SDL_Renderer *src_r = outputs[0]->renderer;
-        SDL_Texture *prev = SDL_GetRenderTarget(src_r);
-        SDL_SetRenderTarget(src_r, texture);
-        SDL_Surface *surf = SDL_RenderReadPixels(src_r, nullptr);
-        SDL_SetRenderTarget(src_r, prev);
-        if (surf) {
-            copied = SDL_UpdateTexture(out.upload_texture, nullptr, surf->pixels, surf->pitch);
-            SDL_DestroySurface(surf);
-        }
-    }
+    SDL_DestroySurface(surface);
     if (!copied) {
         fprintf(stderr, "Failed to import texture for extra output: %s\n", SDL_GetError());
         return nullptr;
     }
 
-    Uint8 r = 255, g = 255, b = 255, a = 255;
-    SDL_GetTextureColorMod(texture, &r, &g, &b);
-    SDL_GetTextureAlphaMod(texture, &a);
-    SDL_SetTextureColorMod(out.upload_texture, r, g, b);
-    SDL_SetTextureAlphaMod(out.upload_texture, a);
+    SDL_SetTextureColorMod(out.upload_texture, 255, 255, 255);
     SDL_SetTextureBlendMode(out.upload_texture, SDL_BLENDMODE_NONE);
     return out.upload_texture;
 }

@@ -349,7 +349,7 @@ private:
     bool overlay_chroma_blit(video_output_t &out, SDL_Texture *texture, SDL_FRect *srcrect,
         const SDL_FRect &adj_target, bool respect_mode);
     // Extra outputs cannot sample another window's SDL textures. Copy into this
-    // output's upload_texture (STREAMING lock, else ReadPixels on primary).
+    // output's upload_texture (ReadPixels on the primary, see read_texture).
     SDL_Texture *adopt_texture(video_output_t &out, SDL_Texture *texture);
     FrameHandler card_picture_handler;
     FrameHandler card_base_handler;
