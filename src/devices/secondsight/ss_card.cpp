@@ -1164,8 +1164,9 @@ inline void SSCard::transfer_rise(slot_bus_transfer_t &transfer, Z180Time now, Z
 
 // Sample the U3 Apple data-out latch and retire one physical fall. A held period may repeat.
 inline bool SSCard::transfer_fall(slot_bus_transfer_t &transfer, Z180Time sample, uint64_t fall, bool held) {
-    const bool ready = !capture.stall &&
-        (!held || ready_since + Z180Time(0, 60'000'000'000) <= sample);
+    // RDY does not hold a card's access (DMA): it ends, and an event is lost.
+    const bool ready = transfer.dma || (!capture.stall &&
+        (!held || ready_since + Z180Time(0, 60'000'000'000) <= sample));
     if (phase_decode.drive) {
         transfer.data = host_output;
         transfer.driven = true;
@@ -1223,7 +1224,7 @@ uint64_t SSCard::observe(slot_bus_transfer_t &host_transfer) {
                                                            a == 0xc07e || a == 0xc07f)));
     // A copy or event waits only while an earlier event may still be
     // unacknowledged at this access.
-    bool const maybe_pending = (possible_copy || possible_event) && !event_clear(transfer.ticks);
+    bool const maybe_pending = !transfer.dma && (possible_copy || possible_event) && !event_clear(transfer.ticks);
     // A host-port read returns the U3 Apple data-out latch, so it needs the
     // card at this time. A host-port write is an event: like a copy, it can
     // be held only while an earlier event is still pending.

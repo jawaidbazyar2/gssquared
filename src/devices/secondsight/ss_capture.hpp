@@ -152,20 +152,20 @@ public:
     // preserves its bank-selection behavior and does not capture border-color
     // writes.
     ss_capture_result_t transfer(const slot_bus_transfer_t &t) {
-        // Retain the address-phase bank signal while /M2SEL is low. The
-        // transfer record supplies the value sampled before the data phase.
+        // The chip retains the address-phase bank signal while /M2SEL is low,
+        // which it is in each access that the bus observer gets. The transfer
+        // record supplies the value sampled before the data phase.
         // M2B0 later stops driving, so sampling it in the data phase would
         // lose auxiliary-bank writes (Apple IIgs Technical Note 68, Fig. 1).
-        bank_held = mode_d3 && t.m2b0 && (bank_held || !t.m2sel_n);
+        bank_held = mode_d3 && t.m2b0;
         const uint16_t a = t.address;
-        const bool valid = !mode_d3 || !t.m2sel_n;
-        const bool c0 = (a & 0xff00) == 0xc000 && valid;
+        const bool c0 = (a & 0xff00) == 0xc000;
         ss_capture_result_t result;
         // Text pages occupy $0400-$0BFF; high-resolution pages occupy
         // $2000-$5FFF. IIgs super-high-resolution (SHR) pixels, scan-line
         // controls and palettes extend the auxiliary-bank range to $9FFF.
         // These are bus address tests, not reads of the emulator's RAM.
-        result.copy = !t.read && !copy_inhibit && valid &&
+        result.copy = !t.read && !copy_inhibit &&
                       ((a >= 0x0400 && a < 0x0c00) || (a >= 0x2000 && a < 0x6000) ||
                        (a >= 0x2000 && a < 0xa000 && mode_d3 &&
                         (lattice_map == LatticeMap::V2 ? (bank_held || ramwrt) : (bank_held != ramwrt))));

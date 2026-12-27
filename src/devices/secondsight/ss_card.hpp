@@ -56,7 +56,7 @@
 #include <utility>
 #include <vector>
 #include "ss_capture.hpp"
-#include "z180/Z180.hpp"
+#include "cpus/z180/Z180.hpp"
 #include "oti087.hpp"
 
 // Owns the physical card chips and their shared bus schedule. Host accessors

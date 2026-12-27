@@ -445,14 +445,6 @@ target_link_libraries(gs2_devices_scc8530 PUBLIC gs2_serial_devices)
 add_library(gs2_devices_ssc src/devices/ssc/ssc.cpp)
 target_link_libraries(gs2_devices_ssc PUBLIC gs2_serial_devices)
 
-# Keep Second Sight's processor/peripherals separate from SDL presentation so
-# the card's command-line timing checks can link only the required components.
-add_library(gs2_devices_secondsight_z180
-    src/devices/secondsight/z180/Z180.cpp
-    src/devices/secondsight/z180/Z180ASCI.cpp
-    src/devices/secondsight/z180/Z180CSIO.cpp
-)
-
 add_library(gs2_devices_secondsight
     src/devices/secondsight/secondsight.cpp
     # Second Sight firmware execution, board wiring, video chips and monitor.
@@ -481,9 +473,8 @@ add_library(gs2_devices_secondsight
     src/devices/secondsight/vga_render_text_8x8.cpp
     src/devices/secondsight/vga_render_text_8x8_present.cpp
 )
-# Second Sight board callbacks execute the separate Z180 processor library.
-# Its monitor draws its own messages with the application's text renderer.
-target_link_libraries(gs2_devices_secondsight PRIVATE ${GS2_SDL3_IMAGE} ${GS2_SDL3_TTF} gs2_displaypp gs2_paths gs2_devices_secondsight_z180)
+# Second Sight's monitor draws its own messages with the application's text renderer.
+target_link_libraries(gs2_devices_secondsight PUBLIC gs2_cpu_z180 PRIVATE ${GS2_SDL3_IMAGE} ${GS2_SDL3_TTF} gs2_displaypp gs2_paths)
 
 add_library(gs2_devices_voc src/devices/voc/voc.cpp)
 target_link_libraries(gs2_devices_voc PRIVATE gs2_displaypp)
