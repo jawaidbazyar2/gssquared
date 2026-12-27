@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ADB_Device.hpp"
+#include <deque>
 
 /*
 * Mouse Register 0
@@ -22,7 +23,53 @@ class ADB_Mouse : public ADB_Device
         bool has_data = false;
         uint8_t handler = 1; // default to low resolution mouse
 
+        // Keep short clicks intact even when both edges arrive between polls.
+        std::deque<ADB_Register> reports;
+        bool pending_input() const override { return has_data || !reports.empty(); }
+        void discard_input() override { has_data = false; reports.clear(); }
+        uint8_t handler_id() const override { return handler; }
+        void set_handler(uint8_t value) override {
+            if (value == 1 || value == 2) handler = value;
+        }
+        ADB_Register report(uint8_t reg) override {
+            if (reg != 0 || !pending_input()) return {};
+            if (reports.empty()) queue_current();
+            auto xy = reports.front();
+            reports.pop_front();
+            return {2, {xy.data[1], xy.data[0]}};
+        }
+
+        void queue_current() {
+            if (!has_data) return;
+            auto current = talk(3, 0);
+            // A host mouse can outpace ADB polling. Combine relative steps
+            // while both buttons are unchanged and both axes still fit.
+            if (!reports.empty()) {
+                auto &last = reports.back();
+                auto delta = [](uint8_t byte) { return (byte & 63) - (byte & 64); };
+                auto combined = [&](int i) { return delta(last.data[i]) + delta(current.data[i]); };
+                const int x = combined(0), y = combined(1);
+                const bool buttons_changed = ((last.data[0] ^ current.data[0]) |
+                                              (last.data[1] ^ current.data[1])) & 0x80;
+                if (!buttons_changed && x >= -64 && x <= 63 && y >= -64 && y <= 63) {
+                    last.data[0] = (last.data[0] & 0x80) | (x & 127);
+                    last.data[1] = (last.data[1] & 0x80) | (y & 127);
+                    return;
+                }
+            }
+            // Bound the backlog if software stops polling. Retain the latest
+            // button state even when the queue is saturated.
+            if (reports.size() == 64) reports.pop_back();
+            reports.push_back(current);
+        }
+
     public:
+    bool wire_busy() const { return pending_input(); }
+    void wire_event(SDL_Event &event) {
+        queue_current();
+        if (process_event(event)) queue_current();
+    }
+
     ADB_Mouse(uint8_t id = 0x03) : ADB_Device(id) {
         registers[0].size = 2;
         registers[0].data[0] = 0x00;

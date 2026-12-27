@@ -1,0 +1,75 @@
+{
+  "id": "floatbus-iiplus",
+  "suite": "arekkusu",
+  "version": "260630",
+  "scoring": "1",
+  "tags": [
+    "accuracy",
+    "video",
+    "floatbus"
+  ],
+  "platforms": [
+    1
+  ],
+  "timeout": 480,
+  "completion": "FloatBus returns to BASIC with the matching spot-check summary",
+  "inputs": {
+    "boot": {
+      "path": "../disks/FloatBus_260630.po",
+      "sha256": "29714700008ce08fbbc1e160c6e00b1b830570faf69ef566c0c2aca96a10764c",
+      "writable": true
+    }
+  },
+  "checks": {
+    "sanity": {
+      "description": "Floating bus sanity probes",
+      "expected": "PASS",
+      "source": "FLOATBUS.S sanity"
+    },
+    "hgr": {
+      "description": "HGR floating bus spot checks",
+      "expected": "PASS",
+      "source": "FLOATBUS BASIC lines 52–54"
+    },
+    "hgr2": {
+      "description": "HGR2 floating bus spot checks",
+      "expected": "PASS",
+      "source": "FLOATBUS BASIC lines 52–54"
+    },
+    "hgr-mix": {
+      "description": "HGR.MIX floating bus spot checks",
+      "expected": "PASS",
+      "source": "FLOATBUS BASIC lines 52–54"
+    },
+    "hgr2-mix": {
+      "description": "HGR2.MIX floating bus spot checks",
+      "expected": "PASS",
+      "source": "FLOATBUS BASIC lines 52–54"
+    },
+    "gr": {
+      "description": "GR floating bus spot checks",
+      "expected": "PASS",
+      "source": "FLOATBUS BASIC lines 52–54"
+    },
+    "gr2": {
+      "description": "GR2 floating bus spot checks",
+      "expected": "PASS",
+      "source": "FLOATBUS BASIC lines 52–54"
+    },
+    "gr-mix": {
+      "description": "GR.MIX floating bus spot checks",
+      "expected": "PASS",
+      "source": "FLOATBUS BASIC lines 52–54"
+    },
+    "txt": {
+      "description": "TXT floating bus spot checks",
+      "expected": "PASS",
+      "source": "FLOATBUS BASIC lines 52–54"
+    },
+    "txt2": {
+      "description": "TXT2 floating bus spot checks",
+      "expected": "PASS",
+      "source": "FLOATBUS BASIC lines 52–54"
+    }
+  }
+}

@@ -98,18 +98,18 @@ ScanResult VideoScanGenerator_Comp::generate_frame(ScanBuffer *frame_scan)
     return result;
 }
 
-bool VideoScanGenerator_Comp::generate_step(ScanBuffer *samples, ScanlineRenderer &decoder)
+bool VideoScanGenerator_Comp::generate_step(ScanBuffer *samples, ScanlineRenderer &decoder, bool dimming)
 {
     const bool changed = at_vsync || samples->get_count();
     if (at_vsync) {
         // GPU playback retains the complete packed frame. Decode it once
         // before the next HSYNC starts clearing its rows for reuse.
         decoder.render(*frame_bits, frame_vsg);
-        frame_vsg->darken();
+        if (dimming) frame_vsg->darken();
         at_vsync = false;
     }
     while (samples->get_count()) {
-        if (consume(samples, &decoder) == ScanResult::VSYNC_REACHED)
+        if (consume(samples, &decoder) == ScanResult::VSYNC_REACHED && dimming)
             frame_vsg->darken();
     }
     return changed;
@@ -141,7 +141,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
         if (eff_mode == VM_HSYNC || eff_mode == VM_VSYNC) {
             flush_line();
             if (preview && cur && hcount)
-                preview->render_prefix(*frame_bits, *frame_vsg, vcount, hcount);
+                preview->render_prefix(*frame_bits, *frame_vsg, vcount, hcount * 14);
         }
 
         switch (eff_mode) {
@@ -280,7 +280,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
 
                     uint8_t tchar = scan.auxbyte;
                     //char_rom->set_char_set(scan.flags & VS_FL_ALTCHARSET ? 1 : 0);
-                    char_rom->set_char_set(char_set, scan.flags & VS_FL_ALTCHARSET);
+                    char_rom->set_char_set(char_set, auxiliary_altchar(scan.flags));
                     uint8_t cdata = char_rom->get_char_scanline(tchar, vcount & 0b111);
     
                     if (char_rom->is_flash(tchar)) {
@@ -291,6 +291,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
                     cdata ^= invert;
                     uint32_t aux7 = cdata & 0x7F;
 
+                    char_rom->set_char_set(char_set, scan.flags & VS_FL_ALTCHARSET);
                     tchar = scan.mainbyte;
                     cdata = char_rom->get_char_scanline(tchar, vcount & 0b111);
                     if (char_rom->is_flash(tchar)) {
@@ -299,7 +300,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
                         invert = 0x00;
                     }
                     cdata ^= invert;
-                    emit14(aux7 | (uint32_t)(cdata & 0x7F) << 7);
+                    emit14(aux7 | (uint32_t)(cdata & 0x7F) << 7, true);
                 }
                 hcount++;
                 break;
@@ -358,7 +359,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
                     }
                     // both halves start at the same rotation.
                     uint32_t odd = hcount & 1;
-                    emit14(lo7[auxc & 0x0F][odd] | (uint32_t)lo7[mainc & 0x0F][odd] << 7);
+                    emit14(lo7[auxc & 0x0F][odd] | (uint32_t)lo7[mainc & 0x0F][odd] << 7, true);
                 }
                 hcount++;
                 break;
@@ -392,7 +393,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
                         cmode.phase_offset = 1;
                         start_line(cmode);
                     }
-                    emit14((scan.auxbyte & 0x7F) | (uint32_t)(scan.mainbyte & 0x7F) << 7);
+                    emit14((scan.auxbyte & 0x7F) | (uint32_t)(scan.mainbyte & 0x7F) << 7, true);
                 }
                 hcount++;
                 break;
@@ -404,8 +405,7 @@ ScanResult VideoScanGenerator_Comp::consume(ScanBuffer *frame_scan, ScanlineRend
     if (preview && cur && hcount) {
         // Expose the unfinished 32-bit word without consuming it. The next
         // drain continues at the same bit offset, even after a one-cell step.
-        publish_word();
-        preview->render_prefix(*frame_bits, *frame_vsg, vcount, hcount);
+        preview_line(*preview);
     }
     return ScanResult::BUFFER_EMPTY;
 }
