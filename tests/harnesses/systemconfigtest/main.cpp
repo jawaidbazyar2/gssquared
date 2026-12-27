@@ -237,6 +237,25 @@ static bool test_bram_roundtrip() {
     return true;
 }
 
+// Two models of one card do not fit in one machine.
+static bool test_card_models() {
+    SystemConfig_t sc{};
+    sc.platform_id = PLATFORM_APPLE_IIGS;
+    sc.slot_devices[3] = DEVICE_ID_SECOND_SIGHT;
+    std::string error;
+    CHECK(validate_slot_devices(sc, error), "one model: " << error);
+    for (const auto& choice : cards_allowed_for_slot(sc.platform_id, 4, sc.slot_devices)) {
+        CHECK(choice.id != DEVICE_ID_SECOND_SIGHT_Z180, "the other model is not offered");
+    }
+    sc.slot_devices[4] = DEVICE_ID_SECOND_SIGHT_Z180;
+    CHECK(!validate_slot_devices(sc, error), "two models are refused");
+    CHECK(error == "Cards second_sight and second_sight_z180 are models of one card; choose one", error);
+    sc.slot_devices[3] = DEVICE_ID_SECOND_SIGHT_Z180;
+    CHECK(!validate_slot_devices(sc, error), "two cards of one model are refused");
+    CHECK(error == "Multiple instances of card second_sight_z180 are not allowed", error);
+    return true;
+}
+
 static bool test_apple2plus() {
     const auto path = fixture_dir() / "Apple2Plus.gs2";
     SystemConfig config;
@@ -565,6 +584,7 @@ static bool run_self_tests() {
     static const test_fn tests[] = {
         {"shipped_resources", test_shipped_resources},
         {"minimal", test_minimal},
+        {"card_models", test_card_models},
         {"apple2plus", test_apple2plus},
         {"platforms", test_platforms},
         {"clock_scanner", test_clock_scanner},

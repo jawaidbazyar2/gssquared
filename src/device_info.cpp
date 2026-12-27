@@ -65,7 +65,8 @@ static const DeviceInfo_t DeviceInfos[NUM_DEVICE_IDS - 1] = {
     // M2B0 (manual p. 30: slots 1-6). Not on the unenhanced IIe: its 6502
     // does not stop a write when the card holds RDY, which is not modelled.
     {DEVICE_ID_SECOND_SIGHT_Z180, "Second Sight (with Z180)", false, 0b01111110,
-        PLATFLAG_APPLE_IIE_ENHANCED | PLATFLAG_APPLE_IIE_65816 | PLATFLAG_ANY_IIGS},
+        PLATFLAG_APPLE_IIE_ENHANCED | PLATFLAG_APPLE_IIE_65816 | PLATFLAG_ANY_IIGS,
+        DEVICE_ID_SECOND_SIGHT},
 };
 
 const DeviceInfo_t *get_device_info(device_id id) {
