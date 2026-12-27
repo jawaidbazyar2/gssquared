@@ -1,6 +1,7 @@
 /*
  *   Second Sight copy, reset and component-lifetime check. It first sends
- *   back-to-back Apple text writes with the CPU running and halted. It then
+ *   back-to-back Apple text writes with the CPU running and halted. It checks
+ *   that the capture chip does not act on the accesses that the card skips. It then
  *   creates a card with a small in-memory ROM, feeds an Apple text-memory write,
  *   and compares warm reset with replacing the firmware and U7 Lattice capture
  *   chip equations.
@@ -56,6 +57,25 @@ int main() {
         }
         assert((capture.status(4, 0) & 15) == 1 && (capture.status(4, 0) & 15) == 0);
     }
+    // The card takes no time for an access that uses() refuses. In each mode,
+    // transfer() must then ask for nothing and keep the switches.
+    for (auto map : {SSCapture::LatticeMap::BE8C, SSCapture::LatticeMap::V2})
+        for (unsigned mode = 0; mode < 64; ++mode)
+            for (unsigned access = 0; access < 0x40000; ++access) {
+                slot_bus_transfer_t const t{0, uint16_t(access), 0xff, bool(access & 0x10000), bool(access & 0x20000)};
+                if (SSCapture::uses(t)) continue;
+                SSCapture capture(map);
+                capture.mode_d3 = mode & 1;
+                capture.copy_inhibit = mode & 2;
+                capture.hires = mode & 4;
+                capture.page2 = mode & 8;
+                capture.ramwrt = mode & 16;
+                capture.store80 = mode & 32;
+                auto const decode = capture.transfer(t);
+                assert(!decode.copy && !decode.event && !decode.drive && !decode.stall);
+                assert(capture.hires == bool(mode & 4) && capture.page2 == bool(mode & 8) &&
+                       capture.ramwrt == bool(mode & 16) && capture.store80 == bool(mode & 32));
+            }
     SSCard card(rom.data(), 14318180);
     // Borrow the video object, then seed one EEPROM word to detect
     // accidental replacement when only firmware/capture hardware changes.
@@ -121,5 +141,5 @@ int main() {
             assert(late[i].ticks - exact[i].ticks <= TIME_STEP);
         }
     }
-    std::puts("PASS hardware replacement, warm-reset retention, SRAM power reset, stable display and EEPROM, IRQ delay");
+    std::puts("PASS unused accesses, hardware replacement, warm-reset retention, SRAM power reset, stable display and EEPROM, IRQ delay");
 }

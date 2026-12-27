@@ -718,6 +718,8 @@ void OTI087::recompute_params() {
     if (timing.width != hd || timing.height != vd || timing.total_width != ht || timing.total_height != vt)
         display_changes.clear();
     timing = {hd, vd, ht, vt, clock, div, unsigned(crtc.horz_total + 5), vclk_hz(), interlace == 2, output_divider};
+    line_time = timing.line_period();
+    pixel_time = timing.pixel_period();
     // Keep the last blank-start time when firmware retimes the raster.
     // Only a shortened period that has already elapsed starts a new blank.
     // This is the model's phase convention during partial mode programming.
@@ -740,24 +742,21 @@ void OTI087::recompute_params() {
 
 // Locate the raster line relative to the retained vertical-blank epoch.
 int OTI087::vpos() const {
-    double pixel_time = timing.pixel_period();
-    int line = int((now - blank_origin + pixel_time / 2) / timing.line_period());
+    int line = int((now - blank_origin + pixel_time / 2) / line_time);
     return (active_end_line() + line) % timing.total_height;
 }
 
 // Locate the pixel within that raster line using the same rounded clock periods.
 int OTI087::hpos() const {
-    double pixel_time = timing.pixel_period();
     double delta = now - blank_origin + pixel_time / 2;
-    int line = int(delta / timing.line_period());
-    return int((delta - line * timing.line_period()) / pixel_time);
+    int line = int(delta / line_time);
+    return int((delta - line * line_time) / pixel_time);
 }
 
 // Find the next occurrence of a beam position, wrapping into the next frame.
 double OTI087::time_until_pos(int y, int x) const {
-    double pixel_time = timing.pixel_period();
     int line = (y + timing.total_height - active_end_line()) % timing.total_height;
-    double at = blank_origin + timing.line_period() * line + x * pixel_time;
+    double at = blank_origin + line_time * line + x * pixel_time;
     // A position at the current rounded pixel is already reached. Advance
     // by whole frames until it is strictly ahead, avoiding a zero-time event loop.
     while (at <= now + pixel_time / 2)

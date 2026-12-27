@@ -145,6 +145,27 @@ public:
             bank_held = false;
     }
 
+    // Whether transfer() can act on this access in any mode: a copy, an event, a
+    // read of the U3 Apple data-out latch or a remembered soft switch. Each
+    // other access changes only bank_held, which the next one sets again.
+    static bool uses(const slot_bus_transfer_t &t) {
+        const uint16_t a = t.address;
+        if ((a & 0xff00) != 0xc000)
+            return !t.read && ((a >= 0x0400 && a < 0x0c00) || (a >= 0x2000 && a < 0xa000));
+        switch (a & 0xff) {
+        case 0x00: case 0x01: case 0x04: case 0x05:
+        case 0x0c: case 0x0d: case 0x0e: case 0x0f:
+        case 0x22: case 0x29: case 0x2b: case 0x34:
+        case 0x7e: case 0x7f:
+            return !t.read;
+        case 0x50: case 0x51: case 0x52: case 0x53: case 0x54: case 0x55: case 0x56: case 0x57:
+        case 0x5e: case 0x5f: case 0x68:
+            return true;
+        default:
+            return (a & 0xf0) == 0xb0;
+        }
+    }
+
     // Decode t's address, read/write direction and bank pins. Return actions
     // for SSCard without consuming the pending event. This also updates the
     // chip's remembered soft switches; phase() sets the band bits. BE8C

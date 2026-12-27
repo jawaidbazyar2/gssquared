@@ -329,6 +329,8 @@ private:
     Bt481 ramdac;
     SerialEEPROM93C46 eeprom;
     ss_video_timing_t timing;
+    // The periods of timing, for the beam position. Each takes two 64-bit divisions.
+    double line_time = timing.line_period(), pixel_time = timing.pixel_period();
     double now = 0, blank_origin = 0, next_frame = 0, next_blank = 0, next_line_zero = 0, next_latch = 0;
     double next_interrupt = 0, next_raster = 0;
     uint64_t frames = 0;

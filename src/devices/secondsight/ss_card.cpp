@@ -92,6 +92,9 @@ SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattic
     // IORQ is the Z180 I/O-request signal. Its select and release edges
     // matter separately from the data read/write (UM0050 pp. 16-17).
     cpu->set_io_strobe([this](uint32_t port, bool write, uint8_t data, bool asserted) {
+        // As at the fall, an edge of the Z180 in the same half-PHI comes first.
+        if (rise_due && card_time() - tick_period >= rise_time)
+            transfer_rise();
         ax_selected = asserted;
         unsigned reg = port & 7;
         if (reg == 0) {
@@ -137,18 +140,14 @@ SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattic
 uint64_t SSCard::schedule() {
     const Z180Time now = card_time();
     service_card_deadlines(now);
-    if (now >= next_time) {
-        if (next_step == Step::rise) {
-            transfer_rise(now);
-        } else if (next_step != Step::none) {
-            if (next_step == Step::fall)
-                transfer_fall();
-            // The Apple continues. Its next access is at least 7 ticks away,
-            // which is more than the rest of a machine cycle.
-            next_step = Step::none;
-            next_time = Z180Time::never;
-            cpu->stop_after_cycle();
-        }
+    if (next_step != Step::none && now >= next_time) {
+        if (next_step == Step::fall)
+            transfer_fall();
+        // The Apple continues. Its next access is at least 7 ticks away,
+        // which is more than the rest of a machine cycle.
+        next_step = Step::none;
+        next_time = Z180Time::never;
+        cpu->stop_after_cycle();
     }
     // Without a next step, the grant is for the rest of the machine cycle.
     Z180Time end = limit_card_deadline(next_step == Step::none ? now + cpu->phi_time(16) : next_time);
@@ -596,28 +595,33 @@ void SSCard::phase(bool high, Z180Time timestamp) {
     }
 }
 
-// The next bus cycle of the Apple access ends at this PH0 fall.
+// The next bus cycle of the Apple access ends at this PH0 fall. The card does
+// not stop for the PH0 rise: it changes no input of the Z180, which can see it
+// only through ports $A0-$A7.
 void SSCard::expect_fall(uint64_t ticks) {
     fall = ticks;
-    next_time = transfer_deadline(slot_high(ticks));
-    next_step = Step::rise;
+    rise_time = transfer_deadline(slot_high(ticks));
+    rise_due = true;
+    next_time = transfer_deadline(ticks);
+    next_step = Step::fall;
 }
 
-// One physical PH0 rise.
-inline void SSCard::transfer_rise(Z180Time now) {
+// One physical PH0 rise. Before it, the new address alone changes nothing in
+// the chip's feedback terms.
+void SSCard::transfer_rise() {
+    rise_due = false;
     if (!held) {
         phase_transfer = *access;
         phase_decode = capture.transfer(*access);
-        phase(false, now);
     }
-    phase(true, next_time);
-    next_time = transfer_deadline(fall);
-    next_step = Step::fall;
+    phase(true, rise_time);
 }
 
 // Sample the U3 Apple data-out latch at one physical fall. The access ends
 // here unless RDY is low: then the same cycle comes again.
 inline void SSCard::transfer_fall() {
+    if (rise_due)
+        transfer_rise();
     // RDY does not hold a card's access (DMA): it ends, and an event is lost.
     const bool ready = access->dma || (!capture.stall &&
         (!held || ready_since + Z180Time(0, 60'000'000'000) <= next_time));
@@ -628,6 +632,9 @@ inline void SSCard::transfer_fall() {
     phase(false, next_time);
     if (ready) {
         access = nullptr;
+        // The next bus cycle has another address.
+        phase_transfer = {};
+        phase_decode = {};
     } else if (!held) {
         held = true;
         ++stalls;
@@ -643,13 +650,11 @@ void SSCard::catch_up(uint64_t ticks) {
 
 // Take one Apple access at its own PH0 edges, before the MMU completes it.
 uint64_t SSCard::observe(slot_bus_transfer_t &transfer) {
-    const uint16_t a = transfer.address;
-    // The U7 Lattice chip acts only on $C0xx accesses and on writes to the
-    // video memory ranges. No other cycle changes its state, so such a cycle
-    // takes no card time. On a IIe these are most of the bus cycles. While the
-    // card holds IRQ low, each cycle does: the Apple must see the IRQ end.
-    if ((a & 0xff00) != 0xc000 && !apple_irq &&
-        (transfer.read || !((a >= 0x400 && a < 0xc00) || (a >= 0x2000 && a < 0xa000))))
+    // An access that the U7 Lattice chip does not use takes no card time: on a
+    // IIe these are most of the bus cycles. While the card holds IRQ low, each
+    // cycle does: the Apple must see the IRQ end. RDY can stay low after a
+    // card's access (DMA), and it then holds the next access of any kind.
+    if (!SSCapture::uses(transfer) && !apple_irq && !capture.stall)
         return 0;
     // Virtual disk DMA may submit a whole block at one host tick. The bus
     // can carry one byte per cycle: assign those bytes successive card-side
@@ -658,7 +663,7 @@ uint64_t SSCard::observe(slot_bus_transfer_t &transfer) {
     access = &transfer;
     held = false;
     expect_fall(first);
-    assert(card_time() < next_time + tick_period);
+    assert(card_time() < rise_time + tick_period);
     run();
     // While RDY is low, the motherboard devices continue in step with the card.
     while (access) {

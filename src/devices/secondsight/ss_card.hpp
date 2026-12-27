@@ -138,15 +138,17 @@ private:
     // of 14 host ticks, about 250 microseconds.
     static constexpr uint64_t TIME_STEP = 256 * 14;
     uint64_t step_ticks = 0;
-    // What the card runs to: an edge of PH0 in the Apple's access, or a stop.
-    enum class Step : uint8_t { none, rise, fall, stop };
+    // What the card runs to: the PH0 fall of the Apple's access, or a stop.
+    enum class Step : uint8_t { none, fall, stop };
     Step next_step = Step::none;
     Z180Time next_time;
     // The Apple access that the card takes now, null without one. Its present
-    // bus cycle ends at fall. held: RDY was low at an earlier fall.
+    // bus cycle ends at fall. held: RDY was low at an earlier fall. rise_due:
+    // the chip did not get the PH0 rise of this cycle, at rise_time, yet.
     slot_bus_transfer_t *access = nullptr;
     uint64_t fall = 0;
-    bool held = false;
+    bool held = false, rise_due = false;
+    Z180Time rise_time;
     uint64_t schedule();
     void run();
     void run_through(uint64_t ticks);
@@ -178,7 +180,7 @@ private:
     bool phase_high = false;
     Z180Time ready_since;
     void phase(bool high, Z180Time timestamp);
-    [[gnu::always_inline]] inline void transfer_rise(Z180Time now);
+    void transfer_rise();
     [[gnu::always_inline]] inline void transfer_fall();
     [[gnu::always_inline]] inline void service_card_deadlines(Z180Time now);
     [[gnu::always_inline]] inline Z180Time limit_card_deadline(Z180Time end);
