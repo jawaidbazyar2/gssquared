@@ -38,6 +38,7 @@ class MMU_II : public MMU {
         uint8_t held_write_data = 0;
         bool held_write_active = false;
         bool observe_bus_access(uint16_t address, uint8_t &value, bool read);
+        uint64_t bus_cycle_start() const;
         
     public:
         bool f_intcxrom = false;

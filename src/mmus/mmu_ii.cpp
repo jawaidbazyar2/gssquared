@@ -167,7 +167,18 @@ void MMU_II::compose_c1cf() {
 bool MMU_II::observe_bus_access(uint16_t address, uint8_t &value, bool read) {
     slot_bus_transfer_t transfer;
     transfer.address = address;
-    return observe(transfer, value, read, clock ? clock->get_c14m() : 0);
+    return observe(transfer, value, read, clock ? bus_cycle_start() : 0);
+}
+
+// The start of this bus cycle on the slot bus tick count (slot_bus.hpp). An
+// accelerated CPU makes its access at the start of the cycle. A 1 MHz clock
+// makes it in the middle, and has the long bus period first in a line; the
+// slot bus count has it last.
+uint64_t MMU_II::bus_cycle_start() const {
+    const uint64_t now = clock->get_c14m();
+    if (!clock->uses_phase0()) return now;
+    const bool after_long_period = clock->get_scanline_14M_count() >= 14 + 7;
+    return now - 7 - (after_long_period ? 2 : 0);
 }
 
 // While RDY is low the CPU repeats its bus cycle, so each held period is one
@@ -177,7 +188,7 @@ bool MMU_II::observe_bus_access(uint16_t address, uint8_t &value, bool read) {
 // period.
 void MMU_II::advance_bus_hold(uint64_t ticks) {
     if (!clock) return;
-    while (slot_bus_cycle_end(clock->get_c14m()) < ticks) {
+    while (slot_bus_cycle_end(bus_cycle_start()) < ticks) {
         clock->incr_cycles();
         clock->process_due();
         if (held_write_active) write(held_write_address, held_write_data);
