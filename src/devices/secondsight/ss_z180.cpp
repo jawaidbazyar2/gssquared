@@ -118,11 +118,11 @@ static DebugFormatter *secondsight_z180_debug(secondsight_z180_state_t *st, comp
 // A card timing check failed. Report it once, then take the stopped card off
 // the Apple bus and the clock. This runs between frames, never inside the
 // observer that it removes.
-static void secondsight_z180_stopped(secondsight_z180_state_t *st, MMU *mmu) {
+static void secondsight_z180_stopped(secondsight_z180_state_t *st, MMU *mmu, SlotType_t slot) {
     if (st->failure_reported) return;
     st->failure_reported = true;
     fprintf(stderr, "Second Sight stopped: %s\n", st->card->failure().c_str());
-    mmu->clear_bus_observer();
+    mmu->remove_bus_observer(slot);
     st->time_target->store(nullptr, std::memory_order_relaxed);
 }
 
@@ -241,7 +241,7 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     // The MMU gives M2B0, the original Apple bank bit, as this slot gets it
     // (the slots: Second Sight manual p. 30). A slot without it leaves pin 35
     // undriven: the card sees it low and cannot copy the Super Hi-Res screen.
-    mmu->set_bus_observer(slot, [st, clock = computer->clock](slot_bus_transfer_t &transfer) -> uint64_t {
+    mmu->add_bus_observer(slot, [st, clock = computer->clock](slot_bus_transfer_t &transfer) -> uint64_t {
         // A debugger access is not a bus cycle; it may only read the port.
         if (transfer.inspect) {
             st->card->inspect(transfer, clock->get_c14m());
@@ -255,10 +255,10 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     // becomes a cable-sense input. The firmware samples it when setting a
     // mode, so it cannot rescale an active mode immediately (ROM_BEEF.asm
     // monitor/mode initialization).
-    computer->device_frame_dispatcher->registerHandler([st, computer, mmu]() {
+    computer->device_frame_dispatcher->registerHandler([st, computer, mmu, slot]() {
         // The card monitor shows why it went black.
         if (st->card->failed()) {
-            secondsight_z180_stopped(st, mmu);
+            secondsight_z180_stopped(st, mmu, slot);
             return true;
         }
         // SecondSightDisplay claims stopped Oak state or reuses its previous
@@ -304,10 +304,10 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     });
     // Stop new bus submissions first, finish work, detach the display, then
     // save EEPROM while the chip still exists. Deleting st joins its worker.
-    computer->register_shutdown_handler([st, computer, mmu]() {
+    computer->register_shutdown_handler([st, computer, mmu, slot]() {
         // Detach both host inputs before destroying the card. The clock
         // retains its callback, so its shared target must become null.
-        mmu->clear_bus_observer();
+        mmu->remove_bus_observer(slot);
         st->time_target->store(nullptr, std::memory_order_relaxed);
         st->card->catch_up(computer->clock->get_c14m());
         st->display.reset();
