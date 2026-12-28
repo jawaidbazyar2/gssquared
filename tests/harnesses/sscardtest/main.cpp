@@ -72,7 +72,7 @@ int main() {
                 capture.ramwrt = mode & 16;
                 capture.store80 = mode & 32;
                 auto const decode = capture.transfer(t);
-                assert(!decode.copy && !decode.event && !decode.drive && !decode.stall);
+                assert(!decode.copy && !decode.event && !decode.drive);
                 assert(capture.hires == bool(mode & 4) && capture.page2 == bool(mode & 8) &&
                        capture.ramwrt == bool(mode & 16) && capture.store80 == bool(mode & 32));
             }
@@ -111,28 +111,27 @@ int main() {
         std::copy(std::begin(program), std::end(program), rom.begin());
         constexpr uint64_t CYCLE = 14, MILLISECOND = 14318, TIME_STEP = 256 * CYCLE;
         struct Edge { uint64_t ticks; bool asserted; };
-        auto run = [&](bool exact, std::vector<uint64_t> &holds) {
+        auto run = [&](bool exact, std::vector<unsigned> &holds) {
             std::vector<Edge> edges;
             uint64_t now = 0;
             SSCard sender(rom.data(), 14318180);
             sender.irq_handler = [&](bool asserted) { edges.push_back({now, asserted}); };
-            sender.held_progress = [&](uint64_t ticks) {
-                while (now < ticks) sender.advance(now = slot_bus_next_fall(now));
-            };
             for (unsigned cycle = 0; now < 100 * MILLISECOND; ++cycle) {
-                const uint64_t fall = slot_bus_next_fall(now);
+                slot_bus_transfer_t write{slot_bus_next_fall(now), 0xc0b1, uint8_t(cycle), false};
                 if (cycle % 700 < 2) {
-                    slot_bus_transfer_t write{fall, 0xc0b1, uint8_t(cycle), false};
-                    holds.push_back(sender.observe(write));
-                    sender.held_progress(fall + holds.back());
+                    holds.push_back(0);
+                    for (; sender.observe(write); ++holds.back()) {
+                        sender.advance(now = write.ticks);
+                        write.ticks = slot_bus_next_fall(now);
+                    }
                 }
-                if (now < fall) sender.advance(now = fall);
+                sender.advance(now = write.ticks);
                 if (exact) sender.catch_up(now);
             }
             sender.catch_up(now);
             return edges;
         };
-        std::vector<uint64_t> exact_holds, holds;
+        std::vector<unsigned> exact_holds, holds;
         const auto exact = run(true, exact_holds), late = run(false, holds);
         assert(holds == exact_holds && *std::max_element(holds.begin(), holds.end()) > 0);
         assert(late.size() == exact.size() && late.size() > 100);

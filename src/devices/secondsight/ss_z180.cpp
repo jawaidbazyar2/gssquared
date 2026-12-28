@@ -180,7 +180,6 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     st->card->irq_handler = [computer, slot](bool asserted) {
         computer->irq_control->set_irq((device_irq_id)slot, asserted);
     };
-    st->card->held_progress = [mmu](uint64_t ticks) { mmu->advance_bus_hold(ticks); };
     // Every slot bus access before the current cycle has been observed.
     // This is not a C14M timer, because timer events cut the CPU's batches
     // short. With a 14 MHz CPU in the web build, that costs at least four
@@ -193,11 +192,11 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     // The MMU gives M2B0, the original Apple bank bit, as this slot gets it
     // (the slots: Second Sight manual p. 30). A slot without it leaves pin 35
     // undriven: the card sees it low and cannot copy the Super Hi-Res screen.
-    mmu->add_bus_observer(slot, [st, clock = computer->clock](slot_bus_transfer_t &transfer) -> uint64_t {
+    mmu->add_bus_observer(slot, [st, clock = computer->clock](slot_bus_transfer_t &transfer) {
         // A debugger access is not a bus cycle; it may only read the port.
         if (transfer.inspect) {
             st->card->inspect(transfer, clock->get_c14m());
-            return 0;
+            return false;
         }
         return st->card->observe(transfer);
     });

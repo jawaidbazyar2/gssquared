@@ -30,7 +30,7 @@ struct Host {
     // bank selects the auxiliary bank; charge any card wait before proceeding.
     uint8_t access(uint16_t address, uint8_t value = 0, bool read = false, bool bank = false) {
         slot_bus_transfer_t t{ticks += 14, address, value, read, bank};
-        ticks += card.observe(t);
+        while (card.observe(t)) t.ticks = ticks = slot_bus_next_fall(ticks);
         return t.data;
     }
     // Allow one fifth of a host second for firmware work after soft switches.

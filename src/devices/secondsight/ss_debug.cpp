@@ -28,8 +28,7 @@ DebugFormatter *secondsight_debug_board(SSCard &card, const char *firmware, bool
                 capture.copy_inhibit, capture.bank_held, capture.hires, capture.page2, capture.ramwrt, capture.store80);
     df->addLine("Bus: %02X driven: %d BUSACK: %d", card.interrupt_bus_byte(), card.data_bus_driven(),
                 card.processor().bus_acknowledged());
-    df->addLine("Copies: %llu events: %llu stalls: %llu held 14M ticks: %llu", card.copies, card.events, card.stalls,
-                card.stall_ticks);
+    df->addLine("Copies: %llu events: %llu held bus cycles: %llu", card.copies, card.events, card.held_cycles);
     return df;
 }
 

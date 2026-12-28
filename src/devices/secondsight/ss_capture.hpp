@@ -35,7 +35,6 @@ struct ss_capture_result_t {
     bool bank = false;  // Destination: false = main 64 KiB, true = auxiliary 64 KiB.
     bool event = false; // Save the low address byte for firmware to interpret.
     bool drive = false; // The U3 Apple data-out latch supplies this Apple read.
-    bool stall = false; // An older event must be acknowledged before this access.
 };
 
 // Owned by SSCard. No Apple RAM pointer is retained here.
@@ -203,7 +202,6 @@ public:
                     ((a >= 0xc00c && a <= 0xc00f) || a == 0xc07e || a == 0xc07f ||
                      (mode_d3 && (a == 0xc022 || a == 0xc029 || a == 0xc02b || (lattice_map == LatticeMap::V2 && a == 0xc034))))));
         result.drive = c0 && t.read && (a & 0xf0) == 0xb0;
-        result.stall = pending && (result.copy || result.event);
         // Track switch values from the bus before choosing the destination
         // bank. $C068 is STATEREG, a byte containing several switch states.
         // It can change PAGE2 and RAMWRT together (Apple IIgs Tech Note 68).

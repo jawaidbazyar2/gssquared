@@ -68,8 +68,9 @@ public:
     void reset(uint64_t ticks, bool power_on = false);
     // Install a ROM_SIZE-byte image, capture map and INT0 pull-up at ticks as a power cycle.
     void change_hardware(uint64_t ticks, const uint8_t *image, SSCapture::LatticeMap lattice_map, bool int0_pullup);
-    // Observe one Apple access; update read data and return extra RDY wait ticks.
-    uint64_t observe(slot_bus_transfer_t &transfer);
+    // Observe one Apple bus cycle; update read data. True holds RDY low: the
+    // Apple must make the same access again in its next bus cycle.
+    bool observe(slot_bus_transfer_t &transfer);
     // A debugger read of $C0B0-$C0BF gets the U3 Apple data-out latch at host
     // time ticks. It is not a bus cycle: no event, no copy and no RDY hold.
     void inspect(slot_bus_transfer_t &transfer, uint64_t ticks);
@@ -107,13 +108,10 @@ public:
     // logic: either low pulls XSYNC low (second-sight-reference
     // docs/07-glue-logic.md, "U12: AppleColor RGB timing").
     int composite_sync() { return vga.hsync_r() & vga.vsync_r(); }
-    // Diagnostic totals: copied bytes, firmware events, held accesses, held ticks.
-    uint64_t copies = 0, events = 0, stalls = 0, stall_ticks = 0;
+    // Diagnostic totals: copied bytes, firmware events, held Apple bus cycles.
+    uint64_t copies = 0, events = 0, held_cycles = 0;
     // True asserts the card interrupt on the Apple CPU.
     std::function<void(bool)> irq_handler;
-    // The card holds the Apple's access at this PH0 fall with RDY. The other
-    // motherboard devices continue through it.
-    std::function<void(uint64_t)> held_progress;
 
 private:
     // 36 MHz board oscillator; Z8S180 reset divides EXTAL by two.
@@ -145,11 +143,9 @@ private:
     enum class Step : uint8_t { none, fall, stop };
     Step next_step = Step::none;
     Z180Time next_time;
-    // The Apple access that the card takes now, null without one. Its present
-    // bus cycle ends at fall. held: RDY was low at an earlier fall. rise_due:
-    // the chip did not get the PH0 rise of this cycle, at rise_time, yet.
+    // The Apple bus cycle that the card takes now. held: RDY was low at its PH0
+    // fall. rise_due: the chip did not get its PH0 rise, at rise_time, yet.
     slot_bus_transfer_t *access = nullptr;
-    uint64_t fall = 0;
     bool held = false, rise_due = false;
     Z180Time rise_time;
     uint64_t schedule();
@@ -181,7 +177,6 @@ private:
     slot_bus_transfer_t phase_transfer;
     ss_capture_result_t phase_decode;
     bool phase_high = false;
-    Z180Time ready_since;
     void phase(bool high, Z180Time timestamp);
     void transfer_rise();
     [[gnu::always_inline]] inline void transfer_fall();

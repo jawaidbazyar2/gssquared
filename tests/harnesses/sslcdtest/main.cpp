@@ -19,7 +19,7 @@ struct Host {
     uint64_t ticks = 0;
     uint8_t access(uint16_t address, uint8_t value = 0, bool read = false) {
         slot_bus_transfer_t t{ticks += 14, address, value, read, false};
-        ticks += card.observe(t);
+        while (card.observe(t)) t.ticks = ticks = slot_bus_next_fall(ticks);
         return t.data;
     }
     void settle() { card.catch_up(ticks += rate / 5); }

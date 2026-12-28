@@ -92,7 +92,7 @@ static Result run(const uint8_t *rom, bool debugger) {
     auto access = [&](uint16_t address, bool read, uint8_t value = 0) {
         ticks += 14;
         slot_bus_transfer_t transfer{ticks, address, value, read};
-        ticks += card.observe(transfer);
+        while (card.observe(transfer)) transfer.ticks = ticks = slot_bus_next_fall(ticks);
         if (debugger) open_panels(card, memory);
         return transfer.data;
     };

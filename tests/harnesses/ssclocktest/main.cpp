@@ -222,7 +222,7 @@ int main() {
             }
             // Reads fetch the old command; writes deliver the next result byte.
             slot_bus_transfer_t next{fall, 0xc0b2, 0x99, !read};
-            assert(card.observe(next) == 0);
+            assert(!card.observe(next));
             card.catch_up(fall);
             assert(select == 1 && data == 1);
             // The Apple samples on PH0 fall, not on the end of the A0 pulse.
