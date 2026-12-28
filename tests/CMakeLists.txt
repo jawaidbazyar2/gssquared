@@ -26,12 +26,11 @@ add_subdirectory(harnesses/vsgtest)
 add_subdirectory(harnesses/z80test)
 add_subdirectory(performance/cpuperftest)
 
-# Second Sight reset and clock contracts.
+# Second Sight: the card, its debugger views, its clock and its video chips.
 add_subdirectory(harnesses/sscardtest)
 add_subdirectory(harnesses/ssdebugtest)
 add_subdirectory(harnesses/ssclocktest)
 add_subdirectory(harnesses/ssoaktest)
-# CRT presentation from the original card firmware's mode timings.
+# Monitors with the modes of the original card firmware.
 add_subdirectory(harnesses/ssgeometrytest)
-# The VGA LCD monitor's mode choice and Auto.
 add_subdirectory(harnesses/sslcdtest)

@@ -139,7 +139,7 @@ card = "bazfast3"
 Rules that bite people:
 
 - **One card per slot.** Do not list the same slot twice.
-- **Some cards only fit certain slots or machines.** Example: Videx 80-column card is slot 3 only, and only on Apple II / II+. The simulated Second Sight and the Video Overlay Card are IIgs-only and slot 3 only. Second Sight (with Z180) fits a IIgs or an enhanced IIe, in slots 1–6. [RamWorks](Cards_RamWorks.md) is //e-family **slot 0** only (the Aux slot).
+- **Some cards only fit certain slots or machines.** Example: Videx 80-column card is slot 3 only, and only on Apple II / II+. Second Sight (simulated) and the Video Overlay Card are IIgs-only and slot 3 only. Second Sight (with Z180) fits a IIgs or an enhanced IIe, in slots 1–6. [RamWorks](Cards_RamWorks.md) is //e-family **slot 0** only (the Aux slot).
 - **Most cards allow only one instance.** Mockingboard and Disk II are exceptions — you can have two Mockingboards in different slots.
 
 For **Second Sight (with Z180)**, select the card in the config editor slot list or write:
@@ -150,7 +150,7 @@ slot = 3
 card = "second_sight_z180"
 ```
 
-Use only one Second Sight implementation per machine. The entry also has the card's options (firmware, Lattice chip, INT0 pull-up and monitor type). The Settings and Display menus save them there while the machine runs. See [Second Sight](Cards_SecondSight.md) and [SystemConfigTOML.md](SystemConfigTOML.md#second_sight_z180).
+Use only one Second Sight implementation per machine. This entry also has the card's options (firmware, Lattice chip, INT0 pull-up and monitor type), which the Settings and Display menus save there while the machine runs. See [Second Sight](Cards_SecondSight.md) and [SystemConfigTOML.md](SystemConfigTOML.md#second_sight_z180).
 
 ### Card types
 

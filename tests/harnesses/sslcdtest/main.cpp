@@ -1,8 +1,8 @@
 /*
- *   Check the VGA LCD monitor with the card's signal. The original 1.4-BEEF
- *   firmware sets two of its modes through the SetMode byte protocol, and Auto
- *   must put the whole active picture in the capture. cardmonitortest checks
- *   the monitor model itself.
+ *   Checks the VGA LCD monitor with Second Sight's signal, in two modes set by
+ *   the card's original firmware (1.4-BEEF). In both, the monitor's Auto
+ *   function must find the complete picture. cardmonitortest checks the monitor
+ *   alone.
  */
 
 #include "devices/secondsight/ss_card.hpp"
@@ -11,15 +11,14 @@
 #include <cstdio>
 #include <fstream>
 
-// This bus source borrows the card owned by main(), as in the
-// geometry test.
+// Apple side of the card's bus, as in ssgeometrytest.
 struct Host {
     static constexpr uint64_t rate = 14'318'180;
     SSCard &card;
     uint64_t ticks = 0;
     uint8_t access(uint16_t address, uint8_t value = 0, bool read = false) {
         slot_bus_transfer_t t{ticks += 14, address, value, read, false};
-        ticks += card.observe(t);
+        while (card.observe(t)) t.ticks = ticks = slot_bus_next_fall(ticks);
         return t.data;
     }
     void settle() { card.catch_up(ticks += rate / 5); }
@@ -30,10 +29,11 @@ struct Host {
         }
         assert(false && "card handshake timed out");
     }
-    // Command 1, mode byte, native-video flag. ROM 1.4 can send $A5, SetMode's
-    // completion byte, before it sets the mode, and again after it, so wait for
-    // $A5 and run the card 0.2 s more (second-sight-reference
-    // docs/reference/errata.md, E29).
+    // SetMode command of the firmware: 1, the mode, and 1 to stop the copy of
+    // the Apple's screen. When the mode is set the firmware replies $A5, but
+    // version 1.4 can also send an $A5 too early (second-sight-reference
+    // docs/reference/errata.md, E29). So wait for $A5 and then 0.2 seconds
+    // more.
     void mode(uint8_t number) {
         access(0xc0b0, 1);
         wait(1);
@@ -45,9 +45,9 @@ struct Host {
 };
 
 int main(int argc, char **argv) {
-    // Auto puts the active picture of the firmware's 640 x 480 and 640 x 400
-    // modes in the capture at one sample a pixel; for 640 x 400 the user picks
-    // the 640-wide preset of that timing.
+    // Each sample of the monitor must be one pixel of the picture. For 640 x
+    // 400, the monitor has two presets with the same timing, 640 and 720 pixels
+    // wide. This model must use the first one.
     std::array<uint8_t, SSCard::ROM_SIZE> rom;
     std::ifstream in(argv[1], std::ios::binary);
     assert(argc == 2 && in.read(reinterpret_cast<char *>(rom.data()), rom.size()));

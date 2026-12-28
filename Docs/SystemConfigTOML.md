@@ -303,7 +303,7 @@ device = "file"
 
 ### `second_sight_z180`
 
-[Second Sight (with Z180)](Cards_SecondSight.md). The Settings and Display menus set these while the machine runs.
+[Second Sight (with Z180)](Cards_SecondSight.md). While the machine runs, the Settings and Display menus set these.
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|

@@ -1,5 +1,3 @@
-# The geometry check uses the production card. CTest supplies the distributed
-# original firmware.
 add_executable(ssgeometrytest main.cpp)
 target_link_libraries(ssgeometrytest PRIVATE gs2_devices_secondsight)
 target_compile_options(ssgeometrytest PRIVATE -UNDEBUG)

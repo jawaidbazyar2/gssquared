@@ -1,6 +1,7 @@
 /*
- * The Second Sight card's signal at its monitor connector, from the registers
- * of its Oak OTI-087X and Bt481. CardMonitorModels.hpp has the monitors that show it.
+ *   Signal at the Second Sight card's monitor connector, from the registers of
+ *   its Oak OTI-087X and Bt481. Monitors for this signal are in
+ *   display/CardMonitorModels.hpp.
  */
 #pragma once
 
@@ -12,8 +13,8 @@
 
 namespace ss_signal {
 
-// The length of the HSync pulse in characters and of the VSync pulse in CRTC
-// lines; 0 for a pulse that never ends.
+// Length of the HSync pulse in characters and of the VSync pulse in CRTC lines;
+// 0 for a pulse that never ends.
 inline int hsync_length(const OTI087 &video) {
     const auto &crtc = video.crtc_state();
     return OTI087::retrace_length(crtc.horz_retrace_start, crtc.horz_retrace_end & 31, 31,
@@ -24,7 +25,7 @@ inline int vsync_length(const OTI087 &video) {
     return OTI087::retrace_length(crtc.vert_retrace_start, crtc.vert_retrace_end & 15, 15, crtc.vert_total + 2);
 }
 
-// Whether the card sends both sync pulses: a pulse that never starts or never
+// True if the card sends both sync pulses: a pulse that never starts or never
 // ends gives no sync edge.
 inline bool sync_present(const OTI087 &video) {
     const auto &crtc = video.crtc_state();
@@ -43,20 +44,22 @@ inline card_monitor::Blanking blanking(const OTI087 &video) {
             std::min(timing.total_height, int(video.vertical_blank_length()) * rows)};
 }
 
-// The HSYNC leading edge at the card's VGA connector, in pixels from the
-// start of the active display there; U12 makes the RGB connector's composite
-// sync from the same HSYNC. HSYNC and VSYNC go from the Oak to the VGA
-// connector through 22 ohm resistors only; the pixels and blanking go through
-// the Bt481, which the Oak's PCLK clocks. PCLK passes VCLK through on this
-// board's Type 0 color-chip interface (OTI-087 data book p. 37).
-// IBM's VGA, with the registers that IBM programs, starts HSync one border
-// and one front porch after the active display (VGA/XGA TRM pp. 4-4, 4-5,
-// timing set 1): its video leaves 2 characters after the CRTC count in
-// graphics and 3 in text, which also reads the character generator. 3 dot
-// clocks of that are IBM's DAC (TRM Fig. 2-97, T8). No source gives the
-// Oak's own delay; this takes IBM's, because the Oak BIOS and the card's
-// firmware program IBM's horizontal values unchanged. The Bt481 takes
-// pipeline_clocks().
+// Leading edge of HSYNC at the VGA connector, in pixels from the start of the
+// displayed line. Pixels reach the connector some time after the CRTC counts
+// them, but HSYNC goes there directly from the Oak. So its place in the picture
+// is the CRTC position minus the two delays of the pixels:
+// - In the Oak: 2 characters in graphics, and 3 in text, which also reads the
+//   character generator. No source gives the Oak's delay. These are the delays
+//   of IBM's VGA, whose HSYNC starts one border and one front porch after the
+//   display (VGA/XGA TRM pp. 4-4, 4-5, timing set 1). Both the Oak's BIOS and
+//   the card's firmware program IBM's horizontal values unchanged, so this
+//   model gives the Oak the same delays.
+// - In the DAC: IBM's delays contain 3 dot clocks of IBM's DAC (TRM Fig. 2-97,
+//   T8). For the Bt481, pipeline_clocks() replaces these 3.
+//
+// Clock input of the Bt481 is the Oak's clock input (VCLK), because the board
+// uses the Type 0 color-chip interface (OTI-087 data book p. 37). Composite
+// sync for an AppleColor RGB comes from the same HSYNC.
 inline int connector_hsync(const OTI087 &video) {
     const auto &timing = video.display_timing();
     const auto &crtc = video.crtc_state();
@@ -64,13 +67,14 @@ inline int connector_hsync(const OTI087 &video) {
     const int delay = (video.gc_read(6) & 1) ? 2 : 3;
     const int start = ((crtc.horz_retrace_start + crtc.horz_retrace_skew - delay) % characters + characters) %
         characters;
-    // The Bt481 runs on the Oak's clock input, which U12 halves on the RGB path.
+    // For an AppleColor RGB, the U12 RGB timing logic halves that clock.
     const double clock = double(timing.oscillator_clock) / (timing.board_half_clock ? 2 : 1);
     const int dac = int(std::lround((int(video.dac().pipeline_clocks()) - 3) / (clock * timing.pixel_period())));
     return ((start * pixels / characters - dac) % pixels + pixels) % pixels;
 }
 
-// Whether the picture has the shape of the IIgs screen.
+// True if the picture has the shape of the Apple's screen: 192 or 200 lines, or
+// 24 rows of text.
 inline bool iigs_screen(const OTI087 &video) {
     const auto &timing = video.display_timing();
     if (timing.interlaced) return false;
@@ -79,7 +83,7 @@ inline bool iigs_screen(const OTI087 &video) {
     return row > 0 && timing.height == 24 * row;
 }
 
-// Read the signal from the present Oak state.
+// Signal of the mode that the Oak shows now.
 inline card_monitor::Signal read(const OTI087 &video) {
     const auto &timing = video.display_timing();
     card_monitor::Signal signal;
@@ -104,14 +108,16 @@ inline card_monitor::Signal read(const OTI087 &video) {
         signal.vsync = crtc.vert_retrace_start * divisor;
         signal.vsync_width = vsync_length(video) * divisor;
     }
-    // U12 makes the RGB monitor's composite sync from HSync and VSync. Only
-    // HSync negative with VSync positive, as every firmware RGB mode sets, is
-    // sure to give a negative one. Both negative or both positive give no
-    // usable sync with either equation that fits the firmware. U12's equation
-    // is not recovered: this takes XOR, which also passes HSync positive with
-    // VSync negative.
+    // An AppleColor RGB needs a negative composite sync. On the card, the U12
+    // RGB timing logic makes it from HSYNC and VSYNC, but its equation is not
+    // known. In each RGB mode the firmware sets HSYNC negative and VSYNC
+    // positive, so those two must work. HSYNC XOR VSYNC and HSYNC AND NOT VSYNC
+    // both agree with that, and neither gives a good sync if the polarities are
+    // equal. XOR is used here, which also accepts HSYNC positive with VSYNC
+    // negative (second-sight-reference docs/07-glue-logic.md, "U12: AppleColor
+    // RGB timing").
     signal.composite_negative = signal.hsync_negative != signal.vsync_negative;
-    // The Bt481's outputs take 3 ns (L481A_C Table 13).
+    // Rise and fall time of the Bt481's outputs (L481A_C Table 13).
     signal.edge_time = 3e-9;
     signal.iigs_screen = iigs_screen(video);
     return signal;

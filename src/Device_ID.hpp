@@ -35,7 +35,7 @@ typedef enum device_id {
     DEVICE_ID_SUPER_SERIAL = 28,
     DEVICE_ID_VOC = 29,
     DEVICE_ID_RAMWORKS = 30,
-    // Second Sight with Z180 firmware, distinct from the simulated display card.
+    // Second Sight that runs its own firmware on a Z180, unlike DEVICE_ID_SECOND_SIGHT.
     DEVICE_ID_SECOND_SIGHT_Z180 = 31,
     NUM_DEVICE_IDS
 } device_id;

@@ -17,7 +17,8 @@
 
 #include "device_info.hpp"
 
-// The Second Sight's hardware, its monitor and its saved configuration memory.
+// Options for Second Sight card. eeprom has no list: it is the content of the
+// card's configuration memory.
 static const CardProperty_t SecondSightProperties[] = {
     {"firmware", {"1.4", "1.5", "2.0"}},
     {"lattice_chip", {"original", "v2.0"}},
@@ -71,9 +72,10 @@ static const DeviceInfo_t DeviceInfos[NUM_DEVICE_IDS - 1] = {
     {DEVICE_ID_VOC, "Video Overlay Card", false, 0b00001000, PLATFLAG_ANY_IIGS},
     {DEVICE_ID_RAMWORKS, "RamWorks", false, 0b00000001,
         PLATFLAG_APPLE_IIE | PLATFLAG_APPLE_IIE_ENHANCED | PLATFLAG_APPLE_IIE_65816},
-    // Slot 7 has the color reference on pin 35, where the Second Sight reads
-    // M2B0 (manual p. 30: slots 1-6). Not on the unenhanced IIe: its 6502
-    // does not stop a write when the card holds RDY, which is not modelled.
+    // Second Sight works in slots 1 to 6 (manual p. 30): it reads M2B0 on pin
+    // 35, where slot 7 has the color reference. Not offered for an unenhanced
+    // IIe, because the 6502 of that machine doesn't stop in a write cycle while
+    // the card holds RDY, and GS2 doesn't emulate that.
     {DEVICE_ID_SECOND_SIGHT_Z180, "Second Sight (with Z180)", false, 0b01111110,
         PLATFLAG_APPLE_IIE_ENHANCED | PLATFLAG_APPLE_IIE_65816 | PLATFLAG_ANY_IIGS,
         DEVICE_ID_SECOND_SIGHT, SecondSightProperties},

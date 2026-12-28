@@ -3,35 +3,22 @@
  *   Copyright holders: Aaron Giles.
  *   See secondsight-video.LICENSE for the BSD-3-Clause terms.
  *
- *   Second Sight's 93C46 serial EEPROM keeps 64 sixteen-bit configuration
- *   words after power-off. EEPROM means electrically erasable programmable
- *   read-only memory. OTI087 drives its data-input, chip-select and clock pins;
- *   firmware reads the output bit through Oak. The application loads and saves
- *   the word array separately from the serial protocol.
- *
- *   OTI087 owns this chip. drive()
- *   accepts electrical levels and absolute emulated seconds; output() returns
- *   the current data/ready level. A rising clock shifts one command or data bit.
- *   Source: Oak OTI-087 databook pp. 23, 41 describes the EEPROM connection;
- *   Jawaid Bazyar's ROM_BEEF.asm at https://github.com/jawaidbazyar2/secondsight
- *   contains the configuration-memory accesses. Serial commands follow the
- *   93C46 sixteen-bit organization. Busy durations below are model constants.
+ *   Serial commands of the 93C46. Sources are in ss_eeprom.hpp.
  */
 
 #include "ss_eeprom.hpp"
 
-// Nominal emulator busy intervals, not guaranteed timings for every 93C46 vendor.
+// How long the chip is busy. This model's choice, because the times differ
+// between makers of the 93C46.
 static constexpr double ERASE_SECONDS = 0.001;
 static constexpr double WRITE_SECONDS = 0.00175;
 static constexpr double BULK_SECONDS = 0.008;
 
-// Decode the two opcode bits and six address bits after the start bit.
-// Write/erase commands obey EWEN/EWDS protection (93C46 instruction set).
 void SerialEEPROM93C46::command(double now) {
-    // After the start bit: 10=READ, 01=WRITE, 11=ERASE. Opcode 00 uses
-    // address bits 5:4: 00=EWDS (disable writes), 01=WRAL (write all),
-    // 10=ERAL (erase all), 11=EWEN (enable writes). Six address bits select
-    // one of 64 words; writes/erases require EWEN after power-on.
+    // After the start bit: 10=READ, 01=WRITE, 11=ERASE. Opcode 00 uses address
+    // bits 5:4: 00=EWDS (disable writes), 01=WRAL (write all), 10=ERAL (erase
+    // all), 11=EWEN (enable writes). Writes and erases need EWEN after
+    // power-on.
     address = shift & 63;
     opcode = shift >> 6;
     bits = 0;
@@ -56,11 +43,9 @@ void SerialEEPROM93C46::command(double now) {
     }
 }
 
-// Sample input on rising serial-clock edges while selected; READ emits its
-// dummy zero before data, and write/erase holds the output busy until completion.
 void SerialEEPROM93C46::drive(bool di, bool cs, bool clock, double now) {
-    // A chip-select transition ends any partially shifted command. Starting
-    // a command requires a later clock edge, not the selection edge itself.
+    // A change of the chip select drops a command that is not complete. A clock
+    // edge at the same time as the selection is not a start bit.
     if (cs != selected) {
         selected = cs;
         state = cs ? State::Start : State::Reset;
@@ -85,8 +70,8 @@ void SerialEEPROM93C46::drive(bool di, bool cs, bool clock, double now) {
             if (++bits == 8)
                 command(now);
             break;
-        // The command emitted a dummy zero. Subsequent clocks send the word
-        // most significant bit first, then ones once all sixteen bits are out.
+        // A read starts with a zero bit, set by command(). Then each clock
+        // gives one bit of the word, most significant bit first.
         case State::Read:
             if (bits == 0)
                 shift = uint32_t(words[address]) << 16;
@@ -103,8 +88,8 @@ void SerialEEPROM93C46::drive(bool di, bool cs, bool clock, double now) {
                     if (opcode == 1)
                         words[address] = shift;
                     else
-                        // Bulk programming clears selected bits in this model;
-                        // a separate erase command restores ones.
+                        // In this model WRAL can only clear bits, so the words
+                        // must be erased first.
                         for (auto &word : words)
                             word &= shift;
                     busy_until = now + (opcode == 1 ? WRITE_SECONDS : BULK_SECONDS);
