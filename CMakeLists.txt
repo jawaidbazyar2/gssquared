@@ -462,6 +462,9 @@ add_library(gs2_devices_secondsight
 )
 target_link_libraries(gs2_devices_secondsight PRIVATE ${GS2_SDL3_IMAGE} gs2_displaypp gs2_paths)
 
+add_library(gs2_devices_softcard src/devices/softcard/softcard.cpp src/devices/softcard/softcard_z80.cpp)
+target_link_libraries(gs2_devices_softcard PUBLIC gs2_cpu_z180)
+
 add_library(gs2_devices_voc src/devices/voc/voc.cpp)
 target_link_libraries(gs2_devices_voc PRIVATE gs2_displaypp)
 
@@ -668,6 +671,7 @@ set(GS2_DEVICE_REGISTRY_LIBS
     gs2_devices_scc8530
     gs2_devices_ssc
     gs2_devices_secondsight
+    gs2_devices_softcard
     gs2_devices_voc
     gs2_devices_iwm
     gs2_devices_mouse
@@ -806,6 +810,7 @@ target_link_libraries(GSSquared
     gs2_devices_scc8530
     gs2_devices_ssc
     gs2_devices_secondsight
+    gs2_devices_softcard
     gs2_devices_voc
     gs2_devices_iwm
     gs2_serial_devices

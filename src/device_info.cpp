@@ -17,6 +17,11 @@
 
 #include "device_info.hpp"
 
+static const CardProperty_t SoftCardProperties[] = {
+    {"speed", {"2mhz", "4mhz", "7mhz"}},
+    {nullptr, {}},
+};
+
 // Indexed as Devices[]: DeviceInfos[id - 1] for id in 1..NUM_DEVICE_IDS-1.
 static const DeviceInfo_t DeviceInfos[NUM_DEVICE_IDS - 1] = {
     {DEVICE_ID_KEYBOARD_IIPLUS, "Apple II Plus Keyboard", false, 0, PLATFLAG_APPLE_II_PLUS},
@@ -61,6 +66,7 @@ static const DeviceInfo_t DeviceInfos[NUM_DEVICE_IDS - 1] = {
     {DEVICE_ID_VOC, "Video Overlay Card", false, 0b00001000, PLATFLAG_ANY_IIGS},
     {DEVICE_ID_RAMWORKS, "RamWorks", false, 0b00000001,
         PLATFLAG_APPLE_IIE | PLATFLAG_APPLE_IIE_ENHANCED | PLATFLAG_APPLE_IIE_65816},
+    {DEVICE_ID_SOFTCARD, "Z-80 SoftCard", false, 0b11111110, PLATFLAG_ALL, DEVICE_ID_NONE, SoftCardProperties},
 };
 
 const DeviceInfo_t *get_device_info(device_id id) {

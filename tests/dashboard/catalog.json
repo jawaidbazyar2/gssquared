@@ -68,6 +68,7 @@
     "cputest": ["CPU functionality", "6502 and 65C02", "external", "Klaus Dormann and Bruce Clark"],
     "cpu816test": ["CPU functionality", "65816 instructions", "external", "gilyon · snes-tests"],
     "cycletest": ["CPU timing", "Instruction cycles", "internal"],
+    "softcardtest": ["CPU functionality", "Z-80 SoftCard", "internal"],
     "iiemmu2test": ["Memory management", "IIe memory map", "internal"],
     "iigsmmutest": ["Memory management", "IIgs memory map", "internal"],
     "mmutest": ["Memory management", "Apple II RAM", "internal"],

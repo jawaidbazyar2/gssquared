@@ -400,6 +400,14 @@ Generic ProDOS block devices (older/smaller interfaces).
 |------|---------|--------|-------|---------------|--------|------------|-------|
 | `device.ramworks.8mb` | 8MB aux banks (128 × 64K) | Complete | all | IIe family, slot 0 | `$C073` bank; video stays AUX 0 | manual | [Cards_RamWorks.md](Cards_RamWorks.md) |
 
+### Z-80 SoftCard (`softcard`)
+
+| `id` | feature | status | hosts | preconditions | verify | automation | notes |
+|------|---------|--------|-------|---------------|--------|------------|-------|
+| `device.softcard.cpm` | Z80 that takes the bus of the Apple | Complete | all | Slots 1–7 | Boot a CP/M disk | `softcardtest`, `z80test` | [Cards_SoftCard.md](Cards_SoftCard.md) |
+| `device.softcard.speed` | Z80 at 2, 4 or 7 MHz on the 1 MHz bus | Complete | all | Slots 1–7 | Settings → Z-80 SoftCard while a CP/M program runs | `softcardtest` | [Cards_SoftCard.md](Cards_SoftCard.md#speed) |
+| `device.softcard.debugger` | Z80 registers, instructions and memory | Complete | macOS, linux, win | Slots 1–7 | `debug "softcard"`, `list "softcard" 0100` | `softcardtest`, `z80test` | [Cards_SoftCard.md](Cards_SoftCard.md#debugger) |
+
 ### Thunderclock Plus (`thunder_clock`)
 
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |

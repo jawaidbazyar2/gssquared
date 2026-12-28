@@ -216,6 +216,7 @@ std::optional<device_id> parse_card_type(const std::string& value, std::string& 
         {"super_serial", DEVICE_ID_SUPER_SERIAL},
         {"voc", DEVICE_ID_VOC},
         {"ramworks", DEVICE_ID_RAMWORKS},
+        {"softcard", DEVICE_ID_SOFTCARD},
     };
     const std::string canonical = canonical_card_name(value);
     const auto it = map.find(canonical);
@@ -561,6 +562,7 @@ const char* card_type_name(device_id id) {
         case DEVICE_ID_SUPER_SERIAL: return "super_serial";
         case DEVICE_ID_VOC: return "voc";
         case DEVICE_ID_RAMWORKS: return "ramworks";
+        case DEVICE_ID_SOFTCARD: return "softcard";
         default: return "none";
     }
 }
@@ -585,6 +587,7 @@ static const char* card_display_name(device_id id) {
         case DEVICE_ID_SUPER_SERIAL: return "Super Serial Card";
         case DEVICE_ID_VOC: return "Video Overlay Card";
         case DEVICE_ID_RAMWORKS: return "RamWorks";
+        case DEVICE_ID_SOFTCARD: return "Z-80 SoftCard";
         default: return "None";
     }
 }
