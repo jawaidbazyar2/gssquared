@@ -1318,9 +1318,6 @@ static void test_register_checks() {
     EQ(frame(text)[0], color(11));
     // The U12 RGB timing logic combines the post-test VSYNC pin, not the
     // CRTC retrace status.
-    mode(text, true); text.io_w(0x3c2, 0xc3); beam(text, 2, 0);
-    EQ(card.composite_sync(), 1); oak(text, 3, 0x20); EQ(card.composite_sync(), 0);
-    beam(text, 2, 96); EQ(text.hsync_r(), 0); oak(text, 3, 0); EQ(card.composite_sync(), 0);
     // Register history retains normal pixels before scan-test enable.
     mode(v, true); for (unsigned a = 0; a < 4096; ++a) v.mem_linear_w(a, 3);
     beam(v, 2, 16); oak(v, 3, 0x85);

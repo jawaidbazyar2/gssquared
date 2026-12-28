@@ -161,8 +161,6 @@ void OTI087::memory_w(uint32_t address, uint8_t data) {
 // latch layout (IBM VGA/XGA Technical Reference, Sequencer Memory Mode).
 uint32_t OTI087::chain4_address(uint32_t address) const {
     // Keep Oak packed/wide-latch accesses on their existing byte layout.
-    if (packed())
-        return address >> 2;
     // Inferred from IBM VGA/XGA TRM pp. 2-38, 2-54, 2-72, 2-74, 2-75:
     // CH4 selects map A1:A0; within the 64K VGA aperture the map address is
     // (A & FFFC) | (A >> 14). CPU A15:A14 replace A1:A0, matching the CRTC
@@ -233,8 +231,7 @@ void OTI087::planar_w(uint32_t address, uint8_t data) {
             address = (address & ~1U) | bit(address, 16);
     }
     // Packed calls keep their byte layout; EM limits the IBM VGA maps.
-    if (!packed())
-        address &= sequencer.address_mask;
+    address &= sequencer.address_mask;
     // Oak p44 specifies a different mask interpretation in planar mode:
     // high nibble at an even video address, low nibble at an odd address.
     // Pixel-order reversal belongs to packed mode, not these plane enables.

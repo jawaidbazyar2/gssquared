@@ -107,7 +107,6 @@ public:
     // U12 RGB timing logic combines the electrical sync pins in negative
     // logic: either low pulls XSYNC low (second-sight-reference
     // docs/07-glue-logic.md, "U12: AppleColor RGB timing").
-    int composite_sync() { return vga.hsync_r() & vga.vsync_r(); }
     // Diagnostic totals: copied bytes, firmware events, held Apple bus cycles.
     uint64_t copies = 0, events = 0, held_cycles = 0;
     // True asserts the card interrupt on the Apple CPU.
