@@ -9,7 +9,8 @@
 
 void MMU::add_bus_observer(SlotType_t slot, bus_observer_t observer) {
     bus_observers.push_back({slot, slot_has_m2b0(slot), std::move(observer)});
-    // The CPU's read caches hold pages that the observer must now see.
+    // CPU fetches from its caches don't go through MMU::read(), but an observer
+    // must see every read.
     invalidate_fetch_cache();
 }
 
@@ -19,10 +20,10 @@ void MMU::remove_bus_observer(SlotType_t slot) {
     invalidate_fetch_cache();
 }
 
-// The start of the current bus cycle on the slot bus tick count (slot_bus.hpp).
-// The CPU makes its access at the start of the cycle. The 1 MHz clock of an
-// 8-bit Apple makes it in the middle, and has the long bus period first in a
-// line; the slot bus count has it last.
+// Start of the current bus cycle, in slot_bus.hpp ticks. A clock with phases
+// (uses_phase0()) puts the access 7 ticks after the start. Its long cycle is
+// the first of a line, while slot_bus.hpp has it last, so all other cycles
+// start 2 ticks earlier there.
 uint64_t MMU::bus_cycle_start() const {
     const uint64_t now = clock->get_c14m();
     if (!clock->uses_phase0()) return now;
@@ -31,15 +32,14 @@ uint64_t MMU::bus_cycle_start() const {
 }
 
 bool MMU::observe_bus_access(uint32_t address, uint8_t &value, bool read) {
-    // The memory accesses of an observer, and a held access that comes again,
-    // are not new bus accesses.
+    // A read by an observer, or a repeat of a held access below, is not a new
+    // bus cycle.
     if (observing) return false;
-    // The debugger's access is not a bus cycle: no time passes and nothing is
-    // held. A read may still show what a card would drive.
+    // Show bytes supplied by a card to the debugger, but without a bus cycle.
+    // Debugger writes don't go to the cards.
     const bool inspect = accessor == accessor_t::DEBUGGER;
     if (inspect && !read) return false;
     observing = true;
-    // The CPU's own clock step, which follows the access, ends its last cycle.
     uint64_t fall = slot_bus_cycle_end(bus_cycle_start());
     bool driven;
     for (;;) {
@@ -47,21 +47,26 @@ bool MMU::observe_bus_access(uint32_t address, uint8_t &value, bool read) {
         for (bus_observer_entry_t &observer : bus_observers) {
             slot_bus_transfer_t cycle = {fall, uint16_t(address), value, read, observer.has_m2b0 && (address & 0x10000),
                                          false, accessor == accessor_t::CARD, inspect};
-            // The cards share RDY: the access ends when the last one lets go.
+            // All cards share the RDY line. It stays low while any of them
+            // holds it.
             held |= observer.observe(cycle);
             if (!cycle.driven || (!read && (address & 0xF000) == 0xC000)) continue;
             driven = true;
             if (read) value = cycle.data;
         }
-        // RDY stops the CPU only: the rest of the machine continues. This is not
-        // in the CPU core, because a card can also hold the accesses that the
-        // disk devices make through the MMU.
+        // Without a hold, the access ends in this cycle and the caller adds the
+        // cycle's time afterwards. RDY stops only the CPU: accesses by a card
+        // or the debugger don't wait.
+        //
+        // This loop is here and not in the CPU core because disk devices also
+        // access memory through the MMU on behalf of the CPU.
         if (!held || accessor != accessor_t::CPU) break;
         fall = slot_bus_next_fall(fall);
         do {
-            // Memory, soft switches and strobes get a held access in each cycle,
-            // from the first one. On a IIgs: Apple IIgs Technical Note 68, pp.
-            // 3-4; Cortland Custom ICs, 14 February 1986, pp. 22-24.
+            // During a hold, the CPU repeats the access every cycle. Memory and
+            // soft switches see all of them, including the first. For the IIgs:
+            // Apple IIgs Technical Note 68, pp. 3-4; Cortland Custom ICs, 14
+            // February 1986, pp. 22-24.
             if (!driven) {
                 if (read) this->read(address);
                 else write(address, value);

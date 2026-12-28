@@ -107,53 +107,63 @@ class MMU {
  * This is relatively generic. 
  */
     public:
-        // Who reads or writes memory now (MMUAccess). HELD_CPU is the CPU in a
-        // cycle that a card gives it with RDY low (dma_refresh_cpu).
+        // Who makes a memory access, set by MMUAccess. HELD_CPU is the CPU in a
+        // cycle that a card gives it while the card has the bus
+        // (dma_refresh_cpu()).
         enum class accessor_t : uint8_t { CPU, HELD_CPU, CARD, DEBUGGER };
 
-        // A slot card that watches the slot bus (slot_bus.hpp). Its observer
-        // gets each bus cycle and may answer it. It returns true to hold RDY
-        // (Ready) low: the CPU then makes the same access again in the next bus
-        // cycle. Add it on startup, and remove it before shutdown, but not from
-        // inside an observer. The MMU that the CPU uses has the observers. It
-        // needs its clock.
+        // Lets a slot card watch the slot bus. An observer gets every bus cycle
+        // before the access is done (slot_bus.hpp) and can answer instead of
+        // the Apple. While it returns true it holds RDY (Ready) low: the CPU
+        // repeats the access in the next cycle, and all observers see that
+        // cycle too.
+        //
+        // Use the CPU's MMU (computer->cpu->mmu), with its clock set. Don't add
+        // or remove observers from inside one.
         using bus_observer_t = std::function<bool(slot_bus_transfer_t &)>;
         void add_bus_observer(SlotType_t slot, bus_observer_t observer);
         void remove_bus_observer(SlotType_t slot);
-        // Called in each cycle that a card adds. The frame loop waits then.
+        // Called in every cycle that a hold adds. Needed because the frame loop
+        // doesn't run during a hold, which can last longer than a frame.
         inline void set_held_cycle_handler(std::function<void()> handler) { held_cycle_handler = std::move(handler); }
-        // Called when the CPU must stop after its instruction: a card takes the
-        // bus, or it added a cycle. The instruction limit of a batch keeps it
-        // clear of the next clock event, but allows only for the time that the
-        // instructions take.
+        // Called when the CPU must end its batch after the current instruction,
+        // because a card takes the bus or a hold made the instruction longer.
+        // NClock::max_safe_batch_insns() keeps a batch from passing the next
+        // clock event, but doesn't account for holds.
         inline void set_end_batch_handler(std::function<void()> handler) { end_batch_handler = std::move(handler); }
         inline void set_clock(NClock *clock) { this->clock = clock; }
 
-        // A card takes the bus from the CPU with /DMA (Direct Memory Access).
-        // The CPU stops after its instruction. Until the card deasserts /DMA,
-        // its handler runs in place of each CPU instruction. A call makes one
-        // or more bus cycles with the dma_ functions, and about as many as an
-        // instruction. The card that has the bus keeps it. When more than one
-        // card waits for the bus, the lowest slot gets it: DMA OUT of a slot is
-        // DMA IN of the next one (Apple IIgs 256K schematic, part 7).
+        // DMA (Direct Memory Access): a card asserts /DMA to take the bus from
+        // the CPU, which stops after its current instruction. Until the card
+        // deasserts /DMA, its handler runs instead of CPU instructions. Each
+        // call should use the dma_ functions for about as many bus cycles as
+        // one instruction takes.
+        //
+        // A card keeps the bus until it deasserts /DMA. If several cards then
+        // wait for the bus, the lowest slot gets it: DMA OUT of a slot is DMA
+        // IN of the next (Apple IIgs 256K schematic, part 7).
         void set_dma_handler(SlotType_t slot, std::function<void()> handler) { dma_handlers[slot] = std::move(handler); }
         void assert_dma(SlotType_t slot);
         void deassert_dma(SlotType_t slot) { dma_slots &= ~(1 << slot); dma_owner &= ~(1 << slot); }
         bool dma_asserted(SlotType_t slot) const { return dma_slots >> slot & 1; }
         inline bool dma_asserted() const { return dma_slots != 0; }
 
-        // One bus cycle for the card that has the bus: the access and its time.
+        // One bus cycle by the card that has the bus. Advances the clock by
+        // that cycle.
         uint8_t dma_read_memory(uint16_t address);
         void dma_write_memory(uint16_t address, uint8_t value);
-        // The byte at that address for the debugger, with no bus cycle.
+        // For the debugger: the byte that dma_read_memory() would read, without
+        // a bus cycle.
         uint8_t dma_peek_memory(uint16_t address);
-        // One bus cycle that the card gives to the CPU, with RDY low. The CPU
-        // reads its next opcode and does not use it. A 6502 needs this cycle
-        // each 40 microseconds or it loses its registers.
+        // One bus cycle that the card gives to the CPU, with RDY low: a read of
+        // the next opcode, which the CPU ignores. A 6502 loses its registers
+        // unless it gets such a cycle at least every 40 microseconds (6502 data
+        // sheet, in the Z-80 SoftCard manual pp. 2-33 to 2-34).
         void dma_refresh_cpu();
 
-        // For the CPU: one turn of the card that has the bus. The address is the
-        // one that the CPU has for its next cycle.
+        // Called by the CPU instead of running an instruction while a card has
+        // the bus. address is where the CPU's next cycle goes, for
+        // dma_refresh_cpu().
         inline void run_dma(uint32_t address) {
             if (!dma_owner) dma_owner = dma_slots & -dma_slots;
             cpu_address = address;
@@ -171,30 +181,31 @@ class MMU {
         std::vector<bus_observer_entry_t> bus_observers;
         accessor_t accessor = accessor_t::CPU;
         NClock *clock = nullptr;
-        // The observers have an access now.
+        // True while observers run or a held access repeats.
         bool observing = false;
         std::function<void()> held_cycle_handler;
         std::function<void()> end_batch_handler;
 
-        // The slots that assert /DMA and the one that has the bus: a bit for each.
+        // One bit per slot: slots that assert /DMA, and the slot that has the
+        // bus.
         uint8_t dma_slots = 0;
         uint8_t dma_owner = 0;
         uint32_t cpu_address = 0;
         std::array<std::function<void()>, NUM_SLOTS> dma_handlers;
 
-        // Report one access, by its CPU address, to the observers before it
-        // completes. True means a card answered it: value is the byte of a read,
-        // and a write is done. Call it only with an observer: the callers test
-        // for one inline.
+        // Show one bus cycle to the observers before its access is done.
+        // address is the CPU's, before soft switches select a bank. Returns
+        // true if a card answered: value then holds the byte of a read, and a
+        // write must not reach memory. Callers first test bus_observers.empty()
+        // inline, because every CPU access goes through them.
         bool observe_bus_access(uint32_t address, uint8_t &value, bool read);
         uint64_t bus_cycle_start() const;
-        // The address that the 16 address lines of a slot have in this machine.
+        // CPU address of a card's DMA access. A slot has only 16 address lines.
         virtual uint32_t card_address(uint16_t address) const { return address; }
         uint8_t read_bus_cycle(accessor_t who, uint32_t address);
-        // The clock time of a cycle on the slot bus, before and after its access.
+        // Clock steps of a bus cycle, before and after its access.
         void begin_bus_cycle();
         virtual void end_bus_cycle();
-        // Whether the slot has the M2B0 signal.
         virtual bool slot_has_m2b0(SlotType_t slot) const { return false; }
 
     public:
@@ -519,8 +530,9 @@ class MMU {
 
 };
 
-// Tell the MMU who makes the memory accesses of one scope, when it is not the
-// CPU. What a card does for the debugger stays the debugger's.
+// Sets who makes memory accesses until the end of a scope; outside it is the
+// CPU. Inside a debugger scope it stays the debugger, even when card code makes
+// an access, so the debugger never makes a bus cycle.
 struct MMUAccess {
     MMU *mmu;
     MMU::accessor_t previous;

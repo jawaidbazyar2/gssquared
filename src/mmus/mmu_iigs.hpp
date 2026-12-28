@@ -96,18 +96,19 @@ class MMU_IIgs : public MMU {
         uint8_t dma_bank_register = 0;
 
         //cpu_state *cpu = nullptr;
-        // M2B0 is on slots 1-6 of a ROM 03 board and only on slot 3 of a
-        // ROM 01 board (Apple IIgs Technical Note 68). Slot 7 has the color
-        // reference on that pin.
+        // ROM 03 boards have the M2B0 signal (bit 16 of the CPU address) in
+        // slots 1-6, ROM 01 boards only in slot 3 (Apple IIgs Technical Note
+        // 68). Slot 7 has the color reference on that pin.
         bool slot_has_m2b0(SlotType_t slot) const override {
             return is_rom03 ? slot >= SLOT_1 && slot <= SLOT_6 : slot == SLOT_3;
         }
-        // The bank of a card's access is in $C037 (Apple IIgs Technical Note 68,
+        // $C037 holds the bank for slot card DMA (Apple IIgs Technical Note 68,
         // "Direct Memory Access").
         uint32_t card_address(uint16_t address) const override {
             return uint32_t(dma_bank_register) << 16 | address;
         }
-        // The slots have the 1 MHz bus, also for an access to fast RAM or ROM.
+        // Slot bus cycles are slow (1 MHz), even when a card accesses fast RAM
+        // or ROM.
         void end_bus_cycle() override {
             set_next_cycle_type(CYCLE_TYPE_SYNC);
             MMU::end_bus_cycle();
@@ -273,8 +274,7 @@ class MMU_IIgs : public MMU {
             else return megaii->read(address & 0xFFFF);
         } */
 
-        // Report one access on the Mega II bus to the slot cards that watch it.
-        // True means a card answered it.
+        // observe_bus_access() for the Mega II bus.
         bool report_megaii_access(uint32_t address, uint8_t &value, bool read);
         inline bool observe_megaii_access(uint32_t address, uint8_t &value, bool read) {
             return !bus_observers.empty() && report_megaii_access(address, value, read);

@@ -1,73 +1,62 @@
 /*
- *   One cycle on the Apple II slot bus, passed from an MMU to a slot card's
- *   observer (MMU::add_bus_observer). The memory mapper creates this record
- *   before completing an access. The card may replace data on a read. It may
- *   also hold RDY (Ready) low: the CPU then makes the same access again in the
- *   next cycle. Several cards can watch: each one gets each cycle, also those
- *   that another card holds, as on the bus.
+ *   Slot bus of the Apple II, IIe and IIgs, and functions for the times of its
+ *   cycles. A slot card that watches the bus (MMU::add_bus_observer) gets a
+ *   slot_bus_transfer_t for every bus cycle.
  *
- *   The record belongs to the caller: an observer that keeps it after its
- *   return must copy it.
- *
- *   On a IIgs the slot bus is the slow bus of the Mega II chip, and MMU_IIgs
- *   calls the observer. It reports only the cycles in which the Mega II
- *   selects the slots (/M2SEL low). Source: Apple IIgs Technical Note 68, "The
- *   Mega II Select Signal", "The Mega II Bank 0 Signal" and "Using the Ready
- *   Signal". M2B0 is the original CPU bank bit, not the main/auxiliary RAM
- *   choice made by soft switches (addresses whose reads or writes change a
- *   hardware setting).
- *
- *   On an Apple II or IIe each CPU access is a bus cycle, and MMU_II calls
- *   the observer. These machines have no M2B0: the bank bit is zero.
+ *   On an Apple II or IIe, every CPU access is a slot bus cycle. On a IIgs,
+ *   only accesses to the slow Mega II bus are, with /M2SEL low. Source: Apple
+ *   IIgs Technical Note 68, "The Mega II Select Signal", "The Mega II Bank 0
+ *   Signal" and "Using the Ready Signal".
  */
 
 #pragma once
 
 #include <cstdint>
 
-// The slot bus clock PH0 on the 14.31818 MHz tick count. Tick zero is a
-// scanline boundary. Each line has 65 bus periods: 64 of 14 ticks and a last
-// one of 16, 912 ticks in all (Apple IIgs Hardware Reference, 2nd ed.,
-// pp. 13-15, Fig. 2-2). PH0 falls at offsets 0, 14, ... 896 of a line.
+// PH0 is the slot bus clock. Times are in 14.31818 MHz ticks, and a line starts
+// at every multiple of 912 ticks. A line has 65 bus cycles: 64 of 14 ticks,
+// then one of 16 (Apple IIgs Hardware Reference, 2nd ed., pp. 13-15, Fig. 2-2).
+// So PH0 falls at 0, 14, ... 896 in a line.
+//
+// Next PH0 fall after fall, which is itself the tick of a PH0 fall.
 inline uint64_t slot_bus_next_fall(uint64_t fall) {
     return fall + (fall % 912 == 896 ? 16 : 14);
 }
 
-// The first PH0 fall at or after an absolute tick.
+// First PH0 fall at or after this tick.
 inline uint64_t slot_bus_fall_at_or_after(uint64_t ticks) {
     const uint64_t line = ticks - ticks % 912;
     const uint64_t position = ticks % 912;
     return line + (position > 896 ? 912 : ((position + 13) / 14) * 14);
 }
 
-// The PH0 fall that ends a bus cycle the CPU starts at this tick. A CPU that
-// is not on a PH0 fall waits for the next one first, as the IIgs FPI (Fast
-// Processor Interface) does for a slow cycle.
+// PH0 fall that ends the bus cycle of a CPU access started at this tick. Bus
+// cycles start at a PH0 fall, so a fast CPU first waits for one, as the FPI
+// (Fast Processor Interface) of a IIgs does for slow cycles.
 inline uint64_t slot_bus_cycle_end(uint64_t start) {
     return slot_bus_next_fall(slot_bus_fall_at_or_after(start));
 }
 
-// Plain data shared at a host/card hand-off; no pointers into Apple memory.
 struct slot_bus_transfer_t {
-    // The PH0 fall that ends this cycle, in absolute 14.31818 MHz host ticks.
-    // RDY retries use the continuing 14/16-tick motherboard slot periods.
+    // PH0 fall that ends this cycle, in 14.31818 MHz ticks of the machine's
+    // clock.
     uint64_t ticks = 0;
-    // Low 16 address pins of this Apple access.
     uint16_t address = 0;
-    // Write byte on entry; on reads the card may supply a replacement byte.
+    // Byte of a write. For a read, the floating bus byte, or the byte of
+    // another card that answered; the Apple's own memory byte is not known yet.
     uint8_t data = 0;
-    // True for an Apple read, false for a write.
     bool read = true;
-    // Address-phase bank bit as the card's slot gets it: bank $01/$E1 is
-    // one, $00/$E0 is zero. Zero in a slot or machine without M2B0.
+    // M2B0, bit 16 of the CPU address: 1 for bank $01 or $E1, even if a soft
+    // switch selects the other RAM. False if the machine or slot lacks this
+    // signal (MMU::slot_has_m2b0).
     bool m2b0 = false;
-    // Set by the card when it answers in place of the Apple. On a read it
-    // supplies the data. On a write the Apple's memory does not get the byte,
-    // as with /INH; the I/O at $C000-$CFFF still does.
+    // Set by a card to answer instead of the Apple. For a read, the card also
+    // puts its byte in data. A write then doesn't reach the Apple's memory, as
+    // with /INH, but still reaches I/O at $C000-$CFFF.
     bool driven = false;
-    // A card makes this access by DMA, not the CPU (MMUAccess).
+    // Access made by a card with DMA, not by the CPU.
     bool dma = false;
-    // A debugger access, not a bus cycle: the card may only supply read data.
-    // It must not hold RDY or record an event.
+    // Debugger read, not a bus cycle. A card can supply its byte but must not
+    // change state.
     bool inspect = false;
 };

@@ -6,24 +6,18 @@
 
 #include <cstring>
 
-// A slot card can watch the slow Apple II bus supplied by the Mega II chip.
-// This reports one access to the observers, by its original CPU address: M2B0 is
-// the CPU bank bit, before soft switches choose main or auxiliary RAM. Source:
-// Apple IIgs Technical Note 68, "The Mega II Select Signal", "The Mega II Bank 0
-// Signal" and "Using the Ready Signal".
+// Show an access on the Mega II bus to the slot cards, except those that the
+// slots can't see. $C035-$C037 and, for reads, $C02D, $C068 and the ROM at
+// $C071-$C07F are in the FPI (Fast Processor Interface), which keeps /M2SEL
+// high for them (Apple IIgs Technical Note 68, "The Mega II Select Signal").
 bool MMU_IIgs::report_megaii_access(uint32_t address, uint8_t &value, bool read) {
-    // The FPI (Fast Processor Interface) serves these accesses without the
-    // slow bus. /M2SEL is the active-low signal that tells a slot card the
-    // slow-bus address is valid. Reporting these accesses to an observer
-    // would show a card bus cycles that do not occur. STATEREG ($C068) writes
-    // do reach the bus; reads do not. The $C071-$C07F read-only ROM is
-    // likewise served on the fast side.
     const uint16_t a = address;
     if (a == 0xc035 || a == 0xc036 || a == 0xc037) return false;
     if (read && (a == 0xc02d || a == 0xc068 || (a >= 0xc071 && a <= 0xc07f))) return false;
     if (read) value = megaii->floating_bus_read();
     const bool driven = observe_bus_access(address, value, read);
-    // Each clock step of a hold sets the next cycle back to a fast one.
+    // Time of this access is added later by the CPU core, as a slow cycle. A
+    // hold leaves the cycle type at fast, so set it again.
     set_next_cycle_type(CYCLE_TYPE_SYNC);
     return driven;
 }
@@ -674,7 +668,7 @@ void bank_shadow_write(void *context, uint32_t address, uint8_t value) {
         }
     }
 
-    const uint32_t cpu_address = address;   // for the slot cards
+    const uint32_t cpu_address = address;   // slot cards see the address before the aux mapping
     address += mmu_iigs->calc_aux_write(address);   // handle RAMWRT, 80STORE, ALTZP, PAGE2, HIRES
 
     if ( mmu_iigs->shadow_is_enabled(address)) {

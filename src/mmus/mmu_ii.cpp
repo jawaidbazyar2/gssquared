@@ -234,7 +234,6 @@ void MMU_II::write(uint32_t address, uint8_t value) {
         printf("MMU_II::write: address %06X is out of bounds\n", address);
     }
 
-    // The observers see the write, and may hold it, before it completes.
     if (!bus_observers.empty() && observe_bus_access(eaddress, value, false)) return;
 
     if (bank == 0xC) {
