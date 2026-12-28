@@ -208,6 +208,7 @@ std::optional<device_id> parse_card_type(const std::string& value, std::string& 
         {"parallel", DEVICE_ID_PARALLEL},
         {"videx", DEVICE_ID_VIDEX},
         {"mockingboard", DEVICE_ID_MOCKINGBOARD},
+        {"phasor", DEVICE_ID_PHASOR},
         {"mouse", DEVICE_ID_MOUSE},
         {"vidhd", DEVICE_ID_VIDHD},
         {"bazfast3", DEVICE_ID_PD_BLOCK3},
@@ -553,6 +554,7 @@ const char* card_type_name(device_id id) {
         case DEVICE_ID_PARALLEL: return "parallel";
         case DEVICE_ID_VIDEX: return "videx";
         case DEVICE_ID_MOCKINGBOARD: return "mockingboard";
+        case DEVICE_ID_PHASOR: return "phasor";
         case DEVICE_ID_MOUSE: return "mouse";
         case DEVICE_ID_VIDHD: return "vidhd";
         case DEVICE_ID_PD_BLOCK3: return "bazfast3";
@@ -577,6 +579,7 @@ static const char* card_display_name(device_id id) {
         case DEVICE_ID_PARALLEL: return "Parallel Interface";
         case DEVICE_ID_VIDEX: return "Videx VideoTerm";
         case DEVICE_ID_MOCKINGBOARD: return "Mockingboard";
+        case DEVICE_ID_PHASOR: return "Phasor";
         case DEVICE_ID_MOUSE: return "Apple Mouse II";
         case DEVICE_ID_VIDHD: return "VIDHD";
         case DEVICE_ID_PD_BLOCK3: return "BazFast 3";
@@ -746,6 +749,13 @@ bool SystemConfig::save(const std::string& path, std::string& error_out) {
         out << "\n[[cards]]\n";
         out << "slot = " << slot << "\n";
         out << "card = \"" << card_type_name(id) << "\"\n";
+        if (id == DEVICE_ID_PHASOR) {
+            const auto& card = config_data_.phasor[slot];
+            if (card.mode == PhasorConfig::Mode::Mockingboard) out << "mode = \"mockingboard\"\n";
+            if (card.mode == PhasorConfig::Mode::EchoPlus) out << "mode = \"echo+\"\n";
+            if (card.ssi_a) out << "ssi_a = true\n";
+            if (!card.ssi_b) out << "ssi_b = false\n";
+        }
     }
 
     const std::string base_dir = Paths::get_directory(path);
@@ -1045,6 +1055,28 @@ bool SystemConfig::load_gs2(const std::string& path, std::string& error_out) {
                 const std::string key_str(key);
                 if (common_keys.count(key_str)) {
                     continue;
+                }
+                if (*card_id == DEVICE_ID_PHASOR) {
+                    auto& card = config_data_.phasor[slot];
+                    if (key_str == "mode") {
+                        const auto mode = value.value<std::string>();
+                        if (mode == "software") card.mode = PhasorConfig::Mode::Software;
+                        else if (mode == "mockingboard") card.mode = PhasorConfig::Mode::Mockingboard;
+                        else if (mode == "echo+") card.mode = PhasorConfig::Mode::EchoPlus;
+                        else {
+                            error_out = "Phasor mode must be software, mockingboard or echo+";
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (key_str == "ssi_a" || key_str == "ssi_b") {
+                        if (!value.is_boolean()) {
+                            error_out = "Phasor " + key_str + " must be a boolean";
+                            return false;
+                        }
+                        (key_str == "ssi_a" ? card.ssi_a : card.ssi_b) = *value.value<bool>();
+                        continue;
+                    }
                 }
                 if (*card_id == DEVICE_ID_PARALLEL && key_str == "output") {
                     if (!value.is_string()) {

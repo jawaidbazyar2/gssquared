@@ -64,6 +64,7 @@ struct mb_cpu_data: public SlotData {
 
 };
 
+void init_slot_phasor(computer_t *computer, SlotType_t slot);
 void init_slot_mockingboard(computer_t *computer, SlotType_t slot);
 void mb_write_Cx00(cpu_state *cpu, uint16_t addr, uint8_t data);
 uint8_t mb_read_Cx00(cpu_state *cpu, uint16_t addr);
