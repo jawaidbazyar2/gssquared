@@ -376,6 +376,12 @@ void ensoniq_write_C0xx(void *context, uint32_t address, uint8_t data) {
                 st->doc_ram[full_address] = data;
             } else {
                 // Register mode - use only low byte
+                // Another number of oscillators is another output rate. Deliver the
+                // staged samples at the rate they were made for: those of 1
+                // oscillator last 11 times as long at the rate of 32.
+                if (st->soundadrl == 0xE1 && ((data >> 1) & 0x1f) + 1 != st->chip->get_oscsenabled()) {
+                    ensoniq_flush_sdl_staging(st);
+                }
                 st->chip->write(st->soundadrl, data);
                 // Writing the oscillator-enable register (0xE1) changes the number of
                 // enabled oscillators and thus the output sample rate (chip->write()
