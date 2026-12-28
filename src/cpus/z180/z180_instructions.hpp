@@ -109,6 +109,10 @@ inline int exec_fd(const uint8_t opcode_arg);
 // Decode opcode_arg in the xycb family, trap unsupported bytes and return
 // nominal whole-PHI timing. Operands/results are the owning CPU state (UM0050 pp. 247-280).
 inline int exec_xycb(const uint8_t opcode_arg);
+// The common parts of the block instructions. step is the direction of HL.
+void block_copy_registers(uint8_t io, int step);
+void block_compare(int step);
+uint8_t block_io_flags(uint8_t io, int step, uint8_t z80_addend) const;
 // The opcodes that only a Z80 has, and its block I/O flags (z80.hxx).
 int z80_cb(uint8_t opcode_arg);
 int z80_ed(uint8_t opcode_arg);

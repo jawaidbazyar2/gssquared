@@ -279,8 +279,8 @@ static uint8_t sub_flags(uint8_t before, uint8_t result, unsigned carry = 0) {
            (((operand ^ before) & (before ^ result) & 0x80) ? VF : 0);
 }
 
-#include "z180ops.hpp"
 #include "z180tbl.hpp"
+#include "z180ops.hpp"
 #include "z80.hxx"
 
 #include "z180cb.hxx"

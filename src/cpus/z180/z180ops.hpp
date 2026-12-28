@@ -631,167 +631,110 @@ uint8_t Z180Core<CPUTraits>::RES(uint8_t bit, uint8_t value) { return value & ~(
 template <typename CPUTraits>
 uint8_t Z180Core<CPUTraits>::SET(uint8_t bit, uint8_t value) { return value | (1 << bit); }
 
-// Copy one byte HL to DE, advance both addresses and decrement BC.
-// Parity/overflow means more bytes remain. Undocumented X and Y take bits
+// Move HL and DE by step (1 or -1) and decrement BC after a block copy of byte
+// io. Parity/overflow means more bytes remain. Undocumented X and Y take bits
 // 3 and 1 of A+byte respectively (count behavior: UM0050 p. 225).
+template <typename CPUTraits>
+inline void Z180Core<CPUTraits>::block_copy_registers(uint8_t io, int step) {
+    hl16 += step;
+    de16 += step;
+    --bc16;
+    uint8_t const sum = a8 + io;
+    f8 = (f8 & (SF | ZF | CF)) | (sum & 0x02 ? YF : 0) | (sum & 0x08 ? XF : 0) | (bc16 ? VF : 0);
+}
+
+// Compare A with memory at HL, move HL by step (1 or -1) and decrement BC.
+// Preserve carry; parity/overflow means count nonzero. The half-borrow
+// correction feeds only the undocumented X/Y flags (UM0050 p. 226).
+template <typename CPUTraits>
+inline void Z180Core<CPUTraits>::block_compare(int step) {
+    uint8_t const val = RM(hl16);
+    uint8_t res = a8 - val;
+    hl16 += step;
+    --bc16;
+    f8 = (f8 & CF) | (SZ[res] & ~(YF | XF)) | ((a8 ^ val ^ res) & HF) | NF | (bc16 ? VF : 0);
+    if (f8 & HF)
+        res -= 1;
+    f8 |= (res & 0x02 ? YF : 0) | (res & 0x08 ? XF : 0);
+}
+
+// The flags of a block input or output of byte io, after the decrement of B.
+// step is 1 or -1, the direction of HL. This core sets X/Y from B bits 3/5 and
+// N from the byte's high bit. H/C use the carry or borrow of C+byte+step;
+// parity uses the tables in z180tbl.hpp. A Z80 adds z80_addend to the byte.
+template <typename CPUTraits>
+inline uint8_t Z180Core<CPUTraits>::block_io_flags(uint8_t io, int step, uint8_t z80_addend) const {
+    if constexpr (CPUTraits::z80)
+        return z80_block_io_flags(io, z80_addend);
+    auto const &low_bits = step > 0 ? irep_tmp1 : drep_tmp1;
+    bool const parity = (low_bits[c8 & 3][io & 3] ^ breg_tmp2[b8] ^ (c8 >> 2) ^ (io >> 2)) & 1;
+    return SZ[b8] | (io & SF ? NF : 0) | ((c8 + io + step) & 0x100 ? HF | CF : 0) | (parity ? PF : 0);
+}
+
+// Copy one byte HL to DE and move both forward (UM0050 p. 225).
 #define LDI                                                                                                            \
     {                                                                                                                  \
-        uint8_t io = RM(hl16);                                                                                         \
+        uint8_t const io = RM(hl16);                                                                                   \
         WM(de16, io);                                                                                                  \
-        f8 &= SF | ZF | CF;                                                                                            \
-        if ((a8 + io) & 0x02)                                                                                          \
-            f8 |= YF; /* bit 1 -> flag 5 */                                                                            \
-        if ((a8 + io) & 0x08)                                                                                          \
-            f8 |= XF; /* bit 3 -> flag 3 */                                                                            \
-        hl16++;                                                                                                        \
-        de16++;                                                                                                        \
-        bc16--;                                                                                                        \
-        if (bc16)                                                                                                      \
-            f8 |= VF;                                                                                                  \
+        block_copy_registers(io, 1);                                                                                   \
     }
 
-// Compare A with memory at HL, advance HL and decrement BC. Preserve
-// carry; parity/overflow means count nonzero. The half-borrow correction
-// feeds only the undocumented X/Y flags (UM0050 p. 226).
-#define CPI                                                                                                            \
-    {                                                                                                                  \
-        uint8_t val = RM(hl16);                                                                                        \
-        uint8_t res = a8 - val;                                                                                        \
-        hl16++;                                                                                                        \
-        bc16--;                                                                                                        \
-        f8 = (f8 & CF) | (SZ[res] & ~(YF | XF)) | ((a8 ^ val ^ res) & HF) | NF;                                        \
-        if (f8 & HF)                                                                                                   \
-            res -= 1;                                                                                                  \
-        if (res & 0x02)                                                                                                \
-            f8 |= YF; /* bit 1 -> flag 5 */                                                                            \
-        if (res & 0x08)                                                                                                \
-            f8 |= XF; /* bit 3 -> flag 3 */                                                                            \
-        if (bc16)                                                                                                      \
-            f8 |= VF;                                                                                                  \
-    }
+// Compare A with memory at HL and move HL forward (UM0050 p. 226).
+#define CPI block_compare(1)
 
-// Read port BC into memory at HL; decrement B and move HL forward.
-// This core sets X/Y from B bits 3/5 and N from the byte's high bit.
-// H/C use the carry or borrow of C+byte+1 or C+byte-1; parity uses the
-// tables in z180tbl.hpp. Transfer/count rules: UM0050 pp. 232-234.
+// Read port BC into memory at HL; decrement B and move HL forward
+// (UM0050 pp. 232-234).
 #define INI                                                                                                            \
     {                                                                                                                  \
-        uint8_t io = IN(bc16);                                                                                         \
+        uint8_t const io = IN(bc16);                                                                                   \
         b8--;                                                                                                          \
         WM(hl16, io);                                                                                                  \
         hl16++;                                                                                                        \
-        f8 = SZ[b8];                                                                                                   \
-        if (io & SF)                                                                                                   \
-            f8 |= NF;                                                                                                  \
-        if ((c8 + io + 1) & 0x100)                                                                                     \
-            f8 |= HF | CF;                                                                                             \
-        if ((irep_tmp1[c8 & 3][io & 3] ^ breg_tmp2[b8] ^ (c8 >> 2) ^ (io >> 2)) & 1)                                   \
-            f8 |= PF;                                                                                                  \
-        if constexpr (CPUTraits::z80) f8 = z80_block_io_flags(io, c8 + 1);                                             \
+        f8 = block_io_flags(io, 1, c8 + 1);                                                                            \
     }
 
-// Read memory at HL, decrement B, then write to port BC and move HL forward.
-// This core sets X/Y from B bits 3/5 and N from the byte's high bit.
-// H/C use the carry or borrow of C+byte+1 or C+byte-1; parity uses the
-// tables in z180tbl.hpp. Transfer/count rules: UM0050 pp. 232-234.
+// Read memory at HL, decrement B, then write to port BC and move HL forward
+// (UM0050 pp. 232-234).
 #define OUTI                                                                                                           \
     {                                                                                                                  \
-        uint8_t io = RM(hl16);                                                                                         \
+        uint8_t const io = RM(hl16);                                                                                   \
         b8--;                                                                                                          \
         OUT(bc16, io);                                                                                                 \
         hl16++;                                                                                                        \
-        f8 = SZ[b8];                                                                                                   \
-        if (io & SF)                                                                                                   \
-            f8 |= NF;                                                                                                  \
-        if ((c8 + io + 1) & 0x100)                                                                                     \
-            f8 |= HF | CF;                                                                                             \
-        if ((irep_tmp1[c8 & 3][io & 3] ^ breg_tmp2[b8] ^ (c8 >> 2) ^ (io >> 2)) & 1)                                   \
-            f8 |= PF;                                                                                                  \
-        if constexpr (CPUTraits::z80) f8 = z80_block_io_flags(io, l8);                                                 \
+        f8 = block_io_flags(io, 1, l8);                                                                                \
     }
 
-// Apply the register half of LDD after copied byte io reaches memory: move
-// HL/DE backward, decrement BC, preserve sign/zero/carry and report BC nonzero
-// in parity/overflow. X and Y take bits 3 and 1 of A+byte respectively
-// (count behavior: UM0050 p. 225).
-template <typename CPUTraits>
-inline void Z180Core<CPUTraits>::ldd_registers(uint8_t io) {
-    f8 &= SF | ZF | CF;
-    if ((a8 + io) & 0x02)
-        f8 |= YF;
-    if ((a8 + io) & 0x08)
-        f8 |= XF;
-    --hl16;
-    --de16;
-    --bc16;
-    if (bc16)
-        f8 |= VF;
-}
-// Copy one byte HL to DE, then apply backward pointer/count/flag changes (UM0050 p. 225).
+// Copy one byte HL to DE and move both backward (UM0050 p. 225).
 #define LDD                                                                                                            \
     {                                                                                                                  \
         uint8_t const io = RM(hl16);                                                                                   \
         WM(de16, io);                                                                                                  \
-        ldd_registers(io);                                                                                             \
+        block_copy_registers(io, -1);                                                                                  \
     }
 
-// Compare A with memory at HL and move backward; decrement BC and set
-// comparison/count flags without changing A (UM0050 p. 226).
-#define CPD                                                                                                            \
-    {                                                                                                                  \
-        uint8_t val = RM(hl16);                                                                                        \
-        uint8_t res = a8 - val;                                                                                        \
-        hl16--;                                                                                                        \
-        bc16--;                                                                                                        \
-        f8 = (f8 & CF) | (SZ[res] & ~(YF | XF)) | ((a8 ^ val ^ res) & HF) | NF;                                        \
-        if (f8 & HF)                                                                                                   \
-            res -= 1;                                                                                                  \
-        if (res & 0x02)                                                                                                \
-            f8 |= YF; /* bit 1 -> flag 5 */                                                                            \
-        if (res & 0x08)                                                                                                \
-            f8 |= XF; /* bit 3 -> flag 3 */                                                                            \
-        if (bc16)                                                                                                      \
-            f8 |= VF;                                                                                                  \
-    }
+// Compare A with memory at HL and move HL backward (UM0050 p. 226).
+#define CPD block_compare(-1)
 
-// Read port BC into memory at HL; decrement B and move HL backward.
-// This core sets X/Y from B bits 3/5 and N from the byte's high bit.
-// H/C use the carry or borrow of C+byte+1 or C+byte-1; parity uses the
-// tables in z180tbl.hpp. Transfer/count rules: UM0050 pp. 232-234.
+// Read port BC into memory at HL; decrement B and move HL backward
+// (UM0050 pp. 232-234).
 #define IND                                                                                                            \
     {                                                                                                                  \
-        uint8_t io = IN(bc16);                                                                                         \
+        uint8_t const io = IN(bc16);                                                                                   \
         b8--;                                                                                                          \
         WM(hl16, io);                                                                                                  \
         hl16--;                                                                                                        \
-        f8 = SZ[b8];                                                                                                   \
-        if (io & SF)                                                                                                   \
-            f8 |= NF;                                                                                                  \
-        if ((c8 + io - 1) & 0x100)                                                                                     \
-            f8 |= HF | CF;                                                                                             \
-        if ((drep_tmp1[c8 & 3][io & 3] ^ breg_tmp2[b8] ^ (c8 >> 2) ^ (io >> 2)) & 1)                                   \
-            f8 |= PF;                                                                                                  \
-        if constexpr (CPUTraits::z80) f8 = z80_block_io_flags(io, c8 - 1);                                             \
+        f8 = block_io_flags(io, -1, c8 - 1);                                                                           \
     }
 
-// Read memory at HL, decrement B, then write to port BC and move HL backward.
-// This core sets X/Y from B bits 3/5 and N from the byte's high bit.
-// H/C use the carry or borrow of C+byte+1 or C+byte-1; parity uses the
-// tables in z180tbl.hpp. Transfer/count rules: UM0050 pp. 232-234.
+// Read memory at HL, decrement B, then write to port BC and move HL backward
+// (UM0050 pp. 232-234).
 #define OUTD                                                                                                           \
     {                                                                                                                  \
-        uint8_t io = RM(hl16);                                                                                         \
+        uint8_t const io = RM(hl16);                                                                                   \
         b8--;                                                                                                          \
         OUT(bc16, io);                                                                                                 \
         hl16--;                                                                                                        \
-        f8 = SZ[b8];                                                                                                   \
-        if (io & SF)                                                                                                   \
-            f8 |= NF;                                                                                                  \
-        if ((c8 + io - 1) & 0x100)                                                                                     \
-            f8 |= HF | CF;                                                                                             \
-        if ((drep_tmp1[c8 & 3][io & 3] ^ breg_tmp2[b8] ^ (c8 >> 2) ^ (io >> 2)) & 1)                                   \
-            f8 |= PF;                                                                                                  \
-        if constexpr (CPUTraits::z80) f8 = z80_block_io_flags(io, l8);                                                 \
+        f8 = block_io_flags(io, -1, l8);                                                                               \
     }
 
 // Perform one block step and back PC up by two while BC is nonzero.

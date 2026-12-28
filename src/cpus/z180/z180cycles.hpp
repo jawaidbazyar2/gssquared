@@ -169,8 +169,6 @@ uint8_t const *cycle_direct_read(uint32_t address) const {
 void execute_machine_cycles();
 // Run one instruction, and the next ones while they are whole.
 void execute_instructions();
-// Apply LDD pointer/count/flag changes after byte data reaches the destination (UM0050 p. 225).
-void ldd_registers(uint8_t data);
 // Service a scheduler deadline and continue the same handler on this stack.
 void cycle_suspend();
 
