@@ -2,14 +2,14 @@
  *   Connect the Second Sight card model to a GSSquared machine: an Apple
  *   IIgs or IIe. The card's Z8S180 runs its firmware in SSCard; this adapter
  *   supplies the ROM, observes Apple bus accesses, saves configuration memory
- *   and attaches the monitor.
+ *   in the system config and attaches the monitor.
  *
  *   An IRQ is an interrupt request to the Apple CPU. EEPROM is electrically
  *   erasable memory that keeps the card's settings after power-off.
  *   Sources: Second Sight manual (installation and monitor choice), Apple
  *   IIgs Technical Note 68 (Mega II bank signal), and ROM_BEEF.asm Reset at
- *   https://github.com/jawaidbazyar2/secondsight . Resource loading, file
- *   persistence and callback lifetime are application policy.
+ *   https://github.com/jawaidbazyar2/secondsight . Resource loading, the
+ *   system config and callback lifetime are application policy.
  */
 
 #pragma once

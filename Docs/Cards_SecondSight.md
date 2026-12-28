@@ -28,7 +28,9 @@ slot = 3
 card = "second_sight_z180"
 ```
 
-Use `card = "second_sight"` for the simulated card. Monitor and screen choices belong to the Display menu and app settings.
+Use `card = "second_sight"` for the simulated card.
+
+Second Sight (with Z180) keeps its options in this entry: `firmware`, `lattice_chip`, `int0_pullup` and `monitor`. The menus below set them, and each machine has its own. The entry also has the card's EEPROM. The included firmware does not use it, but programs for the card can. See [SystemConfigTOML.md](SystemConfigTOML.md#second_sight_z180) for the values.
 
 ## Display choices for Second Sight with Z180
 
@@ -38,7 +40,7 @@ Use `card = "second_sight"` for the simulated card. Monitor and screen choices b
 
 The two outputs are independent and keep running with each choice. The Apple's output uses its normal renderer and **Display → Monitor** choice. The Second Sight monitor uses only the card's VRAM and DAC. When its firmware mirrors the Apple's screen, it renders the card's captured copy.
 
-The **Second Sight** menu shows only when the machine has **Second Sight (with Z180)**. The monitor type is remembered in app settings. In the browser it lasts for the page session, like the other browser app settings.
+The **Second Sight** menu shows only when the machine has **Second Sight (with Z180)**. The monitor type is saved in the machine's `.gs2` file.
 
 ## Display → Second Sight Text
 
@@ -50,8 +52,8 @@ The menu item is grayed out without the simulated card. The Z180 implementation 
 
 Choose **Settings → Second Sight → Firmware** and **Settings → Second Sight → Lattice chip**.
 The **Second Sight** menu shows only when the machine has **Second Sight (with Z180)**.
-The choices are saved in app settings. They take effect at the next power-on or
-**Machine → Restart**; Reset leaves the running card unchanged.
+The choices are saved in the machine's `.gs2` file. They take effect at the next
+power-on or **Machine → Restart**; Reset leaves the running card unchanged.
 
 | Firmware option | Included ROM |
 |---|---|

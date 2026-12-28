@@ -17,6 +17,16 @@
 
 #include "device_info.hpp"
 
+// The Second Sight's hardware, its monitor and its saved configuration memory.
+static const CardProperty_t SecondSightProperties[] = {
+    {"firmware", {"1.4", "1.5", "2.0"}},
+    {"lattice_chip", {"original", "v2.0"}},
+    {"int0_pullup", {"none", "added"}},
+    {"monitor", {"rgb", "vga_crt", "vga_lcd"}},
+    {"eeprom", {}},
+    {nullptr, {}},
+};
+
 // Indexed as Devices[]: DeviceInfos[id - 1] for id in 1..NUM_DEVICE_IDS-1.
 static const DeviceInfo_t DeviceInfos[NUM_DEVICE_IDS - 1] = {
     {DEVICE_ID_KEYBOARD_IIPLUS, "Apple II Plus Keyboard", false, 0, PLATFLAG_APPLE_II_PLUS},
@@ -66,7 +76,7 @@ static const DeviceInfo_t DeviceInfos[NUM_DEVICE_IDS - 1] = {
     // does not stop a write when the card holds RDY, which is not modelled.
     {DEVICE_ID_SECOND_SIGHT_Z180, "Second Sight (with Z180)", false, 0b01111110,
         PLATFLAG_APPLE_IIE_ENHANCED | PLATFLAG_APPLE_IIE_65816 | PLATFLAG_ANY_IIGS,
-        DEVICE_ID_SECOND_SIGHT},
+        DEVICE_ID_SECOND_SIGHT, SecondSightProperties},
 };
 
 const DeviceInfo_t *get_device_info(device_id id) {

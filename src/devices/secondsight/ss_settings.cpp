@@ -1,56 +1,44 @@
 #include "ss_settings.hpp"
-#include "util/SystemSettings.hpp"
-#include <string>
+#include "computer.hpp"
+#include "device_info.hpp"
 
-namespace {
-
-const char *const DEVICE = "second_sight";
-const char *const FIRMWARE[] = {"1.4", "1.5", "2.0"};
-// In the order of CardMonitor::Type.
-const char *const MONITOR[] = {"rgb", "vga_crt", "vga_lcd"};
-
-// The index of the stored name in names, or fallback when it is not one of them.
-template <size_t N>
-int stored_choice(const char *key, const char *const (&names)[N], int fallback) {
-    const std::string value = SystemSettings::instance().device_setting(DEVICE, key, names[fallback]);
-    for (size_t i = 0; i < N; ++i)
-        if (value == names[i]) return int(i);
-    return fallback;
+SSSettings::SSSettings(computer_t *computer, SlotType_t slot) : computer(computer), slot(slot) {
+    firmware = choice("firmware");
+    lattice_v2 = choice("lattice_chip");
+    int0_pullup = choice("int0_pullup");
+    monitor = CardMonitor::Type(choice("monitor"));
 }
 
-void store(const char *key, const char *value) {
-    SystemSettings::instance().set_device_setting(DEVICE, key, value);
+// The index of the property's value, or of its default when the entry does not
+// have the property.
+int SSSettings::choice(const char *key) const {
+    const auto &properties = computer->get_system()->card_properties[slot];
+    const auto found = properties.find(key);
+    return found == properties.end() ? 0 : get_card_property(DEVICE_ID_SECOND_SIGHT_Z180, key)->index_of(found->second);
 }
 
-} // namespace
-
-void SSSettings::load() {
-    const auto &settings = SystemSettings::instance();
-    firmware = stored_choice("firmware", FIRMWARE, FW_14);
-    lattice_v2 = settings.device_setting(DEVICE, "lattice_chip", "original") == "v2.0";
-    int0_pullup = settings.device_setting(DEVICE, "int0_pullup", "false") == "true";
-    monitor = CardMonitor::Type(stored_choice("monitor", MONITOR, CardMonitor::APPLECOLOR_RGB));
+void SSSettings::store(const char *key, int value) {
+    computer->persist_card_property(slot, key, get_card_property(DEVICE_ID_SECOND_SIGHT_Z180, key)->values[value]);
 }
 
 void SSSettings::set_firmware(int value) {
-    if (value < 0 || value >= FW_COUNT) return;
     firmware = value;
-    store("firmware", FIRMWARE[value]);
+    store("firmware", value);
 }
 
 void SSSettings::set_lattice_v2(bool value) {
     lattice_v2 = value;
-    store("lattice_chip", value ? "v2.0" : "original");
+    store("lattice_chip", value);
 }
 
 void SSSettings::set_int0_pullup(bool value) {
     int0_pullup = value;
-    store("int0_pullup", value ? "true" : "false");
+    store("int0_pullup", value);
 }
 
 void SSSettings::set_monitor(CardMonitor::Type value) {
     monitor = value;
-    store("monitor", MONITOR[value]);
+    store("monitor", value);
 }
 
 const char *SSSettings::rom_filename() const {

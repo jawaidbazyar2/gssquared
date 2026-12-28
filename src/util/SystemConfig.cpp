@@ -239,17 +239,10 @@ bool slot_allows_device(int slot, const DeviceInfo_t* device) {
     return (device->slots_allowed & (1u << slot)) != 0;
 }
 
-// The card that a device is a model of, or the device itself.
-static device_id card_of(device_id id) {
-    const DeviceInfo_t* device = get_device_info(id);
-    return device != nullptr && device->model_of != DEVICE_ID_NONE ? device->model_of : id;
-}
-
 bool validate_cards(const SystemConfig_t& config, PlatformId_t platform,
                     const std::vector<card_extra_t>* card_extras,
                     std::vector<std::string>* warnings, std::string& error_out) {
-    // The first device of each card. Two models of one card are the same card.
-    std::unordered_map<device_id, device_id> cards_used;
+    std::unordered_map<device_id, int> instance_counts;
     const PlatformFlags_t flag = platform_flag(platform);
 
     for (int slot = 0; slot < NUM_SLOTS; ++slot) {
@@ -282,12 +275,10 @@ bool validate_cards(const SystemConfig_t& config, PlatformId_t platform,
             return false;
         }
 
-        const auto [used, first] = cards_used.emplace(card_of(id), id);
-        if (!device->multipleInstances && !first) {
-            error_out = used->second == id
-                ? "Multiple instances of card " + std::string(card_type_name(id)) + " are not allowed"
-                : "Cards " + std::string(card_type_name(used->second)) + " and "
-                    + card_type_name(id) + " are models of one card; choose one";
+        instance_counts[id]++;
+        if (!device->multipleInstances && instance_counts[id] > 1) {
+            error_out = "Multiple instances of card " + std::string(card_type_name(id))
+                        + " are not allowed";
             return false;
         }
     }
@@ -627,7 +618,7 @@ std::vector<slot_card_choice_t> cards_allowed_for_slot(
         if (occupied_slots != nullptr && !device->multipleInstances) {
             bool used_elsewhere = false;
             for (int s = 0; s < NUM_SLOTS; ++s) {
-                if (s != slot && card_of(occupied_slots[s]) == card_of(id)) {
+                if (s != slot && occupied_slots[s] == id) {
                     used_elsewhere = true;
                     break;
                 }

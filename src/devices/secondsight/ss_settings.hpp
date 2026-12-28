@@ -1,17 +1,20 @@
 /*
- *   The Second Sight card's preferences. The application keeps them in its
- *   device settings (SystemSettings::device_setting) under the device name
- *   "second_sight". Firmware, Lattice chip and INT0 pull-up are choices of
- *   hardware: the card takes them at power-on or Restart. The monitor applies
- *   at once.
+ *   The Second Sight card's options: properties of its [[cards]] entry in the
+ *   system config (SecondSightProperties in device_info.cpp). Firmware, Lattice
+ *   chip and INT0 pull-up are choices of hardware: the card takes them at
+ *   power-on or Restart. The monitor applies at once.
  */
 
 #pragma once
 
+#include "SlotData.hpp"
 #include "display/CardMonitor.hpp"
 
+struct computer_t;
+
 struct SSSettings {
-    enum Firmware { FW_14, FW_15, FW_20, FW_COUNT };
+    // In the order of the property's values, as CardMonitor::Type is for the monitor.
+    enum Firmware { FW_14, FW_15, FW_20 };
 
     int firmware = FW_14;
     bool lattice_v2 = false;
@@ -20,12 +23,19 @@ struct SSSettings {
     // AppleColor RGB is the IIgs's own monitor.
     CardMonitor::Type monitor = CardMonitor::APPLECOLOR_RGB;
 
-    // Read the stored preferences. A missing or unknown value keeps its default.
-    void load();
+    // Read the options of the card in slot. The setters save them there.
+    SSSettings(computer_t *computer, SlotType_t slot);
     void set_firmware(int value);
     void set_lattice_v2(bool value);
     void set_int0_pullup(bool value);
     void set_monitor(CardMonitor::Type value);
     // The EPROM image of the selected firmware.
     const char *rom_filename() const;
+
+private:
+    computer_t *computer;
+    SlotType_t slot;
+
+    int choice(const char *key) const;
+    void store(const char *key, int value);
 };

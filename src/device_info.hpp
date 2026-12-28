@@ -26,8 +26,6 @@
  * Placement / identity metadata for a device.
  * slots_allowed == 0 means motherboard / non-slot (not assignable via [[cards]]).
  * Otherwise bit N set means slot N is allowed.
- * model_of names the card that this device is another model of. The two answer
- * the same ports, so multipleInstances counts them as one card.
  */
 struct DeviceInfo_t {
     device_id id;
@@ -35,7 +33,6 @@ struct DeviceInfo_t {
     bool multipleInstances;
     uint8_t slots_allowed;
     PlatformFlags_t platform_flags;
-    device_id model_of = DEVICE_ID_NONE;
 };
 
 /** Lookup by device_id. Returns nullptr for DEVICE_ID_NONE / out of range. */

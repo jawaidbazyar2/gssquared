@@ -2,7 +2,7 @@
  *   Connect the Second Sight card model to a GSSquared machine: an Apple
  *   IIgs or IIe. The card's Z8S180 runs its firmware in SSCard; this adapter
  *   supplies the ROM, observes Apple bus accesses, saves configuration memory
- *   and attaches the monitor.
+ *   in the system config and attaches the monitor.
  *
  *   The machine's MMU reports each slot bus access to the card: on a IIgs the
  *   accesses of the Mega II, the chip supplying the slow Apple II memory and
@@ -11,8 +11,8 @@
  *   erasable memory that keeps the card's settings after power-off.
  *   Sources: Second Sight manual (installation and monitor choice), Apple
  *   IIgs Technical Note 68 (Mega II bank signal), and ROM_BEEF.asm Reset at
- *   https://github.com/jawaidbazyar2/secondsight . Resource loading, file
- *   persistence and callback lifetime are application policy.
+ *   https://github.com/jawaidbazyar2/secondsight . Resource loading, the
+ *   system config and callback lifetime are application policy.
  */
 
 #include "ss_z180.hpp"
@@ -24,16 +24,17 @@
 #include "mmus/mmu.hpp"
 #include "videosystem.hpp"
 #include "util/DebugHandlerIDs.hpp"
+#include "util/HexDecode.hpp"
 #include "util/ResourceFile.hpp"
 #include <memory>
 #include <stdexcept>
-#include <filesystem>
-#include <fstream>
-#include "paths.hpp"
+#include <string>
 
 // Lifetime bundle owned by the machine's shutdown hook. It owns SSCard and
-// its display; the saved EEPROM snapshot detects changes on exit.
+// its display.
 struct secondsight_z180_state_t {
+    computer_t *computer;
+    SlotType_t slot;
     std::unique_ptr<SSCard> card;
     std::unique_ptr<SecondSightDisplay> display;
     // The user's choices, and what the running card has of them: the cable
@@ -43,54 +44,53 @@ struct secondsight_z180_state_t {
     int firmware = SSSettings::FW_14;
     bool lattice_v2 = false;
     bool int0_pullup = false;
-    std::string eeprom_path;
-    std::array<uint16_t, 64> eeprom_initial;
+    // The EEPROM words that the system config has.
+    std::array<uint16_t, 64> eeprom_saved;
     // Card for the clock's cycle hook; cleared before the card goes.
     std::shared_ptr<SSCard *> time_target;
+
+    secondsight_z180_state_t(computer_t *computer, SlotType_t slot)
+        : computer(computer), slot(slot), settings(computer, slot) {}
 };
 
+// The eeprom property holds the chip's 64 words, four hexadecimal digits each.
+static constexpr size_t EEPROM_DIGITS = 64 * 4;
+
 // Restore the serial EEPROM words without clocking its serial interface.
+// Missing or invalid words leave the chip erased.
 static void secondsight_load_eeprom(secondsight_z180_state_t *st) {
-    std::ifstream file(st->eeprom_path, std::ios::binary);
-    std::array<uint8_t, 128> data;
-    // Accept exactly 128 bytes. A missing, short or oversized file leaves the
-    // erased chip defaults intact. Disk words are low byte first.
-    if (file.read((char *)data.data(), data.size()) && file.peek() == std::ifstream::traits_type::eof()) {
-        std::array<uint16_t, 64> words;
-        for (size_t i = 0; i < words.size(); ++i)
-            words[i] = data[i * 2] | (uint16_t(data[i * 2 + 1]) << 8);
-        st->card->video().serial_eeprom().set_contents(words);
+    const auto &properties = st->computer->get_system()->card_properties[st->slot];
+    const auto found = properties.find("eeprom");
+    if (found != properties.end()) {
+        const std::string &text = found->second;
+        if (text.size() == EEPROM_DIGITS && text.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos) {
+            std::array<uint16_t, 64> words;
+            for (size_t i = 0; i < words.size(); ++i)
+                words[i] = uint16_t(std::stoul(text.substr(i * 4, 4), nullptr, 16));
+            st->card->video().serial_eeprom().set_contents(words);
+        } else {
+            fprintf(stderr, "Second Sight: invalid eeprom (expected %zu hexadecimal digits)\n", EEPROM_DIGITS);
+        }
     }
-    st->eeprom_initial = st->card->video().serial_eeprom().contents();
+    st->eeprom_saved = st->card->video().serial_eeprom().contents();
 }
 
-// Persist changed EEPROM contents; ordinary card reset retains these words.
+// Save the EEPROM words when the card has changed them.
 static void secondsight_save_eeprom(secondsight_z180_state_t *st) {
     const auto &words = st->card->video().serial_eeprom().contents();
-    if (words == st->eeprom_initial)
+    if (words == st->eeprom_saved)
         return;
-    std::array<uint8_t, 128> data;
-    for (size_t i = 0; i < words.size(); ++i) {
-        data[i * 2] = words[i];
-        data[i * 2 + 1] = words[i] >> 8;
-    }
-    // Write a complete replacement before renaming it over the saved file.
-    // A write failure must not truncate the last usable EEPROM image.
-    const std::string temporary = st->eeprom_path + ".tmp";
-    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-    file.write((const char *)data.data(), data.size());
-    file.close();
-    std::error_code error;
-    if (file)
-        std::filesystem::rename(temporary, st->eeprom_path, error);
-    if (!file || error)
-        fprintf(stderr, "Second Sight: failed to save EEPROM %s\n", st->eeprom_path.c_str());
+    st->eeprom_saved = words;
+    std::string text(EEPROM_DIGITS, '0');
+    for (size_t i = 0; i < words.size(); ++i)
+        decode_hex_word(&text[i * 4], words[i]);
+    st->computer->persist_card_property(st->slot, "eeprom", text);
 }
 
 // Catch st up to computer's host clock and allocate a debugger panel snapshot.
 // The caller owns the returned formatter.
-static DebugFormatter *secondsight_z180_debug(secondsight_z180_state_t *st, computer_t *computer) {
-    st->card->catch_up(computer->clock->get_c14m());
+static DebugFormatter *secondsight_z180_debug(secondsight_z180_state_t *st) {
+    st->card->catch_up(st->computer->clock->get_c14m());
     auto *df = new DebugFormatter;
     auto &card = *st->card;
     const auto state = card.processor().get_state();
@@ -121,10 +121,11 @@ static std::unique_ptr<uint8_t[]> secondsight_load_rom(const char *filename) {
 // Add the card's choices to the application menus (computer_t::
 // register_device_menu). A hardware choice waits for power-on or Restart; the
 // frame hook and the display take a monitor choice at once.
-static void secondsight_z180_menus(computer_t *computer, secondsight_z180_state_t *st) {
+static void secondsight_z180_menus(secondsight_z180_state_t *st) {
+    computer_t *computer = st->computer;
     SSSettings *settings = &st->settings;
     auto choice = [](const char *label, std::function<bool()> checked, std::function<void()> select) {
-        return device_menu_entry_t{label, std::move(select), std::move(checked)};
+        return device_menu_entry_t{label, std::move(select), std::move(checked), {}};
     };
     auto submenu = [](const char *label, std::vector<device_menu_entry_t> entries) {
         return device_menu_entry_t{label, {}, {}, std::move(entries)};
@@ -139,7 +140,7 @@ static void secondsight_z180_menus(computer_t *computer, secondsight_z180_state_
         return choice(label, [=] { return settings->int0_pullup == fitted; }, [=] { settings->set_int0_pullup(fitted); });
     };
     computer->register_device_menu(DEVICE_MENU_SETTINGS, submenu("Second Sight", {
-        device_menu_entry_t{"Applies at power-on or Restart"},
+        device_menu_entry_t{"Applies at power-on or Restart", {}, {}, {}},
         submenu("Firmware", {
             firmware("1.4-BEEF (original)", SSSettings::FW_14),
             firmware("1.5-CBFC", SSSettings::FW_15),
@@ -177,11 +178,9 @@ static void secondsight_z180_menus(computer_t *computer, secondsight_z180_state_
 void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     // The MMU that the CPU uses reports the slot bus accesses.
     MMU *mmu = computer->cpu->mmu;
-    SSSettings settings;
-    settings.load();
+    auto *st = new secondsight_z180_state_t(computer, slot);
+    const SSSettings &settings = st->settings;
     auto image = secondsight_load_rom(settings.rom_filename());
-    auto *st = new secondsight_z180_state_t;
-    st->settings = settings;
     st->firmware = settings.firmware;
     st->lattice_v2 = settings.lattice_v2;
     st->int0_pullup = settings.int0_pullup;
@@ -190,8 +189,6 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
                                       st->int0_pullup);
     st->rgb_monitor = settings.monitor == CardMonitor::APPLECOLOR_RGB;
     st->card->video().monitor_type_w(st->rgb_monitor);
-    if (computer->get_config_path().empty()) Paths::calc_pref(st->eeprom_path, "secondsight.eeprom");
-    else st->eeprom_path = computer->get_config_path() + ".secondsight.eeprom";
     secondsight_load_eeprom(st);
     st->card->irq_handler = [computer, slot](bool asserted) {
         computer->irq_control->set_irq((device_irq_id)slot, asserted);
@@ -228,10 +225,11 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
             if (st->display)
                 st->display->show_notice("Second Sight monitor changed; if blank, change mode or Restart");
         }
+        secondsight_save_eeprom(st);
         return true;
     });
     st->display = std::make_unique<SecondSightDisplay>(computer, *st->card, st->settings);
-    secondsight_z180_menus(computer, st);
+    secondsight_z180_menus(st);
     // Replacing ROM or capture equations, or fitting the INT0 pull-up, requires
     // a card power cycle. An ordinary Apple reset preserves the U7 Lattice chip
     // and captured RAM.
@@ -268,5 +266,5 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
         return true;
     });
     computer->register_debug_display_handler("ss-z180", DH_SECOND_SIGHT_Z180,
-                                             [st, computer]() { return secondsight_z180_debug(st, computer); });
+                                             [st]() { return secondsight_z180_debug(st); });
 }

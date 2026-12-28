@@ -297,6 +297,28 @@ card = "parallel"
 slot = 1
 device = "file"
 ```
+
+### `second_sight_z180`
+
+[Second Sight (with Z180)](Cards_SecondSight.md). The Settings and Display menus set these while the machine runs.
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `firmware` | string | `"1.4"` | `"1.4"`, `"1.5"` or `"2.0"`; read at power-on or Restart |
+| `lattice_chip` | string | `"original"` | `"original"` or `"v2.0"`; read at power-on or Restart |
+| `int0_pullup` | string | `"none"` | `"none"` (stock card) or `"added"`; read at power-on or Restart |
+| `monitor` | string | `"rgb"` | `"rgb"`, `"vga_crt"` or `"vga_lcd"` |
+| `eeprom` | string | erased | The card's EEPROM: 64 words, 256 hexadecimal digits; saved when a program writes it |
+
+```toml
+[[cards]]
+slot = 3
+card = "second_sight_z180"
+firmware = "2.0"
+lattice_chip = "v2.0"
+monitor = "vga_crt"
+```
+
 ### `mockingboard`, `mouse`, `videx`, `language_card`, clocks, storage cards, serial cards, etc.
 
 No additional v1 properties beyond `slot` and `card`. Card presence and slot are sufficient.
