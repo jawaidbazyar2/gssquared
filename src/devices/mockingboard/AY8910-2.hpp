@@ -246,16 +246,15 @@ static const float normalized_levels[16] = {
         // on a device format change, so generateSamples does not dump a
         // catch-up burst into the empty queue.
         void syncHorizon() {
-            pending_events.clear();
             sample_clock_.reset();
-            if (!clock_) {
-                return;
+            if (clock_) {
+                const uint64_t now = clock_->get_vid_cycles();
+                const uint64_t frame = clock_->get_vid_cycles_per_frame();
+                if (now > frame) sample_vid_ = std::max(sample_vid_, now - frame);
             }
-            const uint64_t frame_end_vid = clock_->get_vid_cycles();
-            const uint64_t vid_per_frame = clock_->get_vid_cycles_per_frame();
-            sample_vid_ = (frame_end_vid > vid_per_frame)
-                              ? frame_end_vid - vid_per_frame
-                              : 0;
+            // Skip audio, not register writes or pin edges. Keep changes
+            // after the horizon queued, including in sampleAt-only users.
+            applyDueEvents(sample_vid_);
         }
 
         // A card can change the clock of an AY pair without changing the
@@ -617,8 +616,8 @@ static const float normalized_levels[16] = {
 
             if (frame_end_vid > sample_vid_ &&
                 (frame_end_vid - sample_vid_) > vid_per_frame * 3) {
-                pending_events.clear();
                 sample_vid_ = frame_end_vid - vid_per_frame;
+                applyDueEvents(sample_vid_);
                 sample_clock_.reset();
             }
 

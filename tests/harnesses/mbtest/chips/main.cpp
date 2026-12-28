@@ -53,6 +53,45 @@ static void ay_pair() {
     check(osc.getPhase() == phase, "released chip restarts with clean phase");
 }
 
+static void ay_resync() {
+    AY8910s raw(nullptr, nullptr, nullptr);
+    raw.setResetLine(0, true, 1);
+    raw.sampleAt(23);
+    raw.setResetLine(0, false, 30);
+    raw.setClockMultiplier(2, 31);
+    raw.syncHorizon();
+    raw.busCycle(0, A_Tone_Low, 7, 32);
+    raw.busCycle(0, 128, 6, 33);
+    raw.sampleAt(46);
+    const uint64_t step = (2040968ull << 32) / (16ull * 128 * OUTPUT_SAMPLE_RATE_INT);
+    check(raw.chips[0].tone_channels[0].osc.getPhase() == step,
+          "sync without a device clock retains reset release and clock switch");
+
+    // The default Mockingboard path skips all but one frame after a stall.
+    // Retain the release and register writes in the skipped interval and
+    // apply the silence command only halfway through the rendered frame.
+    struct TestClock : NClock { using NClock::tick_vid; } clock;
+    const auto frame = clock.get_vid_cycles_per_frame();
+    for (bool resync : {false, true}) {
+        std::vector<float> pcm;
+        AY8910s pair(&pcm, &clock, nullptr);
+        pair.busCycle(0, 0, 0, 1);
+        pair.generateSamples(frame);
+        pcm.clear();
+        pair.busCycle(0, 0, 4, frame + 1);
+        pair.queueRegisterChange(frame + 2, 0, Mixer_Control, 0x3f);
+        pair.queueRegisterChange(frame + 3, 0, Ampl_A, 15);
+        pair.queueRegisterChange(5 * frame + frame / 2, 0, Ampl_A, 0);
+        if (resync) {
+            for (uint64_t t = 0; t < 6 * frame; ++t) clock.tick_vid();
+            pair.syncHorizon();
+        }
+        pair.generateSamples(6 * frame);
+        check(pcm.size() >= 4 && pcm.front() == normalized_levels[15] && pcm[pcm.size() - 2] == 0,
+              "skip old audio without dropping control events or applying future writes early");
+    }
+}
+
 static void ay_readback() {
     AY8910s gi(nullptr, nullptr, nullptr, AY8910s::Model::AY8913);
     AY8910s legacy(nullptr, nullptr, nullptr);
@@ -118,6 +157,7 @@ static void speech() {
 
 int main() {
     ay_pair();
+    ay_resync();
     ay_readback();
     speech();
     std::puts("PASS AY and SSI interfaces");
