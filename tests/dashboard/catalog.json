@@ -82,6 +82,7 @@
     "vsgtest": ["Video", "Video signal generator", "internal"],
     "gs2packtest": ["Application", "Package handling", "internal"],
     "systemconfigtest": ["Application", "System configuration", "internal"],
+    "devicememorytest": ["Application", "Card memory in the debugger", "internal"],
     "cpuperftest": ["Performance", "Trace parity", "internal"],
     "debug-smoke": ["Debug protocol", "Debug smoke", "internal"]
   },

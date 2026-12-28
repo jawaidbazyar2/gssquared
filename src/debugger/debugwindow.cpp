@@ -312,7 +312,7 @@ bool debug_window_t::needs_breakpoint_checks() const {
 void debug_window_t::set_mmu(MMU *mmu) {
     this->mmu = mmu;
     monitor_.bind(mmu, &memory_watches, computer->breakpoints, disasm, &debug_displays,
-                  cpu ? cpu->trace_buffer : nullptr, &video_views_);
+                  cpu ? cpu->trace_buffer : nullptr, &video_views_, &computer->debug_memory);
 }
 
 void debug_window_t::execute_command(const std::string& command) {
@@ -321,7 +321,7 @@ void debug_window_t::execute_command(const std::string& command) {
     int num_video_views = video_views_.size();
 
     monitor_.bind(mmu, &memory_watches, computer->breakpoints, disasm, &debug_displays,
-                  cpu->trace_buffer, &video_views_);
+                  cpu->trace_buffer, &video_views_, &computer->debug_memory);
     const auto &output = monitor_.execute(command);
 
     mon_history.push_back(command); // put into the scrollback
@@ -1223,6 +1223,14 @@ void debug_window_t::render_pane_memory() {
     char *ptr = buffer;
 
     for (MemoryWatch::iterator watch = memory_watches.begin(); watch != memory_watches.end(); ++watch) {
+        // a watch of a card's memory has the name of its space
+        std::vector<uint8_t> card_bytes;
+        if (!watch->space.empty()) {
+            draw_text(DEBUG_PANEL_MEMORY, x, base_line + line++, watch->space.c_str());
+            if (!computer->debug_memory.read(watch->space, watch->start, watch->end - watch->start + 1, card_bytes)) {
+                continue;
+            }
+        }
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
         for (uint32_t i = watch->start; i <= watch->end; i++) {
             if (index == 0) {
@@ -1231,7 +1239,7 @@ void debug_window_t::render_pane_memory() {
                 *ptr++ = ':';
                 *ptr++ = ' ';
             }
-            uint8_t mem = mmu->read(i);
+            uint8_t mem = watch->space.empty() ? mmu->read(i) : card_bytes[i - watch->start];
             decode_hex_byte( ptr, mem);
             decode_ascii(buffer+56+index, mem);
             ptr+=2;
@@ -1660,7 +1668,7 @@ void debug_window_t::set_open() {
     disasm = new Disassembler(mmu, cpu->cpu_type); // used in monitor pane
     step_disasm = new Disassembler(mmu, cpu->cpu_type); // used in trace pane
     monitor_.bind(mmu, &memory_watches, computer->breakpoints, disasm, &debug_displays, cpu->trace_buffer,
-                  &video_views_);
+                  &video_views_, &computer->debug_memory);
     window_open = true;
     computer->video_system->show(window);
     computer->video_system->raise(window);
@@ -1677,7 +1685,7 @@ void debug_window_t::set_closed() {
     delete step_disasm;
     step_disasm = nullptr;
     monitor_.bind(mmu, &memory_watches, computer->breakpoints, nullptr, &debug_displays, cpu->trace_buffer,
-                  &video_views_);
+                  &video_views_, &computer->debug_memory);
 }
 
 void debug_window_t::resize_window() {

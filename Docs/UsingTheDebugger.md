@@ -169,6 +169,20 @@ Raster coordinates use **decimal** scanner positions including blanking. V range
 
 Watched regions refresh every frame in the Watch pane as hex + ASCII.
 
+### Card memory
+
+A card can have memory that the Apple does not see. These commands show it by name:
+
+| Command | Example | Description |
+| --- | --- | --- |
+| `dump` | `dump` | List the memories of the installed cards and their ranges |
+| `dump` | `dump "name" 00/0400.041F` | Display card memory as hex + ASCII |
+| `watch` | `watch "name" 00/0400.040F` | Watch card memory in the Watch pane |
+| `list` | `list "name" 0100` | Disassemble the program of a card's processor |
+| `list` | `list "name"` | Continue that disassembly |
+
+The addresses have the bank/offset notation of Apple memory. Give the bank, or the command uses the last one. A read does not change the card. `watch` lists both kinds of watch, and `nowatch id` removes either kind. Breakpoints and the Trace pane are for the Apple's CPU.
+
 ### Files and symbols
 
 | Command | Example | Description |

@@ -17,6 +17,7 @@
 #include "platforms.hpp"
 #include "mbus/MessageBus.hpp"
 #include "util/DebugFormatter.hpp"
+#include "debugger/DebugMemory.hpp"
 #include "util/Metrics.hpp"
 #include "devices/displaypp/VideoScanner.hpp"
 #include "util/InterruptController.hpp"
@@ -140,6 +141,7 @@ struct computer_t {
     std::vector<ShutdownHandler> shutdown_handlers;
     std::vector<DebugDisplayHandlerInfo> debug_display_handlers;
     DeviceDebugHandler device_debug_handlers[NUM_DEVICE_IDS]{};
+    DebugMemory debug_memory;
 
     void *module_store[MODULE_NUM_MODULES];
 

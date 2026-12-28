@@ -313,6 +313,7 @@ WOZ-focused floppy emulation speeds with host CPU throttle (disk “runs faster�
 | `debug.protocol.state-get` | STATE_GET (e.g. Ensoniq) | Complete | macOS, linux, win | Socket | Device blob | debug-socket | |
 | `debug.python-client` | In-tree Python `gs2debug` | Complete | macOS, linux, win | PYTHONPATH | Examples run | debug-socket | [gs2debug.md](gs2debug.md) |
 | `debug.mcp-server` | Go MCP sidecar (external) | Complete | macOS, linux, win | Separate binary | MCP tools → protocol | debug-socket | Not in app bundle; [UsingTheDebugger.md](UsingTheDebugger.md), [McpServer.md](McpServer.md) |
+| `debug.card-memory` | Memory and instructions of a card in the Monitor | Complete | macOS, linux, win | A card with its own memory | `dump` lists it by name | `devicememorytest` | [UsingTheDebugger.md](UsingTheDebugger.md#card-memory) |
 | `debug.tracing-ui` | CPU tracing in debugger | Complete | all | — | Trace panes | manual | [Tracing.md](Tracing.md) |
 
 Use `c.quit()` / protocol `QUIT` in harnesses — avoid SIGKILL without `--no-quit-confirm` ([AGENTS.md](../AGENTS.md)).
