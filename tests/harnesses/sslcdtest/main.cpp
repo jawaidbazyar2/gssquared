@@ -30,10 +30,10 @@ struct Host {
         }
         assert(false && "card handshake timed out");
     }
-    // Command 1, mode byte, native-video flag. Wait for $A5, SetMode's
-    // completion byte, then run the card 0.2 s more: with Apple emulation off,
-    // ROM 1.4 programs the mode again (and sends $A5 again) after each change
-    // of an Apple display switch, and that must be over before the test reads.
+    // Command 1, mode byte, native-video flag. ROM 1.4 can send $A5, SetMode's
+    // completion byte, before it sets the mode, and again after it, so wait for
+    // $A5 and run the card 0.2 s more (second-sight-reference
+    // docs/reference/errata.md, E29).
     void mode(uint8_t number) {
         access(0xc0b0, 1);
         wait(1);

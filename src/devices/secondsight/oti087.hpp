@@ -35,9 +35,6 @@
 #include "bt481.hpp"
 #include "ss_eeprom.hpp"
 
-struct video_system_t;
-struct SDL_Texture;
-
 // Pixel rectangle passed by value. Inclusive edges
 // match the CRTC last-pixel/last-line convention; inverted bounds are empty.
 struct ss_video_rect_t {

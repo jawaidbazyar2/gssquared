@@ -28,8 +28,9 @@
 // Run the independent fixtures below; assertions fail at the violated contract.
 // No arguments are used. A normal return means every check completed.
 int main() {
-    // U18 Z8S180 processor pin 50 (/DREQ0) is grounded. Fixed-source DMA needs the asserted
-    // request even in burst mode; ClearScreen uses it before SetMode.
+    // U18 Z8S180 processor pin 50 (/DREQ0) is grounded. Fixed-source DMA needs
+    // the asserted request even in burst mode; ClearScreen uses it before
+    // SetMode.
     for (bool warm : {false, true}) {
         std::array<uint8_t, 0x20000> rom{};
         rom[0] = 0x76;
@@ -162,9 +163,10 @@ int main() {
         irq_card.catch_up(100);
         assert(count >= 2);
     }
-    // ACK asserts at IORQ select; U3 Apple data-out latch loads at the final write-data edge.
-    // A host access between them must neither read stale U3 Apple data-out latch nor replace U2 Apple data-in latch
-    // before an A0 read samples it. Exercise both OMCR.IOC select edges.
+    // ACK asserts at IORQ select; the U3 Apple data-out latch loads at the
+    // final write-data edge. A host access between them must neither read a
+    // stale U3 latch nor replace the U2 Apple data-in latch before an A0 read
+    // samples it. Exercise both OMCR.IOC select edges.
     // Vary read/write, IOC (I/O select-edge control) and relocated internal
     // registers. Internal reads do not supply the external latch byte, so
     // that combination is deliberately excluded (UM0050 p. 44).

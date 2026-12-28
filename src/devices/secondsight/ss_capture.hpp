@@ -61,7 +61,8 @@ public:
     bool ramwrt = false;
     bool store80 = false;
     bool pending = false;
-    // Bits 0-7 track writes to $2000-$9FFF in 4 KiB bands, including super-high-resolution (SHR) control/palette bytes.
+    // Bits 0-7 track writes to $2000-$9FFF in 4 KiB bands, including
+    // super-high-resolution (SHR) control/palette bytes.
     uint8_t bands = 0;
     // The band of a copy whose PH0-high window is open. The chip sets a band
     // flag as a level while CAPTURE and PH0 are high, so a $A4/$A5 read in

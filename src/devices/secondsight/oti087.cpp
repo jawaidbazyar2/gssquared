@@ -131,7 +131,7 @@ uint8_t OTI087::io_r(uint32_t port) {
                 int const ht = crtc.horz_total + 5;
                 bool const hb = (hchar + ht - crtc.horz_blank_start % ht) % ht <
                                 (hb_len ? hb_len : 64);
-                bool const vb = (field_y + vt - vertical_blank_first() % vt) % vt < int(vertical_blank_length());
+                bool const vb = (field_y + vt - int(vertical_blank_first()) % vt) % vt < int(vertical_blank_length());
                 bool const de = hchar < crtc.disp_enable_skew ||
                                 hchar > crtc.horz_disp_end + crtc.disp_enable_skew || field_y > crtc.vert_disp_end;
                 return (hb || vb || de ? 1 : 0) | (vertical_retrace() ? 8 : 0);
@@ -559,8 +559,8 @@ bool OTI087::blanked(int x, int y) const {
     int const ht = crtc.horz_total + 5, vt = crtc.vert_total + 2;
     int const hx = x * pixel_divisor() / (char_dots() * horizontal_multiplier());
     int const vy = y / ((bit(ext[0x14], 7) ? 2 : 1) * vertical_divisor());
-    return (hx + ht - horizontal_blank_first() % ht) % ht < int(horizontal_blank_length()) ||
-           (vy + vt - vertical_blank_first() % vt) % vt < int(vertical_blank_length());
+    return (hx + ht - int(horizontal_blank_first()) % ht) % ht < int(horizontal_blank_length()) ||
+           (vy + vt - int(vertical_blank_first()) % vt) % vt < int(vertical_blank_length());
 }
 
 // Allocate board VRAM and establish chip state before any firmware access.

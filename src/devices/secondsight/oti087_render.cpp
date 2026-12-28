@@ -389,7 +389,7 @@ void OTI087::render_changes(ss_video_buffer_t surface) {
             display_registers(change < display_changes.size() ? display_changes[change].registers : live);
         }
         if (!field_line)
-            row = {crtc.start_addr + (beam_y / total) * crtc.offset * 2, crtc.preset_row_scan, 0, false};
+            row = {crtc.start_addr + (beam_y / total) * crtc.offset * 2, crtc.preset_row_scan, 0, false, 0};
         row.pan = attribute.pel_shift;
         render_row = &row;
         while (x < timing.total_width) {
@@ -848,7 +848,7 @@ bool OTI087::render_packed_frame(ss_video_buffer_t surface) {
             unsigned change = 0, field_line = 0;
             auto row = scan_row(field);
             for (unsigned y = field; y < unsigned(surface.height); y += fields) {
-                while (change + 1 < starts.size() && starts[change + 1].line <= y)
+                while (change + 1 < starts.size() && unsigned(starts[change + 1].line) <= y)
                     ++change;
                 uint32_t address = row.address;
                 if (!row.split && !starts.empty())

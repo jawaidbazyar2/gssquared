@@ -118,8 +118,8 @@ private:
     // U17 copy controller (undumped 18CV8), modeled using the copy timing
     // budget (second-sight-reference docs/07-glue-logic.md, "Copy timing
     // budget"): BUSREQ at the first PHI edge after CATCH, /WR at the first
-    // PHI edge after BUSACK, then two PHI of
-    // /WR, the shortest registered pulse meeting the SRAM's 60 ns at 18 MHz.
+    // PHI edge after BUSACK, then two PHI of /WR, the shortest registered
+    // pulse meeting the SRAM's 60 ns at 18 MHz.
     static constexpr unsigned COPY_WRITE_PHI = 2;
     // U15 Z180 memory decoder (undumped) has no read/write input: three waits,
     // the least common count meeting the Oak's worst-case write at 18 MHz
