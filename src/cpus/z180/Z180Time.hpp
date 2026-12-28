@@ -23,7 +23,6 @@
 #include <cassert>
 #include <cstdint>
 #include <functional>
-#include <cmath>
 
 // An oscillator rate in Hz with its period in attoseconds, truncated once.
 // Conversions use the stored period instead of a division for each call.
@@ -82,75 +81,9 @@ public:
     int64_t seconds() const { return whole + (whole < 0 && fraction != 0); }
     // Signed remainder after seconds(), in units of 10^-18 seconds.
     int64_t attoseconds() const { return whole < 0 && fraction ? fraction - units_per_second : fraction; }
-    // Convert integer time for the VGA model with nearest-even binary64 rounding.
-    double as_seconds() const {
-        if (whole > 0) {
-            // rest is the exact rounding error of the sum. The quotient is
-            // less than 1.25 * 2^-53 from its true value: 64e-18 from the
-            // integer conversion and 2^-54 from the division. When both ends
-            // of that range round to sum, sum is the nearest binary64 value.
-            const double seconds = double(whole), quotient = double(fraction) / units_per_second;
-            const double sum = seconds + quotient, rest = quotient - (sum - seconds);
-            if (sum + (rest + 0x1.4p-53) == sum && sum + (rest - 0x1.4p-53) == sum) return sum;
-        }
-        // Preserve the binary64 integer-conversion rounding before division.
-        // Wasm long double is software binary128, unlike Apple Silicon's double.
-        const bool negative = whole < 0;
-        uint64_t s = negative ? uint64_t(-seconds()) : uint64_t(whole);
-        uint64_t f = negative ? uint64_t(-attoseconds()) : uint64_t(fraction);
-        auto product = multiply(s, units_per_second);
-        uint64_t low = product.low, high = product.high;
-        const uint64_t before = low;
-        low += f;
-        high += low < before;
-        double integer;
-        if (!high) integer = double(low);
-        else {
-            unsigned shift = 64 - unsigned(__builtin_clzll(high)) + 11;
-            // The normalized value is below 2^124 for the supported int64 seconds.
-            uint64_t significand;
-            bool half, sticky;
-            if (shift < 64) {
-                significand = (high << (64 - shift)) | (low >> shift);
-                half = (low >> (shift - 1)) & 1;
-                sticky = (low & ((uint64_t(1) << (shift - 1)) - 1)) != 0;
-            } else {
-                const unsigned n = shift - 64;
-                significand = high >> n;
-                half = n ? (high >> (n - 1)) & 1 : low >> 63;
-                sticky = n ? low || (high & ((uint64_t(1) << (n - 1)) - 1)) : (low << 1) != 0;
-            }
-            // half is the first discarded bit; sticky means any later bit is set.
-            // At an exact halfway value, choose the even retained significand.
-            significand += half && (sticky || (significand & 1));
-            integer = std::ldexp(double(significand), shift);
-        }
-        double result = integer / units_per_second;
-#ifdef __EMSCRIPTEN__
-        // The time interface requires the exact ratio rounded to binary64.
-        // Correct the binary64 estimate against exact integer midpoints, without
-        // a software floating-point operation on each board memory access.
-        if (result != 0 && result < 0x1p52) {
-            uint64_t bits;
-            std::memcpy(&bits, &result, sizeof(bits));
-            const unsigned shift = 1075 - unsigned((bits >> 52) & 0x7ff);
-            const uint64_t mantissa = (bits & ((uint64_t(1) << 52) - 1)) | (uint64_t(1) << 52);
-            const unsigned scale = shift + 1;
-            Wide numerator = scale < 64 ? Wide{(high << scale) | (low >> (64 - scale)), low << scale}
-                                       : Wide{low << (scale - 64), 0};
-            const Wide upper = multiply(2 * mantissa + 1, units_per_second);
-            const bool power_of_two = mantissa == (uint64_t(1) << 52);
-            const Wide lower = multiply((power_of_two ? 4 : 2) * mantissa - 1, units_per_second);
-            const Wide lower_numerator = power_of_two ? Wide{(numerator.high << 1) | (numerator.low >> 63), numerator.low << 1} : numerator;
-            auto less = [](Wide a, Wide b) { return a.high < b.high || (a.high == b.high && a.low < b.low); };
-            auto equal = [](Wide a, Wide b) { return a.high == b.high && a.low == b.low; };
-            if (less(upper, numerator) || (equal(upper, numerator) && (bits & 1))) ++bits;
-            else if (less(lower_numerator, lower) || (equal(lower_numerator, lower) && (bits & 1))) --bits;
-            std::memcpy(&result, &bits, sizeof(result));
-        }
-#endif
-        return negative ? -result : result;
-    }
+    // The time in seconds for a device that counts in them. Rounding can put it
+    // just below the deadline that from_seconds made of the same value.
+    double as_seconds() const { return double(whole) + double(fraction) / units_per_second; }
     // Test the reserved no-deadline range, beginning at one billion seconds.
     bool is_never() const { return whole >= 1'000'000'000; }
     // Add durations (or a duration to an instant), carrying the fraction; never propagates.
@@ -185,18 +118,6 @@ public:
     friend bool operator>=(Z180Time a, Z180Time b) { return !(a < b); }
 
 private:
-    // Temporary unsigned 128-bit value for rounding, local to this call.
-    struct Wide { uint64_t high, low; };
-    // Form a 128-bit product from 32-bit limbs for exact rounding comparisons
-    // without introducing a software floating-point helper into each bus access.
-    static Wide multiply(uint64_t a, uint64_t b) {
-        constexpr uint64_t mask = 0xffffffff;
-        uint64_t low = (a & mask) * (b & mask);
-        uint64_t middle = (low >> 32) + (a & mask) * (b >> 32);
-        uint64_t high = (middle >> 32) + (a >> 32) * (b >> 32);
-        middle = (middle & mask) + (a >> 32) * (b & mask);
-        return {high + (middle >> 32), (middle << 32) | (low & mask)};
-    }
     int64_t whole, fraction;
     // Construct from an already normalized fraction, avoiding another division.
     static Z180Time normalized(int64_t seconds, int64_t units) {
