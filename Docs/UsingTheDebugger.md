@@ -214,6 +214,7 @@ You can also toggle panels with the buttons at the top of the Watch pane. Availa
 | `keyboard` | All | Keyboard strobe / modifier state |
 | `diskii` | With Disk II | Drive phase, track, motor |
 | `mockingboard` | With Mockingboard | 6522 / AY register snapshot |
+| `phasor <slot>` | With Phasor | VIA registers and both speech sockets |
 | `scc8530` | Apple IIgs | Serial chip registers |
 | `es5503` | Apple IIgs | Ensoniq DOC state |
 | `clock` | All | Emulator cycle counters / speed |

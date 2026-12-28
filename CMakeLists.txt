@@ -143,6 +143,7 @@ file(GLOB_RECURSE GS2_ASSET_FILES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/assets/floppyimages/*"
 )
 list(APPEND GS2_ASSET_FILES
+    "${CMAKE_SOURCE_DIR}/LICENSE"
     "${CMAKE_SOURCE_DIR}/assets/img/atlas.png"
     "${CMAKE_SOURCE_DIR}/assets/img/gs2.icns"
     "${CMAKE_SOURCE_DIR}/assets/img/gs2-config.icns"
@@ -198,6 +199,9 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/vdisk ${CMAKE_BINARY_DIR}/resources/vdisk
     COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets/floppyimages ${CMAKE_BINARY_DIR}/resources/floppyimages
 
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_SOURCE_DIR}/LICENSE
+        ${CMAKE_BINARY_DIR}/resources
     COMMAND ${CMAKE_COMMAND} -E touch ${GS2_RESOURCES_STAMPS}
     DEPENDS ${GS2_ASSET_FILES}
     COMMENT "Assembling resources into build/resources/"
@@ -415,19 +419,12 @@ add_library(gs2_devices_videx     src/devices/videx/videx.cpp src/devices/videx/
 
 add_library(gs2_devices_mockingboard
     src/devices/mockingboard/mb2.cpp
-    src/devices/mockingboard/ssi263/ssi263.c
-    src/devices/mockingboard/ssi263/ssi263dsp.c
-)
-set_source_files_properties(
-    src/devices/mockingboard/ssi263/ssi263.c
-    src/devices/mockingboard/ssi263/ssi263dsp.c
-    PROPERTIES LANGUAGE C
+    src/devices/mockingboard/phasor.cpp
+    src/devices/mockingboard/SSI263.cpp
 )
 target_include_directories(gs2_devices_mockingboard PRIVATE
     ${CMAKE_SOURCE_DIR}/src/devices/mockingboard
 )
-# Static link: don't dllexport/visibility-default the engine symbols.
-target_compile_definitions(gs2_devices_mockingboard PRIVATE SSI263_API=)
 
 # Apple Mouse III (PIA+6805 / Apple ROM). Former BazMouse sources remain under
 # src/devices/applemouseii/ but are not built.
@@ -1297,6 +1294,10 @@ if((UNIX) AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT EMSCRIPTEN)
                 INSTALL_RPATH "${CMAKE_INSTALL_LIBDIR}"
             )
         endif()
+        install(FILES "${CMAKE_BINARY_DIR}/resources/LICENSE"
+            DESTINATION "${GS2_INSTALL_DATADIR}"
+            COMPONENT Runtime
+        )
         install(DIRECTORY "${CMAKE_BINARY_DIR}/resources/roms"
             DESTINATION "${GS2_INSTALL_DATADIR}"
             COMPONENT Runtime

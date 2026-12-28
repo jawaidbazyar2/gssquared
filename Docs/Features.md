@@ -279,6 +279,7 @@ WOZ-focused floppy emulation speeds with host CPU throttle (disk “runs faster�
 | `audio.speaker.fx` | Drive/speaker sound effects | Complete | all | FX on | Seek clicks | manual | Filtered speaker path |
 | `audio.ensoniq` | IIgs Ensoniq DOC | Complete | all | IIgs | Sound in GS titles | manual | [Documentation.md](Documentation.md) |
 | `audio.mockingboard` | Mockingboard AY/6522 | Complete | all | Card(s) | mb-audit; games | manual | [Cards_Mockingboard.md](Cards_Mockingboard.md); SSI-263 speech on Mockingboard C |
+| `audio.phasor` | Applied Engineering Phasor | Complete | all | Card(s) | Compatibility, native and Echo+ modes | phasor, ssi263 | [Cards_Phasor.md](Cards_Phasor.md) |
 | `audio.ensoniq-stereo` | Stereo when guest uses stereo | Complete | all | IIgs | Pan in headphones | manual | Mono → both channels |
 
 ---
@@ -424,7 +425,7 @@ Generic ProDOS block devices (older/smaller interfaces).
 
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
 |------|---------|--------|-------|---------------|--------|------------|-------|
-| `device.mockingboard.dual` | Two cards / four voices | Complete | all | Slots | Ultima V etc. | manual | [Cards_Mockingboard.md](Cards_Mockingboard.md) |
+| `device.mockingboard.dual` | Two cards / twelve AY channels | Complete | all | Slots | Ultima V etc. | manual | [Cards_Mockingboard.md](Cards_Mockingboard.md) |
 | `device.mockingboard.decorrelate` | Menu decorrelation | Complete | all | Card | Wider stereo | manual | Settings → Mockingboard → Mono Helper |
 | `device.mockingboard.timbre` | AY timbre | Complete | all | Card | Settings → Mockingboard → Timbre | manual | Square is hardware; others are host flavors |
 | `device.mockingboard.speech` | Mockingboard C SSI-263 speech | Complete | all | Card | Speech titles talk | manual | No extra setting |

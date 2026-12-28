@@ -380,7 +380,6 @@ SSI263_API ssi263 *ssi263_new(const ssi263_params *p, const unsigned char *rom, 
         for (i = 0; i < c->gw_n; i++)
             c->gw[i] = p->glottal_wave[i] / area;
     }
-    c->out_rate = out_rate;
     c->xck = p->xck_hz;
     c->regs[3] = 0x80;                               /* A: CTL set at power-up */
     c->mode = -1;
@@ -413,9 +412,7 @@ SSI263_API ssi263 *ssi263_new(const ssi263_params *p, const unsigned char *rom, 
         ssi263_free(c);
         return NULL;
     }
-    /* as chip.py: below 40 kHz hold the cutoff at 90 % of the host Nyquist (44.1 kHz unchanged) */
-    firwin(c->fir, c->ntaps, p->output_lowpass_hz >= 0.5 * c->out_rate ? 0.45 * c->out_rate : p->output_lowpass_hz,
-           c->out_rate * c->os);
+    ssi263_set_output_rate(c, out_rate);
     /* constants of _run */
     c->hp_r = 1.0 - 2.0 * M_PI * p->hp_ratio;
     {
@@ -428,6 +425,18 @@ SSI263_API ssi263 *ssi263_new(const ssi263_params *p, const unsigned char *rom, 
     set_fixed_sections(c);
     latch_all(c, 1);
     return c;
+}
+
+/* A host device change only invalidates the output filter and the
+   partial host sample. Keep tract, registers, pulse and request timing. */
+SSI263_API void ssi263_set_output_rate(ssi263 *c, real rate)
+{
+    real cutoff = c->p.output_lowpass_hz;
+    c->out_rate = rate;
+    firwin(c->fir, c->ntaps, cutoff >= 0.5 * rate ? 0.45 * rate : cutoff, rate * c->os);
+    memset(c->fir_tail, 0, sizeof(real) * (size_t)c->ntaps);
+    c->dec_phase = 0;
+    c->out_pos = c->out_acc = 0;
 }
 
 SSI263_API void ssi263_free(ssi263 *c)

@@ -20,6 +20,7 @@
 #include "PlatformIDs.hpp"
 #include "Device_ID.hpp"
 #include "NClock.hpp"
+#include "devices/mockingboard/PhasorConfig.hpp"
 #include "devices/displaypp/VideoScanner.hpp"
 
 /** Host monitor type in .gs2 `display`. Values match MenuMonitorID. */
@@ -48,6 +49,7 @@ struct SystemConfig_t {
     device_id slot_devices[NUM_SLOTS];
     clock_mode_t clock_mode = INVALID_CLOCK_MODE; // host speed; unset → platform default
     int display_monitor = DISPLAY_MONITOR_UNSET;  // unset → NTSC, or RGB on IIgs
+    PhasorConfig phasor[NUM_SLOTS]{};
 };
 
 extern SystemConfig_t BuiltinSystemConfigs[];

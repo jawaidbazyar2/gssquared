@@ -63,6 +63,7 @@ Slot cards and how to use them:
 * [Second Sight](Cards_SecondSight.md) — IIgs VGA path and Second Sight Text
 
 * [Mockingboard](Cards_Mockingboard.md) — AY/6522 sound, timbres, Mockingboard C speech
+* [Phasor](Cards_Phasor.md) — 12 AY channels, dual SSI-263AP speech and per-card mixing
 
 * [RamWorks](Cards_RamWorks.md) — 8MB auxiliary RAM on //e (Aux slot)
 

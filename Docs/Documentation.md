@@ -114,6 +114,7 @@ Additional notes: 5.25 Floppy does not support quarter or half tracks.
 | Basic Speaker | ✅ Complete | |
 | Ensoniq / IIGS Sound | ✅ | No more known bugs |
 | Mockingboard | ✅ Complete | Passes mb-audit |
+| [Phasor](Cards_Phasor.md) | ✅ Complete | Four AY chips and two SSI-263AP speech chips |
 
 ## I/O Devices
 

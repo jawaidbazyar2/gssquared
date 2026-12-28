@@ -1,6 +1,6 @@
 # Mockingboard
 
-The Mockingboard is a slot sound card (AY-3-8910 / 6522) used by many Apple II games and demos. GSSquared emulates one or two cards (up to four voices). The implementation passes the **mb-audit** test suite.
+The Mockingboard is a slot sound card (AY-3-8910 / 6522) used by many Apple II games and demos. GSSquared emulates two AY chips per card (six music channels). The implementation passes the **mb-audit** test suite.
 
 ## How to enable it
 
@@ -29,7 +29,7 @@ Boot software that expects a Mockingboard in that slot. Drive seek sounds are se
 - **Mono Helper** decorrelates the right channel so Mockingboard stereo is easier to hear on a single speaker or a mixed-down recording.
 - **Timbre** chooses the AY waveform. **Square** is the real chip. Soft Square, Warm Sine, Organ, and Sawtooth are host-side flavors for listening, not extra hardware.
 
-A Mockingboard **C** also has an SSI-263 speech chip. GSSquared emulates it, so titles that talk through that chip can speak. No extra setting is required once the card is in a slot.
+A Mockingboard **C** also has an SSI-263 speech chip. It uses the same speech engine as [Phasor](Cards_Phasor.md), with one voice centered in the stereo mix. No extra setting is required once the card is in a slot.
 
 There is no Sound menu and no master-volume slider. Use the host OS volume.
 
