@@ -332,6 +332,17 @@ uint8_t Z180Core<CPUTraits>::z180_readcontrol(uint32_t port) {
     return z180_internal_port_read(port & (0x3f));
 }
 
+// A read of both TCR and TMDR, in either order, acknowledges a timeout of timer
+// ch (UM0050 p. 162). reg is 1 for a read of TCR and 2 for one of TMDR.
+template <typename CPUTraits>
+void Z180Core<CPUTraits>::acknowledge_timer(unsigned ch, uint8_t reg) {
+    if (read_tcr_tmdr[ch] == 3 - reg) {
+        tcr &= ~(Z180_TCR_TIF0 << ch);
+        read_tcr_tmdr[ch] = 0;
+    } else
+        read_tcr_tmdr[ch] = reg;
+}
+
 // Read peripheral registers with their latch/acknowledgement side effects.
 // Reserved bits and debugger peeks must not create interrupt acknowledgements.
 // Offsets within the relocated internal-port window (UM0050 pp. 293-302):
@@ -425,105 +436,42 @@ uint8_t Z180Core<CPUTraits>::z180_internal_port_read(uint8_t port) {
         break;
 
     case 0x0c:
-        data = tmdr_value[0] & 0x00ff;
-
+    case 0x14: {
+        unsigned const ch = port >> 4;
+        data = tmdr[ch].b.l;
         /* Hold the high byte while reading low so a later high read cannot tear across a decrement (p. 159). */
-        if (tcr & Z180_TCR_TDE0) {
-            tmdr_latch |= 1;
-            tmdrh[0] = (tmdr_value[0] & 0xff00) >> 8;
+        if (tcr & (Z180_TCR_TDE0 << ch)) {
+            tmdr_latch |= 1 << ch;
+            tmdrh[ch] = tmdr[ch].b.h;
         }
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[0] & 1) {
-            tcr &= ~Z180_TCR_TIF0;
-            read_tcr_tmdr[0] = 0;
-        } else
-            read_tcr_tmdr[0] = 2;
+        acknowledge_timer(ch, 2);
         break;
+    }
 
     case 0x0d:
+    case 0x15: {
+        unsigned const ch = port >> 4;
         /* Consume a previously held high byte; otherwise read the live counter (p. 159). */
-        if (tmdr_latch & 1) {
-            tmdr_latch &= ~1;
-            data = tmdrh[0];
-        } else {
-            data = (tmdr_value[0] & 0xff00) >> 8;
-        }
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[0] & 1) {
-            tcr &= ~Z180_TCR_TIF0;
-            read_tcr_tmdr[0] = 0;
-        } else
-            read_tcr_tmdr[0] = 2;
+        data = tmdr_latch & (1 << ch) ? tmdrh[ch] : tmdr[ch].b.h;
+        tmdr_latch &= ~(1 << ch);
+        acknowledge_timer(ch, 2);
         break;
+    }
 
     case 0x0e:
-        data = rldr[0].b.l;
+    case 0x16:
+        data = rldr[port >> 4].b.l;
         break;
 
     case 0x0f:
-        data = rldr[0].b.h;
+    case 0x17:
+        data = rldr[port >> 4].b.h;
         break;
 
     case 0x10:
         data = tcr;
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[0] & 2) {
-            tcr &= ~Z180_TCR_TIF0;
-            read_tcr_tmdr[0] = 0;
-        } else
-            read_tcr_tmdr[0] = 1;
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[1] & 2) {
-            tcr &= ~Z180_TCR_TIF1;
-            read_tcr_tmdr[1] = 0;
-        } else
-            read_tcr_tmdr[1] = 1;
-        break;
-
-    case 0x14:
-        data = tmdr_value[1];
-
-        /* Hold the high byte while reading low so a later high read cannot tear across a decrement (p. 159). */
-        if (tcr & Z180_TCR_TDE1) {
-            tmdr_latch |= 2;
-            tmdrh[1] = (tmdr_value[1] & 0xff00) >> 8;
-        }
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[1] & 1) {
-            tcr &= ~Z180_TCR_TIF1;
-            read_tcr_tmdr[1] = 0;
-        } else
-            read_tcr_tmdr[1] = 2;
-        break;
-
-    case 0x15:
-        /* Consume a previously held high byte; otherwise read the live counter (p. 159). */
-        if (tmdr_latch & 2) {
-            tmdr_latch &= ~2;
-            data = tmdrh[1];
-        } else {
-            data = (tmdr_value[1] & 0xff00) >> 8;
-        }
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[1] & 1) {
-            tcr &= ~Z180_TCR_TIF1;
-            read_tcr_tmdr[1] = 0;
-        } else
-            read_tcr_tmdr[1] = 2;
-        break;
-
-    case 0x16:
-        data = rldr[1].b.l;
-        break;
-
-    case 0x17:
-        data = rldr[1].b.h;
+        acknowledge_timer(0, 1);
+        acknowledge_timer(1, 1);
         break;
 
     case 0x18:
@@ -741,21 +689,23 @@ void Z180Core<CPUTraits>::z180_internal_port_write(uint8_t port, uint8_t data) {
         break;
 
     case 0x0c:
-        tmdr[0].b.l = data;
-        tmdr_value[0] = (tmdr_value[0] & 0xff00) | tmdr[0].b.l;
+    case 0x14:
+        tmdr[port >> 4].b.l = data;
         break;
 
     case 0x0d:
-        tmdr[0].b.h = data;
-        tmdr_value[0] = (tmdr_value[0] & 0x00ff) | (tmdr[0].b.h << 8);
+    case 0x15:
+        tmdr[port >> 4].b.h = data;
         break;
 
     case 0x0e:
-        rldr[0].b.l = data;
+    case 0x16:
+        rldr[port >> 4].b.l = data;
         break;
 
     case 0x0f:
-        rldr[0].b.h = data;
+    case 0x17:
+        rldr[port >> 4].b.h = data;
         break;
 
     case 0x10:
@@ -767,24 +717,6 @@ void Z180Core<CPUTraits>::z180_internal_port_write(uint8_t port, uint8_t data) {
         // at a timeout, rather than immediately by this write.
         tout_level = !prt1_timeout_odd;
         cycle_update_direct_reads();
-        break;
-
-    case 0x14:
-        tmdr[1].b.l = data;
-        tmdr_value[1] = (tmdr_value[1] & 0xff00) | tmdr[1].b.l;
-        break;
-
-    case 0x15:
-        tmdr[1].b.h = data;
-        tmdr_value[1] = (tmdr_value[1] & 0x00ff) | (tmdr[1].b.h << 8);
-        break;
-
-    case 0x16:
-        rldr[1].b.l = data;
-        break;
-
-    case 0x17:
-        rldr[1].b.h = data;
         break;
 
     case 0x18:
@@ -975,8 +907,6 @@ void Z180Core<CPUTraits>::reset_core() {
     memset(mmu, 0, sizeof(mmu));
     tmdrh[0] = 0;
     tmdrh[1] = 0;
-    tmdr_value[0] = 0xffff;
-    tmdr_value[1] = 0xffff;
     tmdr[0].w = tmdr[1].w = 0xffff;
     rldr[0].w = rldr[1].w = 0xffff; // UM0050 pp. 157, 159, 164: timer reset values.
     nmi_state = 0;
@@ -1042,7 +972,7 @@ void Z180Core<CPUTraits>::handle_io_timers(int cycles) {
     for (unsigned ch = 0; ch != 2; ++ch) {
         if (!(tcr & (1 << ch)))
             continue;
-        const unsigned value = tmdr_value[ch];
+        const unsigned value = tmdr[ch].w;
         const unsigned period = unsigned(rldr[ch].w) + 1;
         // Zero is a real count state: reload occurs on its following tick.
         const unsigned first = value ? value : period;
@@ -1071,10 +1001,10 @@ void Z180Core<CPUTraits>::handle_io_timers(int cycles) {
             }
         }
         if (ticks <= value)
-            tmdr_value[ch] = value - ticks;
+            tmdr[ch].w = value - ticks;
         else {
             const unsigned remainder = (ticks - value) % period;
-            tmdr_value[ch] = remainder ? period - remainder : 0;
+            tmdr[ch].w = remainder ? period - remainder : 0;
         }
     }
 }
@@ -1201,7 +1131,7 @@ void Z180Core<CPUTraits>::schedule_timers() {
         unsigned ticks = UINT_MAX;
         for (unsigned ch = 0; ch != 2; ++ch) {
             if (tcr & (1 << ch)) {
-                unsigned const value = tmdr_value[ch];
+                unsigned const value = tmdr[ch].w;
                 ticks = std::min(ticks, value ? value : unsigned(rldr[ch].w) + 1);
             }
         }

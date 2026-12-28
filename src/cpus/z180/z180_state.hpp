@@ -31,9 +31,9 @@
 // Reading a timer low byte holds its high byte for a consistent two-byte
 // read. TCR/TMDR read order also clears timeout flags (UM0050 pp. 159-162).
 uint8_t tmdr_latch{};          // flag latched TMDR0H, TMDR1H values
-uint8_t read_tcr_tmdr[2]{};    // records a TCR or TMDR read for the two-read acknowledgement sequence
+uint8_t read_tcr_tmdr[2]{};    // the first read (TCR 1, TMDR 2) of the two-read acknowledgement sequence
 uint8_t dreq{};                // DREQ0-1 line states, one bit for each channel
-Z180Word tmdr[2]{};            // PRT data register ch 0-1
+Z180Word tmdr[2]{};            // PRT data register ch 0-1, the live down-counter
 Z180Word rldr[2]{};            // PRT reload register ch 0-1
 uint8_t tcr = 0;               // PRT control register
 bool prt1_timeout_odd = false; // includes timeouts while the pin is A18
@@ -60,7 +60,6 @@ uint8_t iocr{};                // I/O control register
 // Cache one translated base per 4-KiB logical page; rebuild on CBR/BBR/CBAR writes.
 uint32_t mmu[16]{};            // MMU address translation
 uint8_t tmdrh[2]{};            // latched TMDR0H and TMDR1H values
-uint16_t tmdr_value[2]{};      // live down-counter values for PRT0 and PRT1
 uint8_t nmi_state{};           // NMI line state
 uint8_t nmi_pending{};         // NMI pending
 uint8_t irq_state[3]{};        // IRQ line states (INT0,INT1,INT2)

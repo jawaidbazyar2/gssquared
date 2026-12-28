@@ -341,6 +341,7 @@ private:
     // Return the internal register byte at offset port, including latches and flag clearing
     // (UM0050 pp. 293-302). The caller has already decoded the register window.
     uint8_t z180_internal_port_read(uint8_t port);
+    void acknowledge_timer(unsigned ch, uint8_t reg);
     // Apply data to internal offset port with that register's reserved-bit and side-effect rules.
     void z180_internal_port_write(uint8_t port, uint8_t data);
     // Return DCNTL memory waits, 0-3 TW clocks (UM0050 p. 29).
