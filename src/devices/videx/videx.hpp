@@ -90,6 +90,7 @@ const videx_char_set_file_t videx_char_roms[VIDEX_CHAR_SET_COUNT] = {
 
 typedef struct videx_data: public SlotData {
     video_system_t *video_system = nullptr;
+    uint64_t card_picture = 0;
     MMU_II *mmu = nullptr;
     computer_t *computer = nullptr;
     cpu_state *cpu = nullptr;

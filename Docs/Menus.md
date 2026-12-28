@@ -133,6 +133,7 @@ Drive seek/activity sounds play in stereo (drive 1 toward the left, drive 2 towa
     * Monochrome - White
   * Adjust Picture…
   * Card Monitor
+    * Off
     * Primary
     * Separate
   * Scaling
@@ -154,7 +155,7 @@ Both are useful when recording video and you want a clean picture. Preferences a
 
 **Adjust Picture…** changes size and position on every monitor and hue and saturation on composite monitors. GSSquared remembers the settings.
 
-**Card Monitor** puts Videx or Video Overlay Card output in the main window (**Primary**) or a [second window](Displays.md#two-monitors) (**Separate**).
+**Card Monitor** puts the output of a Videx, a Video Overlay Card or another card with a video output in the main window (**Primary**) or a [second window](Displays.md#two-monitors) (**Separate**), or shows only the Apple display (**Off**). **F11** goes to the next choice.
 
 **Scaling → Smooth / Sharp** is how Apple II dots are upscaled to the window (**F5** toggles). Smooth is a little more analog; Sharp is square pixels.
 

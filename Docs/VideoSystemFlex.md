@@ -28,9 +28,9 @@ Checked items match the tree as of the compositor work in `src/videosystem.hpp` 
 | [x] | **Case D:** capture follows focused video window |
 | [x] | **Case E:** same Shadow Mask user toggle when any video output is presented |
 | [x] | **§3** Secondary window close → owner `on_close` / unregister; primary close stays quit |
-| [ ] | **§7** Optional per-output event filter (e.g. mouse on card monitor remapped to primary `content`) |
-| [ ] | **§3 / web** Second SDL video output on web (native-only `add_output` today) |
-| [ ] | **§9** Web: two guest layers side-by-side on one canvas (`beside` layout) |
+| [x] | **§7** Mouse on a card's output remapped to primary `content` (`map_card_mouse`) |
+| [x] | **§3 / web** Second video output on web: a `beside` output on the primary's canvas, not a second SDL window |
+| [x] | **§9** Web: the guest pictures side-by-side on one canvas (`beside` layout) |
 | [x] | **§9** Debugger remains a separate window (not a video output) |
 | [ ] | **§8** `register_frame_processor(weight)` kept as migration API (removed; layers only) |
 | [x] | **§8** Retire PR #239 `card_monitor` draw / CRT bypass / `card_picture_shown` |
@@ -98,7 +98,7 @@ Each output has:
 - Its own **aspect ratio** (see §3.1), letterbox `target` / `content`, and resize handling — the same pipeline the primary window already uses
 - An optional offscreen `scene_target` used when Shadow Mask is on
 - Layer list (see §4)
-- Optional event filter (mouse/keys on this window remapped onto the existing Apple input path, or consumed)
+- Its own `content`: where the card's active display is in the window. Mouse events on this window use it (see §7)
 - Optional capture callback (see §6)
 - Source geometry for the last submitted guest frame (width/height in texture pixels, and whether rows are already 1:1 or Apple “one row per two”). Present uses this for CRT uniforms. Capture uses it for scanline doubling.
 
@@ -128,7 +128,7 @@ Videosystem walks outputs for:
 - App focus (busy-wait vs sleep, screensaver inhibit) — same rule as today’s debugger: a focused video window counts as “in the app”
 - Pause-when-minimized: do not pause if **any** video output (or the debugger) has focus
 - Mouse-capture: relative mode applied to every video output, not only the primary
-- Event dispatch: window ID → that output’s filter, then the usual sys / OSD / Apple path on the primary
+- Event dispatch: a mouse event on another output is remapped and goes to the Apple path; all other events take the usual sys / OSD / Apple path on the primary
 - Present (see §5)
 
 Closing the **primary** window runs the normal quit flow even when the debugger, on-screen keyboard or another display is open. `SDL_AppEvent` routes the primary window ID explicitly. SDL’s automatic last-window quit is disabled to avoid duplicate prompts. Closing a **secondary** video output notifies the card that registered it and removes only that output. The debugger and on-screen keyboard handle their own close requests.
@@ -214,10 +214,10 @@ Secondary video output events:
 
 - Window close → card
 - Resize → videosystem letterboxes that output from its stored `aspect_ratio` and recreates `scene_target` if the pixel size changed
-- Mouse / key: optional filter on the output. Typical card filter remaps the pointer into **primary** `content` coordinates and dispatches through the existing Apple mouse/keyboard path, then consumes so the event is not applied twice
-- Unfiltered keys on a focused card window still go to the Apple keyboard (same machine)
+- Mouse: `map_card_mouse()` remaps the pointer from the output’s `content` into **primary** `content` coordinates. The event then goes through the existing Apple mouse path, not the OSD
+- Keys on a focused card window go to the Apple keyboard (same machine)
 
-`content` on the primary remains the Apple guest hole for mouse mapping. A card overlay or second window that wants clicks on **its** picture remaps in its filter; videosystem does not invent a second mouse coordinate space.
+`content` on the primary remains the Apple guest hole for mouse mapping. A card whose picture has a border sets the `content` of its output to its active display; videosystem does not invent a second mouse coordinate space.
 
 ## 8. Mapping from today and from PR #239
 

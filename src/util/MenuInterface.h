@@ -63,7 +63,7 @@ public:
 	void toggleHudDrives();
 	void toggleDisconnectedWhenNoGamepad();
 	void toggleSsTextMode();
-	void setCardMonitorSeparate(bool separate);
+	void setCardMonitorView(int view);
 	void displayFullScreen();
 	void editCopyScreen();
 	void editPasteText();
@@ -102,7 +102,8 @@ public:
 	bool getHudDrives();
 	bool getDisconnectedWhenNoGamepad();
 	bool getSsTextMode();
-	bool getCardMonitorSeparate();
+	std::vector<std::string> getCardMonitorViews();
+	int  getCardMonitorView();
 	bool isEmulationRunning();
 	bool isPaused();
 	bool isMouseCaptured();

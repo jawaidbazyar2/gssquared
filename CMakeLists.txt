@@ -622,6 +622,13 @@ add_library(gs2_ntsc
     src/display/PhosphorPersist.cpp
 )
 
+# The monitors that slot cards can have on their video output.
+add_library(gs2_card_monitor
+    src/display/CardMonitor.cpp
+    src/display/LcdGpu.cpp
+)
+target_link_libraries(gs2_card_monitor PUBLIC gs2_ntsc gs2_util ${GS2_SDL3_IMAGE} ${GS2_SDL3_TTF})
+
 target_link_libraries(gs2_displaypp PUBLIC gs2_ntsc gs2_paths)
 
 #add_library(gs2_diskii src/devices/diskii/ndiskii.cpp)

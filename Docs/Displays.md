@@ -89,12 +89,18 @@ Use full-screen mode to make your classic Apple II games the full size of your m
 
 ## Two monitors
 
-On desktop, choose **Display → Card Monitor → Separate** to keep the Apple display in the main window and see a slot card's video output alongside it.
+**Display → Card Monitor** selects where a slot card's own video output shows:
+
+* **Off:** the main window shows only the Apple display. The card keeps running.
+* **Primary:** the card's picture takes the main window. With more than one such card, the menu has one Primary choice for each.
+* **Separate:** the main window keeps the Apple display and each card has a window of its own. In the browser the pictures appear side by side.
+
+**F11** goes to the next choice. The choice is remembered in app settings. Until you make one, a card with a monitor of its own starts with Separate, and the other cards with Primary.
 
 * With a [Videx VideoTerm](Cards_Videx.md), the second window shows 80-column text.
 * With a [Video Overlay Card](Cards_VOC.md), the second window shows the card’s output, including any live video mix. The main window shows the normal IIgs screen.
 
-Click the window you want to copy, then choose **Edit → Copy Screen** or press **PrintScreen**. Choose **Display → Card Monitor → Primary** to return to one window.
+Click the window you want to copy, then choose **Edit → Copy Screen** or press **PrintScreen**. Close the card's window, or choose **Display → Card Monitor → Primary**, to return to one window.
 
 ## PAL timing
 

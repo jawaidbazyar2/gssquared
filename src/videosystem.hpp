@@ -15,6 +15,7 @@
 #include "devices/displaypp/RGBA.hpp"
 #include "display/shaders/GpuFragmentPass.hpp"
 
+enum class CardMonitorView; // util/SystemSettings.hpp
 class NtscGpu;
 class GsCompositeGpu;
 class GsRgbGpu;
@@ -118,6 +119,11 @@ struct video_output_t {
     std::multimap<int, layer_t> bases;
     std::multimap<int, layer_t> overlays;
     bool primary = false;
+    // Web: this output is a cell of the primary's canvas, on the same window
+    // and renderer.
+    bool beside = false;
+    // A mouse button went down on a beside output's picture.
+    bool mouse_down = false;
 };
 
 
@@ -201,7 +207,6 @@ protected:
     bool init_output(video_output_t &out, const char *title, int nom_w, int nom_h, float aspect, bool is_primary);
     void destroy_output(video_output_t &out);
     void sync_primary_aliases();
-    video_output_t *find_output_by_window_id(SDL_WindowID id) const;
     // Focused video window, or primary if none (debugger is not a video output).
     video_output_t *focused_video_output() const;
     void calculate_target_rect(video_output_t &out, int new_w, int new_h);
@@ -227,20 +232,43 @@ protected:
     // Primary-only wrapper: present_output(*outputs[0]). Called by frame() after
     // guest composition and before host overlays are drawn.
     void present_scene();
-    // Open/close the Card Monitor extra window from card_monitor_separate.
-    void sync_card_monitor_output();
+    // Place each card's picture as Display > Card Monitor says.
+    void sync_card_monitor_outputs();
     bool ensure_upload_texture(video_output_t &out, int w, int h);
     // Clear, run this output's layers, restore the swapchain target.
     void compose_output(video_output_t &out, bool force_full_frame);
     uint64_t add_exclusive(video_output_t &out, int weight, FrameHandler handler);
     void remove_exclusive(video_output_t &out, uint64_t id);
-    void bind_card_layers(video_output_t &out);
-    void unbind_card_layers();
+    // One card's picture and the output that has its layers.
+    struct card_picture_t {
+        uint64_t id = 0;
+        int weight = 1;
+        std::string name;
+        FrameHandler handler;
+        FrameHandler base;
+        FrameHandler overlay;
+        bool own_monitor = false;
+        video_output_t *bound = nullptr;
+        uint64_t exclusive_id = 0;
+        uint64_t base_id = 0;
+        uint64_t overlay_id = 0;
+        // The card's extra output in Separate. The user can close its window.
+        video_output_t *output = nullptr;
+        bool closed = false;
+    };
+    void bind_card_layers(card_picture_t &card, video_output_t *out);
+    CardMonitorView card_view() const;
+    // Store the choice; closed card windows open again.
+    void set_card_view(CardMonitorView view, const std::string &card);
+    // The card that Primary shows: the user's choice, or the last registered.
+    size_t primary_card() const;
 
 public:
     video_system_t(computer_t *computer);
     ~video_system_t();
-    // Secondary video output registry (native only; returns nullptr on web or failure).
+    video_output_t *find_output_by_window_id(SDL_WindowID id) const;
+    // Secondary video output registry (returns nullptr on failure). On the web
+    // the output is a cell beside the Apple picture on the one canvas.
     video_output_t *add_output(const char *title, int nom_w, int nom_h, std::function<void()> on_close = {});
     void remove_output(video_output_t *output);
     bool any_video_output_focused() const;
@@ -315,17 +343,25 @@ public:
     RGBA_t get_mono_color() { return mono_color_table[display_mono_color]; };
     float get_mono_persistence() { return mono_persistence_table[display_mono_color]; };
 
-    // Two-monitor card picture (Videx, VOC). Exclusive claims the VOC/Videx
+    // Card pictures (Videx, VOC). Exclusive claims the VOC/Videx
     // picture; optional base/overlay run when exclusive returns false (VOC
     // camera + Mega II key). Display > Card Monitor places those layers on
-    // the Apple window (Primary) or an extra output (Separate). Closing the
-    // extra window restores Primary.
-    void register_card_picture(int weight, const char *window_title, FrameHandler handler,
-        FrameHandler base = {}, FrameHandler overlay = {});
-    void unregister_card_picture();
-    bool has_card_output() const { return static_cast<bool>(card_picture_handler); }
-    // True when the card picture is on an extra window, not the Apple window.
-    bool card_monitor_is_separate() const { return card_output != nullptr; }
+    // the Apple window (Primary, one card) or an extra output for each card
+    // (Separate). Closing the last extra window restores Primary.
+    // own_monitor: the card always has a picture, on a monitor of its own.
+    // Such a card starts in Separate, because it hides the Apple's in Primary.
+    // Returns the id for unregister_card_picture().
+    uint64_t register_card_picture(int weight, const char *name, FrameHandler handler,
+        FrameHandler base = {}, FrameHandler overlay = {}, bool own_monitor = false);
+    void unregister_card_picture(uint64_t id);
+    bool has_card_output() const { return !card_pictures.empty(); }
+    // The choices of Display > Card Monitor: Off, Primary for each card, Separate.
+    std::vector<std::string> card_monitor_views() const;
+    int card_monitor_view() const;
+    void set_card_monitor_view(int view);
+    // Move a mouse event on a card's extra output to the same place of the
+    // Apple picture, which the guest's mouse follows. False: no such event.
+    bool map_card_mouse(SDL_Event &event);
     // True while composing a non-primary output (Videx AN0+TEXT is Primary-only).
     bool composing_extra_output() const { return composing != nullptr && !composing->primary; }
     // Upload CPU pixels onto the output currently being composed (card extra
@@ -351,17 +387,8 @@ private:
     // Extra outputs cannot sample another window's SDL textures. Copy into this
     // output's upload_texture (ReadPixels on the primary, see read_texture).
     SDL_Texture *adopt_texture(video_output_t &out, SDL_Texture *texture);
-    FrameHandler card_picture_handler;
-    FrameHandler card_base_handler;
-    FrameHandler card_overlay_handler;
-    std::string card_picture_title;
-    int card_picture_weight = 1;
-    uint64_t card_exclusive_id = 0;
-    uint64_t card_base_id = 0;
-    uint64_t card_overlay_id = 0;
-    video_output_t *card_exclusive_output = nullptr;
+    std::vector<std::unique_ptr<card_picture_t>> card_pictures;
     uint64_t next_layer_id = 1;
-    video_output_t *card_output = nullptr;
     // Output currently inside compose_output(); nullptr between composes.
     video_output_t *composing = nullptr;
     bool overlay_active = false;
