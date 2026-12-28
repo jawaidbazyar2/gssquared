@@ -276,6 +276,7 @@ void ConfigDraft::set_platform(PlatformId_t platform_id) {
 void ConfigDraft::set_slot_device(int slot, device_id id) {
     if (slot < 0 || slot >= NUM_SLOTS) return;
     config_.slot_devices[slot] = id;
+    config_.card_properties[slot].clear();
     clear_mounts_for_slot(slot);
     prune_orphan_connections();
 }

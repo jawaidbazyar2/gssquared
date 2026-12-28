@@ -160,6 +160,16 @@ void MMU_II::compose_c1cf() {
     }
 }
 
+// A held access stays on the bus: memory, soft switches and strobes get it
+// again in each bus cycle, from the first one.
+void MMU_II::repeat_bus_cycle() {
+    if (!bus_access->driven) {
+        if (bus_access->read) read(bus_access->address);
+        else write(bus_access->address, bus_access->data);
+    }
+    MMU::repeat_bus_cycle();
+}
+
 /**
  * read
  * Applies some of the Apple II built-in memory map logic. 
@@ -174,6 +184,11 @@ uint8_t MMU_II::read(uint32_t address) {
     
     if (eaddress != address) {
         printf("MMU_II::read: address %06X is out of bounds\n", address);
+    }
+
+    if (!bus_observers.empty()) {
+        uint8_t value = floating_bus_read();
+        if (observe_bus_access(eaddress, false, value, true)) return value;
     }
 
     // TODO: we may have to check all the handlers to make sure they're returning correct values (i.e., just the bits they're responsible for)
@@ -228,6 +243,10 @@ void MMU_II::write(uint32_t address, uint8_t value) {
     if (eaddress != address) {
         printf("MMU_II::write: address %06X is out of bounds\n", address);
     }
+
+    // The observers see the write, and may hold it, before it completes.
+    // repeat_bus_cycle() calls back here for each held period.
+    if (!bus_observers.empty() && observe_bus_access(eaddress, false, value, false)) return;
 
     if (bank == 0xC) {
         if (page == 0xC0) {

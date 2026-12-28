@@ -462,6 +462,9 @@ add_library(gs2_devices_secondsight
 )
 target_link_libraries(gs2_devices_secondsight PRIVATE ${GS2_SDL3_IMAGE} gs2_displaypp gs2_paths)
 
+add_library(gs2_devices_softcard src/devices/softcard/softcard.cpp src/devices/softcard/softcard_z80.cpp)
+target_link_libraries(gs2_devices_softcard PUBLIC gs2_cpu_z180)
+
 add_library(gs2_devices_voc src/devices/voc/voc.cpp)
 target_link_libraries(gs2_devices_voc PRIVATE gs2_displaypp)
 
@@ -555,6 +558,10 @@ add_library(gs2_mmu src/mmus/mmu.cpp src/mmus/mmu_ii.cpp src/mmus/mmu_iie.cpp sr
 add_library(gs2_cpu src/cpu.cpp )
 
 add_library(gs2_cpu_new src/cpus/cpu_implementations.cpp src/cpus/cpu_6502.cpp src/cpus/cpu_65c02.cpp src/cpus/cpu_65816.cpp)
+
+# The Z80 and Z180 processors of slot cards.
+add_library(gs2_cpu_z180 src/cpus/z180/Z180.cpp src/cpus/z180/Z180ASCI.cpp src/cpus/z180/Z180CSIO.cpp
+    src/cpus/z180/Z180Disassembler.cpp)
 
 add_library(gs2_computer src/computer.cpp )
 
@@ -668,6 +675,7 @@ set(GS2_DEVICE_REGISTRY_LIBS
     gs2_devices_scc8530
     gs2_devices_ssc
     gs2_devices_secondsight
+    gs2_devices_softcard
     gs2_devices_voc
     gs2_devices_iwm
     gs2_devices_mouse
@@ -732,7 +740,7 @@ endif()
 target_link_libraries(gs2_util PUBLIC gs2_paths gs2_serial_devices ${GS2_SDL3} ${GS2_SDL3_TTF} gs2_toml)
 target_link_libraries(gs2_computer ${GS2_SDL3_TTF})
 target_link_libraries(gs2_cpu gs2_trace)
-target_link_libraries(gs2_mmu gs2_trace gs2_cpu)
+target_link_libraries(gs2_mmu gs2_trace gs2_cpu gs2_util)
 target_link_libraries(gs2_devices_adb gs2_util)
 target_link_libraries(gs2_devices_iwm gs2_devices_floppy_woz)
 target_link_libraries(gs2_devices_diskii_woz gs2_devices_floppy_woz gs2_util)
@@ -806,6 +814,7 @@ target_link_libraries(GSSquared
     gs2_devices_scc8530
     gs2_devices_ssc
     gs2_devices_secondsight
+    gs2_devices_softcard
     gs2_devices_voc
     gs2_devices_iwm
     gs2_serial_devices

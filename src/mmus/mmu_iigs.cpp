@@ -6,6 +6,39 @@
 
 #include <cstring>
 
+// A slot card can watch the slow Apple II bus supplied by the Mega II chip.
+// This reports one access to the observers, by its original CPU address.
+// Source: Apple IIgs Technical Note 68, Mega II Select and Ready sections.
+bool MMU_IIgs::observe_megaii_access(uint32_t address, uint8_t &value, bool read) {
+    // The FPI (Fast Processor Interface) serves these accesses without the
+    // slow bus. /M2SEL is the active-low signal that tells a slot card the
+    // slow-bus address is valid. Reporting these accesses to an observer
+    // would show a card bus cycles that do not occur. STATEREG ($C068) writes
+    // do reach the bus; reads do not. See Apple IIgs Technical Note 68, "The
+    // Mega II Select Signal"; the $C071-$C07F read-only ROM is likewise
+    // served on the fast side.
+    const uint16_t a = address;
+    if (a == 0xc035 || a == 0xc036 || a == 0xc037) return false;
+    if (read && (a == 0xc02d || a == 0xc068 || (a >= 0xc071 && a <= 0xc07f))) return false;
+    // The observers get the CPU bank bit (M2B0), before soft switches choose
+    // main or auxiliary RAM. Technical Note 68 distinguishes the two.
+    return observe_bus_access(a, (address >> 16) & 1, value, read);
+}
+
+// While RDY is low the Mega II presents the access again in each bus cycle:
+// RAM and the selected strobes stay live while the 65816 waits (Apple IIgs
+// Technical Note 68, pp. 3-4; Cortland Custom ICs, 14 February 1986,
+// pp. 22-24). So a soft switch changes in the first cycle of a hold.
+void MMU_IIgs::repeat_bus_cycle() {
+    if (!bus_access->driven) {
+        if (bus_access->read) megaii->read(bus_access->address);
+        else megaii_store(bus_access->address, bus_access->data, held_write_destination);
+    }
+    MMU::repeat_bus_cycle();
+    // The clock step set the next cycle back to a fast one.
+    set_next_cycle_type(CYCLE_TYPE_SYNC);
+}
+
 // These two routines create static lookup tables for shadow memory, and aux-mapping.
 
 // shadow_mask is one entry per 1K of the low 17 address bits. or_mask enables
@@ -69,7 +102,7 @@ inline uint8_t mega_bus_read(void *context, uint32_t address) {
     mmu_iigs->set_next_cycle_type(CYCLE_TYPE_SYNC);
 
     mmu_iigs->detect_slot_motor(address);
-    return mmu_iigs->megaii->read(address & 0xFFFF);
+    return mmu_iigs->megaii_bus_read(address);
 }
 
 inline void mega_bus_write(void *context, uint32_t address, uint8_t value) {
@@ -77,7 +110,7 @@ inline void mega_bus_write(void *context, uint32_t address, uint8_t value) {
     mmu_iigs->set_next_cycle_type(CYCLE_TYPE_SYNC);
 
     mmu_iigs->detect_slot_motor(address);
-    mmu_iigs->megaii->write(address & 0xFFFF, value);
+    mmu_iigs->megaii_bus_write(address, value);
 }
 
 /* Bank E1 read/write */
@@ -88,7 +121,7 @@ inline uint8_t bank_e1_read(void *context, uint32_t address) {
     mmu_iigs->set_next_cycle_type(CYCLE_TYPE_SYNC);
 
     if (!mmu_iigs->is_bank_latch()) {
-        return mmu_iigs->megaii->read(address & 0xFFFF);
+        return mmu_iigs->megaii_bus_read(address);
     } else 
     {
         uint16_t a16 = (uint16_t)address;
@@ -96,10 +129,11 @@ inline uint8_t bank_e1_read(void *context, uint32_t address) {
            against a real ROM 01. Cycle type stays SYNC - whether the FPI serves this
            as a fast ROM cycle instead is unverified. */
         if (a16 >= 0xD000 && !mmu_iigs->is_lc_read_enable()) {
-            return mmu_iigs->read_mega_rom(a16);
+            const uint8_t rom = mmu_iigs->read_mega_rom(a16);
+            return mmu_iigs->megaii_bus_read(address, &rom);
         }
         uint8_t *ram = mmu_iigs->megaii->get_memory_base();
-        return ram[mmu_iigs->e1_aux_index(a16)];
+        return mmu_iigs->megaii_bus_read(address, ram + mmu_iigs->e1_aux_index(a16));
     }
 }
 
@@ -109,13 +143,17 @@ inline void bank_e1_write(void *context, uint32_t address, uint8_t value) {
     mmu_iigs->set_next_cycle_type(CYCLE_TYPE_SYNC);
 
     if (!mmu_iigs->is_bank_latch()) {
-        mmu_iigs->megaii->write(address & 0xFFFF, value);
+        mmu_iigs->megaii_bus_write(address, value);
     } else 
     {
         uint16_t a16 = (uint16_t)address;
-        if (a16 >= 0xD000 && !mmu_iigs->is_lc_write_enable()) return; // LC write protected
+        if (a16 >= 0xD000 && !mmu_iigs->is_lc_write_enable()) {
+            uint8_t ignored;
+            mmu_iigs->megaii_bus_write(address, value, &ignored);
+            return; // LC write protected
+        }
         uint8_t *ram = mmu_iigs->megaii->get_memory_base();
-        ram[mmu_iigs->e1_aux_index(a16)] = value;
+        mmu_iigs->megaii_bus_write(address, value, ram + mmu_iigs->e1_aux_index(a16));
     }
 }
 
@@ -124,7 +162,7 @@ inline void MMU_IIgs::set_intcxrom(bool value) {
     g_intcxrom = value;
 }
 
-inline void MMU_IIgs::write_c0xx(uint16_t address, uint8_t value) {
+void MMU_IIgs::write_c0xx(uint16_t address, uint8_t value) {
 
     switch (address) {
         case 0xC000: g_80store = false; break;
@@ -646,11 +684,15 @@ void bank_shadow_write(void *context, uint32_t address, uint8_t value) {
         }
     }
 
+    // Save the original CPU bank for the observer before calc_aux_write()
+    // applies soft switches. M2B0 does not encode that auxiliary selection
+    // (Apple IIgs Technical Note 68, "The Mega II Bank 0 Signal").
+    const bool m2b0 = (address >> 16) & 1;
     address += mmu_iigs->calc_aux_write(address);   // handle RAMWRT, 80STORE, ALTZP, PAGE2, HIRES
 
     if ( mmu_iigs->shadow_is_enabled(address)) {
         // Shadowed
-        mmu_iigs->megaiiWrite(address & 0x1'FFFF, value); // this will cover case of writing to bank 01 -> shadow to E1
+        mmu_iigs->megaiiWrite(address & 0x1'FFFF, value, m2b0); // this will cover case of writing to bank 01 -> shadow to E1
     }
     if (DEBUG(DEBUG_MMUGS)) printf("Write: Effective address: %06X\n", address);
     // Unpopulated banks: Mega II shadow already applied; discard RAM store.
@@ -734,6 +776,8 @@ void MMU_IIgs::init_c0xx_handlers() {
     megaii->set_C0XX_write_handler(0xC036, {c036_write, this});
     megaii->set_C0XX_read_handler(0xC035, {c035_read, this});
     megaii->set_C0XX_read_handler(0xC036, {c036_read, this});
+    megaii->set_C0XX_write_handler(0xC037, {c037_write, this});
+    megaii->set_C0XX_read_handler(0xC037, {c037_read, this});
     
     megaii->set_C0XX_write_handler(0xC029, {megaii_c0xx_write, this});
     megaii->set_C0XX_read_handler(0xC029, {megaii_c0xx_read, this});

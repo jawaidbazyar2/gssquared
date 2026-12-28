@@ -17,6 +17,11 @@
 
 #include "device_info.hpp"
 
+static const CardProperty_t SoftCardProperties[] = {
+    {"speed", {"2mhz", "4mhz", "7mhz"}},
+    {nullptr, {}},
+};
+
 // Indexed as Devices[]: DeviceInfos[id - 1] for id in 1..NUM_DEVICE_IDS-1.
 static const DeviceInfo_t DeviceInfos[NUM_DEVICE_IDS - 1] = {
     {DEVICE_ID_KEYBOARD_IIPLUS, "Apple II Plus Keyboard", false, 0, PLATFLAG_APPLE_II_PLUS},
@@ -61,6 +66,7 @@ static const DeviceInfo_t DeviceInfos[NUM_DEVICE_IDS - 1] = {
     {DEVICE_ID_VOC, "Video Overlay Card", false, 0b00001000, PLATFLAG_ANY_IIGS},
     {DEVICE_ID_RAMWORKS, "RamWorks", false, 0b00000001,
         PLATFLAG_APPLE_IIE | PLATFLAG_APPLE_IIE_ENHANCED | PLATFLAG_APPLE_IIE_65816},
+    {DEVICE_ID_SOFTCARD, "Z-80 SoftCard", false, 0b11111110, PLATFLAG_ALL, DEVICE_ID_NONE, SoftCardProperties},
 };
 
 const DeviceInfo_t *get_device_info(device_id id) {
@@ -68,4 +74,28 @@ const DeviceInfo_t *get_device_info(device_id id) {
         return nullptr;
     }
     return &DeviceInfos[id - 1];
+}
+
+int CardProperty_t::index_of(const std::string& value) const {
+    int index = 0;
+    for (const char *choice : values) {
+        if (choice != nullptr && value == choice) {
+            return index;
+        }
+        ++index;
+    }
+    return -1;
+}
+
+const CardProperty_t *get_card_property(device_id id, const std::string& key) {
+    const DeviceInfo_t *info = get_device_info(id);
+    if (info == nullptr || info->properties == nullptr) {
+        return nullptr;
+    }
+    for (const CardProperty_t *property = info->properties; property->key != nullptr; ++property) {
+        if (key == property->key) {
+            return property;
+        }
+    }
+    return nullptr;
 }

@@ -62,6 +62,8 @@ Slot cards and how to use them:
 
 * [Second Sight](Cards_SecondSight.md) — IIgs VGA path and Second Sight Text
 
+* [Z-80 SoftCard](Cards_SoftCard.md) — Z80 processor for CP/M
+
 * [Mockingboard](Cards_Mockingboard.md) — AY/6522 sound, timbres, Mockingboard C speech
 
 * [RamWorks](Cards_RamWorks.md) — 8MB auxiliary RAM on //e (Aux slot)

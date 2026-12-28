@@ -100,7 +100,8 @@ computer_t::computer_t(NClockII *clock) {
         uint64_t old = cpu->reset_asserted;
         cpu->reset_asserted = reset_asserted;
         if ((reset_asserted) && (!old)) { // if reset was NOT asserted, but now is, call reset() chain.
-            reset(false);
+            // RESET can come in the middle of an instruction.
+            cpu->after_batch([this] { reset(false); });
         } else last_reset = this->clock->get_cycles(); // catch deassert
     });
 
@@ -374,6 +375,18 @@ bool computer_t::copy_live_bram(uint8_t out[256]) const {
     return bram_copy(out);
 }
 
+void computer_t::set_card_property_persist_handler(
+    std::function<void(int slot, const std::string& key, const std::string& value)> handler) {
+    card_property_persist = std::move(handler);
+}
+
+void computer_t::persist_card_property(int slot, const std::string& key,
+                                       const std::string& value) const {
+    if (card_property_persist) {
+        card_property_persist(slot, key, value);
+    }
+}
+
 void computer_t::register_reset_handler(ResetHandler handler) {
     reset_handlers.push_back(handler);
 }
@@ -384,6 +397,10 @@ void computer_t::register_shutdown_handler(ShutdownHandler handler) {
 
 void computer_t::register_debug_display_handler(std::string name, uint64_t id, DebugDisplayHandler handler) {
     debug_display_handlers.push_back({name, id, handler});
+}
+
+void computer_t::register_device_menu(device_menu_place place, device_menu_entry_t menu) {
+    device_menus[place].push_back(std::move(menu));
 }
 
 DebugFormatter *computer_t::call_debug_display_handler(std::string name) {
