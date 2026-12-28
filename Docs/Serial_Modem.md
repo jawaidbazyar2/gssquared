@@ -6,7 +6,7 @@ GSSquared includes a virtual Hayes-compatible modem you can attach to a serial p
 
 1. A serial port: IIgs built-in SCC, or a [Super Serial Card](Cards_SuperSerial.md) in a slot.
 2. That port’s attachment set to **Modem** — see [Serial & Parallel Connections](SerialConnections.md).
-3. A **native** build for TCP dial-out and for answering. The [browser build](Web.md) dials WebSocket addresses only (see below).
+3. A **native** build for TCP dial-out and for answering. A [browser build](Web.md) dials WebSocket addresses only (see below).
 
 ## How to dial
 
@@ -24,7 +24,7 @@ That connects to host `cqbbs.ddns.net`, TCP port `6800`.
 ATDTwss://vert.synchro.net:11235
 ```
 
-That connects to the telnet service a BBS offers over WebSocket (Synchronet uses port 11235 for `wss://` and 1123 for `ws://`). The session is telnet, as over TCP. From an `https` page the browser allows only `wss://`, and only with a certificate it trusts. The native build dials TCP only; use the BBS's telnet port there.
+That connects to the telnet service a BBS offers over WebSocket (Synchronet uses port 11235 for `wss://` and 1123 for `ws://`). As over TCP, the session is telnet. From an `https` page the browser allows only `wss://`, and only with a certificate it trusts. A native build dials TCP only; use the BBS's telnet port there.
 
 Result codes default to words (`OK`, `CONNECT 9600`, `RING`, `NO CARRIER`, `ERROR`). `ATV0` switches to Hayes numeric codes; `ATV1` restores words. `AT&F` also restores `V1`.
 

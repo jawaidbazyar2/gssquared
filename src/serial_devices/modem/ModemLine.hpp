@@ -5,15 +5,16 @@
 #include <string>
 
 /*
- * One modem connection, whatever carries it. ModemDevice uses it only on its
- * worker thread. A line passes bytes through unchanged.
+ * One modem connection, over TCP or WebSocket. Used only by the worker thread
+ * of ModemDevice, which also handles the telnet commands. Bytes pass through
+ * here unchanged.
  */
 class ModemLine {
     public:
         virtual ~ModemLine() = default;
-        /* Bytes read; 0 when nothing has arrived; -1 when the connection is closed. */
+        /* Bytes read; 0 if nothing has arrived; -1 if closed. */
         virtual int read(uint8_t *buf, int len) = 0;
-        /* false when the connection is lost. */
+        /* Returns false if the connection is lost. */
         virtual bool write(const uint8_t *buf, int len) = 0;
         /* Remote end, for the HUD. */
         virtual const std::string &peer() const = 0;
@@ -23,16 +24,16 @@ class ModemLine {
 class ModemListener {
     public:
         virtual ~ModemListener() = default;
-        /* A new caller, or nullptr. */
+        /* Returns a new caller, or nullptr. */
         virtual std::unique_ptr<ModemLine> accept() = 0;
 };
 
 /*
- * Each build links one implementation of these:
+ * Each build links one implementation:
  *   ModemLine_net.cpp: telnet over TCP (SDL_net). No WebSocket.
- *   ModemLine_web.cpp: telnet over WebSocket (the browser). No TCP.
- * A dial blocks the worker thread until it connects or fails; nullptr means
- * no carrier. modem_listen_tcp() returns nullptr when it cannot listen.
+ *   ModemLine_web.cpp: telnet over WebSocket (browser). No TCP.
+ * Dialing blocks the worker thread until it connects or fails; nullptr means
+ * no carrier. modem_listen_tcp() returns nullptr if it can't listen.
  */
 std::unique_ptr<ModemLine> modem_dial_tcp(const std::string &host, int port);
 std::unique_ptr<ModemLine> modem_dial_websocket(const std::string &url);

@@ -213,9 +213,9 @@ function(configure_sdl_builds)
         set(SDL_SHARED OFF)
         set(SDL_STATIC ON)
         set(SDL_TEST OFF)
-        # SDL leaves threads off on Emscripten by default. The serial devices
-        # run their device_loop() on an SDL thread, and the page already runs
-        # with pthreads (-pthread, cross-origin isolated).
+        # SDL leaves threads off on Emscripten by default, but serial devices
+        # run their device_loop() on an SDL thread. This page already runs with
+        # pthreads (-pthread, cross-origin isolated).
         set(SDL_PTHREADS ON)
         set(SDLIMAGE_VENDORED ON)
         set(SDLTTF_VENDORED ON)
@@ -573,7 +573,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 else()
     set(GS2_HOST_SERIAL_SRC src/serial_devices/host/HostSerial_stub.cpp)
 endif()
-# The modem's connections: TCP (SDL_net) natively, WebSocket in the browser.
+# Modem connections: TCP (SDL_net) natively, WebSocket in the browser.
 if(EMSCRIPTEN)
     set(GS2_MODEM_LINE_SRC src/serial_devices/modem/ModemLine_web.cpp)
 else()

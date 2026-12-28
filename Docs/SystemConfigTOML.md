@@ -328,7 +328,7 @@ Aligned with `src/serial_devices/`:
 | `"printer"` | IIgs SCC and Super Serial. Same capture as `"file"` (`GS2.A.*` / `GS2.B.*` on SCC, `GS2.SSCn.*` on SSC; idle close, toast). On native builds the printer worker also opens a gs2print ticket and copies the same bytes to that socket; the OS open is spawned from the worker and not waited on. If the printer app is missing, a toast says so and the dump continues. On SSC, DIPSW1 mode bits are SIC P8 (`$ED` at the 9600 default) so firmware does not send ETX or wait for ACK. Not valid on parallel. The web build writes the dump only. |
 | `"clipboard"` | Capture to host clipboard (high-bit stripped; CR/LF/CRLF → one LF; idle-close like file) |
 | `"echo"` | Loopback for testing (schema only; not offered in UI) |
-| `"modem"` | Hayes-compatible virtual modem (serial ports only). The web build dials WebSocket addresses only |
+| `"modem"` | Hayes-compatible virtual modem (serial ports only). In the web build it dials WebSocket addresses only |
 | `"serial"` | Real host UART; `path` is the OS port name (macOS `/dev/cu.*`, Windows `COMn`, Linux `/dev/ttyS*` `/dev/ttyUSB*` `/dev/ttyACM*` `/dev/ttyAMA*`) |
 | `"netprinter"` | Raw TCP client. `host` and integer `port` required. Opens on the first guest byte and closes after 60 seconds idle. Native builds only; a web row is left unattached. On SSC, DIPSW1 mode bits are SIC P8. Spec: [NetPrinter.md](NetPrinter.md). Not valid on parallel. |
 

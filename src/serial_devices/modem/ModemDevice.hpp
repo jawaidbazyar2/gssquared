@@ -325,7 +325,10 @@ class ModemDevice : public SerialDevice {
                         return;
                     }
                     case 'D': {
-                        /* From command_buffer, not the upper-case copy: a URL path is case sensitive. */
+                        /*
+                         * Use command_buffer, not the upper-case copy: URL
+                         * paths are case sensitive.
+                         */
                         std::string address = command_buffer.substr(command_buffer.size() - cmd.size() + i);
                         if (!address.empty() && (toupper(static_cast<unsigned char>(address[0])) == 'T' ||
                                                  toupper(static_cast<unsigned char>(address[0])) == 'P')) {

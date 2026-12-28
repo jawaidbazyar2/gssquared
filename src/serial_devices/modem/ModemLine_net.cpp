@@ -7,7 +7,7 @@
 
 namespace {
 
-/* NET_Init and NET_Quit count their calls, so each object holds one. */
+/* NET_Init and NET_Quit are counted, so each object holds one. */
 class TcpLine : public ModemLine {
     public:
         TcpLine(NET_StreamSocket *socket, std::string peer)

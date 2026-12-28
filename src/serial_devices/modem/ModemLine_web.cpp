@@ -13,10 +13,10 @@
 #include <vector>
 
 /*
- * The browser delivers WebSocket events only to a thread that returns to its
- * event loop. The modem worker never does, so each socket lives on the main
- * browser thread: the worker posts work there, and the main thread's callbacks
- * end a dial and fill a buffer that the worker reads.
+ * Browsers deliver WebSocket events only to threads that return to their event
+ * loop, which the modem worker never does. So each socket lives on the main
+ * browser thread: the worker posts work there, and callbacks finish the dial
+ * and fill the worker's read buffer.
  */
 
 namespace {
@@ -47,7 +47,7 @@ void run_on_main_thread(std::function<void()> fn) {
                            task);
 }
 
-/* Main thread: drop the browser socket and let the object go. */
+/* Main thread: drop the browser socket and release the object. */
 void release(Socket *s) {
     if (s->ws > 0) {
         emscripten_websocket_close(s->ws, 1000, "");
@@ -87,7 +87,7 @@ bool on_close(int, const EmscriptenWebSocketCloseEvent *, void *user) {
     return true;
 }
 
-/* Main thread: send what the worker wrote since the last send. */
+/* Main thread: send everything the worker wrote since the last send. */
 void send_unsent(Socket *s) {
     std::vector<uint8_t> bytes;
     {
@@ -158,7 +158,7 @@ std::unique_ptr<ModemLine> modem_dial_websocket(const std::string &url) {
         EmscriptenWebSocketCreateAttributes attr;
         emscripten_websocket_init_create_attributes(&attr);
         attr.url = url.c_str();
-        /* Synchronet sends 8-bit telnet data in binary frames only for this subprotocol. */
+        /* Synchronet sends 8-bit telnet data as binary frames only with this subprotocol. */
         attr.protocols = "binary";
         attr.createOnMainThread = true;
         s->ws = emscripten_websocket_new(&attr);
@@ -174,7 +174,7 @@ std::unique_ptr<ModemLine> modem_dial_websocket(const std::string &url) {
     });
 
     auto line = std::make_unique<WebSocketLine>(socket, url);
-    // Wait for the connection (30 second timeout, as for TCP).
+    // Wait for the connection (30 second timeout, same as TCP).
     {
         std::unique_lock<std::mutex> g(socket->lock);
         socket->dialed.wait_for(g, std::chrono::seconds(30),

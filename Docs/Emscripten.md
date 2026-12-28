@@ -160,8 +160,8 @@ named `reject-put` in the pack directory makes every `PUT` return 401.
 - **Networking / modem**: SDL_net has no Emscripten backend (its
   interface-enumeration code is a hard `#error` for unknown platforms) and the
   browser sandbox blocks raw TCP anyway. The web build therefore does **not**
-  build or link SDL_net. The modem (`ModemDevice`) dials WebSocket addresses
-  there instead (`src/serial_devices/modem/ModemLine_web.cpp`). SCC channel B
+  build or link SDL_net. Instead, the modem (`ModemDevice`) dials WebSocket
+  addresses there (`src/serial_devices/modem/ModemLine_web.cpp`). SCC channel B
   has a file device by default. No vendored library source is modified.
 - **Drag-and-drop temp dir**: SDL's Emscripten backend runs an unguarded
   `FS.mkdir("/tmp/filedrop")` during `SDL_CreateWindow`; if that directory
