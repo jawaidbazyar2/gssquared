@@ -29,15 +29,14 @@ static uint64_t fall_after(uint64_t fall, unsigned periods) {
     return fall;
 }
 
-// A card that records the accesses it gets. It holds the first cycle of an
-// access for some bus periods, and can answer a read with its own byte, or
-// keep a write from the Apple's memory.
+// A card that records the bus cycles it gets. It holds RDY low for some of
+// them, and can answer a read with its own byte, or keep a write from the
+// Apple's memory.
 struct Card {
     MMU &mmu;
     NClock &clock;
     SlotType_t slot;
     unsigned hold = 0;
-    bool ask_for_time = false;
     int byte = -1;
     bool inhibit = false;
     int look_at = -1;
@@ -49,7 +48,7 @@ struct Card {
     }
     ~Card() { mmu.remove_bus_observer(slot); }
 
-    uint64_t observe(slot_bus_transfer_t &transfer) {
+    bool observe(slot_bus_transfer_t &transfer) {
         // A card gets a cycle before the Apple's time reaches its end.
         CHECK(transfer.inspect || clock.get_c14m() < transfer.ticks);
         seen.push_back(transfer);
@@ -59,17 +58,14 @@ struct Card {
             transfer.driven = true;
         }
         if (!transfer.read && inhibit) transfer.driven = true;
-        if (seen.size() > 1) return 0;
-        const uint64_t end = fall_after(transfer.ticks, hold);
-        if (ask_for_time && hold) mmu.advance_bus_hold(end);
-        return end - transfer.ticks;
+        return seen.size() <= hold;
     }
 
-    // It got these bus periods of the access, counted from the first one.
-    bool got(uint64_t first, const std::vector<unsigned> &periods) const {
-        if (seen.size() != periods.size()) return false;
-        for (size_t i = 0; i < periods.size(); ++i)
-            if (seen[i].ticks != fall_after(first, periods[i])) return false;
+    // It got this number of bus cycles of the access, one after the other.
+    bool got(uint64_t first, unsigned cycles) const {
+        if (seen.size() != cycles) return false;
+        for (unsigned i = 0; i < cycles; ++i)
+            if (seen[i].ticks != fall_after(first, i)) return false;
         return true;
     }
 };
@@ -109,20 +105,14 @@ static void check_cards(MMU &mmu, NClock &clock, uint32_t screen) {
     Card b(mmu, clock, SLOT_5);
     {
         Card a(mmu, clock, SLOT_3);
-        for (const bool ask : {false, true}) {
-            a.ask_for_time = b.ask_for_time = ask;
-            // Enough accesses to meet the long bus period of a line at each place.
-            for (int i = 0; i < 130; ++i) {
-                uint64_t first = write_held(mmu, clock, a, b, 0, 0);
-                CHECK(a.got(first, {0}) && b.got(first, {0}));
-                // A card gets the cycles that another card makes the CPU repeat.
-                first = write_held(mmu, clock, a, b, 3, 0);
-                CHECK(a.got(first, {0}) && b.got(first, {0, 1, 2, 3}));
-                first = write_held(mmu, clock, a, b, 0, 3);
-                CHECK(a.got(first, {0, 1, 2, 3}) && b.got(first, {0}));
-                // Its own hold covers the first of them.
-                first = write_held(mmu, clock, a, b, 1, 3);
-                CHECK(a.got(first, {0, 2, 3}) && b.got(first, {0}));
+        // Enough accesses to meet the long bus period of a line at each place.
+        for (int i = 0; i < 130; ++i) {
+            // Each card gets each cycle, also those that another card makes the
+            // CPU repeat.
+            for (const auto &[hold_a, hold_b] : std::vector<std::pair<unsigned, unsigned>>{{0, 0}, {3, 0}, {0, 3}, {1, 3}}) {
+                const uint64_t first = write_held(mmu, clock, a, b, hold_a, hold_b);
+                const unsigned cycles = 1 + std::max(hold_a, hold_b);
+                CHECK(a.got(first, cycles) && b.got(first, cycles));
             }
         }
         // One card supplies the byte of a read.
@@ -144,7 +134,7 @@ static void check_cards(MMU &mmu, NClock &clock, uint32_t screen) {
             mmu.write(0x2000, 0x11);
             clock.incr_cycles();
             a.inhibit = false;
-            CHECK(b.seen.size() == 1 && b.seen[0].data == 0x11);
+            CHECK(b.seen.size() == 1 + hold && b.seen[0].data == 0x11);
             CHECK(mmu.read(screen) == 0xa5);
         }
         // A soft switch gets a held access in each cycle, from the first one.
@@ -212,7 +202,6 @@ static void check_cards(MMU &mmu, NClock &clock, uint32_t screen) {
         a.look_at = -1;
         CHECK(a.looked == 0x44 && a.seen.size() == 1 && b.seen.size() == 1);
         // The debugger shows the same byte, and no time passes.
-        b.ask_for_time = false;
         b.byte = 0x3c;
         b.hold = 2;
         b.seen.clear();
@@ -268,7 +257,7 @@ static void check_batch(MMU_IIgs &mmu, NClockIIgs &clock) {
             card.seen.clear();
             card.hold = hold;
             CHECK(cpu.cpun->execute_batch(&cpu, 128) == (hold ? 1 : 128));
-            CHECK(card.seen.size() == 1);
+            CHECK(card.seen.size() == 1 + hold);
         }
     }
     mmu.set_end_batch_handler(nullptr);
@@ -383,9 +372,9 @@ static void check_dma(MMU &mmu, NClock &clock, processor_type type) {
     prepare(0x00);
     mmu.write(0x0306, 0x20); // STA $2000
     mmu.write(0x0307, type == PROCESSOR_65816 ? 0xc1 : 0x20);
-    mmu.add_bus_observer(SLOT_6, [&](slot_bus_transfer_t &transfer) -> uint64_t {
+    mmu.add_bus_observer(SLOT_6, [&](slot_bus_transfer_t &transfer) {
         if (!transfer.read && !transfer.dma && transfer.address != 0xc000) low.start();
-        return 0;
+        return false;
     });
     CHECK(cpu.cpun->execute_batch(&cpu, 128) == 3 && turns.empty() && cpu.pc == 0x0308);
     mmu.remove_bus_observer(SLOT_6);

@@ -1,11 +1,10 @@
 /*
- *   One access on the Apple II slot bus, passed from an MMU to a slot card's
+ *   One cycle on the Apple II slot bus, passed from an MMU to a slot card's
  *   observer (MMU::add_bus_observer). The memory mapper creates this record
- *   before completing an access. The card may replace data on a read and
- *   return a delay through its observer. The mapper adds that delay to the
- *   Apple clock before continuing. Several cards can watch: each one gets each
- *   access, and an access that another card holds comes again in each held
- *   cycle, as on the bus.
+ *   before completing an access. The card may replace data on a read. It may
+ *   also hold RDY (Ready) low: the CPU then makes the same access again in the
+ *   next cycle. Several cards can watch: each one gets each cycle, also those
+ *   that another card holds, as on the bus.
  *
  *   The record belongs to the caller: an observer that keeps it after its
  *   return must copy it.

@@ -28,8 +28,6 @@ class MMU_II : public MMU {
         page_table_entry_t slot_rom_ptable[15]; // handle C1-CF
 
         virtual void power_on_randomize(uint8_t *ram, int ram_size);
-
-        void repeat_bus_cycle() override;
         
     public:
         bool f_intcxrom = false;

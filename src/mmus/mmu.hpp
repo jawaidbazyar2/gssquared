@@ -112,16 +112,14 @@ class MMU {
         enum class accessor_t : uint8_t { CPU, HELD_CPU, CARD, DEBUGGER };
 
         // A slot card that watches the slot bus (slot_bus.hpp). Its observer
-        // may answer an access, and it returns the time it holds RDY (Ready)
-        // low, in 14.31818 MHz ticks. Add it on startup, and remove it before
-        // shutdown, but not from inside an observer. The MMU that the CPU uses
-        // has the observers. It needs its clock.
-        using bus_observer_t = std::function<uint64_t(slot_bus_transfer_t &)>;
+        // gets each bus cycle and may answer it. It returns true to hold RDY
+        // (Ready) low: the CPU then makes the same access again in the next bus
+        // cycle. Add it on startup, and remove it before shutdown, but not from
+        // inside an observer. The MMU that the CPU uses has the observers. It
+        // needs its clock.
+        using bus_observer_t = std::function<bool(slot_bus_transfer_t &)>;
         void add_bus_observer(SlotType_t slot, bus_observer_t observer);
         void remove_bus_observer(SlotType_t slot);
-        // An observer can let the Apple's time pass, up to this absolute
-        // 14.31818 MHz tick, while it holds the current access with RDY.
-        void advance_bus_hold(uint64_t ticks);
         // Called in each cycle that a card adds. The frame loop waits then.
         inline void set_held_cycle_handler(std::function<void()> handler) { held_cycle_handler = std::move(handler); }
         // Called when the CPU must stop after its instruction: a card takes the
@@ -169,16 +167,12 @@ class MMU {
             SlotType_t slot;
             bool has_m2b0;
             bus_observer_t observe;
-            // The PH0 fall up to which it took the current access.
-            uint64_t taken = 0;
         };
         std::vector<bus_observer_entry_t> bus_observers;
         accessor_t accessor = accessor_t::CPU;
         NClock *clock = nullptr;
-        // The access that the observers take now, and the PH0 fall at which
-        // the last card lets go of RDY.
-        slot_bus_transfer_t *bus_access = nullptr;
-        uint64_t bus_hold_end = 0;
+        // The observers have an access now.
+        bool observing = false;
         std::function<void()> held_cycle_handler;
         std::function<void()> end_batch_handler;
 
@@ -188,18 +182,17 @@ class MMU {
         uint32_t cpu_address = 0;
         std::array<std::function<void()>, NUM_SLOTS> dma_handlers;
 
-        // Report one access to the observers before it completes. True means a
-        // card answered it: value is the byte of a read, and a write is done.
-        // Call it only with an observer: the callers test for one inline.
-        bool observe_bus_access(uint16_t address, bool m2b0, uint8_t &value, bool read);
-        void present_bus_cycle(uint64_t fall);
+        // Report one access, by its CPU address, to the observers before it
+        // completes. True means a card answered it: value is the byte of a read,
+        // and a write is done. Call it only with an observer: the callers test
+        // for one inline.
+        bool observe_bus_access(uint32_t address, uint8_t &value, bool read);
         uint64_t bus_cycle_start() const;
-        // One more bus cycle of the access that a card holds.
-        virtual void repeat_bus_cycle();
         // The address that the 16 address lines of a slot have in this machine.
         virtual uint32_t card_address(uint16_t address) const { return address; }
         uint8_t read_bus_cycle(accessor_t who, uint32_t address);
-        // The clock time of a cycle on the slot bus.
+        // The clock time of a cycle on the slot bus, before and after its access.
+        void begin_bus_cycle();
         virtual void end_bus_cycle();
         // Whether the slot has the M2B0 signal.
         virtual bool slot_has_m2b0(SlotType_t slot) const { return false; }
