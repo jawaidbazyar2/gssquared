@@ -1,6 +1,6 @@
 /*
- *   Z-80 SoftCard: how the CPU and the Z80 give each other the bus, the
- *   address map, the use of each bus cycle at each speed, and the debugger.
+ *   Z-80 SoftCard in an Apple IIe: passing the bus between CPU and Z80, address
+ *   map, access in every bus cycle at each speed, and debugger functions.
  */
 
 #include "NClock.hpp"
@@ -21,7 +21,7 @@ uint64_t debug_level = 0;
 #define CHECK(condition) \
     do { if (!(condition)) { std::printf("line %d: %s\n", __LINE__, #condition); std::exit(1); } } while (0)
 
-// One bus cycle: r and w are the card's, c is a cycle of the CPU.
+// One bus cycle: 'r' and 'w' are a card's read and write, 'c' is a CPU cycle.
 struct Cycle {
     char kind;
     uint16_t address;
@@ -36,10 +36,11 @@ struct Machine {
     std::unique_ptr<SoftCard> card;
     std::vector<Cycle> cycles;
     std::vector<uint64_t> times;
-    // The cycles for which another card holds the CPU's next access.
+    // Number of bus cycles that another card holds RDY low in a CPU access.
     unsigned hold = 0;
 
-    // The 65C02 program is at $0300. The Z80 program is at its address 0.
+    // 65C02 code goes to $0300, Z80 code to Apple address $1000, which is Z80
+    // address 0.
     Machine(const std::vector<uint8_t> &apple, const std::vector<uint8_t> &z80, clock_mode_t mode = CLOCK_1_024MHZ)
         : clock(CLOCK_SET_US, mode) {
         mmu.set_clock(&clock);
@@ -67,7 +68,7 @@ struct Machine {
         MMUAccess debug(&mmu, MMU::accessor_t::DEBUGGER);
         return mmu.read(address);
     }
-    // The loop of a frame, for some CPU cycles.
+    // Alternate CPU batches and clock events, like the frame loop.
     void run(uint64_t count) {
         for (const uint64_t end = clock.get_cycles() + count; clock.get_cycles() < end;) {
             clock.process_due();
@@ -81,7 +82,8 @@ struct Machine {
             run(1);
         }
     }
-    // The bus cycles of the card, up to the cycle in which it gives back the bus.
+    // Bus cycles from a card's first one to its last, including the CPU cycles
+    // in between.
     std::vector<Cycle> card_cycles() const {
         size_t first = 0, last = cycles.size();
         while (first < last && cycles[first].kind == 'c') ++first;
@@ -90,18 +92,19 @@ struct Machine {
     }
 };
 
-// STA $C400, STA $0210, JMP to itself
+// 65C02: LDA #$77, STA $C400 (starts the Z80), STA $0211, JMP to itself.
 static const std::vector<uint8_t> START = {0xa9, 0x77, 0x8d, 0x00, 0xc4, 0x8d, 0x11, 0x02, 0x4c, 0x08, 0x03};
 
 static void check_cycles(clock_mode_t mode, SoftCard::Speed speed, const std::vector<Cycle> &expected) {
-    // LD A,55H; LD (0F210H),A; LD (0E400H),A
+    // Z80: LD A,55H; LD (0F210H),A; LD (0E400H),A. This last write stops the
+    // Z80.
     Machine m(START, {0x3e, 0x55, 0x32, 0x10, 0xf2, 0x32, 0x00, 0xe4}, mode);
     m.card->set_speed(speed);
     m.run(60);
     CHECK(m.card_cycles() == expected);
     CHECK(m.peek(0x0210) == 0x55 && m.peek(0x0211) == 0x77 && !m.card->on());
-    // Each cycle of the bus has one access. The CPU's write starts the card in
-    // the next cycle, and the CPU continues in the next cycle.
+    // Every bus cycle has one access. A card's first cycle comes right after
+    // the write that starts it, and the CPU continues right after its last one.
     size_t write = 0;
     while (!(m.cycles[write] == Cycle{'c', 0xc400})) ++write;
     CHECK(m.cycles[write + 1] == expected[0] && (m.cycles[write + 1 + expected.size()] == Cycle{'c', 0x0305}));
@@ -114,8 +117,8 @@ static void check_speeds(clock_mode_t mode) {
         {'r', 0x1002}, {'c', 0x0305}, {'r', 0x1003}, {'r', 0x1004}, {'r', 0x1004}, {'w', 0x0210},
         {'r', 0x1005}, {'c', 0x0305}, {'r', 0x1006}, {'r', 0x1006}, {'r', 0x1007}, {'r', 0xc400}, {'w', 0xc400},
     });
-    // T3 and T4 of an opcode fetch end too late for the next bus cycle, which
-    // reads the refresh address.
+    // At 4 MHz the CPU gets no cycles. After an opcode fetch, the next access
+    // is too late for the next bus cycle, which then reads the refresh address.
     check_cycles(mode, SoftCard::Speed::MHZ_4, {
         {'r', 0x1000}, {'r', 0x1000}, {'r', 0x1001},
         {'r', 0x1002}, {'r', 0x1001}, {'r', 0x1003}, {'r', 0x1004}, {'w', 0x0210},
@@ -128,8 +131,9 @@ static void check_speeds(clock_mode_t mode) {
     });
 }
 
-// A change of the speed while the Z80 runs. ADD HL,BC has 11 clocks: 5.5 bus
-// cycles at 2 MHz. At 4 and 7 MHz, WAIT makes it 3 and 2 whole bus cycles.
+// Change the speed while the Z80 runs. ADD HL,BC takes 11 clocks, which is 5.5
+// bus cycles at 2 MHz. At 4 and 7 MHz, WAIT rounds that to 3 and 2 whole bus
+// cycles.
 static void check_speed_change() {
     Machine m(START, std::vector<uint8_t>(4096, 0x09));
     m.run_until(true);
@@ -147,7 +151,8 @@ static void check_speed_change() {
     check(SoftCard::Speed::MHZ_2, 550);
 }
 
-// The debugger reads the memory that the Z80 sees, and never the I/O.
+// Debugger reads use Z80 addresses, take no bus cycle, and never touch Apple
+// I/O.
 static void check_debugger() {
     Machine m(START, {0x3a, 0x34, 0x12, 0xed, 0x4c, 0x18, 0xf9});
     m.load(0x0210, {0x5a});
@@ -164,7 +169,7 @@ static void check_debugger() {
     const std::unique_ptr<DebugFormatter> panel(m.card->debug());
     CHECK(panel->getLines().size() == 11 && panel->getLines()[0].find("Z80 runs  2 MHz") == 0);
     CHECK(m.cycles == cycles && m.clock.get_c14m() == time);
-    // A step of the debugger is one Z80 instruction.
+    // One debugger step is one Z80 instruction.
     const uint16_t before = pc = m.card->state().pc;
     m.card->list(pc, 1);
     m.cpu.cpun->execute_next(&m.cpu);
@@ -173,7 +178,7 @@ static void check_debugger() {
 
 
 static void check_map() {
-    // LD A,(n000H) for each 4K; then the card off.
+    // LD A,(n234H) for n = 0 to F, then a write that stops the Z80.
     std::vector<uint8_t> z80;
     for (int page = 0; page < 16; ++page) z80.insert(z80.end(), {0x3a, 0x34, uint8_t(page << 4 | 2)});
     z80.insert(z80.end(), {0x32, 0x00, 0xe4});
@@ -188,7 +193,8 @@ static void check_map() {
 }
 
 static void check_ports() {
-    // LD A,0F2H; IN A,(20H); OUT (30H),A; LD (0E400H),A. A port is an address.
+    // LD A,0F2H; IN A,(20H); OUT (30H),A; LD (0E400H),A. Ports are memory
+    // addresses with A as the high byte.
     Machine m(START, {0x3e, 0xf2, 0xdb, 0x20, 0xd3, 0x30, 0x32, 0x00, 0xe4});
     m.load(0x0220, {0xf2});
     m.run(80);
@@ -204,8 +210,10 @@ static void check_ports() {
 }
 
 static void check_wait() {
-    // LD HL,1234H; LD (0E400H),HL; LD (0F210H),A. The card holds the second
-    // write of LD (nn),HL, and that write stops the Z80 again.
+    // Z80: LD HL,1234H; LD (0E400H),HL; LD (0F210H),A; HALT. Writing the first
+    // byte of LD (nn),HL stops the Z80, and WAIT holds it in the write of the
+    // second. After the next start that write comes first and stops the Z80
+    // again.
     Machine m({0x8d, 0x00, 0xc4, 0xee, 0x20, 0x02, 0x4c, 0x00, 0x03},
               {0x21, 0x34, 0x12, 0x22, 0x00, 0xe4, 0x32, 0x10, 0xf2, 0x76});
     m.load(0x0210, {0});
@@ -219,15 +227,16 @@ static void check_wait() {
     m.run_until(false);
     CHECK((m.card_cycles() == std::vector<Cycle>{{'w', 0xc401}}));
     CHECK(m.peek(0x0210) == 0);
-    // HALT keeps the bus. A reset stops the card, and the Z80 starts again at 0.
+    // A halted Z80 keeps the bus. A reset stops the card, and the Z80 starts again at
+    // address 0.
     m.run(400);
     CHECK(m.card->on() && m.card->state().halt && m.peek(0x0210) == 0xff);
     m.card->reset();
     CHECK(!m.card->on() && m.card->state().pc == 0 && !m.card->state().halt);
 }
 
-// One Z80 instruction runs in place of each batch of the CPU. RDY from another
-// card does not stop the Z80.
+// While the Z80 has the bus, one Z80 instruction runs instead of each CPU
+// batch. Another card's RDY doesn't stop the Z80.
 static void check_batch() {
     Machine m(START, std::vector<uint8_t>(512)); // NOP
     m.run_until(true);
@@ -238,7 +247,7 @@ static void check_batch() {
         for (int i = 0; i < 32; ++i) CHECK(m.cpu.cpun->execute_batch(&m.cpu, 128) == 1);
         CHECK(m.cycles.size() == 64 && m.clock.get_cycles() == start + 64 && m.card->on());
     }
-    // RESET from a clock event stops the Z80 after its instruction.
+    // A reset from a clock event stops the Z80 after its current instruction.
     m.clock.c14m.schedule_after(C14mTicks{100}, [](uint64_t, void *context) {
         auto &m = *static_cast<Machine *>(context);
         CHECK(m.cpu.batch_exit);
@@ -252,9 +261,9 @@ static void check_batch() {
     CHECK(!m.card->on() && m.card->state().pc == 0);
 }
 
-// The Z80 starts another card that takes the bus. With switch S1-2 off the
-// SoftCard keeps the bus, so the other card, in a lower or a higher slot, waits
-// until the Z80 stops (manual p. 2-34). It goes before the CPU then.
+// Here the Z80 starts another card that uses DMA. With switch S1-2 off the
+// SoftCard keeps the bus, so a card in any other slot waits until the Z80 stops
+// (SoftCard manual p. 2-34), then gets the bus before the CPU.
 static void check_other_card(SlotType_t slot) {
     // LD (0E0xxH),A; LD (0F210H),A; LD (0E400H),A
     Machine m(START, {0x32, uint8_t(0x80 + 16 * slot), 0xe0, 0x32, 0x10, 0xf2, 0x32, 0x00, 0xe4});

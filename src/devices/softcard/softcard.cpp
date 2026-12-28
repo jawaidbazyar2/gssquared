@@ -1,6 +1,6 @@
 /*
- *   The Z-80 SoftCard in the machine: its slot addresses, its speed option and
- *   menu, its reset, and its views in the debugger.
+ *   Connects the Z-80 SoftCard (softcard_z80.hpp) to the machine: its page
+ *   $CN00-$CNFF, speed option and menu, reset, and debugger views.
  */
 
 #include "softcard.hpp"
@@ -10,7 +10,8 @@
 #include "softcard_z80.hpp"
 #include "util/DebugHandlerIDs.hpp"
 
-// The values of the card's speed property are in the order of SoftCard::Speed.
+// SoftCard::Speed uses the same order as the values of the card's speed
+// property (device_info.cpp).
 static SoftCard::Speed softcard_speed(computer_t *computer, SlotType_t slot) {
     const auto &properties = computer->get_system()->card_properties[slot];
     const auto found = properties.find("speed");
@@ -41,7 +42,7 @@ void init_slot_softcard(computer_t *computer, SlotType_t slot) {
         return true;
     });
     computer->register_debug_display_handler("softcard", DH_SOFTCARD, [card] { return card->debug(); });
-    // The 64 KB that the Z80 sees.
+    // For the debugger: 64 KB of memory, at Z80 addresses.
     computer->debug_memory.add({"softcard", 0x10000, [card](uint32_t start, uint32_t count, uint8_t *out) {
         for (uint32_t i = 0; i < count; ++i) out[i] = card->peek(uint16_t(start + i));
     }, [card](uint16_t &address, unsigned count) { return card->list(address, count); }});

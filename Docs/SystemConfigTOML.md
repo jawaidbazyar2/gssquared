@@ -282,7 +282,7 @@ Serial-capable slot cards (e.g. Super Serial Card) have **no** connection proper
 
 ### `softcard`
 
-[Z-80 SoftCard](Cards_SoftCard.md). The Settings menu sets this while the machine runs.
+[Z-80 SoftCard](Cards_SoftCard.md). While the machine runs, the Settings menu sets this.
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|

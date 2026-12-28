@@ -1,5 +1,5 @@
 /*
- *   Puts a Z-80 SoftCard (softcard_z80.hpp) in a slot of the machine.
+ *   Puts a Z-80 SoftCard (softcard_z80.hpp) into a slot.
  */
 
 #pragma once
