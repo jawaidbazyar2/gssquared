@@ -104,6 +104,7 @@ private:
 
     NClockII *clock_ = nullptr;
     uint32_t raster_before_ = 0;
+    bool cpu_runs_ = true;
 
     bool suppress_exec_active_ = false;
     uint32_t suppress_exec_pc_ = 0;

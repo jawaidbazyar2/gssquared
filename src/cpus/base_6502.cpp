@@ -432,6 +432,10 @@ public:
     // Clock mode can change between batches. Specialize the entire opcode
     // loop so even inlined cache hits need no per-access mode check.
     int execute_batch_core(cpu_state *cpu, int max_insns, BatchExit *reason) override {
+        if (cpu->mmu->dma_asserted()) {
+            cpu->dma_turn();
+            return 1;
+        }
         if (clock->uses_phase0())
             return Batch<true>{}.run(cpu, clock, max_insns, reason);
         return Batch<false>{}.run(cpu, clock, max_insns, reason);

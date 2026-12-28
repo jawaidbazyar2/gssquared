@@ -256,6 +256,8 @@ struct cpu_state : public cpu_regs {
         mmu->set_end_batch_handler([this] { end_batch(); });
         invalidate_read_caches();
     }
+    // A card has the bus (/DMA). It runs in place of the CPU's next instruction.
+    void dma_turn();
     void set_wdm_handler(uint8_t operand, wdm_handler_t handler);
 };
 

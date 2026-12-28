@@ -776,6 +776,8 @@ void MMU_IIgs::init_c0xx_handlers() {
     megaii->set_C0XX_write_handler(0xC036, {c036_write, this});
     megaii->set_C0XX_read_handler(0xC035, {c035_read, this});
     megaii->set_C0XX_read_handler(0xC036, {c036_read, this});
+    megaii->set_C0XX_write_handler(0xC037, {c037_write, this});
+    megaii->set_C0XX_read_handler(0xC037, {c037_read, this});
     
     megaii->set_C0XX_write_handler(0xC029, {megaii_c0xx_write, this});
     megaii->set_C0XX_read_handler(0xC029, {megaii_c0xx_read, this});

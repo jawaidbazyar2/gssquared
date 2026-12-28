@@ -2,7 +2,8 @@
  *   Slot cards that watch the slot bus of one machine together (MMU::
  *   add_bus_observer): each one gets each access, they share RDY, M2B0 goes to
  *   the slots that have it, and a card can go without the others. A hold
- *   ends the CPU's instruction batch.
+ *   ends the CPU's instruction batch. Also cards that take the bus with /DMA
+ *   (MMU::assert_dma).
  */
 
 #include "NClock.hpp"
@@ -12,6 +13,7 @@
 #include "mmus/mmu_iie2.hpp"
 #include "mmus/mmu_iigs.hpp"
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -183,13 +185,32 @@ static void check_cards(MMU &mmu, NClock &clock, uint32_t screen) {
         CHECK(clock.get_c14m() == dma_start);
         CHECK(a.seen.size() == 1 && a.seen[0].dma && b.seen.size() == 1 && b.seen[0].dma);
         CHECK(mmu.read(screen) == 0x22 && !a.seen[1].dma);
+        // A card that has the bus makes one cycle for each access. RDY does not
+        // stop it, also not in a cycle that it gives to the CPU.
+        for (const unsigned hold : {0, 3}) {
+            mmu.set_dma_handler(SLOT_6, [&] {
+                b.seen.clear();
+                mmu.dma_write_memory(0x2000, 0x44);
+                CHECK(b.seen.back().dma && mmu.dma_read_memory(0x2000) == 0x44);
+                b.seen.clear();
+                mmu.dma_refresh_cpu();
+                CHECK(!b.seen[0].dma && b.seen[0].read && b.seen[0].address == 0x3000);
+                mmu.deassert_dma(SLOT_6);
+            });
+            b.hold = hold;
+            const uint64_t before = clock.get_cycles();
+            mmu.assert_dma(SLOT_6);
+            mmu.run_dma(screen + 0x1000);
+            CHECK(clock.get_cycles() == before + 3 && mmu.read(screen) == 0x44);
+        }
+        b.hold = 0;
         // What an observer reads itself is not a new access.
         a.seen.clear();
         b.seen.clear();
         a.look_at = int(screen);
         mmu.read(screen + 0x1000);
         a.look_at = -1;
-        CHECK(a.looked == 0x22 && a.seen.size() == 1 && b.seen.size() == 1);
+        CHECK(a.looked == 0x44 && a.seen.size() == 1 && b.seen.size() == 1);
         // The debugger shows the same byte, and no time passes.
         b.ask_for_time = false;
         b.byte = 0x3c;
@@ -253,15 +274,156 @@ static void check_batch(MMU_IIgs &mmu, NClockIIgs &clock) {
     mmu.set_end_batch_handler(nullptr);
 }
 
+// A card that copies 16 bytes with /DMA, a byte in each turn.
+static std::vector<SlotType_t> turns;
+struct CopyCard {
+    MMU &mmu;
+    SlotType_t slot;
+    uint16_t from = 0x0400, to = 0x0500;
+    int left = 0;
+    std::function<void()> each_turn;
+
+    CopyCard(MMU &mmu, SlotType_t slot) : mmu(mmu), slot(slot) {
+        mmu.set_dma_handler(slot, [this] { turn(); });
+    }
+    ~CopyCard() { mmu.set_dma_handler(slot, nullptr); }
+    void start() {
+        from = 0x0400;
+        to = 0x0500;
+        left = 16;
+        mmu.assert_dma(slot);
+    }
+    void turn() {
+        turns.push_back(slot);
+        mmu.dma_write_memory(to++, mmu.dma_read_memory(from++));
+        if (!--left) mmu.deassert_dma(slot);
+        if (each_turn) each_turn();
+    }
+};
+
+// A write to $C0D0 starts the first card, and one to $C0D1 starts both.
+static std::array<CopyCard *, 2> copy_cards;
+static void add_copy_registers(MMU_II &mmu) {
+    mmu.set_C0XX_write_handler(0xc0d0, {[](void *, uint32_t, uint8_t) { copy_cards[0]->start(); }, nullptr});
+    mmu.set_C0XX_write_handler(0xc0d1, {[](void *, uint32_t, uint8_t) { for (CopyCard *card : copy_cards) card->start(); }, nullptr});
+}
+
+static void check_dma(MMU &mmu, NClock &clock, processor_type type) {
+    cpu_state cpu(type);
+    cpu.cpun = createCPU(type, &clock);
+    cpu.core = cpu.cpun.get();
+    cpu.set_mmu(&mmu);
+    cpu.trace = false;
+    CopyCard low(mmu, SLOT_2), high(mmu, SLOT_5);
+    copy_cards = {&high, &low};
+    const std::vector<SlotType_t> low_turns(16, SLOT_2), high_turns(16, SLOT_5);
+    auto both = [](std::vector<SlotType_t> first, const std::vector<SlotType_t> &next) {
+        first.insert(first.end(), next.begin(), next.end());
+        return first;
+    };
+    // STA to a register, LDA #$01, STA $0600, JMP to itself.
+    auto prepare = [&](uint8_t reg) {
+        const uint8_t program[] = {0x8d, reg, 0xc0, 0xa9, 0x01, 0x8d, 0x00, 0x06, 0x4c, 0x08, 0x03};
+        for (size_t i = 0; i < sizeof program; ++i) mmu.write(0x0300 + i, program[i]);
+        for (int i = 0; i < 16; ++i) {
+            mmu.write(0x0400 + i, 0x80 + i);
+            mmu.write(0x0500 + i, 0);
+        }
+        mmu.write(0x0600, 0);
+        cpu.reset();
+        cpu._reset_pending = false;
+        cpu.full_pc = 0x0300;
+        turns.clear();
+    };
+    auto copied = [&] {
+        for (int i = 0; i < 16; ++i) if (mmu.read(0x0500 + i) != 0x80 + i) return false;
+        return true;
+    };
+    // The loop of a frame.
+    auto run = [&] {
+        for (int i = 0; i < 100; ++i) {
+            clock.process_due();
+            cpu.cpun->execute_batch(&cpu, clock.max_safe_batch_insns(128));
+        }
+    };
+
+    // The write that starts the card is the last access of the CPU. The CPU
+    // continues with its next instruction after the last cycle of the card.
+    prepare(0xd0);
+    CHECK(cpu.cpun->execute_batch(&cpu, 128) == 1 && turns.empty() && cpu.pc == 0x0303);
+    const uint64_t start = clock.get_cycles(), ticks = clock.get_c14m();
+    for (int i = 0; i < 16; ++i) CHECK(mmu.dma_asserted(SLOT_5) && cpu.cpun->execute_batch(&cpu, 128) == 1);
+    CHECK(turns == high_turns && copied());
+    CHECK(clock.get_cycles() == start + 32 && cpu.pc == 0x0303 && mmu.read(0x0600) == 0);
+    // Each cycle of the card is one of the 1 MHz bus, on a IIgs at each speed.
+    if (type == PROCESSOR_65816) CHECK(slot_bus_cycle_end(ticks) + 31 * 14 <= clock.get_c14m() + 14
+                                       && clock.get_c14m() <= ticks + 33 * 14 + 2);
+    CHECK(!mmu.dma_asserted());
+    run();
+    CHECK(cpu.pc == 0x0308 && mmu.read(0x0600) == 1);
+
+    // When two cards ask together, the lower slot gets the bus first.
+    prepare(0xd1);
+    run();
+    CHECK(turns == both(low_turns, high_turns) && cpu.pc == 0x0308);
+
+    // A card that has the bus keeps it, also when a lower slot asks for it.
+    prepare(0xd0);
+    high.each_turn = [&] { if (high.left == 12) low.start(); };
+    run();
+    high.each_turn = nullptr;
+    CHECK(turns == both(high_turns, low_turns) && cpu.pc == 0x0308);
+
+    // A card can ask for the bus at any time: from a clock event, or when it
+    // sees an address on the bus. The CPU stops after its instruction.
+    prepare(0x00);
+    clock.c14m.schedule_after(C14mTicks{300}, [](uint64_t, void *card) { static_cast<CopyCard *>(card)->start(); }, 1, &low);
+    run();
+    CHECK(turns == low_turns && copied() && cpu.pc == 0x0308);
+    prepare(0x00);
+    mmu.write(0x0306, 0x20); // STA $2000
+    mmu.write(0x0307, type == PROCESSOR_65816 ? 0xc1 : 0x20);
+    mmu.add_bus_observer(SLOT_6, [&](slot_bus_transfer_t &transfer) -> uint64_t {
+        if (!transfer.read && !transfer.dma && transfer.address != 0xc000) low.start();
+        return 0;
+    });
+    CHECK(cpu.cpun->execute_batch(&cpu, 128) == 3 && turns.empty() && cpu.pc == 0x0308);
+    mmu.remove_bus_observer(SLOT_6);
+    run();
+    CHECK(turns == low_turns && copied());
+
+    // RESET in the middle of a turn: the reset chain runs when the turn has ended.
+    prepare(0xd0);
+    bool reset = false;
+    high.each_turn = [&] {
+        if (high.left != 8) return;
+        cpu.after_batch([&] {
+            CHECK(!cpu.batch_exit && turns.size() == 8);
+            cpu.reset();
+            mmu.deassert_dma(SLOT_5);
+        });
+        cpu.after_batch([&] {
+            CHECK(!mmu.dma_asserted());
+            reset = true;
+        });
+        CHECK(!reset && mmu.dma_asserted());
+    };
+    run();
+    CHECK(reset && turns.size() == 8 && !mmu.dma_asserted());
+    mmu.set_end_batch_handler(nullptr);
+}
+
 int main() {
     {
         std::vector<uint8_t> rom(16 * 1024);
         MMU_IIe2 mmu(256, 128 * 1024, rom.data());
         add_switch(mmu);
+        add_copy_registers(mmu);
         for (const auto mode : {CLOCK_1_024MHZ, CLOCK_2_8MHZ}) {
             NClockII clock(CLOCK_SET_US, mode);
             mmu.set_clock(&clock);
             check_cards(mmu, clock, 0x2000);
+            check_dma(mmu, clock, PROCESSOR_65C02);
         }
         CHECK(mmu.get_read_range(0x2000).ptr != nullptr);
     }
@@ -269,11 +431,29 @@ int main() {
         std::vector<uint8_t> rom(rom_size);
         MMU_IIe2 megaii(256, 128 * 1024, rom.data() + rom_size - 0x4000, false);
         add_switch(megaii);
+        add_copy_registers(megaii);
         MMU_IIgs mmu(256, int(iigs_memory::fast_ram_bytes(rom_size)), uint32_t(rom_size), rom.data(), &megaii);
         mmu.init_map();
         NClockIIgs clock;
         mmu.set_clock(&clock);
         check_cards(mmu, clock, 0xe02000);
+        // A card has 16 address lines. $C037 has the bank of its access.
+        mmu.write(0xe0c037, 0xe1);
+        mmu.dma_write_memory(0x2000, 0x77);
+        CHECK(mmu.read(0xe12000) == 0x77 && mmu.read(0xe0c037) == 0xe1);
+        mmu.write(0xe0c037, 0);
+        // Each cycle is one cycle of the 1 MHz bus: a write and a read of fast
+        // RAM, a read of ROM, and a cycle that the card gives to the CPU.
+        for (const auto mode : {CLOCK_FREE_RUN, CLOCK_1_024MHZ, CLOCK_2_8MHZ}) {
+            clock.set_clock_mode(mode);
+            const uint64_t start = clock.get_c14m();
+            mmu.dma_write_memory(0x1000, 0x12);
+            CHECK(mmu.dma_read_memory(0x1000) == 0x12);
+            mmu.dma_read_memory(0xf800);
+            mmu.dma_refresh_cpu();
+            CHECK(clock.get_c14m() == start + 4 * 14);
+            check_dma(mmu, clock, PROCESSOR_65816);
+        }
         // ROM 01 has M2B0 only in slot 3, ROM 03 in slots 1 to 6.
         if (mmu.is_rom03_machine()) check_m2b0(mmu, clock, SLOT_4, SLOT_7);
         else check_m2b0(mmu, clock, SLOT_3, SLOT_4);

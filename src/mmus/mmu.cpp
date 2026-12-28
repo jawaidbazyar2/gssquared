@@ -94,6 +94,53 @@ void MMU::repeat_bus_cycle() {
     if (end_batch_handler) end_batch_handler();
 }
 
+void MMU::assert_dma(SlotType_t slot) {
+    dma_slots |= 1 << slot;
+    if (end_batch_handler) end_batch_handler();
+}
+
+uint8_t MMU::read_bus_cycle(accessor_t who, uint32_t address) {
+    if (clock->uses_phase0()) clock->phase0_low();
+    uint8_t value;
+    {
+        MMUAccess access(this, who);
+        value = read(address);
+    }
+    end_bus_cycle();
+    return value;
+}
+
+uint8_t MMU::dma_read_memory(uint16_t address) {
+    return read_bus_cycle(accessor_t::CARD, card_address(address));
+}
+
+uint8_t MMU::dma_peek_memory(uint16_t address) {
+    MMUAccess access(this, accessor_t::DEBUGGER);
+    return read(card_address(address));
+}
+
+void MMU::dma_refresh_cpu() {
+    read_bus_cycle(accessor_t::HELD_CPU, cpu_address);
+}
+
+void MMU::dma_write_memory(uint16_t address, uint8_t value) {
+    if (clock->uses_phase0()) clock->phase0_low();
+    {
+        MMUAccess access(this, accessor_t::CARD);
+        write(card_address(address), value);
+    }
+    end_bus_cycle();
+}
+
+void MMU::end_bus_cycle() {
+    if (clock->uses_phase0()) {
+        clock->phase0_high();
+        return;
+    }
+    clock->incr_cycles();
+    clock->process_due();
+}
+
 #if 0
 /**
  * MMU provides the memory management interface for the CPU.

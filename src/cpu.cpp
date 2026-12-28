@@ -61,6 +61,14 @@ void cpu_state::set_wdm_handler(uint8_t operand, wdm_handler_t handler) {
     wdm_handlers[operand] = handler;
 }
 
+void cpu_state::dma_turn() {
+    BatchExit reason = BatchExit::Limit;
+    batch_exit = &reason;
+    mmu->run_dma(full_pc);
+    batch_exit = nullptr;
+    if (!batch_end_actions.empty()) run_batch_end_actions();
+}
+
 cpu_state::~cpu_state() {
     if (trace_buffer != nullptr) {
         delete trace_buffer;

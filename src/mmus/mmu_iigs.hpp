@@ -107,6 +107,16 @@ class MMU_IIgs : public MMU {
         }
         bool observe_megaii_access(uint32_t address, uint8_t &value, bool read);
         void repeat_bus_cycle() override;
+        // The bank of a card's access is in $C037 (Apple IIgs Technical Note 68,
+        // "Direct Memory Access").
+        uint32_t card_address(uint16_t address) const override {
+            return uint32_t(dma_bank_register) << 16 | address;
+        }
+        // The slots have the 1 MHz bus, also for an access to fast RAM or ROM.
+        void end_bus_cycle() override {
+            set_next_cycle_type(CYCLE_TYPE_SYNC);
+            MMU::end_bus_cycle();
+        }
         void megaii_store(uint32_t address, uint8_t value, uint8_t *destination) {
             if (destination) *destination = value;
             else megaii->write(address & 0xffff, value);
