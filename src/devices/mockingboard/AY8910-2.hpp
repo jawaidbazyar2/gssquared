@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
@@ -9,6 +10,7 @@
 #include "util/AudioSystem.hpp"
 #include "NClock.hpp"
 #include "AyPhase.hpp"
+#include "MbSampleClock.hpp"
 #include <cmath>
 
 static constexpr uint8_t AY_SYNTH_RESET = 0xFF;
@@ -139,7 +141,6 @@ static const float normalized_levels[16] = {
         AY8910s(std::vector<float>* buffer, NClock *clock, AudioSystem *audio_system /* , InterruptController *irq_control, uint8_t slot */) 
             : clock_(clock),
               sample_vid_(clock ? clock->get_vid_cycles() : 0),
-              sample_accum_(0),
               audio_buffer(buffer), audio_system(audio_system) {
             // Initialize per-chip bus address latch to "invalid / no register
             // selected" so writes without a preceding LATCH are ignored
@@ -222,7 +223,7 @@ static const float normalized_levels[16] = {
             if (clock_) {
                 sample_vid_ = clock_->get_vid_cycles();
             }
-            sample_accum_ = 0;
+            sample_clock_.reset();
             // Zero the R-channel decorrelation delay line so reset produces
             // a clean output with no residual samples from the previous run.
             for (size_t i = 0; i < MONO_DECORR_DELAY; i++) r_delay_buf[i] = 0.0f;
@@ -237,7 +238,7 @@ static const float normalized_levels[16] = {
         // catch-up burst into the empty queue.
         void syncHorizon() {
             pending_events.clear();
-            sample_accum_ = 0;
+            sample_clock_.reset();
             if (!clock_) {
                 return;
             }
@@ -548,27 +549,19 @@ static const float normalized_levels[16] = {
                 (frame_end_vid - sample_vid_) > vid_per_frame * 3) {
                 pending_events.clear();
                 sample_vid_ = frame_end_vid - vid_per_frame;
-                sample_accum_ = 0;
-            }
-
-            if (frame_end_vid <= sample_vid_) {
-                return;
+                sample_clock_.reset();
             }
 
             while (sample_vid_ < frame_end_vid) {
-                sample_accum_ += vid_per_sec;
-                uint64_t cycles = sample_accum_ / OUTPUT_SAMPLE_RATE_INT;
-                sample_accum_ %= OUTPUT_SAMPLE_RATE_INT;
-                if (cycles == 0) {
-                    continue;
-                }
-                // Do not run the sample horizon past the live video clock.
-                uint64_t sample_end = sample_vid_ + cycles;
-                if (sample_end > frame_end_vid) {
-                    sample_end = frame_end_vid;
+                const uint64_t until_sample =
+                    sample_clock_.cyclesUntilSample(vid_per_sec, OUTPUT_SAMPLE_RATE_INT);
+                const uint64_t cycles = std::min(until_sample, frame_end_vid - sample_vid_);
+                sample_vid_ += cycles;
+                if (!sample_clock_.advance(cycles, vid_per_sec, OUTPUT_SAMPLE_RATE_INT)) {
+                    break;
                 }
 
-                applyDueEvents(sample_end);
+                applyDueEvents(sample_vid_);
 
                 const ay::Waveform waveform = getWaveform();
 
@@ -601,11 +594,6 @@ static const float normalized_levels[16] = {
                         const ToneChannel& tone = chip.tone_channels[channel];
                         bool tone_dis  = (chip.mixer_control >> channel) & 1;       // 1 = disabled
                         bool noise_dis = (chip.mixer_control >> (channel + 3)) & 1; // 1 = disabled
-                        // The tone generator doesn't run at period 0, so tone.output is
-                        // frozen; gating on it turns volume changes into clicks.
-                        if (!tone_dis && tone.period == 0) {
-                            continue;
-                        }
                         if (chip.noise_output || noise_dis) {
                             const float tone_level = tone_dis ? 1.0f : tone.output;
                             mixed_output[c] += tone_level * tone.volume;
@@ -638,8 +626,6 @@ static const float normalized_levels[16] = {
                     audio_buffer->push_back(mixed_output[0]);
                     audio_buffer->push_back(mixed_output[1]);
                 }
-
-                sample_vid_ = sample_end;
             }
         }
         
@@ -749,7 +735,7 @@ static const float normalized_levels[16] = {
     private:
         NClock *clock_ = nullptr;
         uint64_t sample_vid_ = 0;
-        uint64_t sample_accum_ = 0;
+        MbSampleClock sample_clock_;
         std::deque<RegisterEvent> pending_events;
         std::vector<float>* audio_buffer;  // Pointer to external audio buffer
         AudioSystem *audio_system = nullptr;  // Shared audio settings (decorrelation, waveform, etc.)

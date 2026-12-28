@@ -26,6 +26,7 @@
 #include "AY8910-2.hpp"
 #include "W6522.hpp"
 #include "Ssi263.hpp"
+#include "MbSampleClock.hpp"
 
 #include "gs2.hpp"
 #include "mb2.hpp"
@@ -124,7 +125,7 @@ private:
 
     // SSI-263 sample horizon (vid-cycles), matching AY sample_vid_.
     uint64_t speech_vid_ = 0;
-    uint64_t speech_accum_ = 0;
+    MbSampleClock speech_clock_;
     std::vector<float> speech_pending;
 
     // Engine peaks ~0.24–0.54 at AMP=15 (RMS ~0.08–0.19). AY one channel
@@ -162,33 +163,14 @@ private:
             ssi263->skip(skip_s);
             speech_pending.clear();
             speech_vid_ = new_vid;
-            speech_accum_ = 0;
+            speech_clock_.reset();
             note_ar();
         }
 
-        if (now <= speech_vid_) {
-            return;
-        }
-
-        long nsamples = 0;
-        uint64_t vid = speech_vid_;
-        uint64_t accum = speech_accum_;
-        while (vid < now) {
-            accum += vid_per_sec;
-            uint64_t cycles = accum / OUTPUT_SAMPLE_RATE_INT;
-            accum %= OUTPUT_SAMPLE_RATE_INT;
-            if (cycles == 0) {
-                continue;
-            }
-            uint64_t sample_end = vid + cycles;
-            if (sample_end > now) {
-                sample_end = now;
-            }
-            vid = sample_end;
-            nsamples++;
-        }
-        speech_vid_ = vid;
-        speech_accum_ = accum;
+        // The stall guard above limits each batch to at most three frames.
+        const long nsamples = static_cast<long>(speech_clock_.advance(
+            now - speech_vid_, vid_per_sec, OUTPUT_SAMPLE_RATE_INT));
+        speech_vid_ = now;
 
         if (nsamples > 0) {
             std::vector<float> tmp((size_t)nsamples + 1, 0.0f);
@@ -252,7 +234,7 @@ public:
         const double xck = clock ? (double)clock->get_vid_cycles_per_second() : 1020484.0;
         ssi263 = new Ssi263(xck, (double)OUTPUT_SAMPLE_RATE_INT);
         speech_vid_ = clock ? clock->get_vid_cycles() : 0;
-        speech_accum_ = 0;
+        speech_clock_.reset();
 
         stream = audio_system->create_stream(OUTPUT_SAMPLE_RATE_INT, 2, SDL_AUDIO_F32LE, false);
 
@@ -390,7 +372,7 @@ public:
         }
         speech_pending.clear();
         speech_vid_ = new_vid;
-        speech_accum_ = 0;
+        speech_clock_.reset();
         note_ar();
     }
 
@@ -402,7 +384,7 @@ public:
         ssi263->reset(xck, (double)OUTPUT_SAMPLE_RATE_INT);
         speech_pending.clear();
         speech_vid_ = clock ? clock->get_vid_cycles() : 0;
-        speech_accum_ = 0;
+        speech_clock_.reset();
         // Port A pull-ups on the Mockingboard hold the bus high whenever
         // neither the AY nor the VIA is driving. Pre-seed IRA so the CPU
         // sees $FF on the very first ORA read (before any bus cycle).

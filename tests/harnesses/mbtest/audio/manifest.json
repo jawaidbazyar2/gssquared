@@ -1,0 +1,12 @@
+{
+  "id": "mbaudiotest",
+  "suite": "devices",
+  "version": "1",
+  "scoring": "1",
+  "tags": ["native", "devices", "timing", "accuracy"],
+  "timeout": 30,
+  "completion": "One verdict after sample and oscillator checks",
+  "checks": {
+    "timing": {"description": "Match frame and slot sample counts and AY zero-period dividers", "source": "mbtest/audio/main.cpp", "expected": true}
+  }
+}

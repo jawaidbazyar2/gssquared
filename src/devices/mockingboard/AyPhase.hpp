@@ -147,11 +147,13 @@ protected:
     static constexpr uint64_t TONE_CLOCK_DIV = 16;
 
     void calculatePhaseIncrement() {
-        if (period_ == 0 || sample_rate_ == 0) {
+        if (sample_rate_ == 0) {
             phase_increment_ = 0;
             return;
         }
-        const uint64_t denom = TONE_CLOCK_DIV * (uint64_t)period_ * sample_rate_;
+        // On the AY a zero tone period counts like one. Keep the written
+        // register value intact and only change the divider.
+        const uint64_t denom = TONE_CLOCK_DIV * (period_ ? period_ : 1) * sample_rate_;
         phase_increment_ = (vid_per_sec_ << 32) / denom;
     }
 
@@ -300,12 +302,13 @@ class EnvelopeGenerator {
     static constexpr uint64_t PHASE_COUNTER_MAX = 1ULL << 40;
 
     void calculatePhaseIncrement() {
-        if (envelope_period_ == 0 || sample_rate_ == 0) {
+        if (sample_rate_ == 0) {
             phase_increment_ = 0;
             return;
         }
-        phase_increment_ = (PHASE_COUNTER_MAX * vid_per_sec_) /
-                           ((uint64_t)sample_rate_ * envelope_period_ * 256);
+        // AY envelope period zero runs twice as fast as period one.
+        const uint64_t clocks = envelope_period_ ? 256ULL * envelope_period_ : 128;
+        phase_increment_ = (PHASE_COUNTER_MAX * vid_per_sec_) / (sample_rate_ * clocks);
     }
 
 public:
