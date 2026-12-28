@@ -701,7 +701,7 @@ struct GS2AppState {
 
     /** Extracted .gs2pack. Rewritten when this session ends. */
     std::unique_ptr<gs2pack::Session> pack;
-    /** A card property was saved since the pack was last rewritten. */
+    /** A card property was saved since the last pack rewrite. */
     bool card_property_saved = false;
 
 #ifndef __EMSCRIPTEN__

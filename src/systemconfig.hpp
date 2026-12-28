@@ -51,7 +51,7 @@ struct SystemConfig_t {
     device_id slot_devices[NUM_SLOTS];
     clock_mode_t clock_mode = INVALID_CLOCK_MODE; // host speed; unset → platform default
     int display_monitor = DISPLAY_MONITOR_UNSET;  // unset → NTSC, or RGB on IIgs
-    // per-card-type properties of the card in each slot; see DeviceInfo_t::properties
+    // extra [[cards]] keys and values for each slot (DeviceInfo_t::properties)
     std::map<std::string, std::string> card_properties[NUM_SLOTS];
 };
 

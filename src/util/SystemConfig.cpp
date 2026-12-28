@@ -238,7 +238,7 @@ bool slot_allows_device(int slot, const DeviceInfo_t* device) {
     return (device->slots_allowed & (1u << slot)) != 0;
 }
 
-// The card that a device is a model of, or the device itself.
+// Same ID for all models of a card (DeviceInfo_t::model_of).
 device_id card_of(device_id id) {
     const DeviceInfo_t* device = get_device_info(id);
     return device != nullptr && device->model_of != DEVICE_ID_NONE ? device->model_of : id;
@@ -247,7 +247,7 @@ device_id card_of(device_id id) {
 bool validate_cards(const SystemConfig_t& config, PlatformId_t platform,
                     const std::vector<card_extra_t>* card_extras,
                     std::vector<std::string>* warnings, std::string& error_out) {
-    // The first device of each card. Two models of one card are the same card.
+    // First installed model of each card, keyed by card_of().
     std::unordered_map<device_id, device_id> cards_used;
     const PlatformFlags_t flag = platform_flag(platform);
 
