@@ -18,7 +18,8 @@ public:
     inline Scan_t pull() noexcept { uint32_t r = read_pos; Scan_t scan = buffer[r]; read_pos = (r + 1) & BUFFER_MASK; return scan;};
     inline Scan_t peek() const noexcept { return buffer[read_pos];};
     inline uint32_t get_count() const noexcept { return (write_pos - read_pos) & BUFFER_MASK; };
-    // Three quarters: more than one frame of each machine, also in PAL.
+    // Three quarters full is more than the longest frame (PAL, 312 lines of 65
+    // cycles), so a buffer emptied every frame never gets here.
     inline bool nearly_full() const noexcept { return get_count() >= BUFFER_SIZE / 4 * 3; };
     inline void clear() noexcept { write_pos = 0; read_pos = 0; };
     inline Scan_t get(uint32_t index) const noexcept { return buffer[(read_pos + index) & BUFFER_MASK]; };

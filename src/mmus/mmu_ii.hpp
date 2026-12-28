@@ -28,8 +28,6 @@ class MMU_II : public MMU {
         page_table_entry_t slot_rom_ptable[15]; // handle C1-CF
 
         virtual void power_on_randomize(uint8_t *ram, int ram_size);
-
-        void repeat_bus_cycle() override;
         
     public:
         bool f_intcxrom = false;
@@ -40,8 +38,8 @@ class MMU_II : public MMU {
         uint8_t read(uint32_t address) override;
         void write(uint32_t address, uint8_t value) override;
         ReadRange get_read_range(uint32_t address) override {
-            // A slot card's observer sees each bus cycle, so no read may
-            // bypass read().
+            // A slot card observer sees every bus cycle, so no read may bypass
+            // read().
             if (!bus_observers.empty()) return {};
             const uint32_t page = (address >> 8) & 0xFFu;
             if ((page & 0xF0u) == 0xC0u) return {};

@@ -268,7 +268,8 @@ void VideoScannerII::queue_mode_change(vs_mode_switch_t sw, uint8_t value)
         return;
     }
 
-    // The same access again does not delay a change that is on its way.
+    // While a slot card holds an access, the soft switch is hit again every
+    // cycle. Don't restart the delay of a change that is already queued.
     for (uint8_t i = 0; i < mode_q_count; i++) {
         const mode_change_t &pending = mode_q[(mode_q_head + i) & (MODE_Q_SIZE - 1)];
         if (pending.sw == sw && pending.value == value) return;

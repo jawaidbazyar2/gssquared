@@ -206,7 +206,8 @@ std::optional<StopHit> BreakpointTable::check_pre(cpu_state *cpu) {
     if (clock_ && clock_->get_video_scanner()) {
         raster_before_ = clock_->get_video_scanner()->get_scan_cycle();
     }
-    // While a card has the bus, the CPU does not run.
+    // No instructions run while a slot card has the bus (/DMA), so only raster
+    // breakpoints can match.
     cpu_runs_ = !cpu->mmu->dma_asserted();
     if (!cpu_runs_) return std::nullopt;
     uint32_t fullpc = cpu->full_pc;
