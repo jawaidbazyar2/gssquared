@@ -212,10 +212,10 @@ static void gs2_web_lock_raf() {
     emscripten_set_main_loop_timing(EM_TIMING_RAF, 1);
 }
 
-// Host time the next guest frame is due; zero starts a new schedule. The
-// browser calls back at its display rate, and run_one_frame() starts a frame
-// on the first callback at or after this time. No code waits in a loop: that
-// would hold the browser's main thread, which also runs its input and audio.
+// Host time when the next guest frame is due; zero starts a new schedule. At its
+// display rate the browser calls run_one_frame(), which starts a frame on the
+// first call at or after this time. No code waits in a loop: that would hold
+// the browser's main thread, which also runs its input and audio.
 static uint64_t gs2_web_target_start_ns = 0;
 #endif
 
@@ -252,8 +252,8 @@ void frame_sleep(computer_t *computer, uint64_t last_cycle_time, uint64_t ns_per
 
 #if defined(__EMSCRIPTEN__)
     // A frame can start up to one browser callback late, so it can also end
-    // after wakeup_time while the schedule holds. Restart the schedule only
-    // when it ends a whole frame late.
+    // after wakeup_time while the schedule holds. Restart the schedule only if
+    // a frame ends a whole frame time late.
     computer->frame_slipped = SDL_GetTicksNS() > wakeup_time + ns_per_frame;
     if (computer->frame_slipped) computer->clock_slip++;
     gs2_web_target_start_ns = computer->frame_slipped ? 0 : wakeup_time;
@@ -429,7 +429,7 @@ bool run_one_frame(computer_t *computer) {
 
         uint64_t work_start_ns = computer->last_cycle_time;
 #if defined(__EMSCRIPTEN__)
-        // The callback comes some time after the frame is due. Do not count
+        // This callback comes some time after the frame is due. Do not count
         // that delay as work, or Ludicrous speed picks a slower CPU.
         work_start_ns = SDL_GetTicksNS();
         if (work_start_ns < gs2_web_target_start_ns) return true;
