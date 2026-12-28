@@ -1,0 +1,16 @@
+{
+  "id": "slotbustest",
+  "suite": "mmu",
+  "tags": [
+    "native",
+    "mmu",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "slotbustest": {"description": "Slot cards on the slot bus", "source": "CTest slotbustest", "expected": true}
+  }
+}

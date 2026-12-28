@@ -9,8 +9,7 @@
  *   firmware reads the output bit through Oak. The application loads and saves
  *   the word array separately from the serial protocol.
  *
- *   OTI087 owns this chip. Pin operations run on the card execution thread;
- *   host persistence waits for that thread before copying contents. drive()
+ *   OTI087 owns this chip. drive()
  *   accepts electrical levels and absolute emulated seconds; output() returns
  *   the current data/ready level. A rising clock shifts one command or data bit.
  *   Source: Oak OTI-087 databook pp. 23, 41 describes the EEPROM connection;

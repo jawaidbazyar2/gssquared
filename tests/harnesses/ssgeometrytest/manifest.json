@@ -1,0 +1,16 @@
+{
+  "id": "ssgeometrytest",
+  "suite": "video",
+  "tags": [
+    "native",
+    "video",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "ssgeometrytest": {"description": "Second Sight picture geometry", "source": "CTest ssgeometrytest", "expected": true}
+  }
+}

@@ -206,6 +206,9 @@ std::optional<StopHit> BreakpointTable::check_pre(cpu_state *cpu) {
     if (clock_ && clock_->get_video_scanner()) {
         raster_before_ = clock_->get_video_scanner()->get_scan_cycle();
     }
+    // While a card has the bus, the CPU does not run.
+    cpu_runs_ = !cpu->mmu->dma_asserted();
+    if (!cpu_runs_) return std::nullopt;
     uint32_t fullpc = cpu->full_pc;
     if (suppress_exec_active_) {
         if (fullpc != suppress_exec_pc_) {
@@ -287,6 +290,10 @@ std::optional<StopHit> BreakpointTable::check_post(cpu_state *cpu, const system_
             auto hit = maybe_hit(e, STOP_BP_RASTER, fullpc, raster_position(target / 65, h),
                                  BP_ACCESS_NONE, raster_position(after / 65, after % 65));
             if (hit) return hit;
+            continue;
+        }
+        if (!cpu_runs_) {
+            ++i;
             continue;
         }
         if (e.kind == BP_KIND_DATA) {

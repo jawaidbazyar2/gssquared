@@ -138,6 +138,7 @@ public:
     CharRom *char_rom = nullptr;
 
     bool step_scanner = false;
+    bool scanner_dimming = true;
     bool scanner_texture_current = false;
     bool scanner_partial = false; // Finish a stepped raster before changing generators.
     // Lazily allocated for debugger repaints, independent of the live raster.

@@ -11,9 +11,7 @@
  *   is the Brooktree Bt481 palette memory and digital-to-analog converter;
  *   the model returns RGB (red, green, blue) colors rather than voltages.
  *
- *   SSCard owns OTI087. Its execution thread changes registers and advances
- *   time. The main thread reads it while card execution is stopped, either
- *   after synchronization or after claiming a completed scan for presentation.
+ *   SSCard owns OTI087: it changes registers and advances time.
  *   A latch retains a value for later use; register writes can prepare a new
  *   screen address before the display latches it. An event is a scheduled
  *   change such as the start of vertical blanking. Time is in emulated seconds;
@@ -33,13 +31,11 @@
 #include <cstdint>
 #include <functional>
 #include <vector>
+#include "display/CardMonitorRaster.hpp"
 #include "bt481.hpp"
 #include "ss_eeprom.hpp"
 
-struct video_system_t;
-struct SDL_Texture;
-
-// Pixel rectangle passed by value on the rendering thread. Inclusive edges
+// Pixel rectangle passed by value. Inclusive edges
 // match the CRTC last-pixel/last-line convention; inverted bounds are empty.
 struct ss_video_rect_t {
     int left, right, top, bottom;
@@ -57,7 +53,7 @@ struct ss_video_rect_t {
     }
 };
 
-// Borrowed host surface used only by the rendering thread; pitch counts
+// Borrowed host surface; pitch counts
 // uint32_t pixels between rows, not bytes. The caller owns the allocation.
 struct ss_video_buffer_t {
     uint32_t *pixels;
@@ -76,21 +72,20 @@ struct ss_video_buffer_t {
     }
 };
 
-// Geometry/timing owned by OTI087 and borrowed by synchronized presentation.
+// Geometry/timing owned by OTI087 and borrowed by presentation.
 // Totals include blanking; periods use integer attosecond rounding.
 struct ss_video_timing_t {
     int width = 640, height = 480, total_width = 800, total_height = 525;
     uint32_t pixel_clock = 25175000;
     unsigned pixel_divisor = 1;
-    // CRTC (cathode-ray tube controller) character counts before conversion to
-    // integer texture pixels. Their ratio is active line time / total line time:
-    // character dots, clock selection and dividers cancel. Keep the counts so
-    // three-byte RAMDAC pixels do not round the monitor's horizontal geometry.
-    unsigned display_characters = 80, line_characters = 100;
-    // Retain diagnostic clock inputs with the accepted raster, not partially
-    // programmed registers. Vertical counts above always include both fields.
+    // CRTC (cathode-ray tube controller) character count of a line before
+    // conversion to integer texture pixels, so that three-byte RAMDAC pixels do
+    // not round the monitor's horizontal geometry.
+    unsigned line_characters = 100;
+    // The clock inputs of the accepted raster, not of partially programmed
+    // registers. Vertical counts above always include both fields.
     uint32_t oscillator_clock = 25175000;
-    bool interlaced = false, sequencer_half_clock = false, board_half_clock = false;
+    bool interlaced = false, board_half_clock = false;
     // Round the pixel period to whole attoseconds before multiplying by the
     // raster totals, consistently with the other video timing calculations.
     uint64_t frame_units() const {
@@ -108,26 +103,19 @@ struct ss_video_timing_t {
 };
 
 enum class ss_video_mode_t { Text, Planar, VGA256, Packed, CGA };
-// Caller-owned copy of mode, geometry and palette; safe to retain after the
-// synchronized read because it contains no pointers into the card.
+// Caller-owned copy of mode, geometry and palette; safe to retain
+// because it contains no pointers into the card.
 struct ss_video_frame_t {
     ss_video_mode_t mode;
     int width, height;
     unsigned pitch, start, depth; // packed: byte units; legacy: VGA offset/address units
     uint8_t palette[256][3];
 };
-// Value returned to SSCard on the execution thread: one byte plus wait
-// periods measured at 18 MHz. SSCard converts the delay to its current clock.
-struct ss_video_access_t {
-    uint8_t data;
-    unsigned waits;
-};
 
 // Owns VGA registers, one MiB of VRAM, the Bt481 and the serial EEPROM;
 // the board supplies absolute time before accessing these devices.
 class OTI087 {
 public:
-    static constexpr int MAX_FRAME_DIMENSION = 4096;
     static constexpr uint32_t VRAM_SIZE = 0x100000;
     // Allocate one MiB of VRAM and initialize deterministic power-up state.
     OTI087();
@@ -147,14 +135,14 @@ public:
     uint64_t frame_number() const { return frames; }
     // Positive seconds until the next occurrence of output position (x,y).
     double time_until_pos(int y, int x = 0) const;
-    // Borrow geometry/timing; synchronize card execution before host inspection.
+    // Borrow geometry/timing.
     const ss_video_timing_t &display_timing() const { return timing; }
     unsigned odd_field_sync_phase() const;
     // Copy active mode, addressing units and resolved palette for inspection.
     ss_video_frame_t display_state() const;
 
-    // Read the 16-bit port; effects=false peeks without consuming register state.
-    uint8_t io_r(uint32_t port, bool effects = true);
+    // Read the 16-bit port with its side effects on the register state.
+    uint8_t io_r(uint32_t port);
     // Whether this enabled chip drives the specified port read.
     bool io_read_selected(uint16_t port) const;
     // Whether this board-supplied physical byte address selects video memory.
@@ -164,22 +152,12 @@ public:
     }
     // Write data to an indexed VGA/Oak port, applying its register side effects.
     void io_w(uint32_t port, uint8_t data);
-    // Read a byte and report wait periods in units of a fixed 18 MHz clock.
-    ss_video_access_t memory_read(uint32_t address);
-    // Store data and return wait periods in units of a fixed 18 MHz clock.
-    unsigned memory_write(uint32_t address, uint8_t data);
     // Decoded memory read with latch effects; unselected addresses return $FF.
-    uint8_t bus_memory_r(uint32_t address);
+    uint8_t memory_r(uint32_t address);
     // Decoded memory write with plane/mask effects; unselected addresses do nothing.
-    void bus_memory_w(uint32_t address, uint8_t data);
-    // Convenience read using an already translated Oak address.
-    uint8_t memory_r(uint32_t address) { return bus_memory_r(address); }
-    // Convenience write using an already translated Oak address.
-    void memory_w(uint32_t address, uint8_t data) { bus_memory_w(address, data); }
-    // Read through the board window; half chooses its upper 512 KiB.
-    uint8_t memory_r(uint32_t address, bool half) { return bus_memory_r(card_address(address, half)); }
-    // Write through the board window with the same half-select translation.
-    void memory_w(uint32_t address, bool half, uint8_t data) { bus_memory_w(card_address(address, half), data); }
+    void memory_w(uint32_t address, uint8_t data);
+    // The byte that memory_r returns, for the debugger: the latches keep their values.
+    uint8_t peek_memory(uint32_t address);
     // Raw display-byte inspection, bypassing CPU aperture and latch effects.
     uint8_t mem_linear_r(uint32_t address) const { return linear_byte(address); }
     // Raw display-byte store, bypassing CPU aperture and latch effects.
@@ -191,24 +169,21 @@ public:
         recompute_params();
     }
     // Cable sense: nonzero=AppleColor RGB, zero=VGA; read by mode-setting firmware.
-    void monitor_type_w(int applecolor) { monitor_override = !applecolor; }
+    void monitor_type_w(int applecolor) { vga_cable = !applecolor; }
     // Selected pixel oscillator frequency in Hz (Oak OTI-068 frequency table p. 7).
     uint32_t vclk_hz() const;
     // Read the write cache enable, extended $22 bit 3 (databook p. 42).
     bool write_cache_enabled() const { return ext[0x22] & 8; }
-    // An optional longer access delay also holds IOCHRDY for that duration.
-    void set_access_wait(double seconds) { access_delay = std::max(seconds, 0.0); }
-    // The Oak's command-width floor in seconds: two read and three write waits
-    // at 18 MHz (OTI-087 p47). SSCard::extra_wait charges the board's longer count.
-    double access_wait(bool write = false) const {
-        return std::max(access_delay, double(write ? 3 : 2) / 18000000);
-    }
     // Whether the enabled vertical interrupt latch requests service.
     bool cint_r() const { return crtc.irq_latch && !crtc.irq_disable; }
     // Electrical vertical-sync output after Oak polarity/test controls.
     int vsync_r();
     // Horizontal sync, including CRTC skew and Miscellaneous Output polarity.
     int hsync_r() const;
+    // Polarities of the sync pulses at the pins; see vsync_r for the toggle in
+    // extended $03 bit 5.
+    bool hsync_negative() const { return miscellaneous_output & 0x40; }
+    bool vsync_negative() const { return ((miscellaneous_output >> 7) ^ (ext[3] >> 5)) & 1; }
     // Characters or lines of a CRTC retrace pulse. It starts where the counter
     // equals start and ends where the low bits (mask) of the counter equal
     // end; the counter wraps at total first (IBM VGA/XGA TRM pp. 2-60, 2-71).
@@ -224,15 +199,12 @@ public:
     void bind_system_data(const uint8_t &data) { system_data = &data; }
     // Electrical output is CINTn; true here means asserted (low at the pin).
     std::function<void(bool)> cint_callback;
-    std::function<void(bool)> ready_callback;
-    std::function<void(bool, bool, bool)> eeprom_callback; // DI, CS, SK observation
-    // Borrow the palette/converter owned by this chip; caller must synchronize.
+    // Borrow the palette/converter owned by this chip.
     Bt481 &dac() { return ramdac; }
-    // Passive inspection borrows chip state only after the card is synchronized.
     const Bt481 &dac() const { return ramdac; }
     // Resolve the eight-bit overscan (border) palette index through the Bt481.
     VideoColor border_color() const { return ramdac.pixel_select(attribute.data[0x11]); }
-    // Borrow persistent configuration memory for main-thread load/save.
+    // Borrow persistent configuration memory for load/save.
     SerialEEPROM93C46 &serial_eeprom() { return eeprom; }
 
     // Native ARGB output. Rendering is deferred to frame end. A start-address
@@ -241,9 +213,18 @@ public:
     void render(ss_video_buffer_t surface, ss_video_rect_t clip);
     // Draw all rows with the display-address changes recorded for this frame.
     void render_frame(ss_video_buffer_t surface);
-    // Copy changed rows to caller-owned SDL texture; true means upload succeeded.
-    // An optional monitor scan receives completed pixels, never chip state.
-    bool upload_frame(SDL_Texture *texture, bool full = false, class SecondSightCrt *crt = nullptr);
+    // The completed picture of the present raster, timing.width x timing.height
+    // opaque pixels: the rows that changed since frame_taken(), bottom < top for
+    // none, and the border color before each write of this frame if it varies.
+    // The pointers stay good until the next call.
+    struct frame_t {
+        const uint32_t *pixels;
+        int top, bottom;
+        const std::vector<CardMonitorRaster::BorderChange> *border_changes;
+    };
+    frame_t completed_frame();
+    // The monitor has the changed rows. Without this they stay pending.
+    void frame_taken() { present_top = 0; present_bottom = -1; }
     // Read-only interlace flag for host field presentation (Oak $14 bit 7).
     bool display_interlaced() const { return get_interlace_mode(); }
 
@@ -310,7 +291,6 @@ private:
         uint8_t irq_clear;
         uint8_t irq_disable;
         uint8_t irq_latch;
-        uint8_t no_wrap;
     } crtc;
 
     // Graphics controller: read latches and CPU write/compare/mask settings.
@@ -340,7 +320,6 @@ private:
     struct attribute_t {
         uint8_t index, data[0x15];
         int state;
-        uint8_t prot_bit;
         uint8_t pel_shift;
     } attribute;
 
@@ -354,25 +333,25 @@ private:
     uint8_t test_data = 0xff;
     bool packed_scanout = false;
     bool rendering_snapshot = false;
-    bool output_divider = false, side_effects = true;
-    int monitor_override = -1;
+    bool output_divider = false, vga_cable = true;
     Bt481 ramdac;
     SerialEEPROM93C46 eeprom;
     ss_video_timing_t timing;
+    // The periods of timing, for the beam position. Each takes two 64-bit divisions.
+    double line_time = timing.line_period(), pixel_time = timing.pixel_period();
     double now = 0, blank_origin = 0, next_frame = 0, next_blank = 0, next_line_zero = 0, next_latch = 0;
     double next_interrupt = 0, next_raster = 0;
-    double ready_until = 0, access_delay = 0;
     uint64_t frames = 0;
     // Display address from a latch edge at this raster line. Owned by
-    // OTI087; execution records it, synchronized rendering consumes it.
+    // OTI087; execution records it, rendering consumes it.
     struct start_change_t {
         int line;
         uint32_t address;
     };
     std::vector<start_change_t> starts;
     // Display controls saved before a visible register write. OTI087 owns the
-    // copies; execution records them and the main thread replays them while
-    // the card is stopped. Video memory and clock deadlines are not copied.
+    // copies; execution records them and rendering replays them. Video memory
+    // and clock deadlines are not copied.
     struct display_registers_t {
         sequencer_t sequencer;
         crtc_t crtc;
@@ -428,6 +407,8 @@ private:
                                 unsigned load_shift) const;
     // Return log2 of the modeled group loaded for serial pixel output.
     unsigned serializer_load_shift() const;
+    // Return log2 of the character clocks for each count of the memory address.
+    unsigned serializer_count_shift() const { return crtc.div4 ? 2 : crtc.div2 ? 1 : 0; }
     // Cache DAC and attribute colors once per register span.
     void prepare_render_colors();
     // Return leftward pixel displacement; split permits the line-compare reset.
@@ -448,7 +429,7 @@ private:
     }
     void vertical_interrupt();
     // Raster deadlines change only at a raster edge or a timing-register
-    // write. CPU accesses need only their cached minimum, plus READY/EEPROM.
+    // write. CPU accesses need only their cached minimum, plus the EEPROM.
     void update_raster_deadline();
     std::vector<uint32_t> frame_pixels;
     // Derived display data only. Compare source bytes and DAC output before
@@ -465,12 +446,10 @@ private:
     uint8_t packed_command = 0;
     bool packed_valid = false, packed_asleep = false;
     int present_top = 0, present_bottom = -1;
-    int present_width = 0, present_height = 0;
+    std::vector<CardMonitorRaster::BorderChange> border_changes;
 
     // Return whether Oak setup/enable bits permit VGA register and memory access (databook pp. 29-30).
     bool enabled() const;
-    // Decode port and return its register byte; side_effects controls destructive reads.
-    uint8_t io_read_impl(uint32_t port);
     // Decode programmed counters/clocks into raster geometry and event times
     // (Oak pp. 39-40; IBM VGA/XGA Technical Reference, CRTC registers).
     void recompute_params();
@@ -478,8 +457,6 @@ private:
     void schedule_display_latch();
     // Copy the programmed start address into the active value and record the affected raster row.
     void display_latch();
-    // Lower readiness for the modelled memory delay; write selects read or write latency.
-    void access_begin(bool write);
     // Drive serial EEPROM data/select/clock from extended $18 and report the pin levels (Oak p. 41).
     void eeprom_update();
     // Return oscillator-select bits after board wiring and extended-register decoding (Oak pp. 40-41).
@@ -496,15 +473,11 @@ private:
     bool vertical_retrace();
     // Miscellaneous Output bit 0 chooses monochrome $3B0 or color $3D0 ports.
     uint16_t get_crtc_port() const { return miscellaneous_output & 1 ? 0x3d0 : 0x3b0; }
-    // Share the extended decoder; const Video removes I/O effects at compile
-    // time, while mutable Video retains the original port behavior and cost.
-    template<class Video> static uint8_t extended_read_impl(Video &video, unsigned offset);
-    // Read the Oak register selected by index; status/EEPROM bits reflect live pins (Oak pp. 31-46).
+    // Read the Oak register selected by index, with the EEPROM pins as they are
+    // now and the wide-latch byte-index increment (Oak pp. 31-46).
     uint8_t extended_r();
     // Write data to the selected Oak register with its mask and side effects (Oak pp. 31-46).
     void extended_w(uint8_t data);
-    // Forward register-select pins to the Bt481, honoring debugger peek mode.
-    uint8_t dac_r(uint8_t rs) { return ramdac.vga_r(rs, side_effects); }
     // Forward a VGA DAC write and invalidate cached colors used by scanout.
     void dac_w(uint8_t rs, uint8_t data) {
         if (ramdac.display_write(rs))
@@ -532,10 +505,6 @@ private:
     // Oak $21 bits 3:2 = 01 selects packed pixels (databook p. 42).
     bool packed() const { return (ext[0x21] & 12) == 4; }
     bool scan_test() const { return (ext[3] & 0x87) == 0x85; }
-    // Combine the board half-select with the Z180 VGA aperture address.
-    uint32_t card_address(uint32_t address, bool half) const {
-        return (address & 0x7ffff) | (half ? 0x80000 : 0);
-    }
     // Test whether address selects the configured aperture. On true, write
     // the translated offset; write selects read versus write bank (Oak pp. 42-46).
     bool decode_memory(uint32_t address, bool write, uint32_t &offset) const;
@@ -606,7 +575,7 @@ private:
     // Resolve attribute palette entry index through VGA color selection and the Bt481.
     VideoColor attribute_color(uint8_t index) const;
 public:
-    // Borrow stored Oak OTI-087X register groups on the synchronized thread.
+    // Borrow stored Oak OTI-087X register groups.
     // Inspection must not select an index, reset the attribute flip-flop or
     // consume RAMDAC data (Oak databook pp. 29-46; IBM VGA register definitions).
     // Share indexed register decoding with the port path; inspection must not
@@ -615,9 +584,6 @@ public:
     uint8_t sequencer_read(uint8_t offset) const { return sequencer.data[offset]; }
     uint8_t gc_read(unsigned offset) const;
     uint8_t attribute_read(unsigned offset) const;
-    // The optional backing view retains raw storage for snapshots; the port
-    // view includes aliases and pin values without their I/O side effects.
-    uint8_t extended_read(unsigned offset, bool backing = false) const;
     const auto &crtc_state() const { return crtc; }
     // Blanking at the output. The vertical start register holds the line where
     // blanking begins, minus 1 (IBM VGA/XGA TRM p. 2-73); blanking ends with
@@ -636,8 +602,6 @@ public:
         unsigned const n = (crtc.vert_blank_end - crtc.vert_blank_start) & 255;
         return n ? n : 256;
     }
-    const auto &sequencer_state() const { return sequencer; }
-    uint8_t misc_output() const { return miscellaneous_output; }
     // Cable sense: true when a VGA monitor is attached.
-    bool vga_monitor() const { return (monitor_override < 0 ? 1 : monitor_override) & 1; }
+    bool vga_monitor() const { return vga_cable; }
 };

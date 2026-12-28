@@ -1,6 +1,6 @@
-// Second Sight VGA LCD panel scaler (src/devices/secondsight/ss_lcd_gpu.hpp).
+// VGA LCD panel scaler (src/display/LcdGpu.hpp).
 // Each shown pixel is the sum of its column taps times its row taps over the
-// monitor's samples, the same integer taps as ss_lcd::Panel on the CPU.
+// monitor's samples, the same integer taps as card_monitor::lcd::Panel on the CPU.
 //
 // u_source rows 0 to tables.x - 1 hold the samples (bytes B, G, R, A of each
 // XRGB pixel, so .bgr is the color). Row tables.x + k holds tap k of each

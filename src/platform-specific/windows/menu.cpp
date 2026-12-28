@@ -78,6 +78,22 @@ static std::wstring toWide(const std::string &utf8)
     return out;
 }
 
+// ── Card Monitor submenu (rebuilt dynamically on each open) ───────────────────
+
+static void rebuildCardMonitorMenu()
+{
+    while (GetMenuItemCount(g_cardMonitorMenu) > 0)
+        DeleteMenu(g_cardMonitorMenu, 0, MF_BYPOSITION);
+
+    MenuInterface *mi = getMenuInterface();
+    const auto views = mi->getCardMonitorViews();
+    const int current = mi->getCardMonitorView();
+    for (int i = 0; i < static_cast<int>(views.size()); ++i) {
+        AppendMenuW(g_cardMonitorMenu, MF_STRING | (i == current ? MF_CHECKED : MF_UNCHECKED),
+                    static_cast<UINT>(MENU_DISPLAY_CARD_MONITOR + i), toWide(views[i]).c_str());
+    }
+}
+
 // ── Drive submenu (rebuilt dynamically on each open) ──────────────────────────
 
 static void rebuildDrivesMenu()
@@ -354,15 +370,7 @@ static void updatePopupState(HMENU popup)
 
     // ── Card Monitor ────────────────────────────────────────────────────────
     if (popup == g_cardMonitorMenu) {
-        bool separate = mi->getCardMonitorSeparate();
-        bool has_card = mi->hasCardOutput();
-        int n = GetMenuItemCount(g_cardMonitorMenu);
-        for (int i = 0; i < n; ++i) {
-            UINT id = getItemId(g_cardMonitorMenu, i);
-            setItemCheck(g_cardMonitorMenu, i,
-                         (id == static_cast<UINT>(MENU_DISPLAY_CARD_MONITOR_SEPARATE)) == separate);
-            setItemEnable(g_cardMonitorMenu, i, running && has_card);
-        }
+        rebuildCardMonitorMenu();
         return;
     }
 
@@ -546,8 +554,6 @@ static void dispatchCommand(UINT id)
     case MENU_DISPLAY_ADJUST_PICTURE: mi->toggleAdjustPicture(); return;
     case MENU_HUD_STATS:          mi->toggleHudStats();    return;
     case MENU_HUD_DRIVES:         mi->toggleHudDrives();   return;
-    case MENU_DISPLAY_CARD_MONITOR_PRIMARY:  mi->setCardMonitorSeparate(false); return;
-    case MENU_DISPLAY_CARD_MONITOR_SEPARATE: mi->setCardMonitorSeparate(true);  return;
     case MENU_DISPLAY_SS_TEXT:    mi->toggleSsTextMode();  return;
     case MENU_DISPLAY_CRT_SHADER: mi->toggleCrtShader();   return;
     case MENU_DISPLAY_PERSISTENCE:  mi->toggleMonoPersistence(); return;
@@ -618,6 +624,8 @@ static void dispatchCommand(UINT id)
             size_t idx = static_cast<size_t>(id - MENU_DISK_TOGGLE);
             if (idx < g_driveKeys.size())
                 mi->diskToggle(g_driveKeys[idx]);
+        } else if (id >= static_cast<UINT>(MENU_DISPLAY_CARD_MONITOR)) {
+            mi->setCardMonitorView(static_cast<int>(id) - MENU_DISPLAY_CARD_MONITOR);
         }
         return;
     }
@@ -828,8 +836,6 @@ static void setupMenus()
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_FULLSCREEN, L"Full Screen");
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_ADJUST_PICTURE, L"Adjust Picture...");
     g_cardMonitorMenu = CreatePopupMenu();
-    AppendMenuW(g_cardMonitorMenu, MF_STRING, MENU_DISPLAY_CARD_MONITOR_PRIMARY,  L"Primary");
-    AppendMenuW(g_cardMonitorMenu, MF_STRING, MENU_DISPLAY_CARD_MONITOR_SEPARATE, L"Separate");
     AppendMenuW(g_displayPopup, MF_STRING | MF_POPUP,
                 reinterpret_cast<UINT_PTR>(g_cardMonitorMenu), L"Card Monitor");
     AppendMenuW(g_displayPopup, MF_STRING, MENU_DISPLAY_SS_TEXT, L"Second Sight Text");

@@ -445,22 +445,14 @@ target_link_libraries(gs2_devices_scc8530 PUBLIC gs2_serial_devices)
 add_library(gs2_devices_ssc src/devices/ssc/ssc.cpp)
 target_link_libraries(gs2_devices_ssc PUBLIC gs2_serial_devices)
 
-# Keep Second Sight's processor/peripherals separate from SDL presentation so
-# the card's command-line timing checks can link only the required components.
-add_library(gs2_devices_secondsight_z180
-    src/devices/secondsight/z180/Z180.cpp
-    src/devices/secondsight/z180/Z180ASCI.cpp
-    src/devices/secondsight/z180/Z180CSIO.cpp
-)
-
 add_library(gs2_devices_secondsight
     src/devices/secondsight/secondsight.cpp
     # Second Sight firmware execution, board wiring, video chips and monitor.
     src/devices/secondsight/ss_card.cpp
     src/devices/secondsight/ss_z180.cpp
+    src/devices/secondsight/ss_debug.cpp
     src/devices/secondsight/ss_settings.cpp
     src/devices/secondsight/ss_display.cpp
-    src/devices/secondsight/ss_lcd_gpu.cpp
     src/devices/secondsight/oti087.cpp
     src/devices/secondsight/oti087_memory.cpp
     src/devices/secondsight/oti087_registers.cpp
@@ -481,9 +473,7 @@ add_library(gs2_devices_secondsight
     src/devices/secondsight/vga_render_text_8x8.cpp
     src/devices/secondsight/vga_render_text_8x8_present.cpp
 )
-# Second Sight board callbacks execute the separate Z180 processor library.
-# Its monitor draws its own messages with the application's text renderer.
-target_link_libraries(gs2_devices_secondsight PRIVATE ${GS2_SDL3_IMAGE} ${GS2_SDL3_TTF} gs2_displaypp gs2_paths gs2_devices_secondsight_z180)
+target_link_libraries(gs2_devices_secondsight PUBLIC gs2_cpu_z180 gs2_card_monitor PRIVATE ${GS2_SDL3_IMAGE} gs2_displaypp gs2_paths)
 
 add_library(gs2_devices_voc src/devices/voc/voc.cpp)
 target_link_libraries(gs2_devices_voc PRIVATE gs2_displaypp)
@@ -494,7 +484,7 @@ add_library(gs2_devices_cassette     src/devices/cassette/cassette.cpp )
 
 add_library(gs2_devices_vidhd     src/devices/vidhd/vidhd.cpp )
 
-add_library(gs2_devices_adb     src/devices/adb/keygloo.cpp )
+add_library(gs2_devices_adb     src/devices/adb/keygloo.cpp src/devices/adb/ADB_Bus.cpp src/cpus/m740/M5074x.cpp)
 
 # Host FST (GSPlus / Kelvin Sherlock) — Unix/macOS/Windows; stub on Emscripten
 set(GS2_HOSTFST_SOURCES
@@ -579,6 +569,10 @@ add_library(gs2_cpu src/cpu.cpp )
 
 add_library(gs2_cpu_new src/cpus/cpu_implementations.cpp src/cpus/cpu_6502.cpp src/cpus/cpu_65c02.cpp src/cpus/cpu_65816.cpp)
 
+# The Z80 and Z180 processors of slot cards.
+add_library(gs2_cpu_z180 src/cpus/z180/Z180.cpp src/cpus/z180/Z180ASCI.cpp src/cpus/z180/Z180CSIO.cpp
+    src/cpus/z180/Z180Disassembler.cpp)
+
 add_library(gs2_computer src/computer.cpp )
 
 add_library(gs2_event_dispatcher src/util/EventDispatcher.cpp )
@@ -644,6 +638,13 @@ add_library(gs2_ntsc
     src/display/GsRgbGpu.cpp
     src/display/PhosphorPersist.cpp
 )
+
+# The monitors that slot cards can have on their video output.
+add_library(gs2_card_monitor
+    src/display/CardMonitor.cpp
+    src/display/LcdGpu.cpp
+)
+target_link_libraries(gs2_card_monitor PUBLIC gs2_ntsc gs2_util ${GS2_SDL3_IMAGE} ${GS2_SDL3_TTF})
 
 target_link_libraries(gs2_displaypp PUBLIC gs2_ntsc gs2_paths)
 

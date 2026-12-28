@@ -28,17 +28,19 @@ slot = 3
 card = "second_sight_z180"
 ```
 
-Use `card = "second_sight"` for the simulated card. Monitor and screen choices belong to the Display menu and app settings.
+Use `card = "second_sight"` for the simulated card.
+
+Second Sight (with Z180) keeps its options in this entry: `firmware`, `lattice_chip`, `int0_pullup` and `monitor`. The menus below set them, and each machine has its own. The entry also has the card's EEPROM. The included firmware does not use it, but programs for the card can. See [SystemConfigTOML.md](SystemConfigTOML.md#second_sight_z180) for the values.
 
 ## Display choices for Second Sight with Z180
 
 **Display → Second Sight → Monitor → AppleColor RGB** is the default. **VGA CRT** selects a VGA monitor, and **VGA LCD** puts a current LCD monitor on the same VGA cable (see [Displays](Displays.md)). The firmware uses this choice to select its supported modes; some VGA modes are unavailable on RGB. The ROM reads the monitor sense at each card mode change, so the choice takes effect then. **Machine → Restart** shows the change at once.
 
-**Display → Second Sight → View → IIgs monitor** (**IIe monitor** on a IIe) shows the Apple's own output in the main window. **Second Sight monitor** shows the card output there instead. **Both** (the default) keeps the Apple's output in the main window and opens a separate Second Sight window, the same as [**Display → Card Monitor → Separate**](Displays.md#two-monitors). In the browser, both pictures appear side by side. Full screen shows the selected view. **F11** cycles IIgs → Second Sight → both.
+[**Display → Card Monitor**](Displays.md#two-monitors) selects where the card's picture shows, as for each other card with a video output: **Off**, **Primary** or **Separate**. **F11** goes to the next choice. **Separate** is the default for a machine with this card, so the firmware's startup does not hide the Apple's screen.
 
-The two outputs are independent and keep running in all three views. The Apple's output uses its normal renderer and **Display → Monitor** choice. The Second Sight monitor uses only the card's VRAM and DAC. When its firmware mirrors the Apple's screen, it renders the card's captured copy.
+The two outputs are independent and keep running with each choice. The Apple's output uses its normal renderer and **Display → Monitor** choice. The Second Sight monitor uses only the card's VRAM and DAC. When its firmware mirrors the Apple's screen, it renders the card's captured copy.
 
-The **Second Sight** menu shows only when the machine has **Second Sight (with Z180)**. Monitor type and view are remembered in app settings. In the browser they last for the page session, like the other browser app settings. Closing the separate card window shows the card in the main window.
+The **Second Sight** menu shows only when the machine has **Second Sight (with Z180)**. The monitor type is saved in the machine's `.gs2` file.
 
 ## Display → Second Sight Text
 
@@ -50,8 +52,8 @@ The menu item is grayed out without the simulated card. The Z180 implementation 
 
 Choose **Settings → Second Sight → Firmware** and **Settings → Second Sight → Lattice chip**.
 The **Second Sight** menu shows only when the machine has **Second Sight (with Z180)**.
-The choices are saved in app settings. They take effect at the next power-on or
-**Machine → Restart**; Reset leaves the running card unchanged.
+The choices are saved in the machine's `.gs2` file. They take effect at the next
+power-on or **Machine → Restart**; Reset leaves the running card unchanged.
 
 | Firmware option | Included ROM |
 |---|---|
@@ -107,7 +109,9 @@ GSSquared offers the card on the **Apple IIe Enhanced** and **Apple IIe Enh+6581
 
 ## Debugging
 
-The debugger and the [debug protocol](DebugProtocol.md) read and write memory without Apple bus cycles, so the card does not see those accesses and a paused machine stays paused. A debugger read of `$C0B0`–`$C0BF` returns the card's output latch. The debugger's `ss-z180` panel shows the Z180 and capture state.
+The debugger and the [debug protocol](DebugProtocol.md) read and write memory without Apple bus cycles, so the card does not see those accesses and a paused machine stays paused. A debugger read of `$C0B0`–`$C0BF` returns the card's output latch. The debugger's `ss-z180`, `z180`, `oti087` and `bt481` panels show the board and its chips. They do not change the card.
+
+`dump` and `watch` show the card's memory: `"ssram"` is its 128 KB of RAM, `"ssvram"` its 1 MB of video RAM, and `"z180"` the 64 KB that the Z180 sees now. `list "z180" 0100` shows the Z180's instructions. The Z180 can be inside an instruction when the machine stops; the list then starts at its PC. See [Using the Debugger](UsingTheDebugger.md#card-memory).
 
 If a card timing check fails, the card stops and its monitor goes black. A message names the failed check, and the machine keeps running. The card stays stopped until the machine is started again.
 

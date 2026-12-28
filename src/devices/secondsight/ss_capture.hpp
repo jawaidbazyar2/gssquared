@@ -29,7 +29,7 @@
 #include <cstdint>
 #include "mmus/slot_bus.hpp"
 
-// One decode result, returned by value to SSCard on the card execution thread.
+// One decode result, returned by value to SSCard.
 struct ss_capture_result_t {
     bool copy = false;  // Copy this write into the card's Apple video-memory image.
     bool bank = false;  // Destination: false = main 64 KiB, true = auxiliary 64 KiB.
@@ -38,8 +38,7 @@ struct ss_capture_result_t {
     bool stall = false; // An older event must be acknowledged before this access.
 };
 
-// Owned by SSCard. Only the card execution thread mutates it; host inspection
-// must wait for the worker. No Apple RAM pointer is retained here.
+// Owned by SSCard. No Apple RAM pointer is retained here.
 class SSCapture {
 public:
     // BE8C selects the shipped equations; V2 selects the BBB1 revised equations.
@@ -62,7 +61,8 @@ public:
     bool ramwrt = false;
     bool store80 = false;
     bool pending = false;
-    // Bits 0-7 track writes to $2000-$9FFF in 4 KiB bands, including super-high-resolution (SHR) control/palette bytes.
+    // Bits 0-7 track writes to $2000-$9FFF in 4 KiB bands, including
+    // super-high-resolution (SHR) control/palette bytes.
     uint8_t bands = 0;
     // The band of a copy whose PH0-high window is open. The chip sets a band
     // flag as a level while CAPTURE and PH0 are high, so a $A4/$A5 read in
@@ -84,7 +84,7 @@ public:
     bool run = true, stall = false, event_latch = false;
     bool data_in_active = false, catch_active = false;
 
-    // Changes returned by value to SSCard on the card thread. copy starts
+    // Changes returned by value to SSCard. copy starts
     // a U17 copy controller grant; event counts a newly latched request;
     // interrupt tells SSCard to update the Z180 INT1 and DREQ1 input levels.
     struct Edge {
@@ -146,26 +146,47 @@ public:
             bank_held = false;
     }
 
+    // Whether transfer() can act on this access in any mode: a copy, an event, a
+    // read of the U3 Apple data-out latch or a remembered soft switch. Each
+    // other access changes only bank_held, which the next one sets again.
+    static bool uses(const slot_bus_transfer_t &t) {
+        const uint16_t a = t.address;
+        if ((a & 0xff00) != 0xc000)
+            return !t.read && ((a >= 0x0400 && a < 0x0c00) || (a >= 0x2000 && a < 0xa000));
+        switch (a & 0xff) {
+        case 0x00: case 0x01: case 0x04: case 0x05:
+        case 0x0c: case 0x0d: case 0x0e: case 0x0f:
+        case 0x22: case 0x29: case 0x2b: case 0x34:
+        case 0x7e: case 0x7f:
+            return !t.read;
+        case 0x50: case 0x51: case 0x52: case 0x53: case 0x54: case 0x55: case 0x56: case 0x57:
+        case 0x5e: case 0x5f: case 0x68:
+            return true;
+        default:
+            return (a & 0xf0) == 0xb0;
+        }
+    }
+
     // Decode t's address, read/write direction and bank pins. Return actions
     // for SSCard without consuming the pending event. This also updates the
     // chip's remembered soft switches; phase() sets the band bits. BE8C
     // preserves its bank-selection behavior and does not capture border-color
     // writes.
     ss_capture_result_t transfer(const slot_bus_transfer_t &t) {
-        // Retain the address-phase bank signal while /M2SEL is low. The
-        // transfer record supplies the value sampled before the data phase.
+        // The chip retains the address-phase bank signal while /M2SEL is low,
+        // which it is in each access that the bus observer gets. The transfer
+        // record supplies the value sampled before the data phase.
         // M2B0 later stops driving, so sampling it in the data phase would
         // lose auxiliary-bank writes (Apple IIgs Technical Note 68, Fig. 1).
-        bank_held = mode_d3 && t.m2b0 && (bank_held || !t.m2sel_n);
+        bank_held = mode_d3 && t.m2b0;
         const uint16_t a = t.address;
-        const bool valid = !mode_d3 || !t.m2sel_n;
-        const bool c0 = (a & 0xff00) == 0xc000 && valid;
+        const bool c0 = (a & 0xff00) == 0xc000;
         ss_capture_result_t result;
         // Text pages occupy $0400-$0BFF; high-resolution pages occupy
         // $2000-$5FFF. IIgs super-high-resolution (SHR) pixels, scan-line
         // controls and palettes extend the auxiliary-bank range to $9FFF.
         // These are bus address tests, not reads of the emulator's RAM.
-        result.copy = !t.read && !copy_inhibit && valid &&
+        result.copy = !t.read && !copy_inhibit &&
                       ((a >= 0x0400 && a < 0x0c00) || (a >= 0x2000 && a < 0x6000) ||
                        (a >= 0x2000 && a < 0xa000 && mode_d3 &&
                         (lattice_map == LatticeMap::V2 ? (bank_held || ramwrt) : (bank_held != ramwrt))));

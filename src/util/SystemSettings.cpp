@@ -126,7 +126,8 @@ bool SystemSettings::load() {
     joyport_select_ = 1; // center
     ss_text_mode_ = false;
     voc_input_.clear();
-    card_monitor_separate_ = false;
+    card_monitor_.reset();
+    card_monitor_card_.clear();
     mono_persistence_ = true;
     scaling_sharp_ = false;
     pause_when_minimized_ = false;
@@ -140,7 +141,6 @@ bool SystemSettings::load() {
     apple_keys_ = apple_key_layout_id(default_apple_key_layout());
     delete_as_backspace_ = false;
     monitor_ = MonitorControls{};
-    device_settings_.clear();
 
     const std::string path = settings_path();
     if (!file_exists(path)) {
@@ -195,7 +195,13 @@ bool SystemSettings::load() {
         if (const auto* display = table["display"].as_table()) {
             ss_text_mode_ = (*display)["ss_text_mode"].value_or(false);
             voc_input_ = (*display)["voc_input"].value_or("");
-            card_monitor_separate_ = (*display)["card_monitor_separate"].value_or(false);
+            const auto view = (*display)["card_monitor"].value_or(std::string());
+            if (view == "off") card_monitor_ = CardMonitorView::Off;
+            else if (view == "primary") card_monitor_ = CardMonitorView::Primary;
+            // Older versions store only this choice, and also store the default.
+            else if (view == "separate" || (*display)["card_monitor_separate"].value_or(false))
+                card_monitor_ = CardMonitorView::Separate;
+            card_monitor_card_ = (*display)["card_monitor_card"].value_or("");
             mono_persistence_ = (*display)["mono_persistence"].value_or(true);
             if (const auto s = (*display)["scaling"].value<std::string>()) {
                 scaling_sharp_ = (*s == "sharp");
@@ -246,19 +252,6 @@ bool SystemSettings::load() {
             monitor_.hsize = (*mon)["hsize"].value_or(0);
             monitor_.vsize = (*mon)["vsize"].value_or(0);
         }
-        if (const auto* devices = table["devices"].as_table()) {
-            for (const auto& [device, node] : *devices) {
-                const auto* settings = node.as_table();
-                if (!settings) {
-                    continue;
-                }
-                for (const auto& [key, value] : *settings) {
-                    if (const auto text = value.value<std::string>()) {
-                        device_settings_[std::string(device.str())][std::string(key.str())] = *text;
-                    }
-                }
-            }
-        }
     } catch (const toml::parse_error& err) {
         std::cerr << "Failed to parse system_settings.toml: " << err.what() << std::endl;
         recent_.clear();
@@ -302,7 +295,12 @@ bool SystemSettings::save() const {
     toml::table display;
     display.insert("ss_text_mode", ss_text_mode_);
     display.insert("voc_input", voc_input_);
-    display.insert("card_monitor_separate", card_monitor_separate_);
+    // Saving unrelated preferences must leave the cards' default in effect.
+    if (card_monitor_) {
+        display.insert("card_monitor", *card_monitor_ == CardMonitorView::Off ? "off"
+            : *card_monitor_ == CardMonitorView::Primary ? "primary" : "separate");
+        display.insert("card_monitor_card", card_monitor_card_);
+    }
     display.insert("mono_persistence", mono_persistence_);
     display.insert("scaling", scaling_sharp_ ? "sharp" : "smooth");
     table.insert("display", std::move(display));
@@ -350,18 +348,6 @@ bool SystemSettings::save() const {
                                       : apple_keys_);
     keyboard.insert("delete_as_backspace", delete_as_backspace_);
     table.insert("keyboard", std::move(keyboard));
-
-    toml::table devices;
-    for (const auto& [device, settings] : device_settings_) {
-        toml::table entry;
-        for (const auto& [key, value] : settings) {
-            entry.insert(key, value);
-        }
-        devices.insert(device, std::move(entry));
-    }
-    if (!devices.empty()) {
-        table.insert("devices", std::move(devices));
-    }
 
     const std::string path = settings_path();
     try {
@@ -444,11 +430,12 @@ void SystemSettings::set_voc_input(const std::string &source) {
     save();
 }
 
-void SystemSettings::set_card_monitor_separate(bool separate) {
-    if (card_monitor_separate_ == separate) {
+void SystemSettings::set_card_monitor(CardMonitorView view, const std::string &card) {
+    if (card_monitor_ == view && card_monitor_card_ == card) {
         return;
     }
-    card_monitor_separate_ = separate;
+    card_monitor_ = view;
+    card_monitor_card_ = card;
     save();
 }
 
@@ -571,26 +558,6 @@ void SystemSettings::set_host_fst_dir(const std::string& path) {
         return;
     }
     host_fst_dir_ = normalized;
-    save();
-}
-
-std::string SystemSettings::device_setting(const std::string& device, const std::string& key,
-                                           const std::string& fallback) const {
-    const auto settings = device_settings_.find(device);
-    if (settings == device_settings_.end()) {
-        return fallback;
-    }
-    const auto value = settings->second.find(key);
-    return value == settings->second.end() ? fallback : value->second;
-}
-
-void SystemSettings::set_device_setting(const std::string& device, const std::string& key,
-                                        const std::string& value) {
-    std::string& stored = device_settings_[device][key];
-    if (stored == value) {
-        return;
-    }
-    stored = value;
     save();
 }
 

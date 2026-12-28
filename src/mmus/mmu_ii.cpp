@@ -1,5 +1,4 @@
 #include "mmu_ii.hpp"
-#include "NClock.hpp"
 
 /**
  * Sets base memory map without any specificity for various devices.
@@ -161,27 +160,14 @@ void MMU_II::compose_c1cf() {
     }
 }
 
-// A slot card can watch the bus of an Apple II or IIe, where each CPU access
-// is one bus cycle. These machines have no M2SEL or M2B0: slot pin 39 carries
-// SYNC, which is not modelled, so each cycle is selected.
-bool MMU_II::observe_bus_access(uint16_t address, uint8_t &value, bool read) {
-    slot_bus_transfer_t transfer;
-    transfer.address = address;
-    return observe(transfer, value, read, clock ? clock->get_c14m() : 0);
-}
-
-// While RDY is low the CPU repeats its bus cycle, so each held period is one
-// more cycle of the clock. ticks is the absolute 14.31818 MHz time of the PH0
-// fall that ends the access; the CPU's own clock step is its last period. A
-// held write stays on the bus: memory and write strobes get it again in each
-// period.
-void MMU_II::advance_bus_hold(uint64_t ticks) {
-    if (!clock) return;
-    while (slot_bus_cycle_end(clock->get_c14m()) < ticks) {
-        clock->incr_cycles();
-        clock->process_due();
-        if (held_write_active) write(held_write_address, held_write_data);
+// A held access stays on the bus: memory, soft switches and strobes get it
+// again in each bus cycle, from the first one.
+void MMU_II::repeat_bus_cycle() {
+    if (!bus_access->driven) {
+        if (bus_access->read) read(bus_access->address);
+        else write(bus_access->address, bus_access->data);
     }
+    MMU::repeat_bus_cycle();
 }
 
 /**
@@ -200,9 +186,9 @@ uint8_t MMU_II::read(uint32_t address) {
         printf("MMU_II::read: address %06X is out of bounds\n", address);
     }
 
-    if (bus_observer) {
+    if (!bus_observers.empty()) {
         uint8_t value = floating_bus_read();
-        if (observe_bus_access(eaddress, value, true)) return value;
+        if (observe_bus_access(eaddress, false, value, true)) return value;
     }
 
     // TODO: we may have to check all the handlers to make sure they're returning correct values (i.e., just the bits they're responsible for)
@@ -258,15 +244,9 @@ void MMU_II::write(uint32_t address, uint8_t value) {
         printf("MMU_II::write: address %06X is out of bounds\n", address);
     }
 
-    // The observer sees the write, and may hold it, before it completes.
-    // advance_bus_hold() calls back here for each held period.
-    if (bus_observer && !held_write_active) {
-        held_write_active = true;
-        held_write_address = eaddress;
-        held_write_data = value;
-        observe_bus_access(eaddress, value, false);
-        held_write_active = false;
-    }
+    // The observers see the write, and may hold it, before it completes.
+    // repeat_bus_cycle() calls back here for each held period.
+    if (!bus_observers.empty() && observe_bus_access(eaddress, false, value, false)) return;
 
     if (bank == 0xC) {
         if (page == 0xC0) {

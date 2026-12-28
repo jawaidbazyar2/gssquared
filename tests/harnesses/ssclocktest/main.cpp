@@ -2,9 +2,8 @@
  *   Second Sight clock and bus-order checks using small in-memory Z180 programs.
  *   SSCard receives Apple accesses and runs until each supplied host deadline;
  *   assertions inspect the resulting registers, copied bytes and latch edges.
- *   The card runs on its own thread; catch_up() stops it before a fixture reads
- *   it. A cycle observer runs on the card thread and may use only the accessors
- *   that do not wait for the card.
+ *   The card ends each run with a whole Z180 machine cycle, so it can be up to
+ *   17 half-PHI past the deadline.
  *
  *   PHI is the Z180 processor clock; a T-state lasts one PHI period and a half-
  *   PHI is half that period. Mega II supplies the Apple IIgs slow bus. Most
@@ -29,8 +28,9 @@
 // Run the independent fixtures below; assertions fail at the violated contract.
 // No arguments are used. A normal return means every check completed.
 int main() {
-    // U18 Z8S180 processor pin 50 (/DREQ0) is grounded. Fixed-source DMA needs the asserted
-    // request even in burst mode; ClearScreen uses it before SetMode.
+    // U18 Z8S180 processor pin 50 (/DREQ0) is grounded. Fixed-source DMA needs
+    // the asserted request even in burst mode; ClearScreen uses it before
+    // SetMode.
     for (bool warm : {false, true}) {
         std::array<uint8_t, 0x20000> rom{};
         rom[0] = 0x76;
@@ -70,16 +70,17 @@ int main() {
         card.processor().write_register(0x32, 0); // No DCNTL waits in this fixture.
         if (slow)
             card.processor().write_register(0x1f, 0x80);
-        card.catch_up(1800); // 100 microseconds, including the clock-changing instruction.
+        const uint64_t deadline = 2 * 912; // A PH0 fall (slot_bus.hpp), after the clock-changing instruction.
+        card.catch_up(deadline);
         const auto cycles = card.processor().cycles();
         assert(card.processor().halted());
         if (slow)
-            assert(cycles >= 1800 && cycles < 1850);
+            assert(cycles >= deadline && cycles < deadline + 50);
         else
-            assert(cycles > 3500 && cycles <= 3600);
-        card.catch_up(3600);
-        const auto delta = card.processor().cycles() - cycles;
-        assert(delta >= (slow ? 1799 : 3599) && delta <= (slow ? 1801 : 3601));
+            assert(cycles > 2 * deadline - 100 && cycles < 2 * deadline + 9);
+        card.catch_up(2 * deadline);
+        const auto delta = card.processor().cycles() - cycles, expected = slow ? deadline : 2 * deadline;
+        assert(delta > expected - 9 && delta < expected + 9);
     }
     // Cross VGA deadlines and the no-event sentinel using the same integer
     // conversion as the card. Rounding down would dispatch a raster deadline before its time.
@@ -90,7 +91,7 @@ int main() {
     SSCard idle(halted_rom.data(), 18'000'000);
     idle.processor().write_register(0x36, 0); // Keep this scheduler regression short.
     idle.catch_up(18'000'000);
-    assert(idle.processor().cycles() >= 18'000'000);
+    assert(idle.processor().cycles() > 18'000'000 - 16); // The last PH0 fall before it.
     // HD remembers only electrically driven transfers; internal readback
     // and unselected Oak ports cannot replace it with a synthetic FF.
     std::array<uint8_t, 0x20000> bus_rom{};
@@ -123,7 +124,7 @@ int main() {
         ++retired;
     });
     bus_card.catch_up(100);
-    assert(!bus_card.failed() && retired >= 2);
+    assert(retired >= 2);
     bz.set_cycle_observer({});
     bus_card.io_write(0x1234, 0x99); // No device: the CPU alone drives HD.
     assert(bus_card.io_read(0x30) == 0x99);
@@ -160,11 +161,12 @@ int main() {
             ++count;
         });
         irq_card.catch_up(100);
-        assert(!irq_card.failed() && count >= 2);
+        assert(count >= 2);
     }
-    // ACK asserts at IORQ select; U3 Apple data-out latch loads at the final write-data edge.
-    // A host access between them must neither read stale U3 Apple data-out latch nor replace U2 Apple data-in latch
-    // before an A0 read samples it. Exercise both OMCR.IOC select edges.
+    // ACK asserts at IORQ select; the U3 Apple data-out latch loads at the
+    // final write-data edge. A host access between them must neither read a
+    // stale U3 latch nor replace the U2 Apple data-in latch before an A0 read
+    // samples it. Exercise both OMCR.IOC select edges.
     // Vary read/write, IOC (I/O select-edge control) and relocated internal
     // registers. Internal reads do not supply the external latch byte, so
     // that combination is deliberately excluded (UM0050 p. 44).
@@ -213,7 +215,7 @@ int main() {
             });
             if (!deliver) {
                 card.catch_up(100);
-                assert(!card.failed() && select == 1 && data == 1);
+                assert(select == 1 && data == 1);
                 assert(!card.capture_state().pending); // The select edge acknowledged the command.
                 fall = ((select_half + 13) / 14) * 14;
                 continue;
@@ -222,11 +224,11 @@ int main() {
             slot_bus_transfer_t next{fall, 0xc0b2, 0x99, !read};
             assert(card.observe(next) == 0);
             card.catch_up(fall);
-            assert(!card.failed() && select == 1 && data == 1);
+            assert(select == 1 && data == 1);
             // The Apple samples on PH0 fall, not on the end of the A0 pulse.
             // Here that fall follows the data edge (Apple IIgs Technical Note 68,
             // Fig. 2; Zilog UM0050, Figs. 7-8).
-            assert(data_half <= fall && z.half_cycles() == fall);
+            assert(data_half <= fall && z.half_cycles() >= fall && z.half_cycles() < fall + 17);
             assert(card.capture_state().pending); // The new host event survives the A0 cycle.
             if (read)
                 assert(card.capture_state().host_input == 0x99);

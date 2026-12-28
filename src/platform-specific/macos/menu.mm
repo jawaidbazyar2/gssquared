@@ -144,8 +144,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)scalingSharp:(id)sender;
 - (void)toggleHudStats:(id)sender;
 - (void)toggleHudDrives:(id)sender;
-- (void)cardMonitorPrimary:(id)sender;
-- (void)cardMonitorSeparate:(id)sender;
+- (void)cardMonitorView:(id)sender;
 - (void)toggleSsTextMode:(id)sender;
 - (void)editCopyScreen:(id)sender;
 - (void)editPasteText:(id)sender;
@@ -264,12 +263,6 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 	if ([[menuItem title] isEqualToString:NSLocalizedString(@"Card Monitor", nil)]) {
 		return getMenuInterface()->isEmulationRunning() && getMenuInterface()->hasCardOutput();
 	}
-	if (menuItem.action == @selector(cardMonitorPrimary:) || menuItem.action == @selector(cardMonitorSeparate:)) {
-		bool separate = getMenuInterface()->getCardMonitorSeparate();
-		bool is_separate = menuItem.action == @selector(cardMonitorSeparate:);
-		[menuItem setState:(separate == is_separate) ? NSControlStateValueOn : NSControlStateValueOff];
-		return getMenuInterface()->isEmulationRunning() && getMenuInterface()->hasCardOutput();
-	}
 	if (menuItem.action == @selector(toggleSsTextMode:)) {
 		[menuItem setState:getMenuInterface()->getSsTextMode() ? NSControlStateValueOn : NSControlStateValueOff];
 		return getMenuInterface()->isEmulationRunning() && getMenuInterface()->hasSecondSight();
@@ -374,8 +367,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)scalingSharp:(id)sender      { getMenuInterface()->setScaling(true); (void)sender; }
 - (void)toggleHudStats:(id)sender    { getMenuInterface()->toggleHudStats(); (void)sender; }
 - (void)toggleHudDrives:(id)sender   { getMenuInterface()->toggleHudDrives(); (void)sender; }
-- (void)cardMonitorPrimary:(id)sender  { getMenuInterface()->setCardMonitorSeparate(false); (void)sender; }
-- (void)cardMonitorSeparate:(id)sender { getMenuInterface()->setCardMonitorSeparate(true); (void)sender; }
+- (void)cardMonitorView:(id)sender { getMenuInterface()->setCardMonitorView((int)[sender tag]); }
 - (void)toggleSsTextMode:(id)sender  { getMenuInterface()->toggleSsTextMode(); (void)sender; }
 - (void)editCopyScreen:(id)sender    { getMenuInterface()->editCopyScreen(); (void)sender; }
 - (void)editPasteText:(id)sender     { getMenuInterface()->editPasteText(); (void)sender; }
@@ -511,6 +503,7 @@ static void updateDeviceMenus(NSMenu *menu, device_menu_place place);
 @end
 
 @class DrivesMenuDelegate;
+@class CardMonitorMenuDelegate;
 @class ControllerMenuDelegate;
 @class DisplayMenuDelegate;
 
@@ -520,6 +513,7 @@ static SettingsMenuDelegate *sSettingsMenuDelegate = nil;
 static MonitorMenuDelegate *sMonitorMenuDelegate = nil;
 static HudMenuDelegate *sHudMenuDelegate = nil;
 static DrivesMenuDelegate *sDrivesMenuDelegate = nil;
+static CardMonitorMenuDelegate *sCardMonitorMenuDelegate = nil;
 static ControllerMenuDelegate *sControllerMenuDelegate = nil;
 static DisplayMenuDelegate *sDisplayMenuDelegate = nil;
 
@@ -611,6 +605,28 @@ static void updateDeviceMenus(NSMenu *menu, device_menu_place place) {
 }
 @end
 
+@interface CardMonitorMenuDelegate : NSObject <NSMenuDelegate>
+@end
+
+@implementation CardMonitorMenuDelegate
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+	[menu removeAllItems];
+
+	const std::vector<std::string> views = getMenuInterface()->getCardMonitorViews();
+	const int current = getMenuInterface()->getCardMonitorView();
+	for (int i = 0; i < (int)views.size(); ++i) {
+		NSMenuItem *item = [[[NSMenuItem alloc]
+			initWithTitle:[NSString stringWithUTF8String:views[i].c_str()]
+			       action:@selector(cardMonitorView:)
+			keyEquivalent:@""] autorelease];
+		[item setTarget:sMenuHandler];
+		[item setTag:i];
+		[item setState:(i == current) ? NSControlStateValueOn : NSControlStateValueOff];
+		[menu addItem:item];
+	}
+}
+@end
+
 static NSMenu *addMenu(NSString *title) {
 	[[NSApp mainMenu] addItem:[[[NSMenuItem alloc] init] autorelease]];
 	NSMenu *menu = [[[NSMenu alloc] initWithTitle:title] autorelease];
@@ -621,6 +637,7 @@ static NSMenu *addMenu(NSString *title) {
 static void setupMenus(void) {
 	sMenuHandler = [[MenuActionHandler alloc] init];
 	sDrivesMenuDelegate = [[DrivesMenuDelegate alloc] init];
+	sCardMonitorMenuDelegate = [[CardMonitorMenuDelegate alloc] init];
 	sControllerMenuDelegate = [[ControllerMenuDelegate alloc] init];
 
 	// Remove SDL's default menus so we can replace them with our own
@@ -1119,19 +1136,9 @@ static void setupMenus(void) {
 	[adjustPictureItem setTarget:sMenuHandler];
 	[displayMenu addItem:adjustPictureItem];
 
+	// Card Monitor submenu — populated dynamically by CardMonitorMenuDelegate on each pull-down
 	NSMenu *cardMonitorMenu = [[[NSMenu alloc] initWithTitle:NSLocalizedString(@"Card Monitor", nil)] autorelease];
-	NSMenuItem *cardMonitorPrimaryItem = [[[NSMenuItem alloc]
-		initWithTitle:NSLocalizedString(@"Primary", nil)
-		       action:@selector(cardMonitorPrimary:)
-		keyEquivalent:@""] autorelease];
-	[cardMonitorPrimaryItem setTarget:sMenuHandler];
-	[cardMonitorMenu addItem:cardMonitorPrimaryItem];
-	NSMenuItem *cardMonitorSeparateItem = [[[NSMenuItem alloc]
-		initWithTitle:NSLocalizedString(@"Separate", nil)
-		       action:@selector(cardMonitorSeparate:)
-		keyEquivalent:@""] autorelease];
-	[cardMonitorSeparateItem setTarget:sMenuHandler];
-	[cardMonitorMenu addItem:cardMonitorSeparateItem];
+	[cardMonitorMenu setDelegate:sCardMonitorMenuDelegate];
 	NSMenuItem *cardMonitorMenuItem = [[[NSMenuItem alloc]
 		initWithTitle:NSLocalizedString(@"Card Monitor", nil)
 		       action:nil

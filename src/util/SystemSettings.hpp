@@ -18,7 +18,6 @@
 #pragma once
 
 #include <cstdint>
-#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -33,6 +32,9 @@ struct RecentConfigEntry {
 
 enum class HostOS { GSOS, ProDOS8 };
 enum class HostAccess { Off, ReadOnly, ReadWrite };
+
+/** Where the pictures of slot cards (Videx, VOC) show: nowhere, one in the Apple window, or each on its own window. */
+enum class CardMonitorView { Off, Primary, Separate };
 
 /** Kind of file dialog whose last path is tracked in SystemSettings. */
 enum class FileDialogKind { Config, Disk };
@@ -52,9 +54,11 @@ class SystemSettings {
     int joyport_select_ = 1;
     /** When true and Apple II is in full-screen TEXT, Second Sight renders A2 text via VGA text. */
     bool ss_text_mode_ = false;
-    /** Card picture (Videx, later SS/VOC) on its own window instead of the Apple window. */
     std::string voc_input_;
-    bool card_monitor_separate_ = false;
+    /** Empty until the user chooses: the machine's cards then give the default. */
+    std::optional<CardMonitorView> card_monitor_;
+    /** The card that Primary shows. */
+    std::string card_monitor_card_;
     /** GPU monochrome phosphor persistence. */
     bool mono_persistence_ = true;
     /** Display scaling: false = smooth (linear), true = sharp (pixel art). */
@@ -86,9 +90,6 @@ class SystemSettings {
     bool delete_as_backspace_ = false;
 
     MonitorControls monitor_;
-
-    /** Preferences that devices keep, one table per device name. */
-    std::map<std::string, std::map<std::string, std::string>> device_settings_;
 
     SystemSettings() = default;
 
@@ -139,7 +140,8 @@ public:
     bool ss_text_mode() const { return ss_text_mode_; }
     const std::string &voc_input() const { return voc_input_; }
     void set_voc_input(const std::string &source);
-    bool card_monitor_separate() const { return card_monitor_separate_; }
+    std::optional<CardMonitorView> card_monitor() const { return card_monitor_; }
+    const std::string &card_monitor_card() const { return card_monitor_card_; }
     bool mono_persistence() const { return mono_persistence_; }
     bool scaling_sharp() const { return scaling_sharp_; }
     bool pause_when_minimized() const { return pause_when_minimized_; }
@@ -151,7 +153,7 @@ public:
     void set_disconnected_when_no_gamepad(bool enabled);
     void set_joyport_select(int select);
     void set_ss_text_mode(bool enabled);
-    void set_card_monitor_separate(bool separate);
+    void set_card_monitor(CardMonitorView view, const std::string &card);
     void set_mono_persistence(bool enabled);
     void set_scaling_sharp(bool sharp);
     void set_pause_when_minimized(bool enabled);
@@ -191,12 +193,6 @@ public:
     bool delete_as_backspace() const { return delete_as_backspace_; }
     void toggle_delete_as_backspace();
     void set_apple_keys(const std::string& id);
-
-    /** A device's own preference, or fallback when none is stored. */
-    std::string device_setting(const std::string& device, const std::string& key,
-                               const std::string& fallback) const;
-    void set_device_setting(const std::string& device, const std::string& key,
-                            const std::string& value);
 
     /**
      * Platform-adjusted default_location for SDL open dialogs.

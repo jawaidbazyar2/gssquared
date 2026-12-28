@@ -256,21 +256,23 @@ void VideoScannerII::cancel_pending_mode_change(vs_mode_switch_t sw)
 
 void VideoScannerII::queue_mode_change(vs_mode_switch_t sw, uint8_t value)
 {
-    // LUT latency: 0 = same-cycle (retro-patch last Scan_t); 1 or 2 = apply at
-    // scan_index + delay at the start of that video_cycle.
     const uint8_t delay = mode_change_delay(sw);
-    // Delay 0: apply now for the upcoming video_cycle, and revise the sample just
-    // emitted — 0-cycle switches affect the video byte of the same CPU cycle.
     if (delay == 0) {
         cancel_pending_mode_change(sw);
         apply_mode_change(sw, value);
         set_video_mode();
-        if (frame_scan) {
+        // TODO(timing) Delete this block when all scanners leave emitted flags intact.
+        if (patch_last_sample_flags() && frame_scan) {
             frame_scan->update_last_flags(mode_flags);
         }
         return;
     }
 
+    // The same access again does not delay a change that is on its way.
+    for (uint8_t i = 0; i < mode_q_count; i++) {
+        const mode_change_t &pending = mode_q[(mode_q_head + i) & (MODE_Q_SIZE - 1)];
+        if (pending.sw == sw && pending.value == value) return;
+    }
     // Supersede any pending change for the same softswitch.
     cancel_pending_mode_change(sw);
 
@@ -308,7 +310,7 @@ void VideoScannerII::drain_due_mode_changes()
 
 void VideoScannerII::video_cycle()
 {
-    apply_due_mode_changes();
+    begin_video_fetch();
 
     scan_address_t &sa = video_addresses[scan_index];
 
@@ -344,9 +346,6 @@ void VideoScannerII::video_cycle()
         scan.mainbyte = 0;
         scan.flags = mode_flags;
         frame_scan->push(scan);
-    }
-    if (++scan_index == 17030) {
-        scan_index = 0;
     }
 }
 

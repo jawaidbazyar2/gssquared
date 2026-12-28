@@ -65,11 +65,11 @@ The menu item is grayed out when no Second Sight card is present. The setting is
 
 Second Sight with Z180 has its own monitor output, separate from the Apple's display. **Display → Second Sight → Monitor → VGA CRT**, **VGA LCD** and **AppleColor RGB** (default) select its monitor. The ROM reads the monitor sense at each card mode change and offers different modes for VGA and AppleColor RGB. The choice of cable takes effect at the next card mode change; **Machine → Restart** shows it at once. VGA CRT and VGA LCD use the same cable, so a change between them shows at once.
 
-**Display → Second Sight → View → IIgs monitor** (**IIe monitor** on a IIe), **Second Sight monitor**, and **Both** select one or both outputs. With one selected, the main window and full screen show that monitor. With both selected, the native app uses a separate card window; the browser shows both pictures side by side. **F11** cycles these three views. Both is the default.
+[**Display → Card Monitor**](#two-monitors) selects where the card's picture shows. **Separate** is the default for a machine with this card.
 
-The Apple's renderer runs normally every frame, independently of the card. The card monitor shows only its own VRAM and DAC output, including any Apple picture captured and mirrored by its firmware. Hiding either monitor does not stop it. **Both** is the same setting as **Display → Card Monitor → Separate**; closing the separate window shows the card in the main window.
+The Apple's renderer runs normally every frame, independently of the card. The card monitor shows only its own VRAM and DAC output, including any Apple picture captured and mirrored by its firmware. Hiding either monitor does not stop it.
 
-The **Second Sight** menu shows only when the machine has **Second Sight (with Z180)**. The choices are remembered in app settings, just like Second Sight Text. Browser settings last until the page is reloaded. See [Second Sight](Cards_SecondSight.md) for card selection and the included firmware.
+The **Second Sight** menu shows only when the machine has **Second Sight (with Z180)**. The monitor is saved in the machine's `.gs2` file. See [Second Sight](Cards_SecondSight.md) for card selection and the included firmware.
 
 The VGA CRT shows each mode as a user sets its size and position controls for it: the picture keeps the aspect of the monitor's factory raster at the signal's scan rates and fills the screen, with its border in the programmed overscan color. Border that does not fit is cropped evenly. On AppleColor RGB, a mode with the IIgs screen's shape shows the same visible time and line window as GS2's IIgs SHR display. Other modes keep the width and position that the factory sets with the IIgs signal, because those controls are inside the case; only the picture height follows the back-panel V-HEIGHT control, within its range. A signal that a monitor cannot lock to shows no picture and an on-screen message. On AppleColor RGB, a mode that locks only after the user turns H-HOLD or V-HOLD on the back panel, or that needs V-HEIGHT turned more than half way to an end, shows its picture and a short on-screen message. The CRT monitors use GS2's aspect fitting.
 
@@ -105,12 +105,18 @@ Use full-screen mode to make your classic Apple II games the full size of your m
 
 ## Two monitors
 
-On desktop, choose **Display → Card Monitor → Separate** to keep the Apple display in the main window and see a slot card's video output alongside it.
+**Display → Card Monitor** selects where a slot card's own video output shows:
+
+* **Off:** the main window shows only the Apple display. The card keeps running.
+* **Primary:** the card's picture takes the main window. With more than one such card, the menu has one Primary choice for each.
+* **Separate:** the main window keeps the Apple display and each card has a window of its own. In the browser the pictures appear side by side.
+
+**F11** goes to the next choice. The choice is remembered in app settings. Until you make one, a card with a monitor of its own starts with Separate, and the other cards with Primary.
 
 * With a [Videx VideoTerm](Cards_Videx.md), the second window shows 80-column text.
 * With a [Video Overlay Card](Cards_VOC.md), the second window shows the card’s output, including any live video mix. The main window shows the normal IIgs screen.
 
-Click the window you want to copy, then choose **Edit → Copy Screen** or press **PrintScreen**. Choose **Display → Card Monitor → Primary** to return to one window.
+Click the window you want to copy, then choose **Edit → Copy Screen** or press **PrintScreen**. Close the card's window, or choose **Display → Card Monitor → Primary**, to return to one window.
 
 ## PAL timing
 

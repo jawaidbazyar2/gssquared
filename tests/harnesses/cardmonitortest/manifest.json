@@ -1,0 +1,16 @@
+{
+  "id": "cardmonitortest",
+  "suite": "video",
+  "tags": [
+    "native",
+    "video",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "cardmonitortest": {"description": "Monitors of slot cards", "source": "CTest cardmonitortest", "expected": true}
+  }
+}

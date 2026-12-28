@@ -1,24 +1,25 @@
 /*
  *   One access on the Apple II slot bus, passed from an MMU to a slot card's
- *   observer (MMU::set_bus_observer). The memory mapper creates this record
+ *   observer (MMU::add_bus_observer). The memory mapper creates this record
  *   before completing an access. The card may replace data on a read and
  *   return a delay through its observer. The mapper adds that delay to the
- *   Apple clock before continuing.
+ *   Apple clock before continuing. Several cards can watch: each one gets each
+ *   access, and an access that another card holds comes again in each held
+ *   cycle, as on the bus.
  *
  *   The record belongs to the caller: an observer that keeps it after its
  *   return must copy it.
  *
  *   On a IIgs the slot bus is the slow bus of the Mega II chip, and MMU_IIgs
- *   calls the observer. Source: Apple IIgs Technical Note 68, "The Mega II
- *   Select Signal", "The Mega II Bank 0 Signal" and "Using the Ready Signal".
- *   M2SEL is active low: zero means the address is valid on the slow bus.
- *   M2B0 is the original CPU bank bit, not the main/auxiliary RAM choice made
- *   by soft switches (addresses whose reads or writes change a hardware
- *   setting).
+ *   calls the observer. It reports only the cycles in which the Mega II
+ *   selects the slots (/M2SEL low). Source: Apple IIgs Technical Note 68, "The
+ *   Mega II Select Signal", "The Mega II Bank 0 Signal" and "Using the Ready
+ *   Signal". M2B0 is the original CPU bank bit, not the main/auxiliary RAM
+ *   choice made by soft switches (addresses whose reads or writes change a
+ *   hardware setting).
  *
  *   On an Apple II or IIe each CPU access is a bus cycle, and MMU_II calls
- *   the observer. These machines have neither signal: each cycle is selected,
- *   and the bank bit is zero.
+ *   the observer. These machines have no M2B0: the bank bit is zero.
  */
 
 #pragma once
@@ -49,7 +50,7 @@ inline uint64_t slot_bus_cycle_end(uint64_t start) {
 
 // Plain data shared at a host/card hand-off; no pointers into Apple memory.
 struct slot_bus_transfer_t {
-    // First physical data-phase fall, in absolute 14.31818 MHz host ticks.
+    // The PH0 fall that ends this cycle, in absolute 14.31818 MHz host ticks.
     // RDY retries use the continuing 14/16-tick motherboard slot periods.
     uint64_t ticks = 0;
     // Low 16 address pins of this Apple access.
@@ -61,11 +62,13 @@ struct slot_bus_transfer_t {
     // Address-phase bank bit as the card's slot gets it: bank $01/$E1 is
     // one, $00/$E0 is zero. Zero in a slot or machine without M2B0.
     bool m2b0 = false;
-    // Electrical /M2SEL level. Default low means a selected slow-bus access.
-    bool m2sel_n = false;
-    // Set by the card when it supplies read data; otherwise normal RAM/I/O wins.
+    // Set by the card when it answers in place of the Apple. On a read it
+    // supplies the data. On a write the Apple's memory does not get the byte,
+    // as with /INH; the I/O at $C000-$CFFF still does.
     bool driven = false;
-    // A debugger access, not a bus cycle: ticks is unset, and the card may
-    // only supply read data. It must not hold RDY or record an event.
+    // A card makes this access by DMA, not the CPU (MMUAccess).
+    bool dma = false;
+    // A debugger access, not a bus cycle: the card may only supply read data.
+    // It must not hold RDY or record an event.
     bool inspect = false;
 };

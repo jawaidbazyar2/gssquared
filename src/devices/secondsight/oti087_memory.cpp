@@ -1,8 +1,7 @@
 /*
  *   Memory access for Second Sight's Oak OTI-087X video controller.
  *   SSCard supplies a physical address after the board selects its video-memory
- *   window. This file chooses an Oak bank, reads or writes video RAM (VRAM),
- *   and tells the board when the chip is ready for another access.
+ *   window. This file chooses an Oak bank and reads or writes video RAM (VRAM).
  *
  *   Video Graphics Array (VGA) planar mode stores a pixel's bits in four
  *   separate byte arrays, called planes. An aperture is a CPU address window.
@@ -11,8 +10,7 @@
  *   presents consecutive pixel bytes, with an eight-byte latch and pixel mask.
  *   Both views share storage so a mode change does not move the underlying data.
  *
- *   OTI087 owns this state. SSCard's execution thread calls these methods; a
- *   host debugger must synchronize first. Sources: Oak OTI-087 February 1993
+ *   OTI087 owns this state. Sources: Oak OTI-087 February 1993
  *   databook pp. 35, 42-44, with its OTI-087X addendum; IBM VGA/XGA Technical
  *   Reference May 1992 pp. 2-38, 2-54 and 2-72 to 2-75. Firmware-derived rules
  *   are collected at https://github.com/Webifi/second-sight-reference,
@@ -93,68 +91,66 @@ void OTI087::linear_byte_w(uint32_t address, uint8_t data) {
 
 // Choose linear, packed or VGA latch reads after aperture decode; unselected
 // addresses leave the card data bus to its caller.
-uint8_t OTI087::bus_memory_r(uint32_t address) {
+uint8_t OTI087::memory_r(uint32_t address) {
     uint32_t offset;
     if (!decode_memory(address, false, offset))
         return 0xff;
-    access_begin(false);
     if (!packed())
         return planar_r(offset);
-    if (side_effects) {
-        // Consecutive packed pixels occupy the same offset in four 64KB
-        // planes. Translate the group once; no per-byte address mux is needed.
-        if (offset >= VRAM_SIZE) {
-            std::fill(std::begin(latch), std::end(latch), 0xff);
-            std::fill(std::begin(gc.latch), std::end(gc.latch), 0xff);
-        } else if (bit(ext[0x22], 4) && bit(sequencer.data[4], 3)) {
-            // Inferred from ROM_BEEF.asm sub_AE92 super-high-resolution
-            // lookup stores (second-sight-reference docs/06-video.md,
-            // "The 64-bit latch lane rule").
-            // An 8-bit chain-4 read loads the addressed four-byte word into
-            // both halves of the wide latch.
-            uint32_t const base = storage_address(offset & ~3U);
-            for (unsigned i = 0; i != 4; ++i)
-                latch[i] = latch[4 + i] = gc.latch[i] = memory[base + (i << 16)];
-        } else {
-            // No IBM or Oak document defines this packed, chain-4-off layout;
-            // this model reads an aligned eight-byte latch.
-            uint32_t const base = storage_address(offset & ~7U);
-            for (unsigned i = 0; i != 4; ++i) {
-                latch[i] = memory[base + (i << 16)];
-                latch[i + 4] = memory[base + (i << 16) + 1];
-            }
-            // IBM VGA/XGA p2-98: every memory read also loads the four
-            // system latches, independently of the Oak wide-latch enable.
-            for (unsigned p = 0; p != 4; ++p)
-                gc.latch[p] = latch[(offset & 4) + p];
+    // Consecutive packed pixels occupy the same offset in four 64KB
+    // planes. Translate the group once; no per-byte address mux is needed.
+    if (offset >= VRAM_SIZE) {
+        std::fill(std::begin(latch), std::end(latch), 0xff);
+        std::fill(std::begin(gc.latch), std::end(gc.latch), 0xff);
+    } else if (bit(ext[0x22], 4) && bit(sequencer.data[4], 3)) {
+        // Inferred from ROM_BEEF.asm sub_AE92 super-high-resolution
+        // lookup stores (second-sight-reference docs/06-video.md,
+        // "The 64-bit latch lane rule").
+        // An 8-bit chain-4 read loads the addressed four-byte word into
+        // both halves of the wide latch.
+        uint32_t const base = storage_address(offset & ~3U);
+        for (unsigned i = 0; i != 4; ++i)
+            latch[i] = latch[4 + i] = gc.latch[i] = memory[base + (i << 16)];
+    } else {
+        // No IBM or Oak document defines this packed, chain-4-off layout;
+        // this model reads an aligned eight-byte latch.
+        uint32_t const base = storage_address(offset & ~7U);
+        for (unsigned i = 0; i != 4; ++i) {
+            latch[i] = memory[base + (i << 16)];
+            latch[i + 4] = memory[base + (i << 16) + 1];
         }
-        // Read mode 0 returns one of the bytes just loaded. Read mode 1
-        // compares those same latches (IBM p2-85), without reading VRAM again.
-        if (!gc.read_mode)
-            return gc.latch[offset & 3];
-        uint8_t result = 0xff;
+        // IBM VGA/XGA p2-98: every memory read also loads the four
+        // system latches, independently of the Oak wide-latch enable.
         for (unsigned p = 0; p != 4; ++p)
-            if (bit(gc.color_dont_care, p))
-                result &= gc.latch[p] ^ (bit(gc.color_compare, p) ? 0 : 0xff);
-        return result;
+            gc.latch[p] = latch[(offset & 4) + p];
     }
-    if (gc.read_mode) {
-        uint8_t result = 0xff;
-        for (unsigned p = 0; p != 4; ++p)
-            if (bit(gc.color_dont_care, p))
-                result &= linear_byte((offset & ~3) + p) ^ (bit(gc.color_compare, p) ? 0 : 0xff);
-        return result;
-    }
-    return linear_byte(offset);
+    // Read mode 0 returns one of the bytes just loaded. Read mode 1
+    // compares those same latches (IBM p2-85), without reading VRAM again.
+    if (!gc.read_mode)
+        return gc.latch[offset & 3];
+    uint8_t result = 0xff;
+    for (unsigned p = 0; p != 4; ++p)
+        if (bit(gc.color_dont_care, p))
+            result &= gc.latch[p] ^ (bit(gc.color_compare, p) ? 0 : 0xff);
+    return result;
+}
+
+uint8_t OTI087::peek_memory(uint32_t address) {
+    const graphics_t saved_gc = gc;
+    uint8_t saved_latch[sizeof(latch)];
+    std::copy(std::begin(latch), std::end(latch), saved_latch);
+    const uint8_t data = memory_r(address);
+    gc = saved_gc;
+    std::copy(std::begin(saved_latch), std::end(saved_latch), latch);
+    return data;
 }
 
 // Choose packed or planar writes after bank/aperture decode so CPU and DMA
 // (direct memory access) copies share the same VGA write-mode effects.
-void OTI087::bus_memory_w(uint32_t address, uint8_t data) {
+void OTI087::memory_w(uint32_t address, uint8_t data) {
     uint32_t offset;
     if (!decode_memory(address, true, offset))
         return;
-    access_begin(true);
     if (packed())
         packed_w(offset, data);
     else
@@ -197,11 +193,9 @@ uint8_t OTI087::planar_r(uint32_t address) {
     uint8_t plane_latch[4];
     for (unsigned p = 0; p != 4; ++p)
         plane_latch[p] = linear_byte((address << 2) | p);
-    if (side_effects) {
-        std::copy(std::begin(plane_latch), std::end(plane_latch), std::begin(gc.latch));
-        for (unsigned i = 0; i != 8; ++i)
-            latch[i] = linear_byte(((address & ~1) << 2) + i);
-    }
+    std::copy(std::begin(plane_latch), std::end(plane_latch), std::begin(gc.latch));
+    for (unsigned i = 0; i != 8; ++i)
+        latch[i] = linear_byte(((address & ~1) << 2) + i);
     if (!gc.read_mode)
         return plane_latch[plane];
     uint8_t result = 0xff;

@@ -54,7 +54,12 @@ These appear in the upper-right when the Trace pane is open:
 
 With **Scanner** off (the default), the main window shows a snapshot of video memory using the current display soft switches. Use this view to see a screen write immediately. Flashing text continues to blink while the CPU is stopped.
 
-Click **Scanner** in the Trace toolbar to see what the video hardware has read so far. The button lights up when selected. At vertical sync, the completed frame dims to half brightness. Each new scan replaces dim pixels with fresh ones. A write behind the scanner becomes visible on its next pass. Flashing text follows emulated frames in this view.
+Click **Scanner** in the Trace toolbar to see what the video hardware has read so far. The button lights up when selected. By default, at vertical sync the completed frame dims to half brightness. Each new scan replaces dim pixels with fresh ones. A write behind the scanner becomes visible on its next pass. Flashing text follows emulated frames in this view.
+
+The [debug protocol](DebugProtocol.md) shares this button's setting.
+`GET_SCANNER` reports availability and dimming. `SET_SCANNER` can disable
+dimming for undimmed captures. The setting persists across steps and
+continues. `VIDEO_PNG` includes the stopped raster without position markers.
 
 White markers with black outlines show the next scanner position. The top and bottom markers span one video cycle. The left and right markers identify the scanline. During offscreen blanking, each marker stays at the nearest visible edge. The markers follow scanner timing, so monitor phase shifts can displace the displayed pixels relative to them.
 
@@ -164,6 +169,20 @@ Raster coordinates use **decimal** scanner positions including blanking. V range
 
 Watched regions refresh every frame in the Watch pane as hex + ASCII.
 
+### Card memory
+
+A card can have memory that the Apple does not see. These commands show it by name:
+
+| Command | Example | Description |
+| --- | --- | --- |
+| `dump` | `dump` | List the memories of the installed cards and their ranges |
+| `dump` | `dump "name" 00/0400.041F` | Display card memory as hex + ASCII |
+| `watch` | `watch "name" 00/0400.040F` | Watch card memory in the Watch pane |
+| `list` | `list "name" 0100` | Disassemble the program of a card's processor |
+| `list` | `list "name"` | Continue that disassembly |
+
+The addresses have the bank/offset notation of Apple memory. Give the bank, or the command uses the last one. A read does not change the card. `watch` lists both kinds of watch, and `nowatch id` removes either kind. Breakpoints and the Trace pane are for the Apple's CPU.
+
 ### Files and symbols
 
 | Command | Example | Description |
@@ -212,6 +231,10 @@ You can also toggle panels with the buttons at the top of the Watch pane. Availa
 | `scc8530` | Apple IIgs | Serial chip registers |
 | `es5503` | Apple IIgs | Ensoniq DOC state |
 | `clock` | All | Emulator cycle counters / speed |
+| `ss-z180` | With Second Sight (with Z180) | Firmware, Lattice chip, host latches and capture state |
+| `z180` | With Second Sight (with Z180) | Registers, MMU, DMA, interrupts and the next instructions |
+| `oti087` | With Second Sight (with Z180) | Oak video mode, resolution, display start and raster timing |
+| `bt481` | With Second Sight (with Z180) | RAMDAC format, masks, indexed palette and overlay colors |
 
 ### Video thumbnails (Video pane)
 

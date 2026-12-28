@@ -307,11 +307,13 @@ WOZ-focused floppy emulation speeds with host CPU throttle (disk “runs faster�
 | `debug.protocol.mem-regs` | READMEM / WRITEMEM / GET_REGS / LOADMEM | Complete | macOS, linux, win | Socket | Bytes match | debug-socket | `load_mem` loads a host file |
 | `debug.protocol.breakpoints` | Breakpoints | Complete | macOS, linux, win | Socket | Stop at PC | debug-socket | |
 | `debug.protocol.keys` | KEYEVENT / PASTE_TEXT | Complete | macOS, linux, win | Socket | Guest sees input | debug-socket | |
+| `debug.protocol.scanner` | GET_SCANNER / SET_SCANNER / VIDEO_PNG | Complete | macOS, linux, win | Socket | Stopped raster, optional dimming and primary guest PNG | test_scanner.py | Shared debugger setting |
 | `debug.protocol.video-text` | VIDEO_TEXT snapshot | Complete | macOS, linux, win | Socket | 40-col text bytes | debug-socket | Not bitmap |
 | `debug.protocol.mount` | MOUNT / UNMOUNT | Complete | macOS, linux, win | Socket | `status` code | debug-socket | |
 | `debug.protocol.state-get` | STATE_GET (e.g. Ensoniq) | Complete | macOS, linux, win | Socket | Device blob | debug-socket | |
 | `debug.python-client` | In-tree Python `gs2debug` | Complete | macOS, linux, win | PYTHONPATH | Examples run | debug-socket | [gs2debug.md](gs2debug.md) |
 | `debug.mcp-server` | Go MCP sidecar (external) | Complete | macOS, linux, win | Separate binary | MCP tools → protocol | debug-socket | Not in app bundle; [UsingTheDebugger.md](UsingTheDebugger.md), [McpServer.md](McpServer.md) |
+| `debug.card-memory` | Memory and instructions of a card in the Monitor | Complete | macOS, linux, win | A card with its own memory | `dump` lists it by name | `devicememorytest` | [UsingTheDebugger.md](UsingTheDebugger.md#card-memory) |
 | `debug.tracing-ui` | CPU tracing in debugger | Complete | all | — | Trace panes | manual | [Tracing.md](Tracing.md) |
 
 Use `c.quit()` / protocol `QUIT` in harnesses — avoid SIGKILL without `--no-quit-confirm` ([AGENTS.md](../AGENTS.md)).
@@ -469,6 +471,15 @@ See [Cards_Parallel.md](Cards_Parallel.md).
 |------|---------|--------|-------|---------------|--------|------------|-------|
 | `device.secondsight.vga` | VGA output path | Complete | all | IIgs slot 3 | External monitor modes | manual | [Cards_SecondSight.md](Cards_SecondSight.md) |
 | `device.secondsight.text-menu` | Display → Second Sight Text | Complete | all | Card | Text via VGA | manual | [Cards_SecondSight.md](Cards_SecondSight.md) |
+
+### Second Sight with Z180 (`second_sight_z180`)
+
+| `id` | feature | status | hosts | preconditions | verify | automation | notes |
+|------|---------|--------|-------|---------------|--------|------------|-------|
+| `device.secondsight-z180.firmware` | Card firmware on a Z180, with its own monitor output | Complete | all | IIgs or IIe Enhanced, slots 1–6 | Launch **Apple IIgs / Second Sight** | `sscardtest`, `ssclocktest`, `ssgeometrytest`, `ssoaktest` | [Cards_SecondSight.md](Cards_SecondSight.md) |
+| `device.secondsight-z180.monitor` | AppleColor RGB, VGA CRT or VGA LCD monitor | Complete | all | Card | Display → Second Sight → Monitor | `sslcdtest` | [Displays.md](Displays.md); on web, VGA LCD needs a hardware GPU |
+| `device.secondsight-z180.options` | Firmware, Lattice chip and INT0 pull-up choices, saved in the `.gs2` file | Complete | all | Card | Settings → Second Sight, then Machine → Restart | `systemconfigtest` (file) | [Cards_SecondSight.md](Cards_SecondSight.md) |
+| `device.secondsight-z180.debugger` | Panels for the board and its chips; card memory and Z180 instructions | Complete | macOS, linux, win | Card | `debug "z180"`, `list "z180" 0100` | `ssdebugtest` | [Cards_SecondSight.md](Cards_SecondSight.md#debugging) |
 
 ### VIDHD (`vidhd`)
 

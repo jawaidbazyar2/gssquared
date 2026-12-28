@@ -265,12 +265,12 @@ void init_slot_videx(computer_t *computer, SlotType_t slot) {
     computer->mmu->set_C0XX_write_handler(0xC059, { videx_write_c0xx_anc0, videx_d });
 
     computer->register_shutdown_handler([videx_d]() {
-        videx_d->video_system->unregister_card_picture();
+        videx_d->video_system->unregister_card_picture(videx_d->card_picture);
         deinit_slot_videx(videx_d);
         return true;
     });
 
-    computer->video_system->register_card_picture(1, "GSSquared - Videx VideoTerm",
+    videx_d->card_picture = computer->video_system->register_card_picture(1, "Videx VideoTerm",
         [videx_d](bool force_full_frame) -> bool {
             return videx_frame(videx_d, force_full_frame);
         });

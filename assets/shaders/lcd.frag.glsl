@@ -1,5 +1,5 @@
 #version 450
-// Second Sight VGA LCD panel scaler for Vulkan: the same as lcd.frag.metal,
+// VGA LCD panel scaler for Vulkan: the same as lcd.frag.metal,
 // which describes the texture layout. SDL's fragment resource sets for SPIR-V:
 // sampled textures in set 2, uniform buffers in set 3.
 // Build: glslangValidator -V -S frag lcd.frag.glsl -o lcd.frag.spv

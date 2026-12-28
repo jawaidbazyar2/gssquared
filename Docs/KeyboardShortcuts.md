@@ -20,6 +20,7 @@ On the Mac, disable “Pressing Option 5 Times enables Mouse Keys” and Dictati
 | F9 | All | Increase speed — 1 MHz, 2.8 MHz, 7.1 MHz, 14.3 MHz, and Ludicrous Speed |
 | Shift - F9 | All | Decrease speed |
 | F10 | All | Open/close the debugger window |
+| F11 | All | Cycle **Display → Card Monitor** (with a card that has a video output). macOS uses F11 to show the desktop, unless you change that in System Settings |
 | PrintScreen | All | Copy Screen to the host clipboard |
 | Shift + PrintScreen | All | Save Screenshot to a PNG on the Desktop |
 | Shift + Insert | All | Paste Text from the host clipboard into the emulated keyboard |

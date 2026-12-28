@@ -10,9 +10,8 @@
  *   An overlay is a separate four-bit input that can replace the pixel color;
  *   Second Sight's normal rendering supplies zero on those inputs.
  *
- *   OTI087 owns this chip. Register accesses run on the card execution thread;
- *   main-thread rendering reads colors while SSCard has stopped execution. Palette
- *   entries and access counters belong to the chip; VideoColor values are copies.
+ *   OTI087 owns this chip. Palette entries and access counters belong to the
+ *   chip; VideoColor values are copies.
  *   Sources: Brooktree Bt481A datasheet L481A_C pp. 6-8 (palette and pixel
  *   formats), 14-20 (masks and command registers). The corresponding public
  *   scan is https://imrad.com.ua/userdata/modules/productFiles/JgfPJxY2_BT481AKPJ110.pdf .
@@ -23,7 +22,7 @@
 #include <array>
 
 // Value-type host color: eight bits each for alpha, red, green and blue.
-// Owned by the containing palette or caller; it has no thread or chip state.
+// Owned by the containing palette or caller; it has no chip state.
 struct VideoColor {
     uint32_t value;
     // Wrap an already packed ARGB word; default is opaque black.
@@ -49,8 +48,8 @@ public:
     void reset();
     // Supply absolute emulated seconds for sleep/wake recovery.
     void advance(double seconds) { now = seconds; }
-    // Read register-select pins 0-3; effects=false preserves access sequencing.
-    uint8_t vga_r(uint32_t rs, bool effects = true);
+    // Read register-select pins 0-3.
+    uint8_t vga_r(uint32_t rs);
     // Write data through register-select pins 0-3, including hidden command access.
     void vga_w(uint32_t rs, uint8_t data);
     // Palette RAM changes at the blue component; mask/command writes can
@@ -60,9 +59,11 @@ public:
     }
     // Read Command A without changing the hidden-access counter.
     uint8_t command_r() const { return cra; }
-    // Debugger copies of the masks (Brooktree L481A_C pp. 14-20).
+    // Debugger copies of Command B and the masks (Brooktree L481A_C pp. 14-20).
     // These bypass the indirect-address and hidden-command read sequences.
+    uint8_t command_b() const { return crb; }
     uint8_t pixel_mask() const { return indirect_read(0); }
+    bool eight_bit_palette() const { return eight_bit(); }
     uint8_t overlay_pixel_mask() const { return overlay_mask; }
     // Decode an explicit indirect index without selecting it or consuming DAC
     // data. Both the mask port and passive observers use this map (L481A_C p. 14).
@@ -74,23 +75,6 @@ public:
             case CURSOR_REGISTER: return cursor;
             default: return 0xff;
         }
-    }
-    // Caller-owned copy of register-access sequencing for passive inspection.
-    // Read on the main thread while card execution is stopped; retaining the
-    // copy does not reserve or modify the live chip.
-    // L481A_C pp. 14-20 describes the shared address and component sequencing.
-    struct AccessState {
-        uint8_t pending_overlay_mask, address, component;
-        std::array<uint8_t, 3> staged_color;
-        uint8_t indirect_index, hidden_reads;
-        bool pin_6_8;
-        uint8_t cursor;
-    };
-    // Snapshot access counters/staged bytes without consuming a component or
-    // committing a pending mask.
-    AccessState access_state() const {
-        return {indirect_read(1), addr, addr_rgb, {color[0], color[1], color[2]},
-                indirect_index, hidden_reads, pin_6_8, indirect_read(3)};
     }
     // Number of Oak input bytes consumed by each pixel in the selected format.
     unsigned bytes_per_pixel() const;
@@ -112,8 +96,8 @@ public:
     uint8_t address_r();
     // Select an indexed write address and restart at its red component.
     void address_w(uint8_t data);
-    // Read the staged red/green/blue component; effects=false does not advance.
-    uint8_t palette_r(bool effects = true);
+    // Read the staged red/green/blue component and advance to the next one.
+    uint8_t palette_r();
     // Write one component; the blue write commits the color and advances the address.
     void palette_w(uint8_t data);
     // Read pixel mask or the indirect register selected by Command A bit 0.
@@ -126,8 +110,8 @@ public:
     uint8_t overlay_address_r();
     // Select an overlay write address and restart component sequencing.
     void overlay_address_w(uint8_t data);
-    // Read a staged overlay component, optionally advancing to the next one.
-    uint8_t overlay_r(bool effects = true);
+    // Read a staged overlay component and advance to the next one.
+    uint8_t overlay_r();
     // Write an overlay component; commit at blue and wrap addresses 0-15.
     void overlay_w(uint8_t data);
     // Select an overlay read address and prefetch unless cursor-RAM mode is selected.

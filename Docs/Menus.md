@@ -115,7 +115,7 @@ Capture Mouse - see [Using a Mouse](Mouse.md)
 
 **Keyboard** lets you choose the host keys for Open Apple and Closed Apple. These layouts are available even when no machine is running. **Delete as Backspace** is available only while emulating an Apple IIe model. It makes Backspace act like Left Arrow. On a IIgs, **Show IIgs Keyboard** opens a clickable keyboard that follows the language selected in the IIgs Control Panel. See [Using a Keyboard](KeyboardShortcuts.md).
 
-**Second Sight** selects the firmware and Lattice chip for **Second Sight (with Z180)**. The menu shows only when the machine has that card. The choices are remembered in app settings and applied at power-on or **Machine → Restart**. Every firmware/chip pairing is selectable. Changing firmware leaves the chip choice intact. Defaults are 1.4-BEEF (original) and Original (BE8C). **INT0 pull-up** adds a card modification that lets the VGA retrace interrupt reach the Z180; the default is the stock card. See [Second Sight](Cards_SecondSight.md).
+**Second Sight** selects the firmware and Lattice chip for **Second Sight (with Z180)**. The menu shows only when the machine has that card. The choices are saved in the machine's `.gs2` file and applied at power-on or **Machine → Restart**. Every firmware/chip pairing is selectable. Changing firmware leaves the chip choice intact. Defaults are 1.4-BEEF (original) and Original (BE8C). **INT0 pull-up** adds a card modification that lets the VGA retrace interrupt reach the Z180; the default is the stock card. See [Second Sight](Cards_SecondSight.md).
 
 **Debug → CPU Trace** enables or disables CPU instruction trace recording into the ring buffer (on by default). Toggling it here updates the live machine (if running) and saves the default in `system_settings.toml` (`debug.cpu_trace`). You can still toggle tracing temporarily inside the debugger window with **T**.
 
@@ -139,6 +139,7 @@ Drive seek/activity sounds play in stereo (drive 1 toward the left, drive 2 towa
     * Monochrome - White
   * Adjust Picture…
   * Card Monitor
+    * Off
     * Primary
     * Separate
   * Scaling
@@ -156,10 +157,6 @@ Drive seek/activity sounds play in stereo (drive 1 toward the left, drive 2 towa
       * VGA CRT
       * VGA LCD
       * AppleColor RGB
-    * View
-      * IIgs monitor
-      * Second Sight monitor
-      * Both
 
 **HUD → Stats** toggles the small performance/stats overlay (off by default).  
 **HUD → Drives** toggles the drive-activity strip at the bottom of the screen (on by default).  
@@ -169,7 +166,7 @@ Both are useful when recording video and you want a clean picture. Preferences a
 
 **Adjust Picture…** changes size and position on every monitor and hue and saturation on composite monitors. GSSquared remembers the settings.
 
-**Card Monitor** puts Videx or Video Overlay Card output in the main window (**Primary**) or a [second window](Displays.md#two-monitors) (**Separate**).
+**Card Monitor** puts the output of a Videx, a Video Overlay Card or another card with a video output in the main window (**Primary**) or a [second window](Displays.md#two-monitors) (**Separate**), or shows only the Apple display (**Off**). **F11** goes to the next choice.
 
 **Scaling → Smooth / Sharp** is how Apple II dots are upscaled to the window (**F5** toggles). Smooth is a little more analog; Sharp is square pixels.
 
@@ -179,7 +176,7 @@ Both are useful when recording video and you want a clean picture. Preferences a
 
 **Second Sight → Monitor → VGA CRT / VGA LCD / AppleColor RGB** selects the monitor attached to **Second Sight (with Z180)**. AppleColor RGB is the default. VGA LCD is a current LCD monitor on the VGA cable; the web build shows it only with a hardware GPU. The ROM reads the monitor sense at each card mode change. A change of cable takes effect at the next card mode change; **Machine → Restart** shows it at once.
 
-**Second Sight → View → IIgs monitor / Second Sight monitor / Both** selects the main-window picture or shows both independent outputs. Native builds use a separate card window for both; the browser shows them side by side. **F11** cycles the three choices. Both is the default. On a IIe the first choice is **IIe monitor**. The menu shows only when the machine has Second Sight (with Z180), and the choices are remembered in app settings. See [Second Sight](Cards_SecondSight.md).
+The **Second Sight** menu shows only when the machine has Second Sight (with Z180), and the choice is saved in the machine's `.gs2` file. See [Second Sight](Cards_SecondSight.md).
 
 Hover speed and display widgets appear automatically when the mouse is over the window and is not captured. There is no Hover Enable menu item. See [On-Screen Display](OSD.md).
 

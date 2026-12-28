@@ -536,10 +536,9 @@ uint8_t display_read_C02B(void *context, uint32_t address) {
 /* VBL Read */
 
 uint8_t display_read_vbl(void *context, uint32_t address) {
-    // This is enough to get basic VBL working. Total Replay boots anyway.
     display_state_t *ds = (display_state_t *)context;
 
-    const bool in_vbl = ds->video_scanner && ds->video_scanner->is_vbl();
+    const bool in_vbl = ds->video_scanner && ds->video_scanner->vbl_at_cpu_access();
     uint8_t fl = in_vbl ? 0x00 : 0x80;
     if (ds->video_scanner_type == Scanner_AppleIIgs) { // inverted sense on IIgs.
         fl ^= 0x80;
@@ -771,6 +770,10 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
     ds->vsgr = new VideoScanGenerator_RGB(charrom, true, ds->frame_vsg.get());
     ds->vsgc = new VideoScanGenerator_Comp(charrom, false, ds->frame_vsg.get());
     ds->vsgc->set_render(&ds->mon_ntsc);
+    // A card can hold one access for longer than the scan buffer lasts.
+    computer->cpu->mmu->set_held_cycle_handler([ds] {
+        if (ds->video_scanner->get_frame_scan()->nearly_full()) drain_apple_video(ds);
+    });
 
     if (computer->platform->id == PLATFORM_APPLE_IIE_65816
         || platform_is_iigs(computer->platform->id)) {

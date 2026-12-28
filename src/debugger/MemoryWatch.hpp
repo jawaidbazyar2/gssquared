@@ -1,12 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 struct watch_entry_t {
     uint32_t id = 0;
     uint32_t start = 0;
     uint32_t end = 0;
+    std::string space; // a card's memory (DebugMemory); empty for the CPU's address space
 };
 
 class MemoryWatch {
@@ -17,7 +19,7 @@ public:
     MemoryWatch() = default;
 
     /** Returns new id, or 0 on failure. */
-    uint32_t add(uint32_t start, uint32_t end);
+    uint32_t add(uint32_t start, uint32_t end, const std::string &space = {});
     bool remove(uint32_t id);
     void clear();
     int size() const { return static_cast<int>(watches.size()); }

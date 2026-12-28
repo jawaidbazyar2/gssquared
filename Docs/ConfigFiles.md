@@ -150,7 +150,7 @@ slot = 3
 card = "second_sight_z180"
 ```
 
-Use only one Second Sight implementation per machine. Firmware and Lattice chip are Settings → Second Sight preferences; monitor type and visible screen are Display menu preferences. They are saved in app settings, not card fields in this file. See [Second Sight](Cards_SecondSight.md).
+Use only one Second Sight implementation per machine. The entry also has the card's options (firmware, Lattice chip, INT0 pull-up and monitor type). The Settings and Display menus save them there while the machine runs. See [Second Sight](Cards_SecondSight.md) and [SystemConfigTOML.md](SystemConfigTOML.md#second_sight_z180).
 
 ### Card types
 
@@ -530,5 +530,3 @@ App settings and leftover PrefPath BRAM stay in the per-user prefs directory (`S
 
 - **[SystemConfigTOML.md](SystemConfigTOML.md)** — full schema, validation rules, connection port registry, load/save behavior, and design notes.
 - **Fixture examples in the repo** — `tests/harnesses/systemconfigtest/fixtures/*.gs2` and `* Settings.txt` are real files GS2’s tests load successfully; useful as copy-paste starting points.
-
-Devices keep their preferences in the `[devices.<name>]` app-settings tables. `[devices.second_sight]` stores `firmware` (`1.4`, `1.5` or `2.0`), `lattice_chip` (`original` or `v2.0`), `int0_pullup` (`false` for the stock card, `true` for the pull-up modification), `monitor` (`rgb`, `vga_crt` or `vga_lcd`) and `card_shown` (`false` for the Apple's own output only).

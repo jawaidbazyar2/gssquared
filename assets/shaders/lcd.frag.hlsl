@@ -1,4 +1,4 @@
-// Second Sight VGA LCD panel scaler for D3D12: the same as lcd.frag.metal,
+// VGA LCD panel scaler for D3D12: the same as lcd.frag.metal,
 // which describes the texture layout.
 //   scripts/compile_crt_shader.sh dxil lcd
 
