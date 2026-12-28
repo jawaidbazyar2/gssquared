@@ -221,46 +221,19 @@ inline constexpr Pair interlace_pairs[4] = {
 inline constexpr float aspect = 4.0f / 3.0f;
 inline constexpr int panel_width = 1440, panel_height = 1080;
 
-// The scaler's filters for enlarging the capture, one for each of the 5
-// sharpness settings (b1:BEB8 to b1:C0B8, chosen through the table at
-// b1:C138). Coefficients are in 1/1024. Entry k is for a panel pixel
-// (k + 0.5) / 32 of a sample after sample n; its 4 rows weigh samples n + 2,
-// n + 1, n and n - 1. The second half of the sample mirrors the first.
-inline constexpr int16_t scale_up_filters[5][4][16] = {
-    {
-        {-6, -5, -4, -2, 0, 1, 5, 8, 12, 16, 21, 26, 31, 37, 43, 51},
-        {232, 246, 260, 275, 289, 306, 319, 335, 350, 366, 380, 395, 408, 423, 438, 451},
-        {580, 579, 577, 573, 569, 563, 557, 550, 541, 532, 523, 512, 502, 490, 478, 464},
-        {218, 204, 191, 178, 166, 154, 143, 131, 121, 110, 100, 91, 83, 74, 65, 58},
-    },
-    {
-        {-11, -10, -11, -12, -13, -14, -15, -17, -18, -18, -20, -20, -21, -21, -21, -19},
-        {137, 161, 180, 208, 228, 257, 278, 309, 331, 362, 385, 416, 438, 469, 491, 520},
-        {777, 772, 768, 758, 751, 737, 726, 709, 695, 674, 658, 634, 616, 591, 570, 542},
-        {121, 101, 87, 70, 58, 44, 35, 23, 16, 6, 1, -6, -9, -15, -16, -19},
-    },
-    {
-        {-32, -23, -24, -23, -24, -25, -28, -29, -31, -33, -36, -37, -40, -41, -43, -43},
-        {76, 97, 120, 146, 172, 201, 230, 262, 294, 328, 361, 397, 431, 468, 502, 539},
-        {922, 907, 900, 885, 872, 854, 836, 813, 789, 762, 736, 704, 675, 641, 609, 572},
-        {58, 43, 28, 16, 4, -6, -14, -22, -28, -33, -37, -40, -42, -44, -44, -44},
-    },
-    {
-        {-10, -10, -11, -14, -16, -20, -24, -28, -32, -38, -44, -50, -57, -62, -68, -74},
-        {9, 34, 60, 90, 120, 155, 189, 228, 264, 306, 347, 391, 433, 478, 521, 568},
-        {1036, 1029, 1021, 1006, 990, 968, 945, 915, 886, 852, 817, 778, 740, 696, 655, 609},
-        {-11, -29, -46, -58, -70, -79, -86, -91, -94, -96, -96, -95, -92, -88, -84, -79},
-    },
-    {
-        {-5, -2, -3, -4, -5, -6, -9, -11, -15, -19, -23, -28, -34, -39, -45, -51},
-        {-57, -37, -16, 12, 39, 73, 107, 147, 188, 234, 278, 329, 378, 432, 483, 540},
-        {1156, 1144, 1132, 1111, 1090, 1059, 1028, 988, 948, 902, 857, 806, 756, 701, 649, 592},
-        {-70, -81, -89, -95, -100, -102, -102, -100, -97, -93, -88, -83, -76, -70, -63, -57},
-    },
+// The scaler's filter for enlarging the capture at the factory sharpness, 2 of
+// 0 to 4 (default settings at b3:6B8D, byte 9 bits 5-3; filters at b1:BEB8 to
+// b1:C0B8, chosen through the table at b1:C138). A VGA input uses the same
+// filter across and down (b2:EA3E). Coefficients are in 1/1024. Entry k is for
+// a panel pixel (k + 0.5) / 32 of a sample after sample n; its 4 rows weigh
+// samples n + 2, n + 1, n and n - 1. The second half of the sample mirrors the
+// first.
+inline constexpr int16_t scale_up_filter[4][16] = {
+    {-32, -23, -24, -23, -24, -25, -28, -29, -31, -33, -36, -37, -40, -41, -43, -43},
+    {76, 97, 120, 146, 172, 201, 230, 262, 294, 328, 361, 397, 431, 468, 502, 539},
+    {922, 907, 900, 885, 872, 854, 836, 813, 789, 762, 736, 704, 675, 641, 609, 572},
+    {58, 43, 28, 16, 4, -6, -14, -22, -28, -33, -37, -40, -42, -44, -44, -44},
 };
-// The factory sharpness (default settings at b3:6B8D, byte 9 bits 5-3). A
-// VGA input uses the same filter across and down (b2:EA3E).
-inline constexpr int factory_sharpness = 2;
 
 // The controller counts its 14.318 MHz crystal, but converts the counts as
 // 14318 kHz.
@@ -822,19 +795,17 @@ class Panel {
 public:
     // Set up for a capture of width x height samples shown in out_width x
     // out_height pixels, at most the panel's size. True when the taps changed.
-    bool configure(int width, int height, int out_width, int out_height, int sharpness = factory_sharpness) {
+    bool configure(int width, int height, int out_width, int out_height) {
         out_width = std::clamp(out_width, 1, panel_width);
         out_height = std::clamp(out_height, 1, panel_height);
-        if (width == width_ && height == height_ && out_width == out_width_ && out_height == out_height_ &&
-            sharpness == sharpness_)
+        if (width == width_ && height == height_ && out_width == out_width_ && out_height == out_height_)
             return false;
         width_ = width;
         height_ = height;
         out_width_ = out_width;
         out_height_ = out_height;
-        sharpness_ = sharpness;
-        across_ = filter(width, panel_width, out_width, sharpness);
-        down_ = filter(height, panel_height, out_height, sharpness);
+        across_ = filter(width, panel_width, out_width);
+        down_ = filter(height, panel_height, out_height);
         rows_.assign(size_t(height) * out_width * 3, 0);
         pixels_.assign(size_t(out_width) * out_height, 0xff000000);
         return true;
@@ -913,8 +884,8 @@ private:
         std::vector<int> weight;
     };
     // Each output pixel covers out_width / panel of the panel's pixels.
-    static std::vector<Taps> filter(int samples, int panel, int out, int sharpness) {
-        const auto &f = scale_up_filters[sharpness];
+    static std::vector<Taps> filter(int samples, int panel, int out) {
+        const auto &f = scale_up_filter;
         std::vector<Taps> result(static_cast<size_t>(out));
         std::vector<double> sum(static_cast<size_t>(samples));
         for (int o = 0; o < out; ++o) {
@@ -960,7 +931,7 @@ private:
     std::vector<Taps> across_, down_;
     std::vector<int16_t> rows_;
     std::vector<uint32_t> pixels_;
-    int width_ = 0, height_ = 0, out_width_ = 0, out_height_ = 0, sharpness_ = -1;
+    int width_ = 0, height_ = 0, out_width_ = 0, out_height_ = 0;
 };
 
 } // namespace card_monitor::lcd
