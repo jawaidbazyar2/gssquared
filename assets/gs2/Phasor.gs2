@@ -1,0 +1,18 @@
+gs2_version = 1
+id = "2053c2c9-1c85-4a4c-9c4b-168a2165dd6d"
+name = "IIe Enhanced with Phasor"
+description = "AE Phasor with both speech sockets populated, Disk II and BazFast 3"
+platform = "apple2e_enhanced"
+
+[[cards]]
+slot = 4
+card = "phasor"
+ssi_a = true
+
+[[cards]]
+slot = 6
+card = "disk_ii"
+
+[[cards]]
+slot = 7
+card = "bazfast3"

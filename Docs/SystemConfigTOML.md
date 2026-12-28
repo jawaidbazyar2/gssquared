@@ -202,6 +202,7 @@ The TOML key **`device`** is reserved for `[[connections]]` — the virtual peri
 | `"parallel"` | `DEVICE_ID_PARALLEL` | Apple II Parallel Interface | |
 | `"videx"` | `DEVICE_ID_VIDEX` | Videx VideoTerm | Slot 3 only; II / II+ only |
 | `"mockingboard"` | `DEVICE_ID_MOCKINGBOARD` | Mockingboard | Multiple instances allowed |
+| `"phasor"` | `DEVICE_ID_PHASOR` | Phasor | Multiple instances allowed |
 | `"mouse"` | `DEVICE_ID_MOUSE` | Apple Mouse III (PIA+6805 / Apple ROM). Alias: `"applemouseiii"`. | |
 | `"vidhd"` | `DEVICE_ID_VIDHD` | VIDHD | 65816 //e only |
 | `"bazfast3"` | `DEVICE_ID_PD_BLOCK3` | BazFast 3 (DMA Storage) | Multiple instances allowed |
@@ -296,6 +297,17 @@ card = "parallel"
 slot = 1
 device = "file"
 ```
+
+### `phasor`
+
+The [Applied Engineering Phasor](Cards_Phasor.md) stores switches and speech sockets per slot. All three properties are optional.
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `mode` | string | `"software"` | Allow software selection or lock the card with `"mockingboard"` or `"echo+"`. Software selects native mode after reset. |
+| `ssi_a` | boolean | `false` | Install the optional SSI-263 in socket A. |
+| `ssi_b` | boolean | `true` | Install the factory SSI-263 in socket B. |
+
 ### `mockingboard`, `mouse`, `videx`, `language_card`, clocks, storage cards, serial cards, etc.
 
 No additional v1 properties beyond `slot` and `card`. Card presence and slot are sufficient.

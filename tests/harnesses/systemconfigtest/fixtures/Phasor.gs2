@@ -1,0 +1,15 @@
+gs2_version = 1
+id = "d13dc2c6-56ac-4285-a614-c594fe28fd8e"
+name = "Independent Phasor switches"
+platform = "apple2e_enhanced"
+
+[[cards]]
+slot = 4
+card = "phasor"
+
+[[cards]]
+slot = 5
+card = "phasor"
+mode = "echo+"
+ssi_a = true
+ssi_b = false

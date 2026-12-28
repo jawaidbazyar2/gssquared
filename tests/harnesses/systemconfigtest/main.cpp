@@ -310,6 +310,34 @@ static bool test_dual_mockingboard() {
     return true;
 }
 
+static bool test_phasor() {
+    using Mode = PhasorConfig::Mode;
+    SystemConfig config;
+    std::string error;
+    CHECK(config.load((fixture_dir() / "Phasor.gs2").string(), error), error);
+    CHECK(config.warnings().empty(), "recognized Phasor keys");
+    const auto tmp = std::filesystem::temp_directory_path() / "gssquared_phasor_roundtrip.gs2";
+    CHECK(config.save(tmp.string(), error), error);
+    SystemConfig saved;
+    CHECK(saved.load(tmp.string(), error), error);
+    const auto& c = saved.config();
+    CHECK(c.slot_devices[4] == DEVICE_ID_PHASOR && c.slot_devices[5] == DEVICE_ID_PHASOR,
+          "independent Phasor slots");
+    const auto& a = c.phasor[4];
+    const auto& b = c.phasor[5];
+    CHECK(a.mode == Mode::Software && !a.ssi_a && a.ssi_b, "factory switches and sockets");
+    CHECK(b.mode == Mode::EchoPlus && b.ssi_a && !b.ssi_b, "forced Echo+ and optional socket");
+
+    const auto contents = read_config_file(tmp);
+    for (const auto* property : {"mode = \"native\"", "ssi_a = 1", "ssi_b = \"false\""}) {
+        std::ofstream(tmp) << contents << "\n[[cards]]\nslot = 7\ncard = \"phasor\"\n" << property << "\n";
+        CHECK(!config.load(tmp.string(), error) && error.find("Phasor") != std::string::npos,
+              "invalid Phasor property accepted: " << property);
+    }
+    std::filesystem::remove(tmp);
+    return true;
+}
+
 static bool test_storage_multivolume() {
     const auto path = fixture_dir() / "BazFastVolumes.gs2";
     SystemConfig config;
@@ -572,6 +600,7 @@ static bool run_self_tests() {
         {"save_omits_unset_speed_display", test_save_omits_unset_speed_display},
         {"aliases", test_aliases},
         {"dual_mockingboard", test_dual_mockingboard},
+        {"phasor", test_phasor},
         {"storage_multivolume", test_storage_multivolume},
         {"parallel_output", test_parallel_output},
         {"clipboard_connection", test_clipboard_connection},
