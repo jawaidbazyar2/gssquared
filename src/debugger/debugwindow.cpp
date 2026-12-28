@@ -1224,7 +1224,7 @@ void debug_window_t::render_pane_memory() {
     char *ptr = buffer;
 
     for (MemoryWatch::iterator watch = memory_watches.begin(); watch != memory_watches.end(); ++watch) {
-        // a watch of a card's memory has the name of its space
+        // a card memory watch starts with a line for the memory name
         std::vector<uint8_t> card_bytes;
         if (!watch->space.empty()) {
             draw_text(DEBUG_PANEL_MEMORY, x, base_line + line++, watch->space.c_str());
