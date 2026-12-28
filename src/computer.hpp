@@ -226,7 +226,7 @@ struct computer_t {
     bool copy_live_bram(uint8_t out[256]) const;
     void set_card_property_persist_handler(
         std::function<void(int slot, const std::string& key, const std::string& value)> handler);
-    /** Save a property of the card in slot into the config file. */
+    /** Save a card property for a slot to the config file. */
     void persist_card_property(int slot, const std::string& key, const std::string& value) const;
     inline SystemConfig_t *get_system() {
         return system_config_override

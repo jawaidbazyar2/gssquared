@@ -24,9 +24,9 @@
 #include "PlatformIDs.hpp"
 
 /**
- * A property that a card type adds to its [[cards]] entry. It takes one of
- * values, and the first is the default. A property without values holds text
- * that only the card reads.
+ * Extra key allowed in a card's [[cards]] entry (.gs2 file). values lists the
+ * accepted text, default first. Without values, any text is accepted and only
+ * the card checks it.
  */
 struct CardProperty_t {
     const char *key;
@@ -40,9 +40,9 @@ struct CardProperty_t {
  * Placement / identity metadata for a device.
  * slots_allowed == 0 means motherboard / non-slot (not assignable via [[cards]]).
  * Otherwise bit N set means slot N is allowed.
- * model_of names the card that this device is another model of. The two answer
- * the same ports, so multipleInstances counts them as one card.
- * properties ends with an empty key.
+ * model_of is the ID of the first model, set on the second model of a card.
+ * Both use the same I/O addresses, so multipleInstances counts them as one.
+ * properties lists the card's extra keys and ends with a null key.
  */
 struct DeviceInfo_t {
     device_id id;
@@ -57,5 +57,5 @@ struct DeviceInfo_t {
 /** Lookup by device_id. Returns nullptr for DEVICE_ID_NONE / out of range. */
 const DeviceInfo_t *get_device_info(device_id id);
 
-/** Lookup by card type and key. Returns nullptr when the card type has no such property. */
+/** Lookup by card type and key. Returns nullptr if the card type has no such property. */
 const CardProperty_t *get_card_property(device_id id, const std::string& key);

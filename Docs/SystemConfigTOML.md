@@ -276,7 +276,7 @@ The loader builds `slot_devices[NUM_SLOTS]` from `[[cards]]`: unlisted slots are
 
 Each card type defines which additional keys are valid on its `[[cards]]` entry. Unknown keys for a card type SHOULD produce a warning; loaders MAY reject them.
 
-`DeviceInfos[]` lists the keys and values of a card type (`properties`), and `SystemConfig_t::card_properties` keeps the ones in the file. A value that is not in the list is an error. The card can save a property while the machine runs. The config editor keeps the properties until you choose a card for the slot again.
+`DeviceInfos[]` lists the keys and values of a card type (`properties`), and `SystemConfig_t::card_properties` keeps the ones in the file. A value that is not in the list is an error. While the machine runs, the card can save a property. In the config editor, properties stay until you choose a card for the slot again.
 
 Storage card types (`disk_ii`, `prodos_block`, `prodos_block2`, `bazfast3`) have **no** card-level storage properties. Mount disks via `[[storage]]` after the card is installed.
 
