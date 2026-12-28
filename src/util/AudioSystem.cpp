@@ -5,6 +5,10 @@
 #include "DebugFormatter.hpp"
 #include "AudioSystem.hpp"
 
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+#endif
+
 AudioSystem::AudioSystem(computer_t *computer) {
     // Initialize SDL audio
     SDL_Init(SDL_INIT_AUDIO);
@@ -19,6 +23,19 @@ AudioSystem::AudioSystem(computer_t *computer) {
     }
     SDL_free(devices);
 
+#if defined(__EMSCRIPTEN__)
+    // The sound is late by one whole buffer. In the browser SDL uses two times its
+    // desktop size, about 43 ms, and doubles this hint too. Ask for the half, to
+    // get the desktop size: 21 to 43 ms at each device rate.
+    const int rate = MAIN_THREAD_EM_ASM_INT({
+        const context = new (window.AudioContext || window.webkitAudioContext)();
+        const rate = context.sampleRate;
+        context.close();
+        return rate;
+    });
+    SDL_SetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,
+                rate <= 22050 ? "256" : rate <= 48000 ? "512" : rate <= 96000 ? "1024" : "2048");
+#endif
     device_id = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, NULL);
     if (device_id == 0) {
         SDL_Log("Couldn't open audio device: %s", SDL_GetError());
