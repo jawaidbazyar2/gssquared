@@ -106,7 +106,7 @@ class MMU_IIgs : public MMU {
         // M2B0 is on slots 1-6 of a ROM 03 board and only on slot 3 of a
         // ROM 01 board (Apple IIgs Technical Note 68). Slot 7 has the color
         // reference on that pin.
-        bool slot_has_m2b0(SlotType_t slot) const {
+        bool slot_has_m2b0(SlotType_t slot) const override {
             return is_rom03 ? slot >= SLOT_1 && slot <= SLOT_6 : slot == SLOT_3;
         }
         // Both need an installed observer. The callers check for one inline,
@@ -279,7 +279,7 @@ class MMU_IIgs : public MMU {
         // A read on the Mega II bus. The observer sees the original CPU
         // address first and may supply the byte.
         uint8_t megaii_bus_read(uint32_t address) {
-            if (bus_observer) {
+            if (!bus_observers.empty()) {
                 uint8_t value = megaii->floating_bus_read();
                 if (observe_megaii_access(address, value, true)) return value;
             }
@@ -289,13 +289,13 @@ class MMU_IIgs : public MMU {
         // with RDY, before it completes. destination is the RAM byte of a
         // write that bypasses the Mega II decode; null uses that decode.
         void megaii_bus_write(uint32_t address, uint8_t value, uint8_t *destination = nullptr) {
-            if (bus_observer) held_megaii_write(address, value, destination);
+            if (!bus_observers.empty()) held_megaii_write(address, value, destination);
             else if (destination) *destination = value;
             else megaii->write(address & 0xffff, value);
         }
         // An access that changes no Mega II state, but still shows on the bus.
         void megaii_bus_idle(uint32_t address, uint8_t value, bool read) {
-            if (bus_observer) observe_megaii_access(address, value, read);
+            if (!bus_observers.empty()) observe_megaii_access(address, value, read);
         }
 
         // A shadow copy also reaches the observer. m2b0 is the original CPU

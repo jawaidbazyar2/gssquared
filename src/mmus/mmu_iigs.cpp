@@ -7,7 +7,7 @@
 #include <cstring>
 
 // A slot card can watch the slow Apple II bus supplied by the Mega II chip.
-// This reports one access to the observer before the access completes: the
+// This reports one access to the observers before the access completes: a
 // card may supply a read byte or hold RDY (Ready) low to make the Apple wait.
 // address is the original CPU address, value carries the byte, and read
 // selects direction.
@@ -17,7 +17,7 @@
 bool MMU_IIgs::observe_megaii_access(uint32_t address, uint8_t &value, bool read) {
     // The FPI (Fast Processor Interface) serves these accesses without the
     // slow bus. /M2SEL is the active-low signal that tells a slot card the
-    // slow-bus address is valid. Reporting these accesses to the observer
+    // slow-bus address is valid. Reporting these accesses to an observer
     // would show a card bus cycles that do not occur. STATEREG ($C068) writes
     // do reach the bus; reads do not. See Apple IIgs Technical Note 68, "The
     // Mega II Select Signal"; the $C071-$C07F read-only ROM is likewise
@@ -27,9 +27,9 @@ bool MMU_IIgs::observe_megaii_access(uint32_t address, uint8_t &value, bool read
     if (read && (a == 0xc02d || a == 0xc068 || (a >= 0xc071 && a <= 0xc07f))) return false;
     slot_bus_transfer_t transfer;
     transfer.address = address;
-    // The observer gets the CPU bank bit (M2B0), before soft switches choose
+    // The observers get the CPU bank bit (M2B0), before soft switches choose
     // main or auxiliary RAM. Technical Note 68 distinguishes the two.
-    transfer.m2b0 = ((address >> 16) & 1) && slot_has_m2b0(bus_observer_slot);
+    transfer.m2b0 = (address >> 16) & 1;
     return observe(transfer, value, read, clock ? clock->get_c14m() : 0);
 }
 
@@ -42,7 +42,8 @@ bool MMU_IIgs::observe_megaii_access(uint32_t address, uint8_t &value, bool read
 // 14 February 1986, pp. 22-24).
 void MMU_IIgs::advance_bus_hold(uint64_t ticks) {
     if (!clock) return;
-    while (slot_bus_cycle_end(clock->get_c14m()) < ticks) {
+    for (uint64_t fall; (fall = slot_bus_cycle_end(clock->get_c14m())) < ticks;) {
+        present_bus_cycle(fall);
         clock->incr_cycles();
         // The clock step set the next cycle back to a fast one.
         set_next_cycle_type(CYCLE_TYPE_SYNC);

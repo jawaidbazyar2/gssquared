@@ -188,7 +188,8 @@ uint64_t MMU_II::bus_cycle_start() const {
 // period.
 void MMU_II::advance_bus_hold(uint64_t ticks) {
     if (!clock) return;
-    while (slot_bus_cycle_end(bus_cycle_start()) < ticks) {
+    for (uint64_t fall; (fall = slot_bus_cycle_end(bus_cycle_start())) < ticks;) {
+        present_bus_cycle(fall);
         clock->incr_cycles();
         clock->process_due();
         if (held_write_active) write(held_write_address, held_write_data);
@@ -211,7 +212,7 @@ uint8_t MMU_II::read(uint32_t address) {
         printf("MMU_II::read: address %06X is out of bounds\n", address);
     }
 
-    if (bus_observer) {
+    if (!bus_observers.empty()) {
         uint8_t value = floating_bus_read();
         if (observe_bus_access(eaddress, value, true)) return value;
     }
@@ -269,9 +270,9 @@ void MMU_II::write(uint32_t address, uint8_t value) {
         printf("MMU_II::write: address %06X is out of bounds\n", address);
     }
 
-    // The observer sees the write, and may hold it, before it completes.
+    // The observers see the write, and may hold it, before it completes.
     // advance_bus_hold() calls back here for each held period.
-    if (bus_observer && !held_write_active) {
+    if (!bus_observers.empty() && !held_write_active) {
         held_write_active = true;
         held_write_address = eaddress;
         held_write_data = value;

@@ -53,7 +53,7 @@ class MMU_II : public MMU {
         ReadRange get_read_range(uint32_t address) override {
             // A slot card's observer sees each bus cycle, so no read may
             // bypass read().
-            if (bus_observer) return {};
+            if (!bus_observers.empty()) return {};
             const uint32_t page = (address >> 8) & 0xFFu;
             if ((page & 0xF0u) == 0xC0u) return {};
             uint8_t *p0 = read_p[page];

@@ -3,7 +3,9 @@
 #include <cstdint>
 #include <assert.h>
 
+#include <algorithm>
 #include <functional>
+#include <vector>
 #include "gs2.hpp"
 #include "util/DebugFormatter.hpp"
 #include "slot_bus.hpp"
@@ -107,53 +109,93 @@ class MMU {
         // not Apple bus cycles; a device watching the bus ignores them.
         bool debug_access = false;
 
-        // A slot card's observer for the accesses on the slot bus. It may
-        // supply read data, and it returns the time it holds RDY (Ready) low,
-        // in 14.31818 MHz ticks. The MMU that the CPU uses decides which
-        // accesses reach the slot bus and calls it: MMU_IIgs for the Mega II
-        // bus, MMU_II for each access of an Apple II or IIe.
-        std::function<uint64_t(slot_bus_transfer_t &)> bus_observer;
-        // The observer's slot: some bus signals reach only certain slots.
-        SlotType_t bus_observer_slot = SLOT_NONE;
-        // Attach the observer of the card in slot on startup, and remove it
-        // before shutdown.
-        void set_bus_observer(SlotType_t slot, std::function<uint64_t(slot_bus_transfer_t &)> observer) {
-            bus_observer_slot = slot;
-            bus_observer = std::move(observer);
+        // A slot card that watches the slot bus. Its observer may supply read
+        // data, and it returns the time it holds RDY (Ready) low, in
+        // 14.31818 MHz ticks.
+        struct bus_observer_t {
+            SlotType_t slot;
+            bool has_m2b0;
+            std::function<uint64_t(slot_bus_transfer_t &)> observe;
+            // The PH0 fall up to which it took the current access.
+            uint64_t taken = 0;
+        };
+        // The MMU that the CPU uses decides which accesses reach the slot bus
+        // and reports them: MMU_IIgs for the Mega II bus, MMU_II for each
+        // access of an Apple II or IIe.
+        std::vector<bus_observer_t> bus_observers;
+        // Add the observer of the card in slot on startup, and remove it
+        // before shutdown, but not from inside an observer.
+        void add_bus_observer(SlotType_t slot, std::function<uint64_t(slot_bus_transfer_t &)> observer) {
+            bus_observers.push_back({slot, slot_has_m2b0(slot), std::move(observer)});
             // The CPU's read caches hold pages that the observer must now see.
             invalidate_fetch_cache();
         }
-        void clear_bus_observer() {
-            bus_observer = nullptr;
+        void remove_bus_observer(SlotType_t slot) {
+            bus_observers.erase(std::remove_if(bus_observers.begin(), bus_observers.end(),
+                [slot](const bus_observer_t &observer) { return observer.slot == slot; }), bus_observers.end());
             invalidate_fetch_cache();
         }
+        // Whether the slot has the M2B0 signal (slot_bus.hpp).
+        virtual bool slot_has_m2b0(SlotType_t slot) const { return false; }
         // An observer asks for Apple time to pass while it holds the current
         // access with RDY. ticks is an absolute 14.31818 MHz time.
         virtual void advance_bus_hold(uint64_t ticks) {}
-        // Report one access to the observer before the access completes.
+        // Report one access to each observer before the access completes.
         // The caller fills in the address pins; now is the 14.31818 MHz time
-        // at which the CPU starts the cycle. True means the card supplied
-        // value for a read.
+        // at which the CPU starts the cycle. True means a card supplied value
+        // for a read.
         bool observe(slot_bus_transfer_t &transfer, uint8_t &value, bool read, uint64_t now) {
+            // The debugger's access is not a bus cycle: no time passes and
+            // nothing is held. A read may still show what a card would drive.
+            if (debug_access && !read) return false;
             transfer.data = value;
-            if (debug_access) {
-                // The debugger's access is not a bus cycle: no time passes
-                // and nothing is held. A read may still show what the card
-                // would drive.
-                if (!read) return false;
-                transfer.inspect = true;
-                bus_observer(transfer);
-            } else {
-                // The CPU's own clock step, which follows the access, ends
-                // this cycle.
-                transfer.ticks = slot_bus_cycle_end(now);
-                transfer.read = read;
-                const uint64_t held_ticks = bus_observer(transfer);
-                if (held_ticks) advance_bus_hold(transfer.ticks + held_ticks);
+            transfer.read = read;
+            transfer.inspect = debug_access;
+            for (bus_observer_t &observer : bus_observers) observer.taken = 0;
+            bus_access = &transfer;
+            // The CPU's own clock step, which follows the access, ends its
+            // last cycle.
+            uint64_t fall = bus_hold_end = slot_bus_cycle_end(now);
+            present_bus_cycle(fall);
+            // The cards share RDY: the access ends when the last one lets go.
+            while (bus_hold_end > fall && !debug_access) {
+                fall = bus_hold_end;
+                advance_bus_hold(fall);
+                present_bus_cycle(fall);
             }
+            bus_access = nullptr;
             value = transfer.data;
             return transfer.driven;
         }
+
+    protected:
+        // The access that the observers take now, and the PH0 fall at which
+        // the last card lets go of RDY.
+        slot_bus_transfer_t *bus_access = nullptr;
+        uint64_t bus_hold_end = 0;
+        // Report the bus cycle that ends at this PH0 fall. While RDY is low the
+        // CPU repeats its cycle. A card gets each one, but not those of its own
+        // hold: it knows about them.
+        void present_bus_cycle(uint64_t fall) {
+            if (!bus_access) return;
+            for (bus_observer_t &observer : bus_observers) {
+                if (observer.taken >= fall) continue;
+                slot_bus_transfer_t cycle = *bus_access;
+                cycle.ticks = fall;
+                cycle.m2b0 = cycle.m2b0 && observer.has_m2b0;
+                cycle.driven = false;
+                observer.taken = UINT64_MAX;
+                const uint64_t held_ticks = observer.observe(cycle);
+                observer.taken = held_ticks ? slot_bus_fall_at_or_after(fall + held_ticks) : fall;
+                bus_hold_end = std::max(bus_hold_end, observer.taken);
+                if (cycle.driven) {
+                    bus_access->data = cycle.data;
+                    bus_access->driven = true;
+                }
+            }
+        }
+
+    public:
 
         MMU(page_t num_pages, uint32_t page_size) {
             this->num_pages = num_pages;
