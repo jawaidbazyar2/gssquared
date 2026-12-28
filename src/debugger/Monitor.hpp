@@ -56,7 +56,7 @@ enum mon_cmd_type_t {
     MON_CMD_X, // set/show assumed X width for list disasm (8 or 16)
     MON_CMD_VIDEO,
     MON_CMD_NOVIDEO,
-    MON_CMD_DUMP, // show a card's memory (DebugMemory)
+    MON_CMD_DUMP, // dump card memory (DebugMemory)
 };
 
 struct mon_node_entry_t {
@@ -88,7 +88,7 @@ private:
     system_trace_buffer *trace_ = nullptr;
     DebugVideoViews *video_views_ = nullptr;
     DebugMemory *device_memory_ = nullptr;
-    std::map<std::string, uint16_t> list_address_; // where list continues in each card's memory
+    std::map<std::string, uint16_t> list_address_; // where list continues, per card memory
     bool m_8bit_ = true; // assumed M for list disasm (default 8-bit)
     bool x_8bit_ = true; // assumed X for list disasm (default 8-bit)
 
@@ -133,7 +133,8 @@ private:
     void dump_range();
 
     void cmd_watch();
-    // dump/watch "space" addr[.addr]: false after an error message
+    // Parse the arguments of dump and watch: "space" and addr or addr.addr.
+    // Returns false after adding an error message to the output.
     bool device_range(std::string &space, uint32_t &start, uint32_t &end);
     void cmd_dump();
     void cmd_nowatch();

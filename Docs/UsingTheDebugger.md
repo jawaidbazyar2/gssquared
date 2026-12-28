@@ -181,7 +181,7 @@ A card can have memory that the Apple does not see. These commands show it by na
 | `list` | `list "name" 0100` | Disassemble the program of a card's processor |
 | `list` | `list "name"` | Continue that disassembly |
 
-The addresses have the bank/offset notation of Apple memory. Give the bank, or the command uses the last one. A read does not change the card. `watch` lists both kinds of watch, and `nowatch id` removes either kind. Breakpoints and the Trace pane are for the Apple's CPU.
+Addresses have the bank/offset notation of Apple memory. Give the bank, or the command uses the last one. A read does not change the card. `watch` lists both kinds of watch, and `nowatch id` removes either kind. Breakpoints and the Trace pane are for the Apple's CPU.
 
 ### Files and symbols
 

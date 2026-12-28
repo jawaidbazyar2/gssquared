@@ -8,7 +8,7 @@ struct watch_entry_t {
     uint32_t id = 0;
     uint32_t start = 0;
     uint32_t end = 0;
-    std::string space; // a card's memory (DebugMemory); empty for the CPU's address space
+    std::string space; // name of a card memory (DebugMemory), empty for CPU memory
 };
 
 class MemoryWatch {
