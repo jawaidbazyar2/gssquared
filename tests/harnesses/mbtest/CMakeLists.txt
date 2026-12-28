@@ -18,3 +18,7 @@ target_link_libraries(w6522 PRIVATE
     gs2_trace
     gs2_util
 )
+
+add_executable(mbchiptest chips/main.cpp)
+target_compile_definitions(mbchiptest PRIVATE SSI263_API=)
+target_link_libraries(mbchiptest PRIVATE gs2_devices_mockingboard)

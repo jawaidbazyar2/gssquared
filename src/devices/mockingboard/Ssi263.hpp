@@ -34,7 +34,13 @@ static constexpr int SSI263_GLOTTAL_N =
     (int)(sizeof(SSI263_GLOTTAL) / sizeof(SSI263_GLOTTAL[0]));
 
 class Ssi263 {
+public:
+    // Mockingboard polls the synth as PCM is generated. A board that
+    // exposes D7 or wires A/!R directly to IRQ can instead supply XCK.
+    enum class Timing { Audio, External };
+
 private:
+    const Timing timing_;
     ssi263 *chip_ = nullptr;
     ssi263_params params_{};
     // Mockingboard A/R is a latch (AppleWin GH#175 / GH#1197):
@@ -42,18 +48,31 @@ private:
     // The phoneme itself repeats until R0 changes or CTL=1 — that restart
     // must NOT be tied to the ACK, or inflection (R1) writes chop the
     // phoneme and flood CA1 while music timers are running (Berzap).
-    bool ar_asserted_ = false;
+    bool ready_ = false;
     bool prev_engine_req_ = false;
 
+    // External timing follows the SSI frame divider. Each frame is
+    // 4096 * (16 - RATE) input clocks. Phoneme mode multiplies this by
+    // 4 - DUR. A live RATE change affects the next divider reload.
+    bool interrupts_enabled_ = false;
+    uint32_t divider_ = 0;
+    uint8_t slots_ = 0;
+
+    uint32_t slotLength() const {
+        const int frames = ssi263_mode(chip_) == 1 ? 1 : 4 - (reg(0) >> 6);
+        return 256u * (16 - (reg(2) >> 4)) * frames;
+    }
+
     void poll_ar() {
+        if (timing_ == Timing::External) return;
         if (!chip_) {
-            ar_asserted_ = false;
+            ready_ = false;
             prev_engine_req_ = false;
             return;
         }
         const bool eng = ssi263_request(chip_) != 0;
         if (eng && !prev_engine_req_) {
-            ar_asserted_ = true;
+            ready_ = true;
             // Repeat the current phoneme (timer restarts; A/R stays latched
             // until an ACK write). mb-audit T263_6 Part-1 gets the next
             // CA1 edge only after that ACK.
@@ -80,12 +99,16 @@ private:
             params_.glottal_wave[i] = (real)SSI263_GLOTTAL[i];
         }
         chip_ = ssi263_new(&params_, ssi263_default_rom(), (real)out_rate);
-        ar_asserted_ = false;
+        divider_ = 0;
+        slots_ = 0;
+        interrupts_enabled_ = false;
+        ready_ = false;
         prev_engine_req_ = false;
     }
 
 public:
-    Ssi263(double xck_hz, double out_rate) {
+    Ssi263(double xck_hz, double out_rate, Timing timing = Timing::Audio)
+        : timing_(timing) {
         build(xck_hz, out_rate);
     }
 
@@ -116,21 +139,52 @@ public:
         if (!chip_) {
             return;
         }
+        reg &= 7;
         const int prev_ctl = ssi263_reg(chip_, 3);
+        const bool start = reg == 3 && (prev_ctl & 0x80) && !(val & 0x80);
+        const int durphon = ssi263_reg(chip_, 0);
+        if (start && timing_ == Timing::External) {
+            // Function 00 masks A/!R but keeps the previous timing and
+            // inflection mode. Present it to the engine only on the CTL
+            // edge, then restore the guest's actual DUR when loading R0.
+            interrupts_enabled_ = (durphon >> 6) != 0;
+            const int mode = ssi263_mode(chip_);
+            if (!interrupts_enabled_ && mode > 0)
+                ssi263_write(chip_, 0, durphon | (mode << 6));
+        }
         ssi263_write(chip_, reg, val);
-        if (reg == 3 && (prev_ctl & 0x80) && !(val & 0x80)) {
-            ssi263_write(chip_, 0, ssi263_reg(chip_, 0));
+        if (start) ssi263_write(chip_, 0, durphon);
+        if (timing_ == Timing::External) {
+            if (reg == 3 && (val & 0x80)) divider_ = 0;
+            if (start || (reg == 0 && !(prev_ctl & 0x80))) {
+                slots_ = 16;
+                divider_ = slotLength();
+            }
         }
         // 6522 CA2 is not wired to the SSI-263. Writes to R0, R1, R2 (and
         // R3 CTL=1) ACK A/R only — they do not restart the phoneme.
         if (reg <= 2 || (reg == 3 && (val & 0x80))) {
-            ar_asserted_ = false;
+            ready_ = false;
         }
         poll_ar();
     }
 
+    // Call once per guest XCK in External mode, even without host audio.
+    // Rendering PCM can neither assert an early request nor consume D7.
+    void clockXck() {
+        if (!divider_ || --divider_) return;
+        divider_ = slotLength();
+        if (--slots_) return;
+        slots_ = 16;
+        ready_ = true;
+        // Repeat the phoneme without acknowledging the host latch.
+        ssi263_write(chip_, 0, reg(0));
+    }
+
+    bool ready() const { return ready_; }
+
     bool request() const {
-        return ar_asserted_;
+        return ready_ && (timing_ == Timing::Audio || interrupts_enabled_);
     }
 
     int reg(int i) const {

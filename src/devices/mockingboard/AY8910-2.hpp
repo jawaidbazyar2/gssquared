@@ -1,7 +1,9 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <fstream>
 #include <cstdio>
 #include <deque>
 #include <vector>
@@ -13,7 +15,9 @@
 #include "MbSampleClock.hpp"
 #include <cmath>
 
+// Non-register events use the same guest-cycle timeline as register writes.
 static constexpr uint8_t AY_SYNTH_RESET = 0xFF;
+static constexpr uint8_t AY_CLOCK_MULTIPLIER = 0xFE;
 
 enum AY_Registers {
     A_Tone_Low = 0,
@@ -122,6 +126,7 @@ static const float normalized_levels[16] = {
         };
 
         struct AY3_8910 {
+            bool reset_held = false;
             ToneChannel tone_channels[3];
             uint16_t noise_period = 1;
             ay::NoiseOscillator noise;
@@ -138,8 +143,11 @@ static const float normalized_levels[16] = {
         };
 
     public:
-        AY8910s(std::vector<float>* buffer, NClock *clock, AudioSystem *audio_system /* , InterruptController *irq_control, uint8_t slot */) 
-            : clock_(clock),
+        enum class Model { Default, AY8913 };
+
+        AY8910s(std::vector<float>* buffer, NClock *clock, AudioSystem *audio_system,
+                Model model = Model::Default)
+            : model_(model), clock_(clock),
               sample_vid_(clock ? clock->get_vid_cycles() : 0),
               audio_buffer(buffer), audio_system(audio_system) {
             // Initialize per-chip bus address latch to "invalid / no register
@@ -191,6 +199,7 @@ static const float normalized_levels[16] = {
         
         void reset() {
             for (int c = 0; c < 2; c++) {
+                reset_pin_[c] = chips[c].reset_held = false;
                 for (int r = 0; r < AY_8913_REGISTER_COUNT; r++) {
                     chips[c].registers[r] = 0;
                     chips[c].live_registers[r] = 0;
@@ -249,6 +258,26 @@ static const float normalized_levels[16] = {
                               : 0;
         }
 
+        // A card can change the clock of an AY pair without changing the
+        // VIA, the guest timestamp units, or the host sample rate.
+        void setClockMultiplier(uint8_t multiplier, uint64_t cycle) {
+            queueRegisterChange(cycle, 0, AY_CLOCK_MULTIPLIER, multiplier == 2 ? 2 : 1);
+        }
+
+        // /RESET reaches the chip even if the board deselects the bus.
+        // Invalidate the CPU-visible latch now. The renderer sees both pin
+        // transitions at their own timestamps and holds the dividers still.
+        void setResetLine(uint8_t chip, bool asserted, uint64_t cycle) {
+            if (chip >= 2 || reset_pin_[chip] == asserted) return;
+            reset_pin_[chip] = asserted;
+            queueRegisterChange(cycle, chip, AY_SYNTH_RESET, asserted);
+            if (asserted) {
+                for (uint8_t r = 0; r < AY_8913_REGISTER_COUNT; ++r)
+                    queueRegisterChange(cycle, chip, r, 0);
+                reg_num[chip] = 0xFF;
+            }
+        }
+
         // Handle one Mockingboard bus cycle as driven by the paired 6522's
         // Port B (control) and Port A (data) lines. This owns the AY bus
         // protocol (BDIR/BC1/~RESET) so the VIA stays a generic MOS 6522.
@@ -264,18 +293,8 @@ static const float normalized_levels[16] = {
         AyBusResult busCycle(uint8_t chip_index, uint8_t pa, uint8_t pb, uint64_t cycle) {
             if (chip_index > 1) return { false, 0 };
 
-            // ~RESET asserted: zero all 16 registers at this cycle and
-            // invalidate the address latch. A subsequent WRITE (without a new
-            // LATCH) must be ignored, and a subsequent READ must produce HiZ
-            // (no data driven onto Port A).
-            if ((pb & 0b100) == 0) {
-                queueRegisterChange(cycle, chip_index, AY_SYNTH_RESET, 0);
-                for (uint8_t r = 0; r < AY_8913_REGISTER_COUNT; r++) {
-                    queueRegisterChange(cycle, chip_index, r, 0);
-                }
-                reg_num[chip_index] = 0xFF;
-                return { false, 0 };
-            }
+            setResetLine(chip_index, (pb & 0b100) == 0, cycle);
+            if (reset_pin_[chip_index]) return { false, 0 };
 
             switch (pb & 0b011) {
                 case 0b11: // latch address
@@ -343,7 +362,14 @@ static const float normalized_levels[16] = {
                 return;
             }
             if (event.register_num == AY_SYNTH_RESET) {
-                resetChipClocks(chips[event.chip_index]);
+                auto &chip = chips[event.chip_index];
+                chip.reset_held = event.value != 0;
+                if (chip.reset_held) resetChipClocks(chip);
+                return;
+            }
+            if (event.register_num == AY_CLOCK_MULTIPLIER) {
+                clock_multiplier_ = event.value;
+                setAllClockRates(base_clock_, OUTPUT_SAMPLE_RATE_INT);
                 return;
             }
             if (event.register_num > 15) {
@@ -478,13 +504,15 @@ static const float normalized_levels[16] = {
         }
 
         void setAllClockRates(uint64_t vid_per_sec, uint32_t sample_rate) {
+            base_clock_ = vid_per_sec;
+            const uint64_t ay_clock = vid_per_sec * clock_multiplier_;
             for (int c = 0; c < 2; c++) {
                 AY3_8910& chip = chips[c];
                 for (int i = 0; i < 3; i++) {
-                    chip.tone_channels[i].osc.setClockRate(vid_per_sec, sample_rate);
+                    chip.tone_channels[i].osc.setClockRate(ay_clock, sample_rate);
                 }
-                chip.noise.setClockRate(vid_per_sec, sample_rate);
-                chip.envelope.setClockRate(vid_per_sec, sample_rate);
+                chip.noise.setClockRate(ay_clock, sample_rate);
+                chip.envelope.setClockRate(ay_clock, sample_rate);
             }
         }
 
@@ -533,6 +561,48 @@ static const float normalized_levels[16] = {
             }
         }
         
+        // Advance exactly one output sample, returning the two chip sums
+        // before any board wiring or mono-helper delay. A board with its
+        // own mixer calls this once per sample instead of generateSamples.
+        std::array<float, 2> sampleAt(uint64_t cycle) {
+            applyDueEvents(cycle);
+            sample_vid_ = cycle;
+
+            const ay::Waveform waveform = getWaveform();
+
+            std::array<float, 2> mixed_output{};
+            for (int c = 0; c < 2; c++) {
+                AY3_8910& chip = chips[c];
+                if (chip.reset_held) continue;
+                for (int ch = 0; ch < 3; ch++) {
+                    chip.tone_channels[ch].output = chip.tone_channels[ch].osc.step(waveform);
+                }
+                chip.noise_output = chip.noise.step();
+                const uint32_t env_steps = chip.envelope.step();
+                for (uint32_t s = 0; s < env_steps; s++) {
+                    stepEnvelopeMachine(chip);
+                }
+                if (env_steps) {
+                    applyEnvelopeVolume(chip);
+                }
+
+                // AY data sheet mixer: a channel conducts while its tone and
+                // noise gates are both open; a disabled source is open. With
+                // both disabled, the level register drives the output
+                // directly, which is how samples are played.
+                for (int channel = 0; channel < 3; channel++) {
+                    const ToneChannel& tone = chip.tone_channels[channel];
+                    bool tone_dis  = (chip.mixer_control >> channel) & 1;       // 1 = disabled
+                    bool noise_dis = (chip.mixer_control >> (channel + 3)) & 1; // 1 = disabled
+                    if (chip.noise_output || noise_dis) {
+                        const float tone_level = tone_dis ? 1.0f : tone.output;
+                        mixed_output[c] += tone_level * tone.volume;
+                    }
+                }
+            }
+            return mixed_output;
+        }
+
         // Generate audio samples covering video cycles up to frame_end_vid.
         void generateSamples(uint64_t frame_end_vid) {
             if (!audio_buffer || !clock_) {
@@ -561,46 +631,7 @@ static const float normalized_levels[16] = {
                     break;
                 }
 
-                applyDueEvents(sample_vid_);
-
-                const ay::Waveform waveform = getWaveform();
-
-                for (int c = 0; c < 2; c++) {
-                    AY3_8910& chip = chips[c];
-                    for (int ch = 0; ch < 3; ch++) {
-                        chip.tone_channels[ch].output = chip.tone_channels[ch].osc.step(waveform);
-                    }
-                    chip.noise_output = chip.noise.step();
-                    const uint32_t env_steps = chip.envelope.step();
-                    for (uint32_t s = 0; s < env_steps; s++) {
-                        stepEnvelopeMachine(chip);
-                    }
-                    if (env_steps) {
-                        applyEnvelopeVolume(chip);
-                    }
-                }
-                
-                // Mix output from 3 channels of each chip separately.
-                float mixed_output[2] = {0.0f, 0.0f};
-    
-                for (int c = 0; c < 2; c++) {
-    
-                    const AY3_8910& chip = chips[c];
-                    // AY data sheet mixer: a channel conducts while its tone and
-                    // noise gates are both open; a disabled source is open. With
-                    // both disabled, the level register drives the output
-                    // directly, which is how samples are played.
-                    for (int channel = 0; channel < 3; channel++) {
-                        const ToneChannel& tone = chip.tone_channels[channel];
-                        bool tone_dis  = (chip.mixer_control >> channel) & 1;       // 1 = disabled
-                        bool noise_dis = (chip.mixer_control >> (channel + 3)) & 1; // 1 = disabled
-                        if (chip.noise_output || noise_dis) {
-                            const float tone_level = tone_dis ? 1.0f : tone.output;
-                            mixed_output[c] += tone_level * tone.volume;
-                        }
-                    }
-                    
-                }
+                const auto mixed_output = sampleAt(sample_vid_);
                 // TODO: add checks here to detect overdriving/exceeding -1.0/1.0.
                 // Append the mixed samples to the buffer.
                 //
@@ -716,8 +747,18 @@ static const float normalized_levels[16] = {
                 chips[1].registers[Unknown_15]); */
         }
     
-        uint8_t read_register(int chip_index, uint8_t register_num) {
-            return chips[chip_index].live_registers[register_num];
+        uint8_t read_register(int chip_index, uint8_t register_num) const {
+            const uint8_t value = chips[chip_index].live_registers[register_num];
+            if (model_ != Model::AY8913) return value;
+
+            // GI parts read back only implemented bits. The 8913 has no
+            // I/O ports and reads back the latched address at R14/R15.
+            // See mb-audit DetectYM2149 and DetectAY8910.
+            static constexpr uint8_t masks[] = {
+                0xff, 0x0f, 0xff, 0x0f, 0xff, 0x0f, 0x1f,
+                0x3f, 0x1f, 0x1f, 0x1f, 0xff, 0xff, 0x0f
+            };
+            return register_num >= 14 ? register_num : value & masks[register_num];
         }
     
     
@@ -733,7 +774,11 @@ static const float normalized_levels[16] = {
         uint64_t dbg_last_time = 0;
 
     private:
+        Model model_;
         NClock *clock_ = nullptr;
+        uint64_t base_clock_ = 1020484;
+        uint8_t clock_multiplier_ = 1;
+        bool reset_pin_[2] = {};
         uint64_t sample_vid_ = 0;
         MbSampleClock sample_clock_;
         std::deque<RegisterEvent> pending_events;

@@ -1,0 +1,12 @@
+{
+  "id": "mbchiptest",
+  "suite": "devices",
+  "version": "1",
+  "scoring": "1",
+  "tags": ["native", "devices", "timing", "accuracy"],
+  "timeout": 30,
+  "completion": "One verdict after testing the shared AY and SSI interfaces",
+  "checks": {
+    "chips": {"description": "Check AY clock switching, raw output, reset and SSI response timing", "source": "mbtest/chips/main.cpp", "expected": true}
+  }
+}
