@@ -24,9 +24,10 @@ AudioSystem::AudioSystem(computer_t *computer) {
     SDL_free(devices);
 
 #if defined(__EMSCRIPTEN__)
-    // The sound is late by one whole buffer. In the browser SDL uses two times its
-    // desktop size, about 43 ms, and doubles this hint too. Ask for the half, to
-    // get the desktop size: 21 to 43 ms at each device rate.
+    // Sound is late by the length of SDL's device buffer. In a browser SDL
+    // doubles the buffer size, even when this hint sets it, so ask for half of
+    // SDL's desktop size. This gives the desktop size: 21 to 43 ms, depending
+    // on the device rate.
     const int rate = MAIN_THREAD_EM_ASM_INT({
         const context = new (window.AudioContext || window.webkitAudioContext)();
         const rate = context.sampleRate;
