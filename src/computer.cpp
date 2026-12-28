@@ -100,7 +100,9 @@ computer_t::computer_t(NClockII *clock) {
         uint64_t old = cpu->reset_asserted;
         cpu->reset_asserted = reset_asserted;
         if ((reset_asserted) && (!old)) { // if reset was NOT asserted, but now is, call reset() chain.
-            // RESET can come in the middle of an instruction.
+            // RESET can come in the middle of a batch. When it ends, a batch
+            // writes its copy of the CPU registers back, which would undo the
+            // reset.
             cpu->after_batch([this] { reset(false); });
         } else last_reset = this->clock->get_cycles(); // catch deassert
     });
