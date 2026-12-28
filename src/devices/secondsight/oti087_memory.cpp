@@ -317,11 +317,10 @@ void OTI087::packed_w(uint32_t address, uint8_t data) {
     // docs/15-oak-drawing.md, "The pixel mask: transparency for latch writes").
     bool const half_store = (pixel_mask && (wide_chain4 || gc.write_mode != 1)) || expand;
     bool const single_store = addressed_latch && gc.write_mode == 1 && !expand;
-    uint32_t const base = single_store             ? address
-                          : half_store            ? (address & ~7) + 4 * (address & 1)
-                          : (expand || pixel_mask) ? (address & ~7)
-                                                   : address;
-    unsigned const count = single_store ? 1 : half_store ? 4 : (expand || pixel_mask) ? 8 : 1;
+    uint32_t const base = single_store ? address
+                          : half_store ? (address & ~7) + 4 * (address & 1)
+                                       : address & ~7;
+    unsigned const count = single_store ? 1 : half_store ? 4 : 8;
     uint8_t const pattern = bit(ext[0x30], 2) ? ext[0x33] : data;
     for (unsigned i = 0; i != count; ++i) {
         unsigned const pos = (base + i) & 7;
