@@ -2,48 +2,30 @@
 // copyright-holders:Juergen Buchmueller
 
 /*
- *   Stored registers of the Zilog Z8S180, included inside Z180.
- *   Opcode handlers change programmer registers; the internal-port decoder
- *   changes timers, direct memory access (DMA) and memory mapping.
+ *   Z8S180 registers inside Z180Core (UM0050 pp. 55-64 MMU, 65-115 interrupts
+ *   and DMA, 157-164 timers, 173-179 CPU registers, 293-302 internal ports).
  *
- *   PC is the program counter; SP the stack pointer; AF the accumulator/flags;
- *   BC, DE and HL general register pairs; IX/IY address index registers.
- *   Suffix 2 selects the alternate register set. R counts refresh fetches;
- *   R2 retains its separately writable high bit. I is the interrupt-vector
- *   high byte, IM the interrupt mode, and IFF1/2 the interrupt-enable flags.
- *   HALT=0 runs, 1 repeats HALT timing, and 2 is the SLP sleep instruction.
- *
- *   PHI is the processor clock. PRT means programmable reload timer; FRC is
- *   the free-running divider counter. DMA means direct memory access: each
- *   channel copies bytes without executing a CPU instruction for each byte.
- *   MMU means memory management unit, mapping 16-bit to 20-bit addresses.
- *   A latch is a saved value held until a later read or signal replaces it.
- *   ASCI is asynchronous serial communication; CSI/O uses a separate clock.
- *   IRQ means interrupt request; NMI is the non-maskable interrupt. TOUT is
- *   timer output, sharing the A18 address pin. TCR controls the timers; TMDR
- *   holds a timer count. WAIT requests an extra bus clock; TRAP handles an
- *   undefined instruction. INT0-2 are the maskable interrupt pins.
- *
- *   Sources: Zilog UM005004-0918 pp. 55-64 (MMU), 65-115 (interrupts/DMA),
- *   157-164 (timers), 173-179 (registers) and 293-302 (internal port map).
+ *   Names are Zilog's; a 2 marks the alternate register set. R2 keeps bit 7 of
+ *   R, which only LD R,A changes.
  */
 
-// Reading a timer low byte holds its high byte for a consistent two-byte
-// read. TCR/TMDR read order also clears timeout flags (UM0050 pp. 159-162).
-uint8_t tmdr_latch{};          // flag latched TMDR0H, TMDR1H values
-uint8_t read_tcr_tmdr[2]{};    // the first read (TCR 1, TMDR 2) of the two-read acknowledgement sequence
+// Reading a timer's low byte latches its high byte in tmdrh, so that both bytes
+// come from the same count. Reading both TCR and TMDR clears the timeout flag
+// (UM0050 pp. 159-162).
+uint8_t tmdr_latch{};          // bit n: tmdrh[n] holds a high byte
+uint8_t read_tcr_tmdr[2]{};    // which of TCR (1) and TMDR (2) was read, or 0
 uint8_t dreq{};                // DREQ0-1 line states, one bit for each channel
 Z180Word tmdr[2]{};            // PRT data register ch 0-1, the live down-counter
 Z180Word rldr[2]{};            // PRT reload register ch 0-1
 uint8_t tcr = 0;               // PRT control register
-bool prt1_timeout_odd = false; // includes timeouts while the pin is A18
-bool tout_level = true;
+bool prt1_timeout_odd = false; // odd number of timer 1 timeouts so far, also counted while the pin is A18
+bool tout_level = true;        // timer 1 output
 uint8_t frc{};          // free running counter (also time base for ASCI, CSI/O & PRT)
-uint8_t frc_prescale{}; // divide CPU clock by 10
-bool bus_released = false;
+uint8_t frc_prescale{}; // PHI periods since the last FRC step, 0-9
+bool bus_released = false; // BUSREQ input
 Z180Address dma_sar0{};        // DMA source address register ch 0
 Z180Address dma_dar0{};        // DMA destination address register ch 0
-Z180Word dma_bcr[2]{};         // DMA byte register ch 0-1
+Z180Word dma_bcr[2]{};         // DMA byte count register ch 0-1
 Z180Address dma_mar1{};        // DMA memory address register ch 1
 Z180Address dma_iar1{};        // DMA I/O address register ch 1
 uint8_t dstat{};               // DMA status register
@@ -57,15 +39,18 @@ uint8_t mmu_bbr{};             // MMU bank base register
 uint8_t mmu_cbar{};            // MMU common/bank area register
 uint8_t omcr{};                // operation mode control register
 uint8_t iocr{};                // I/O control register
-// Cache one translated base per 4-KiB logical page; rebuild on CBR/BBR/CBAR writes.
-uint32_t mmu[16]{};            // MMU address translation
-uint8_t tmdrh[2]{};            // latched TMDR0H and TMDR1H values
-uint8_t nmi_state{};           // NMI line state
-uint8_t nmi_pending{};         // NMI pending
-uint8_t irq_state[3]{};        // IRQ line states (INT0,INT1,INT2)
+// Physical address of each logical 4 KiB page. Recalculated when CBR, BBR or
+// CBAR is written.
+uint32_t mmu[16]{};
+uint8_t tmdrh[2]{};
+uint8_t nmi_state{};           // NMI input
+uint8_t nmi_pending{};         // NMI that the CPU has not taken yet
+uint8_t irq_state[3]{};        // INT0, INT1 and INT2 inputs
+// Allow no interrupt before the next instruction. whole_end = 0 ends the loop
+// in execute_instructions(), which doesn't test after_EI.
 void defer_interrupts() {
     after_EI = 1;
     whole_end = 0;
 }
-// Effective address of the current indexed instruction, retained across helper calls.
+// Address of the current instruction's memory operand: IX+d, IY+d or nn.
 uint32_t ea{};

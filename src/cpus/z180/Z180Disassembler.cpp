@@ -1,9 +1,10 @@
 // license:BSD-3-Clause
 // copyright-holders:Juergen Buchmueller
 /*
- *   Zilog Z8S180 disassembly tables and operand decoding from MAME, with the
- *   differences of a Z80. The text goes to the caller's stream, and the result
- *   is the instruction's length in bytes. See Z180Disassembler.hpp and LICENSE.
+ *   Disassembler for the Zilog Z8S180, with tables and operand decoding from
+ *   MAME, and for the Z80, with its differences at the end of the tables. See
+ *   Z180Disassembler.hpp for the functions and LICENSE for the BSD-3-Clause
+ *   terms.
  */
 
 #include "Z180Disassembler.hpp"
@@ -11,7 +12,7 @@
 #include <sstream>
 
 namespace {
-// Format the bounded mnemonic/operand fragments used by the tables below.
+// Everything printed here fits in text.
 template<typename... Args>
 void format(std::ostream &stream, const char *pattern, Args... args) {
     char text[64];
@@ -19,8 +20,8 @@ void format(std::ostream &stream, const char *pattern, Args... args) {
     stream << text;
 }
 
-// MAME's byte and word reader on the caller's four bytes. The subtraction
-// wraps at 16 bits; operands are little endian.
+// MAME's byte and word reader, for the four bytes in data. Words are low byte
+// first. Positions wrap at 16 bits, like addresses.
 struct Bytes {
     uint16_t start;
     const std::array<uint8_t, 4> &data;
@@ -379,8 +380,9 @@ const Z180Disassembler::z80dasm Z180Disassembler::mnemonic_main[256]= {
 	{zCALL,"m,A"},  {zDB,"fd"},     {zCP,"B"},      {zRST,"V"}
 };
 
-// The Z80 does not have the instructions that are new on the Z180. It has more
-// opcodes for some of its own (Sean Young, "The Undocumented Z80 Documented").
+// Z80 instruction for an ED opcode. A Z80 lacks the instructions added on the
+// Z180, and has more opcodes for some of its own (Sean Young, "The Undocumented
+// Z80 Documented").
 Z180Disassembler::z80dasm Z180Disassembler::z80_ed(uint8_t op)
 {
 	if (op >= 0x40 && op < 0x80)
@@ -397,22 +399,19 @@ Z180Disassembler::z80dasm Z180Disassembler::z80_ed(uint8_t op)
 	return (op & 0xe4) == 0xa0 ? mnemonic_ed[op] : z80dasm{zDB, "?"};
 }
 
-// Print the direction of an indexed signed displacement.
+// Sign of displacement d in (IX+d) or (IY+d).
 char Z180Disassembler::sign(int8_t offset)
 {
 	return (offset < 0)? '-':'+';
 }
 
-// Return its magnitude, including -128 without signed-byte overflow.
+// Size of the displacement, also for -128.
 int Z180Disassembler::offs(int8_t offset)
 {
 	if (offset < 0) return -offset;
 	return offset;
 }
 
-/****************************************************************************
- * Disassemble opcode at PC and return number of bytes it takes
- ****************************************************************************/
 unsigned Z180Disassembler::disassemble(std::ostream &stream, uint16_t pc, const std::array<uint8_t, 4> &bytes, bool z80)
 {
 	const Bytes opcodes{pc, bytes}, params{pc, bytes};
@@ -468,7 +467,7 @@ unsigned Z180Disassembler::disassemble(std::ostream &stream, uint16_t pc, const 
 		break;
 	}
 
-	// On a Z80, DD or FD has no effect before an opcode that does not name HL.
+	// On a Z80, DD or FD has no effect before an opcode that doesn't use HL.
 	if( z80 && (op == 0xdd || op == 0xfd) && d->mnemonic == zDB )
 	{
 		format(stream, "db    $%02x", op);

@@ -1,23 +1,14 @@
 /*
- *   Instruction-access helpers for the Zilog Z8S180 processor.
- *   Z180.cpp includes these definitions after its private member declarations.
- *   They turn logical reads/writes into recorded bus operations and return
- *   sampled bytes to opcode handlers.
+ *   Bus cycle code that gets inlined into the instruction handlers. Sources:
+ *   UM005004-0918 pp. 19-30, and Tables 51-52, pp. 251-280, for internal clocks
+ *   (Ti).
  *
- *   PHI is the processor clock; half-PHI is one clock edge interval. Ti means
- *   an internal clock with no memory/port transfer. MMU means memory management
- *   unit, translating logical addresses to physical memory. For direct reads,
- *   the board supplies a stable pointer with no read side effect; its byte
- *   still drives the emulated data bus. FRC is the free-running divider;
- *   PRTs are programmable reload timers. OMCR is the operation-mode control
- *   register, including the RETI (return from interrupt) bus-sequence choice.
- *
- *   Source: Zilog UM005004-0918 pp. 19-30 and Tables 51-52, pp. 251-280.
- *   Deferring clocks and bypassing callbacks are implementation choices, valid
- *   only within the next board deadline and with unchanged pins.
+ *   A fast path counts its clocks later and reads memory without a callback.
+ *   Results are only the same within a grant in which no input changes.
  */
 
-// Counter arithmetic can wait until a timeout, a refresh or a register observation.
+// Dividers are only updated when a timeout, a refresh or a register read needs
+// them.
 template <typename CPUTraits>
 inline void Z180Core<CPUTraits>::advance_dividers() {
     if (half_phi >= divider_deadline)
@@ -30,15 +21,13 @@ inline void Z180Core<CPUTraits>::cycle_clock_step(uint64_t ticks) {
     advance_dividers();
 }
 
-// Encode the UM0050 Tables 51-52 Ti rules once. The fixed rules can be
-// tabulated; trap entry and the OMCR-dependent RETI sequence remain dynamic.
-// family/op select the opcode table and byte; n counts completed bus accesses.
-// Return whole internal clocks before this access, with write distinguishing
-// read/modify/write instructions and reti_mode selecting the longer RETI bus form.
+// Ti clocks before access n of an instruction (UM0050 Tables 51-52). write:
+// this is the write access of a read-modify-write instruction. reti_mode: OMCR
+// selects the long RETI bus sequence.
 static constexpr unsigned z180_prelude_rule(unsigned family, unsigned op, unsigned n, bool write, bool reti_mode) {
     if (family == Z180_TABLE_op) {
         if (op == 0x10 && n == 1)
-            return 1; // UM p256: its following boundary is inhibited.
+            return 1; // DJNZ. BUSREQ and DMA can't take the bus after this Ti (UM0050 p. 256).
         if ((op == 0x02 || op == 0x12 || (op >= 0x70 && op <= 0x77 && op != 0x76)) && n == 1)
             return 1;
         if ((op == 0x22 || op == 0x32 || op == 0xcd || (op & 0xc7) == 0xc4) && n == 3)
@@ -90,8 +79,9 @@ static constexpr unsigned z180_prelude_rule(unsigned family, unsigned op, unsign
     return 0;
 }
 
-// The same for a Z80 (UM0080, the clocks of each machine cycle). The clocks
-// after the last access follow from the counts in z80.hxx.
+// Ti clocks before access n of a Z80 instruction, from the clocks per machine
+// cycle in UM0080. Clocks after the last access follow from the counts in
+// z80.hxx.
 static constexpr unsigned z80_prelude_rule(unsigned family, unsigned op, unsigned n) {
     if (family == Z180_TABLE_op) {
         if (n == 1 && (op == 0x10 || (op & 0xcf) == 0xc5 || (op & 0xc7) == 0xc7 || (op & 0xc7) == 0xc0))
@@ -104,9 +94,9 @@ static constexpr unsigned z80_prelude_rule(unsigned family, unsigned op, unsigne
         if (n == 2 && op == 0xe5)
             return 1; // PUSH IX
         if (n == 3 && (op == 0x34 || op == 0x35 || (op >= 0x40 && op < 0xc0)))
-            return 5; // The addition of IX and d
+            return 5; // adding IX and d
         if (n == 4 && op == 0x36)
-            return 2; // LD (IX+d),n reads n during the addition.
+            return 2; // LD (IX+d),n reads n during the addition
         if (n == 4 && (op == 0x34 || op == 0x35 || op == 0xe3))
             return 1; // INC (IX+d); DEC (IX+d); EX (SP),IX
     } else if (family == Z180_TABLE_ed) {
@@ -121,9 +111,8 @@ static constexpr unsigned z80_prelude_rule(unsigned family, unsigned op, unsigne
     return 0;
 }
 
-// Pack eight bus-position counts into one word per opcode. Each three-bit
-// field stores 0..7 internal clocks; state-dependent exceptions are applied
-// by cycle_prelude after lookup. The table is shared, immutable host data.
+// Rules above as tables: one word per opcode, three bits for each of eight
+// accesses. cycle_prelude() handles cases that depend on more than the opcode.
 static constexpr auto z180_prelude_table(bool z80) {
     std::array<std::array<uint32_t, 256>, 5> table{};
     for (unsigned f = 0; f != table.size(); ++f)
@@ -135,8 +124,8 @@ static constexpr auto z180_prelude_table(bool z80) {
 static constexpr auto z180_ti_preludes = z180_prelude_table(false);
 static constexpr auto z80_ti_preludes = z180_prelude_table(true);
 
-// The sum of the Ti clocks up to each access, in four bits for each. RETI has
-// none here: with its longer bus form the instruction does not stay whole.
+// Running sum of Ti clocks up to each access, four bits each. RETI counts
+// without its long bus sequence, which never runs whole.
 static constexpr auto z180_prelude_sums(bool z80) {
     std::array<std::array<uint32_t, 256>, 5> table{};
     for (unsigned f = 0; f != table.size(); ++f)
@@ -154,7 +143,7 @@ template <typename CPUTraits>
 inline unsigned Z180Core<CPUTraits>::cycle_nominal_before(bool with_ti) const {
     unsigned const sums = (CPUTraits::z80 ? z80_ti_sums : z180_ti_sums)[family][opcode];
     unsigned const ti = (sums >> (4 * (with_ti ? bus_number : bus_number - 1))) & 15;
-    // Each access takes three clocks, and a Z80 opcode fetch one more.
+    // Three clocks per access, one more for a Z80 opcode fetch.
     unsigned const fetches = std::min(bus_number, family == Z180_TABLE_op ? 1U : 2U);
     return 3 * bus_number + ti + (memory_clocks(cycle_kind::fetch) - 3) * fetches;
 }
@@ -169,7 +158,6 @@ inline void Z180Core<CPUTraits>::cycle_settle(unsigned elapsed) {
     }
 }
 
-// Look up the shared timing rules, retaining the state-dependent bus cases.
 template <typename CPUTraits>
 inline unsigned Z180Core<CPUTraits>::cycle_prelude(cycle_kind kind) const {
     if constexpr (CPUTraits::z80)
@@ -184,7 +172,6 @@ inline unsigned Z180Core<CPUTraits>::cycle_prelude(cycle_kind kind) const {
     return value;
 }
 
-// Copy current pins and interrupt priority once for a span guaranteed to have no input changes.
 template <typename CPUTraits>
 inline void Z180Core<CPUTraits>::cycle_sample_stable_inputs() {
     cycle_sample_dma_inputs();
@@ -193,12 +180,10 @@ inline void Z180Core<CPUTraits>::cycle_sample_stable_inputs() {
     fast_irq_valid = true;
 }
 
-// Read the board-approved byte and drive the bus once.
 template <typename CPUTraits>
 inline uint8_t Z180Core<CPUTraits>::cycle_certified_read(cycle_kind kind, uint8_t const *direct) {
-    // Inputs stay fixed until the deadline, and the page needs no
-    // device callback or external WAIT. Include programmed memory waits,
-    // and drive the bus once.
+    // No input changes before the deadline, and direct pages have only the
+    // programmed waits, none from the board.
     if (!fast_irq_valid)
         cycle_sample_stable_inputs();
     uint8_t const data = *direct;
@@ -209,13 +194,12 @@ inline uint8_t Z180Core<CPUTraits>::cycle_certified_read(cycle_kind kind, uint8_
     return data;
 }
 
-// Perform a complete logical access after prelude Ti clocks when the deadline permits it.
 template <typename CPUTraits>
 uint8_t Z180Core<CPUTraits>::cycle_whole_access(cycle_kind kind, uint32_t address, uint8_t data, unsigned prelude) {
     if (prelude) {
         if (rcr & 0x80) {
-            // Each Ti boundary may take a due refresh cycle; the access then
-            // uses the fast path only if it still fits and no refresh is due.
+            // A pending refresh can take the bus at every Ti. Stay fast only if
+            // the access still fits after it.
             for (unsigned n = 0; n < prelude; ++n)
                 cycle_transaction(cycle_kind::internal, 0, 0, family == Z180_TABLE_op && opcode == 0x10);
             ++bus_number;
@@ -234,7 +218,6 @@ uint8_t Z180Core<CPUTraits>::cycle_whole_access(cycle_kind kind, uint32_t addres
     return cycle_mapped_access(kind, MMU_REMAP_ADDR(address), data);
 }
 
-// Perform a logical CPU access. data is used for writes.
 template <typename CPUTraits>
 inline uint8_t Z180Core<CPUTraits>::cycle_access(cycle_kind kind, uint32_t address, uint8_t data) {
     if (instruction_whole && kind < cycle_kind::write) {

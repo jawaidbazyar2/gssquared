@@ -2,34 +2,23 @@
 // copyright-holders:Juergen Buchmueller
 
 /*
- *   Instruction decoder and timing tables for the Zilog Z8S180.
- *   Z180.cpp includes these tables and macros before the opcode bodies.
- *   The decoder validates an opcode, calls its handler, and returns nominal
- *   clock cost. The bus engine uses the same table to place internal clocks
- *   around memory/port cycles. Tables are immutable and shared.
+ *   Z180 decoder and clock tables (UM005004-0918 pp. 237-246 for clocks, pp.
+ *   247-250 for valid opcodes, pp. 68-72 for the trap).
  *
- *   An opcode is an instruction byte. A prefix selects its family: op is
- *   unprefixed, cb bit operations, ed extensions, xy the IX/IY index-register
- *   families, and xycb indexed bit operations. PHI is the CPU clock; a T-state
- *   is one PHI. cc values count whole PHI, excluding inserted wait clocks.
- *   ex supplies conditional/repeat additions. Handler rows use dd/fd separately;
- *   timing rows share xy. A trap enters address zero for an undefined opcode.
- *
- *   Sources: Zilog UM005004-0918 pp. 237-246 (timing summary), pp. 247-250
- *   (valid opcodes), pp. 251-280 (bus sequence), pp. 68-72 (trap). The block-I/O
- *   parity tables implement undocumented flag behavior; they do not
- *   represent additional registers. They come from the MAME Z180 core:
+ *   cc tables hold the PHI of each opcode without waits; ex holds what a taken
+ *   jump or a repeat adds. DD and FD share table xy. Parity tables for block
+ *   I/O give an undocumented flag and come from the MAME Z180 core:
  *   https://github.com/mamedev/mame/blob/master/src/devices/cpu/z180/z180tbl.h
  */
 
-// Parity contribution for incrementing block I/O: indexed by the low two
-// bits of C and of the transferred byte.
+// block_io_flags() builds the P/V flag of block I/O instructions from three
+// parts. This one depends on the low two bits of C and of the byte: irep if HL
+// counts up, drep if down.
 static const uint8_t irep_tmp1[4][4] = {{0, 0, 1, 0}, {0, 1, 0, 1}, {1, 0, 1, 1}, {0, 1, 1, 0}};
 
-// The corresponding parity contribution for decrementing block I/O.
 static const uint8_t drep_tmp1[4][4] = {{0, 1, 0, 0}, {1, 0, 0, 1}, {0, 0, 1, 0}, {0, 1, 0, 1}};
 
-// Parity contribution indexed by the eight-bit B count after decrement.
+// Part that depends on B, after B was decremented.
 static const uint8_t breg_tmp2[256] = {
     0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1,
     0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0,
@@ -39,9 +28,7 @@ static const uint8_t breg_tmp2[256] = {
     0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1,
     0, 0, 1, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 1, 1};
 
-// Each 256-entry table is indexed by the final opcode byte. Zero means a
-// prefix handler supplies the duration from another row, not a zero-time
-// instruction. Low nibble runs across each logical group of sixteen entries.
+// Zero marks a prefix: its own table has the clocks.
 static constexpr uint8_t cc_op[0x100] = {
     /*-0 -1 -2 -3 -4 -5 -6 -7 -8 -9 -a -b -c -d -e -f */
     3, 9, 7,  4,  4, 4,  6, 3,  4, 7, 6,  4, 4, 4,  6, 3,  7, 9, 7,  4,  4,  4,  6, 3,  8, 7, 6,  4, 4, 4, 6, 3,
@@ -53,7 +40,6 @@ static constexpr uint8_t cc_op[0x100] = {
     5, 9, 6,  9,  6, 11, 6, 11, 5, 9, 6,  0, 6, 16, 6, 11, 5, 9, 6,  10, 6,  11, 6, 11, 5, 3, 6,  9, 6, 0, 6, 11,
     5, 9, 6,  16, 6, 11, 6, 11, 5, 3, 6,  3, 6, 0,  6, 11, 5, 9, 6,  3,  6,  11, 6, 11, 5, 4, 6,  3, 6, 0, 6, 11};
 
-// CB: rotate, shift and bit operations, including the prefix fetch.
 static constexpr uint8_t cc_cb[0x100] = {
     /*-0 -1 -2 -3 -4 -5 -6 -7 -8 -9 -a -b -c -d -e -f */
     7, 7, 7, 7, 7, 7, 13, 7, 7, 7, 7, 7, 7, 7, 13, 7, 7, 7, 7, 7, 7, 7, 13, 7, 7, 7, 7, 7, 7, 7, 13, 7,
@@ -65,7 +51,6 @@ static constexpr uint8_t cc_cb[0x100] = {
     7, 7, 7, 7, 7, 7, 13, 7, 7, 7, 7, 7, 7, 7, 13, 7, 7, 7, 7, 7, 7, 7, 13, 7, 7, 7, 7, 7, 7, 7, 13, 7,
     7, 7, 7, 7, 7, 7, 13, 7, 7, 7, 7, 7, 7, 7, 13, 7, 7, 7, 7, 7, 7, 7, 13, 7, 7, 7, 7, 7, 7, 7, 13, 7};
 
-// ED: extended operations. Invalid encodings are intercepted by valid_ed.
 static constexpr uint8_t cc_ed[0x100] = {
     /*-0 -1 -2 -3 -4 -5 -6 -7 -8 -9 -a -b -c -d -e -f */
     12, 13, 6,  6,  7,  6,  6,  6,  12, 13, 6,  6,  7,  6,  6,  6,  12, 13, 6,  6,  7,  6,  6,  6,  12, 13, 6,  6,  7,
@@ -78,7 +63,6 @@ static constexpr uint8_t cc_ed[0x100] = {
     6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,
     6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6,  6};
 
-// DD/FD: shared timing for IX/IY instructions. A CB prefix delegates again.
 static constexpr uint8_t cc_xy[0x100] = {
     /*-0 -1 -2 -3 -4 -5 -6 -7 -8 -9 -a -b -c -d -e -f */
     4, 4,  4,  4,  4, 4,  4,  4, 4, 10, 4,  4, 4, 4, 4,  4, 4,  4,  4,  4,  4,  4,  4,  4,  4, 10, 4, 4, 4, 4, 4,  4,
@@ -90,7 +74,7 @@ static constexpr uint8_t cc_xy[0x100] = {
     4, 4,  4,  4,  4, 4,  4,  4, 4, 4,  4,  0, 4, 4, 4,  4, 4,  4,  4,  4,  4,  4,  4,  4,  4, 4,  4, 4, 4, 4, 4,  4,
     4, 12, 4,  19, 4, 14, 4,  4, 4, 6,  4,  4, 4, 4, 4,  4, 4,  4,  4,  4,  4,  4,  4,  4,  4, 7,  4, 4, 4, 4, 4,  4};
 
-// Indexed CB: displacement and final opcode fetch are included in these totals.
+// Includes the displacement and both opcode fetches.
 static constexpr uint8_t cc_xycb[0x100] = {
     /*-0 -1 -2 -3 -4 -5 -6 -7 -8 -9 -a -b -c -d -e -f */
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
@@ -103,9 +87,10 @@ static constexpr uint8_t cc_xycb[0x100] = {
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19};
 
-/* extra cycles if jr/jp/call taken and 'interrupt latency' on rst 0-7 */
-// Extra PHI for taken branches, repeated block steps (two: UM0050 pp. 238,
-// 241-242) and interrupt-related calls.
+// Extra clocks for a taken jump, call or return, and for a block instruction
+// that repeats (UM0050 pp. 238, 241-242). JP_COND adds the three of a taken JP
+// cc itself. RST's two apply in interrupt mode 0, where cycle_interrupt() adds
+// them.
 static constexpr uint8_t cc_ex[0x100] = {
     /*-0 -1 -2 -3 -4 -5 -6 -7 -8 -9 -a -b -c -d -e -f */
     0, 0, 0, 0,  0,  0, 0, 0, 0, 0, 0, 0,  0,  0,  0, 0, 2, 0, 0, 0,  0,  0, 0, 0, 0, 0, 0, 0,  0,  0,  0, 0, /* DJNZ */
@@ -123,37 +108,27 @@ static constexpr const uint8_t *cc_default[6] = {cc_op, cc_cb, cc_ed, cc_xy, cc_
 #define Z180_TABLE_dd Z180_TABLE_xy
 #define Z180_TABLE_fd Z180_TABLE_xy
 
-/***************************************************************
- * define an opcode function
- ***************************************************************/
 #define OP(prefix, opcode_arg)                                                                                         \
     template <typename CPUTraits>                                                                                      \
     inline void Z180Core<CPUTraits>::prefix##_##opcode_arg()
 
-/***************************************************************
- * adjust cycle count by n T-states
- ***************************************************************/
 #define CC(prefix, opcode_arg) extra_cycles += clock_count(Z180_TABLE_##prefix, opcode_arg)
 
-/***************************************************************
- * execute an opcode
- ***************************************************************/
 
-// Defined opcode map, UM0050 Tables 48-50 (pp248-250). Z80 aliases,
-// SLL, IXH/IXL/IYH/IYL and indexed-CB register destinations trap on Z180.
-// Sixteen bitsets: high opcode nibble selects the word, low nibble selects
-// its bit. One permits execution, zero enters the undefined-instruction trap.
+// Valid Z180 opcodes, one bit each, one word per high nibble (UM0050 Tables
+// 48-50, pp. 248-250). Undocumented Z80 opcodes trap: SLL, IX and IY halves,
+// and the copies of ED and DD CB opcodes.
 static constexpr uint16_t valid_ed[16] = {0x1313, 0x1313, 0x1313, 0x1311, 0xbfff, 0xdfcf, 0x9f9f, 0x1f5d,
                                           0x0808, 0x0808, 0x0f0f, 0x0f0f, 0,      0,      0,      0};
-// The same without the instructions that are new on the Z180.
+// Valid ED opcodes of a Z80: same, without the instructions added on the Z180.
 static constexpr uint16_t z80_valid_ed[16] = {0, 0, 0,      0,      0xafff, 0xcfcf, 0x8f8f, 0x0f0d,
                                               0, 0, 0x0f0f, 0x0f0f, 0,      0,      0,      0};
 static constexpr uint16_t valid_index[16] = {0x0200, 0x0200, 0x0e0e, 0x0270, 0x4040, 0x4040, 0x4040, 0x40bf,
                                              0x4040, 0x4040, 0x4040, 0x4040, 0x0800, 0,      0x022a, 0x0200};
 
-// Define a decoder returning nominal PHI for opcode_arg. valid is the
-// silicon validity rule; third selects the indexed third-byte trap sequence.
-// A Z80 has no trap: z80_other runs the opcode.
+// Decode and run an opcode, and return its PHI. For an invalid opcode, a Z180
+// traps, with third set if it is a third opcode (UM0050 p. 70), and a Z80 runs
+// z80_other.
 #define EXEC_PROTOTYPE(prefix, valid, third, z80_other)                                                                \
     template <typename CPUTraits>                                                                                      \
     int Z180Core<CPUTraits>::exec##_##prefix(const uint8_t opcode_arg) {                                               \
@@ -166,15 +141,9 @@ static constexpr uint16_t valid_index[16] = {0x0200, 0x0200, 0x0e0e, 0x0270, 0x4
         return clock_count(Z180_TABLE_##prefix, opcode_arg);                                                           \
     }
 
-// op: validate this family, execute it, and return its nominal timing.
 EXEC_PROTOTYPE(op, true, false, 0)
-// cb: validate this family, execute it, and return its nominal timing.
 EXEC_PROTOTYPE(cb, (opcode_arg & 0xf8) != 0x30, false, z80_cb(opcode_arg))
-// dd: validate this family, execute it, and return its nominal timing.
 EXEC_PROTOTYPE(dd, (valid_index[opcode_arg >> 4] >> (opcode_arg & 15)) & 1, false, z80_index(0xdd, opcode_arg))
-// ed: validate this family, execute it, and return its nominal timing.
 EXEC_PROTOTYPE(ed, ((CPUTraits::z80 ? z80_valid_ed : valid_ed)[opcode_arg >> 4] >> (opcode_arg & 15)) & 1, false, z80_ed(opcode_arg))
-// fd: validate this family, execute it, and return its nominal timing.
 EXEC_PROTOTYPE(fd, (valid_index[opcode_arg >> 4] >> (opcode_arg & 15)) & 1, false, z80_index(0xfd, opcode_arg))
-// xycb: validate this family, execute it, and return its nominal timing.
 EXEC_PROTOTYPE(xycb, (opcode_arg & 7) == 6 && opcode_arg != 0x36, true, z80_xycb(opcode_arg))
