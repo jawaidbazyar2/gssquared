@@ -71,6 +71,7 @@
     "iiemmu2test": ["Memory management", "IIe memory map", "internal"],
     "iigsmmutest": ["Memory management", "IIgs memory map", "internal"],
     "mmutest": ["Memory management", "Apple II RAM", "internal"],
+    "slotbustest": ["Memory management", "Slot bus", "internal"],
     "diskid": ["Disk images", "Partition maps", "internal"],
     "wozutil": ["Disk images", "WOZ conversion", "internal"],
     "mbtest": ["Audio and I/O", "Mockingboard VIA", "internal"],

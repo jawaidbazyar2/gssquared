@@ -268,6 +268,11 @@ void VideoScannerII::queue_mode_change(vs_mode_switch_t sw, uint8_t value)
         return;
     }
 
+    // The same access again does not delay a change that is on its way.
+    for (uint8_t i = 0; i < mode_q_count; i++) {
+        const mode_change_t &pending = mode_q[(mode_q_head + i) & (MODE_Q_SIZE - 1)];
+        if (pending.sw == sw && pending.value == value) return;
+    }
     // Supersede any pending change for the same softswitch.
     cancel_pending_mode_change(sw);
 

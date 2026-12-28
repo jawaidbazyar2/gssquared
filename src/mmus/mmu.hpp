@@ -3,7 +3,6 @@
 #include <cstdint>
 #include <assert.h>
 
-#include <algorithm>
 #include <functional>
 #include <vector>
 #include "gs2.hpp"
@@ -64,6 +63,8 @@ struct ReadRange {
     uint32_t len = 0;
 };
 
+class NClock;
+
 class MMU {
     protected:
         //cpu_state *cpu;
@@ -105,95 +106,58 @@ class MMU {
  * This is relatively generic. 
  */
     public:
-        // True while the debugger reads or writes memory. Those accesses are
-        // not Apple bus cycles; a device watching the bus ignores them.
-        bool debug_access = false;
+        // Who reads or writes memory now (MMUAccess).
+        enum class accessor_t : uint8_t { CPU, CARD, DEBUGGER };
 
-        // A slot card that watches the slot bus. Its observer may supply read
-        // data, and it returns the time it holds RDY (Ready) low, in
-        // 14.31818 MHz ticks.
-        struct bus_observer_t {
+        // A slot card that watches the slot bus (slot_bus.hpp). Its observer
+        // may answer an access, and it returns the time it holds RDY (Ready)
+        // low, in 14.31818 MHz ticks. Add it on startup, and remove it before
+        // shutdown, but not from inside an observer. The MMU that the CPU uses
+        // has the observers. It needs its clock.
+        using bus_observer_t = std::function<uint64_t(slot_bus_transfer_t &)>;
+        void add_bus_observer(SlotType_t slot, bus_observer_t observer);
+        void remove_bus_observer(SlotType_t slot);
+        // An observer can let the Apple's time pass, up to this absolute
+        // 14.31818 MHz tick, while it holds the current access with RDY.
+        void advance_bus_hold(uint64_t ticks);
+        // Called in each cycle that a card adds. The frame loop waits then.
+        inline void set_held_cycle_handler(std::function<void()> handler) { held_cycle_handler = std::move(handler); }
+        // Called when the CPU must stop after its instruction. The instruction
+        // limit of a batch keeps it clear of the next clock event, but allows
+        // only for the time that the instructions take: a card added a cycle.
+        inline void set_end_batch_handler(std::function<void()> handler) { end_batch_handler = std::move(handler); }
+        inline void set_clock(NClock *clock) { this->clock = clock; }
+
+    protected:
+        friend struct MMUAccess;
+
+        struct bus_observer_entry_t {
             SlotType_t slot;
             bool has_m2b0;
-            std::function<uint64_t(slot_bus_transfer_t &)> observe;
+            bus_observer_t observe;
             // The PH0 fall up to which it took the current access.
             uint64_t taken = 0;
         };
-        // The MMU that the CPU uses decides which accesses reach the slot bus
-        // and reports them: MMU_IIgs for the Mega II bus, MMU_II for each
-        // access of an Apple II or IIe.
-        std::vector<bus_observer_t> bus_observers;
-        // Add the observer of the card in slot on startup, and remove it
-        // before shutdown, but not from inside an observer.
-        void add_bus_observer(SlotType_t slot, std::function<uint64_t(slot_bus_transfer_t &)> observer) {
-            bus_observers.push_back({slot, slot_has_m2b0(slot), std::move(observer)});
-            // The CPU's read caches hold pages that the observer must now see.
-            invalidate_fetch_cache();
-        }
-        void remove_bus_observer(SlotType_t slot) {
-            bus_observers.erase(std::remove_if(bus_observers.begin(), bus_observers.end(),
-                [slot](const bus_observer_t &observer) { return observer.slot == slot; }), bus_observers.end());
-            invalidate_fetch_cache();
-        }
-        // Whether the slot has the M2B0 signal (slot_bus.hpp).
-        virtual bool slot_has_m2b0(SlotType_t slot) const { return false; }
-        // An observer asks for Apple time to pass while it holds the current
-        // access with RDY. ticks is an absolute 14.31818 MHz time.
-        virtual void advance_bus_hold(uint64_t ticks) {}
-        // Report one access to each observer before the access completes.
-        // The caller fills in the address pins; now is the 14.31818 MHz time
-        // at which the CPU starts the cycle. True means a card supplied value
-        // for a read.
-        bool observe(slot_bus_transfer_t &transfer, uint8_t &value, bool read, uint64_t now) {
-            // The debugger's access is not a bus cycle: no time passes and
-            // nothing is held. A read may still show what a card would drive.
-            if (debug_access && !read) return false;
-            transfer.data = value;
-            transfer.read = read;
-            transfer.inspect = debug_access;
-            for (bus_observer_t &observer : bus_observers) observer.taken = 0;
-            bus_access = &transfer;
-            // The CPU's own clock step, which follows the access, ends its
-            // last cycle.
-            uint64_t fall = bus_hold_end = slot_bus_cycle_end(now);
-            present_bus_cycle(fall);
-            // The cards share RDY: the access ends when the last one lets go.
-            while (bus_hold_end > fall && !debug_access) {
-                fall = bus_hold_end;
-                advance_bus_hold(fall);
-                present_bus_cycle(fall);
-            }
-            bus_access = nullptr;
-            value = transfer.data;
-            return transfer.driven;
-        }
-
-    protected:
+        std::vector<bus_observer_entry_t> bus_observers;
+        accessor_t accessor = accessor_t::CPU;
+        NClock *clock = nullptr;
         // The access that the observers take now, and the PH0 fall at which
         // the last card lets go of RDY.
         slot_bus_transfer_t *bus_access = nullptr;
         uint64_t bus_hold_end = 0;
-        // Report the bus cycle that ends at this PH0 fall. While RDY is low the
-        // CPU repeats its cycle. A card gets each one, but not those of its own
-        // hold: it knows about them.
-        void present_bus_cycle(uint64_t fall) {
-            if (!bus_access) return;
-            for (bus_observer_t &observer : bus_observers) {
-                if (observer.taken >= fall) continue;
-                slot_bus_transfer_t cycle = *bus_access;
-                cycle.ticks = fall;
-                cycle.m2b0 = cycle.m2b0 && observer.has_m2b0;
-                cycle.driven = false;
-                observer.taken = UINT64_MAX;
-                const uint64_t held_ticks = observer.observe(cycle);
-                observer.taken = held_ticks ? slot_bus_fall_at_or_after(fall + held_ticks) : fall;
-                bus_hold_end = std::max(bus_hold_end, observer.taken);
-                if (cycle.driven) {
-                    bus_access->data = cycle.data;
-                    bus_access->driven = true;
-                }
-            }
-        }
+        std::function<void()> held_cycle_handler;
+        std::function<void()> end_batch_handler;
+
+        // Report one access to the observers before it completes. True means a
+        // card answered it: value is the byte of a read, and a write is done.
+        // Call it only with an observer: the callers test for one inline.
+        bool observe_bus_access(uint16_t address, bool m2b0, uint8_t &value, bool read);
+        void present_bus_cycle(uint64_t fall);
+        uint64_t bus_cycle_start() const;
+        // One more bus cycle of the access that a card holds.
+        virtual void repeat_bus_cycle();
+        // Whether the slot has the M2B0 signal.
+        virtual bool slot_has_m2b0(SlotType_t slot) const { return false; }
 
     public:
 
@@ -517,17 +481,17 @@ class MMU {
 
 };
 
-// Mark the debugger's memory accesses for one scope. The previous value
-// returns at scope exit, so nested debugger calls keep the mark.
-struct MMUDebugAccess {
+// Tell the MMU who makes the memory accesses of one scope, when it is not the
+// CPU. What a card does for the debugger stays the debugger's.
+struct MMUAccess {
     MMU *mmu;
-    bool previous;
-    explicit MMUDebugAccess(MMU *mmu) : mmu(mmu), previous(mmu && mmu->debug_access) {
-        if (mmu) mmu->debug_access = true;
+    MMU::accessor_t previous;
+    MMUAccess(MMU *mmu, MMU::accessor_t who) : mmu(mmu), previous(mmu ? mmu->accessor : who) {
+        if (mmu && previous != MMU::accessor_t::DEBUGGER) mmu->accessor = who;
     }
-    ~MMUDebugAccess() {
-        if (mmu) mmu->debug_access = previous;
+    ~MMUAccess() {
+        if (mmu) mmu->accessor = previous;
     }
-    MMUDebugAccess(const MMUDebugAccess &) = delete;
-    MMUDebugAccess &operator=(const MMUDebugAccess &) = delete;
+    MMUAccess(const MMUAccess &) = delete;
+    MMUAccess &operator=(const MMUAccess &) = delete;
 };

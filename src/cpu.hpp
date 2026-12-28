@@ -253,6 +253,7 @@ struct cpu_state : public cpu_regs {
     
     void set_mmu(MMU *mmu) {
         this->mmu = mmu;
+        mmu->set_end_batch_handler([this] { end_batch(); });
         invalidate_read_caches();
     }
     void set_wdm_handler(uint8_t operand, wdm_handler_t handler);

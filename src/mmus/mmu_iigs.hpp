@@ -96,23 +96,21 @@ class MMU_IIgs : public MMU {
         uint8_t dma_bank_register = 0;
 
         //cpu_state *cpu = nullptr;
-        NClock *clock = nullptr;
-        // Only the outstanding CPU write owns these strobes. A null RAM
-        // destination means use the ordinary selected Mega II bus decoder.
+        // The RAM byte of the write that a card holds. Null is the ordinary
+        // Mega II bus decode.
         uint8_t *held_write_destination = nullptr;
-        uint16_t held_write_address = 0;
-        uint8_t held_write_data = 0;
-        bool held_write_active = false;
         // M2B0 is on slots 1-6 of a ROM 03 board and only on slot 3 of a
         // ROM 01 board (Apple IIgs Technical Note 68). Slot 7 has the color
         // reference on that pin.
         bool slot_has_m2b0(SlotType_t slot) const override {
             return is_rom03 ? slot >= SLOT_1 && slot <= SLOT_6 : slot == SLOT_3;
         }
-        // Both need an installed observer. The callers check for one inline,
-        // so an access with no card costs one test.
         bool observe_megaii_access(uint32_t address, uint8_t &value, bool read);
-        void held_megaii_write(uint32_t address, uint8_t value, uint8_t *destination);
+        void repeat_bus_cycle() override;
+        void megaii_store(uint32_t address, uint8_t value, uint8_t *destination) {
+            if (destination) *destination = value;
+            else megaii->write(address & 0xffff, value);
+        }
 
     public:
         MMU_IIe2 *megaii = nullptr;
@@ -274,28 +272,24 @@ class MMU_IIgs : public MMU {
             else return megaii->read(address & 0xFFFF);
         } */
 
-        void advance_bus_hold(uint64_t ticks) override;
-
         // A read on the Mega II bus. The observer sees the original CPU
-        // address first and may supply the byte.
-        uint8_t megaii_bus_read(uint32_t address) {
+        // address first and may supply the byte. source is the byte of a read
+        // that bypasses the Mega II decode; null uses that decode.
+        uint8_t megaii_bus_read(uint32_t address, const uint8_t *source = nullptr) {
             if (!bus_observers.empty()) {
                 uint8_t value = megaii->floating_bus_read();
                 if (observe_megaii_access(address, value, true)) return value;
             }
-            return megaii->read(address & 0xffff);
+            return source ? *source : megaii->read(address & 0xffff);
         }
         // A write on the Mega II bus. The observer sees it, and may hold it
-        // with RDY, before it completes. destination is the RAM byte of a
-        // write that bypasses the Mega II decode; null uses that decode.
+        // with RDY, before it completes. destination is the same for a write.
         void megaii_bus_write(uint32_t address, uint8_t value, uint8_t *destination = nullptr) {
-            if (!bus_observers.empty()) held_megaii_write(address, value, destination);
-            else if (destination) *destination = value;
-            else megaii->write(address & 0xffff, value);
-        }
-        // An access that changes no Mega II state, but still shows on the bus.
-        void megaii_bus_idle(uint32_t address, uint8_t value, bool read) {
-            if (!bus_observers.empty()) observe_megaii_access(address, value, read);
+            if (!bus_observers.empty()) {
+                held_write_destination = destination;
+                if (observe_megaii_access(address, value, false)) return;
+            }
+            megaii_store(address, value, destination);
         }
 
         // A shadow copy also reaches the observer. m2b0 is the original CPU

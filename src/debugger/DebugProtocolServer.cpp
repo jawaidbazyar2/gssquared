@@ -302,7 +302,7 @@ bool read_domain_bytes(computer_t *computer, uint32_t domain, uint32_t address, 
     error = 0;
     megaii_reject = false;
     error_text.clear();
-    MMUDebugAccess debug_access(computer && computer->cpu ? computer->cpu->mmu : nullptr);
+    MMUAccess debug_access(computer && computer->cpu ? computer->cpu->mmu : nullptr, MMU::accessor_t::DEBUGGER);
 
     if (domain == kMemMain) {
         if (!computer || !computer->cpu || !computer->cpu->mmu) {
@@ -405,7 +405,7 @@ bool write_domain_bytes(computer_t *computer, uint32_t domain, uint32_t address,
     error = 0;
     megaii_reject = false;
     error_text.clear();
-    MMUDebugAccess debug_access(computer && computer->cpu ? computer->cpu->mmu : nullptr);
+    MMUAccess debug_access(computer && computer->cpu ? computer->cpu->mmu : nullptr, MMU::accessor_t::DEBUGGER);
 
     const size_t length = data.size();
 
@@ -1401,7 +1401,7 @@ void DebugProtocolServer::fill_live_trace(computer_t *computer, system_trace_ent
     out->p = cpu->p;
     out->unused = 0;
     if (cpu->mmu) {
-        MMUDebugAccess debug_access(cpu->mmu);
+        MMUAccess debug_access(cpu->mmu, MMU::accessor_t::DEBUGGER);
         out->opcode = cpu->mmu->read(cpu->full_pc);
     }
 }
