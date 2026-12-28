@@ -124,7 +124,7 @@ inline void MMU_IIgs::set_intcxrom(bool value) {
     g_intcxrom = value;
 }
 
-inline void MMU_IIgs::write_c0xx(uint16_t address, uint8_t value) {
+void MMU_IIgs::write_c0xx(uint16_t address, uint8_t value) {
 
     switch (address) {
         case 0xC000: g_80store = false; break;
