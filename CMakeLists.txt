@@ -559,7 +559,7 @@ add_library(gs2_cpu src/cpu.cpp )
 
 add_library(gs2_cpu_new src/cpus/cpu_implementations.cpp src/cpus/cpu_6502.cpp src/cpus/cpu_65c02.cpp src/cpus/cpu_65816.cpp)
 
-# The Z80 and Z180 processors of slot cards.
+# Z80 and Z180 processors for slot cards.
 add_library(gs2_cpu_z180 src/cpus/z180/Z180.cpp src/cpus/z180/Z180ASCI.cpp src/cpus/z180/Z180CSIO.cpp
     src/cpus/z180/Z180Disassembler.cpp)
 

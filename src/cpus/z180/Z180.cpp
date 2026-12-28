@@ -2,40 +2,13 @@
 // copyright-holders:Juergen Buchmueller
 
 /*
- *   The Zilog Z8S180 processor. The board that contains it supplies memory,
- *   port and pin callbacks. This file connects the instruction handlers to the
- *   on-chip timers, serial ports and bus scheduler.
- *   Callbacks must not enter execution recursively.
+ *   Zilog Z8S180, and the Z80 with Z80Traits: on-chip registers, bus cycles and
+ *   the main loop. See Z180.hpp for clock and signal names, sources and the
+ *   board interface. UM0080 is the Z80 manual, Zilog UM008011-0816.
  *
- *   PHI is the processor clock. One T-state is one PHI period; a half-PHI is
- *   one rising-to-falling or falling-to-rising interval. A machine cycle is a
- *   bus operation or internal step made of T-states. T1, T2 and T3 name its
- *   successive clocks; TW is an inserted wait clock and Ti an internal clock.
- *   M1 identifies an instruction-byte fetch. IORQ selects an input/output port.
- *   WAIT lengthens a transfer. BUSREQ asks the processor to release its bus;
- *   BUSACK confirms that it has done so. These names denote asserted signals,
- *   regardless of whether the electrical pin is active low.
- *
- *   The MMU (memory management unit) maps a 16-bit program address to a
- *   20-bit physical address. DMA (direct memory access) has two channels,
- *   each a source, destination and byte counter that can copy without an
- *   instruction for each byte. DREQ is a channel's external request input.
- *   INT0-2 are maskable interrupt inputs; NMI is a non-maskable interrupt.
- *   PRT means programmable reload timer. FRC is the free-running counter
- *   used to divide PHI. ASCI is asynchronous serial communication; CSI/O
- *   is serial communication with a separate clock wire.
- *
- *   Sources: Zilog UM005004-0918 (UM0050), printed pp. 15-30 for bus timing,
- *   pp. 55-64 for the MMU, pp. 65-115 for interrupts, refresh and DMA,
- *   pp. 116-164 for serial ports and timers, and pp. 251-280 for instruction
- *   bus sequences: https://www.zilog.com/docs/z180/um0050.pdf.
- *   The scheduler grants a bounded interval of CPU time, ending at a board
- *   event or another execution deadline. Fast paths combine bus phases only
- *   when the interval and input state allow it. Direct reads use board-provided
- *   memory pointers only where reads have no device side effects.
- *   These are emulator mechanisms, not extra processor registers. K/N revision
- *   differences use Zilog TN0053
- *   and the Z8S180 data sheets cited at the affected operation.
+ *   Bus cycles run either from clock edge to clock edge, or in one step (fast
+ *   path). A fast path only runs if no board, serial or timer event falls in
+ *   that time and no input can change, so both give the same results.
  */
 
 #include "Z180.hpp"
@@ -48,15 +21,15 @@
 #include <stdexcept>
 #include <utility>
 
-// Format an invariant failure for the board to catch and report.
-// Arguments have printf meanings; this never returns to a bus operation.
+// Internal error in the core. Ends run(); the board can catch it.
 template <class... Args> [[noreturn]] static void z180_error(const char *format, Args... args) {
     char message[256];
     std::snprintf(message, sizeof(message), format, args...);
     throw std::runtime_error(message);
 }
-// Interrupt sources in priority order (Zilog UM0050, Interrupts). The vectors
-// of the sources from INT1 on have this order too.
+// Interrupt sources, highest priority first (UM0050, Interrupts).
+// cycle_interrupt() also uses this order for the vectors of INT1 and the
+// sources after it.
 enum : int {
     Z180_INT_NMI = 1,
     Z180_INT_IRQ0,
@@ -71,13 +44,9 @@ enum : int {
     Z180_INT_ASCI1
 };
 
-// F is the arithmetic-status byte (UM0050 pp. 177-179). S is the sign bit,
-// Z means zero, H means a carry/borrow across bit 3, N marks subtraction,
-// and C means carry/borrow across bit 7. P/V is parity for logical operations
-// or signed overflow for arithmetic. Zilog does not document flag bits 3 and 5.
-// For ordinary arithmetic this core copies result bits 3 and 5 into X and Y;
-// other instructions use different values. These rules came from MAME's Z180
-// core, z180.cpp flag-table initialization:
+// Bits of F (UM0050 pp. 177-179). XF and YF are bits 3 and 5, which Zilog
+// doesn't document. Arithmetic copies them from the result. Other instructions
+// follow the MAME Z180 core:
 // https://github.com/mamedev/mame/blob/master/src/devices/cpu/z180/z180.cpp
 #define CF 0x01
 #define NF 0x02
@@ -120,10 +89,10 @@ enum : int {
 
 #define iy16 IY.w
 
-// Zilog UM0050 pp. 157-164: PRT registers and flag-clearing sequence.
 /* 10 TIMER control register (TIF1 and TIF0 are read-only) */
-// TIF0/1: timeout occurred; TIE0/1: enable timeout interrupt; TDE0/1:
-// enable counting. TOC1:0 select A18 or timer output and its toggle rate.
+// TIF: timeout occurred. TIE: timeout requests an interrupt. TDE: timer counts.
+// TOC1:0: A18 pin shows its address bit or the timer 1 output, and what a
+// timeout does to that output (UM0050 pp. 157-164).
 #define Z180_TCR_TIF1 0x80
 #define Z180_TCR_TIF0 0x40
 #define Z180_TCR_TIE1 0x20
@@ -134,18 +103,17 @@ enum : int {
 #define Z180_TCR_TDE0 0x01
 
 /* 1e (Z8S180/Z8L180) clock multiplier */
-// X2 enables the N-revision multiplier. LOW_NOISE changes output drive,
-// which is stored but has no analogue electrical effect here (UM0050 pp. 49-52).
+// X2 doubles the clock. LOW_NOISE has no effect here (UM0050 pp. 49-52).
 #define Z180_CMR_X2 0x80
 #define Z180_CMR_LOW_NOISE 0x40
 
 #define Z180_CMR_MASK 0xc0
 
 /* 1f (Z8S180/Z8L180) chip control register */
-// CLOCK_DIVIDE=1 bypasses divide-by-two. STDBY_IDLE1:0 choose the low-power
-// mode; BREXT permits BUSREQ wake-up. LNPHI, LNIO, LNCPU_CTL and LNAD_DATA
-// select reduced drive for clock, I/O, CPU-control and address/data pins.
-// UM0050 pp. 37-41, 49-52; the K revision reserves STDBY_IDLE0.
+// CLOCK_DIVIDE = 1 turns divide-by-two off. STDBY_IDLE1:0 select the low-power
+// mode; STDBY_IDLE0 is reserved on the K revision. BREXT lets BUSREQ wake the
+// CPU. LN bits reduce pin drive, which has no effect here (UM0050 pp. 37-41,
+// 49-52).
 #define Z180_CCR_CLOCK_DIVIDE 0x80
 #define Z180_CCR_STDBY_IDLE1 0x40
 #define Z180_CCR_BREXT 0x20
@@ -155,7 +123,7 @@ enum : int {
 #define Z180_CCR_LNCPU_CTL 0x02
 #define Z180_CCR_LNAD_DATA 0x01
 
-// Zilog UM0050 pp. 95-109: DMA register fields and request modes.
+// DMA registers (UM0050 pp. 95-109).
 /* 20-22 DMA source address register ch 0 L, H, B */
 #define Z180_SAR0_MASK 0x0fffff
 
@@ -166,10 +134,8 @@ enum : int {
 #define Z180_MAR1_MASK 0x0fffff
 
 /* 2b-2d DMA I/O address register ch 1 L, H, (Z8S180/Z8L180) B */
-// IAR1 high-byte fields: ATF is the automatic-transfer flag; ATC controls
-// automatic transfer; TOUT_DREQ selects the request source; SS selects
-// external I/O or an ASCI channel. These extension fields are retained even
-// where the board does not connect them (Z8S180 DS006002, pp. 56-57).
+// SS selects the request source: 0 is DREQ1, 1 and 2 are the serial ports.
+// Other bits are only stored (Z8S180 DS006002 pp. 56-57).
 #define Z180_IAR1_ATF 0x800000
 #define Z180_IAR1_ATC 0x400000
 #define Z180_IAR1_TOUT_DREQ 0x080000
@@ -196,10 +162,9 @@ enum : int {
 #define Z180_DMODE_MASK 0x3e
 
 /* 32 DMA/WAIT control register */
-// MWI1:0 insert 0-3 memory waits. IWI1:0 select 1-4 external I/O waits.
-// DMS0/1 select edge (1) or level (0) DREQ sensing for each channel.
-// DIM1 selects DMA1 I/O-to-memory (1) or memory-to-I/O (0); DIM0 chooses
-// decreasing (1) or increasing (0) memory addresses (UM0050 pp. 29-30, 101-103).
+// MWI: 0 to 3 memory waits. IWI: 1 to 4 port waits. DMS: 1 for DREQ on an edge,
+// 0 for a level. DIM1 = 1: DMA1 goes from port to memory. DIM0 = 1: DMA1's
+// memory address counts down (UM0050 pp. 29-30, 101-103).
 #define Z180_DCNTL_MWI1 0x80
 #define Z180_DCNTL_MWI0 0x40
 #define Z180_DCNTL_IWI1 0x20
@@ -215,9 +180,9 @@ enum : int {
 #define Z180_IL_MASK 0xe0
 
 /* 34 INT/TRAP control register (UFO is read-only) */
-// TRAP records an undefined instruction. UFO distinguishes a third-byte
-// undefined opcode from a second-byte one. ITE0-2 enable INT0-2 separately
-// from the CPU interrupt-enable flag (UM0050 pp. 69-72).
+// TRAP: undefined opcode encountered. UFO: it was the third byte of the
+// instruction, not the second. ITE0-2 enable INT0-2, but IFF1 must be set too
+// (UM0050 pp. 69-72).
 #define Z180_ITC_TRAP 0x80
 #define Z180_ITC_UFO 0x40
 #define Z180_ITC_ITE2 0x04
@@ -226,26 +191,25 @@ enum : int {
 
 #define Z180_ITC_MASK 0xc7
 
-// Zilog UM0050, Refresh Control: enable, extra wait and interval select.
 /* 36 refresh control register */
-// REFE enables dynamic-RAM refresh; REFW adds a refresh wait; CYC selects
-// the interval. Static RAM needs no refresh (UM0050 pp. 87-90).
+// REFE enables refresh, REFW adds a wait to it, CYC selects its interval
+// (UM0050 pp. 87-90).
 #define Z180_RCR_REFE 0x80
 #define Z180_RCR_REFW 0x40
 #define Z180_RCR_CYC 0x03
 
 #define Z180_RCR_MASK 0xc3
 
-// Zilog UM0050, Memory Management Unit: CBAR splits common/banked areas.
 /* 3a MMU common/bank area register */
-// CA and BA are 4-KiB boundaries: common area 1 starts at CA and the
-// movable bank starts at BA. Common area 0 stays untranslated (pp. 58-64).
+// CA and BA are the first 4 KiB pages of common area 1 and the bank area. Pages
+// below BA are common area 0, which keeps its logical addresses (UM0050 pp.
+// 58-64).
 #define Z180_CBAR_CA 0xf0
 #define Z180_CBAR_BA 0x0f
 
 /* 3e operation mode control register (M1TE is write-only) */
-// M1E selects M1-compatible timing; M1TE temporarily enables M1 output.
-// IOC selects the IORQ/RD/WR timing convention (UM0050 pp. 15-17).
+// M1E = 0 gives RETI the bus timing of a Z80. M1TE is only stored. IOC selects
+// the edge where IORQ becomes active (UM0050 pp. 15-17).
 #define Z180_OMCR_M1E 0x80
 #define Z180_OMCR_M1TE 0x40
 #define Z180_OMCR_IOC 0x20
@@ -253,8 +217,8 @@ enum : int {
 #define Z180_OMCR_MASK 0xe0
 
 /* 3f I/O control register */
-// IOSTP stops the internal I/O clocks. IOCR bits 7:6 relocate the 64-byte
-// internal register window; port high bits must be zero (UM0050 pp. 42-48).
+// IOSTP stops the internal device clocks. Bits 7:6 place the 64 internal
+// registers in port space, where A15-A8 must be 0 (UM0050 pp. 42-48).
 #define Z180_IOCR_IOSTP 0x20
 
 static uint8_t SZ[256];       /* zero and sign flags */
@@ -263,7 +227,8 @@ static uint8_t SZP[256];      /* zero, sign and parity flags */
 static uint8_t SZHV_inc[256]; /* zero, sign, half carry and overflow flags INC r8 */
 static uint8_t SZHV_dec[256]; /* zero, sign, half carry and overflow flags DEC r8 */
 
-// Derive ADD/ADC flags from the input/result pair without a large lookup table.
+// Flags of ADD and ADC, calculated here instead of read from a 128 KiB table as
+// in MAME.
 static uint8_t add_flags(uint8_t before, uint8_t result, unsigned carry = 0) {
     const int operand = int(result) - before - carry;
     return SZ[result] | (((result & 15) < (before & 15) + carry) ? HF : 0) |
@@ -271,7 +236,6 @@ static uint8_t add_flags(uint8_t before, uint8_t result, unsigned carry = 0) {
            (((operand ^ before ^ 0x80) & (operand ^ result) & 0x80) ? VF : 0);
 }
 
-// Derive SUB/SBC flags with the same nibble carry and signed-overflow rules.
 static uint8_t sub_flags(uint8_t before, uint8_t result, unsigned carry = 0) {
     const int operand = int(before) - result - carry;
     return SZ[result] | NF | (((result & 15) + carry > (before & 15)) ? HF : 0) |
@@ -279,8 +243,8 @@ static uint8_t sub_flags(uint8_t before, uint8_t result, unsigned carry = 0) {
            (((operand ^ before) & (before ^ result) & 0x80) ? VF : 0);
 }
 
-#include "z180ops.hpp"
 #include "z180tbl.hpp"
+#include "z180ops.hpp"
 #include "z80.hxx"
 
 #include "z180cb.hxx"
@@ -298,7 +262,6 @@ static uint8_t sub_flags(uint8_t before, uint8_t result, unsigned carry = 0) {
 #include "z180ed.hxx"
 #include "z180op.hxx"
 
-// Build byte-result tables for sign, zero, parity and INC/DEC flag effects.
 static void init_flags() {
     for (int i = 0; i < 256; i++) {
         int p = 0;
@@ -321,50 +284,51 @@ static void init_flags() {
             SZHV_dec[i] |= HF;
     }
 }
-// Select internal I/O after IOCR relocation; the low six port bits identify
-// the register (Zilog UM0050, internal I/O map and IOCR).
 template <typename CPUTraits>
 uint8_t Z180Core<CPUTraits>::z180_readcontrol(uint32_t port) {
-    // normal external readport (ignore the data)
+    // Internal register accesses also appear on the external bus (UM0050 p.
+    // 44), so call the board too, but ignore its byte.
     (void)read_io(port);
 
-    // read the internal register
     return z180_internal_port_read(port & (0x3f));
 }
 
-// Read peripheral registers with their latch/acknowledgement side effects.
-// Reserved bits and debugger peeks must not create interrupt acknowledgements.
-// Offsets within the relocated internal-port window (UM0050 pp. 293-302):
-// 00/01 CNTLA: serial control A; 02/03 CNTLB: serial control B;
-// 04/05 STAT: serial status; 06/07 TDR: transmit byte; 08/09 RDR: receive byte;
-// 0A CNTR: clocked-serial control/status; 0B TRDR: its shared data byte;
-// 0C/0D TMDR0: timer 0 low/high count; 0E/0F RLDR0: its low/high reload;
-// 10 TCR: timer control; 12/13 ASEXT: enhanced serial extension controls;
-// 14/15 TMDR1 and 16/17 RLDR1: timer 1 count/reload low/high bytes;
-// 18 FRC: free-running counter; 1A-1D ASTC: enhanced serial time constants;
-// 1E CMR: clock multiplier; 1F CCR: clock/power/drive control;
-// 20-22 SAR0: DMA0 source low/high/bank; 23-25 DAR0: destination low/high/bank;
-// 26/27 BCR0: DMA0 count low/high; 28-2A MAR1: DMA1 memory low/high/bank;
-// 2B-2D IAR1: DMA1 port low/high/extensions; 2E/2F BCR1: count low/high;
-// 30 DSTAT: DMA status/enables; 31 DMODE: DMA0 addressing/burst modes;
-// 32 DCNTL: wait insertion and DMA1/request modes; 33 IL: vector low bits;
-// 34 ITC: interrupt/trap control; 36 RCR: refresh control;
-// 38 CBR: MMU common offset; 39 BBR: bank offset; 3A CBAR: area boundaries;
-// 3E OMCR: bus operation mode; 3F IOCR: port-window base and I/O clock stop.
-// Other offsets read 0xff and ignore writes. Masks above describe bit meanings.
+// Reading both TCR and TMDR, in either order, clears the timeout flag of timer
+// ch (UM0050 p. 162). reg is 1 for TCR and 2 for TMDR.
+template <typename CPUTraits>
+void Z180Core<CPUTraits>::acknowledge_timer(unsigned ch, uint8_t reg) {
+    if (read_tcr_tmdr[ch] == 3 - reg) {
+        tcr &= ~(Z180_TCR_TIF0 << ch);
+        read_tcr_tmdr[ch] = 0;
+    } else
+        read_tcr_tmdr[ch] = reg;
+}
+
+// Internal registers (UM0050 pp. 293-302). L, H and B are low, high and bank
+// bytes.
+//   00/01 CNTLA, 02/03 CNTLB, 04/05 STAT, 06/07 TDR, 08/09 RDR: serial ports 0/1
+//   0A CNTR, 0B TRDR: CSI/O
+//   0C/0D TMDR0 L/H, 0E/0F RLDR0 L/H, 10 TCR, 14/15 TMDR1, 16/17 RLDR1: timers
+//   12/13 ASEXT, 1A-1D ASTC L/H: serial extensions of the N revision
+//   18 FRC: free-running counter; 1E CMR: multiplier; 1F CCR: clock and power
+//   20-22 SAR0 L/H/B, 23-25 DAR0 L/H/B, 26/27 BCR0 L/H: DMA0
+//   28-2A MAR1 L/H/B, 2B-2D IAR1 L/H/B, 2E/2F BCR1 L/H: DMA1
+//   30 DSTAT, 31 DMODE, 32 DCNTL: DMA state, modes and waits
+//   33 IL: vector; 34 ITC: interrupts and trap; 36 RCR: refresh
+//   38 CBR, 39 BBR, 3A CBAR: MMU; 3E OMCR: bus mode; 3F IOCR: port base
+// Other offsets read FF and ignore writes.
 template <typename CPUTraits>
 uint8_t Z180Core<CPUTraits>::z180_internal_port_read(uint8_t port) {
-    // A read of a serial or timer register can clear a flag.
+    // Reading a serial or timer register can clear a flag.
     if (port < 0x18)
         instruction_fast = false;
     uint8_t data = 0xff;
 
-    // The timer and free-running counter registers expose their current PHI
-    // state (UM0050 pp. 157-164), including the TCR read/clear sequence.
+    // Timers only count when something needs their value.
     if ((port >= 0x0c && port <= 0x10) || (port >= 0x14 && port <= 0x17))
         sync_timers();
 
-    // TN0053 pp1-2: these enhancements are absent from original K silicon.
+    // K revisions don't have these registers (TN0053 pp. 1-2).
     if (silicon == Silicon::K && (port == 0x12 || port == 0x13 || (port >= 0x1a && port <= 0x1e)))
         return 0xff;
     switch (port) {
@@ -425,110 +389,49 @@ uint8_t Z180Core<CPUTraits>::z180_internal_port_read(uint8_t port) {
         break;
 
     case 0x0c:
-        data = tmdr_value[0] & 0x00ff;
-
-        /* Hold the high byte while reading low so a later high read cannot tear across a decrement (p. 159). */
-        if (tcr & Z180_TCR_TDE0) {
-            tmdr_latch |= 1;
-            tmdrh[0] = (tmdr_value[0] & 0xff00) >> 8;
+    case 0x14: {
+        unsigned const ch = port >> 4;
+        data = tmdr[ch].b.l;
+        // Latch the high byte for the next read, so that both bytes come from
+        // the same count (UM0050 p. 159).
+        if (tcr & (Z180_TCR_TDE0 << ch)) {
+            tmdr_latch |= 1 << ch;
+            tmdrh[ch] = tmdr[ch].b.h;
         }
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[0] & 1) {
-            tcr &= ~Z180_TCR_TIF0;
-            read_tcr_tmdr[0] = 0;
-        } else
-            read_tcr_tmdr[0] = 2;
+        acknowledge_timer(ch, 2);
         break;
+    }
 
     case 0x0d:
-        /* Consume a previously held high byte; otherwise read the live counter (p. 159). */
-        if (tmdr_latch & 1) {
-            tmdr_latch &= ~1;
-            data = tmdrh[0];
-        } else {
-            data = (tmdr_value[0] & 0xff00) >> 8;
-        }
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[0] & 1) {
-            tcr &= ~Z180_TCR_TIF0;
-            read_tcr_tmdr[0] = 0;
-        } else
-            read_tcr_tmdr[0] = 2;
+    case 0x15: {
+        unsigned const ch = port >> 4;
+        // High byte latched by a read of the low byte, or else the current one
+        // (UM0050 p. 159).
+        data = tmdr_latch & (1 << ch) ? tmdrh[ch] : tmdr[ch].b.h;
+        tmdr_latch &= ~(1 << ch);
+        acknowledge_timer(ch, 2);
         break;
+    }
 
     case 0x0e:
-        data = rldr[0].b.l;
+    case 0x16:
+        data = rldr[port >> 4].b.l;
         break;
 
     case 0x0f:
-        data = rldr[0].b.h;
+    case 0x17:
+        data = rldr[port >> 4].b.h;
         break;
 
     case 0x10:
         data = tcr;
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[0] & 2) {
-            tcr &= ~Z180_TCR_TIF0;
-            read_tcr_tmdr[0] = 0;
-        } else
-            read_tcr_tmdr[0] = 1;
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[1] & 2) {
-            tcr &= ~Z180_TCR_TIF1;
-            read_tcr_tmdr[1] = 0;
-        } else
-            read_tcr_tmdr[1] = 1;
-        break;
-
-    case 0x14:
-        data = tmdr_value[1];
-
-        /* Hold the high byte while reading low so a later high read cannot tear across a decrement (p. 159). */
-        if (tcr & Z180_TCR_TDE1) {
-            tmdr_latch |= 2;
-            tmdrh[1] = (tmdr_value[1] & 0xff00) >> 8;
-        }
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[1] & 1) {
-            tcr &= ~Z180_TCR_TIF1;
-            read_tcr_tmdr[1] = 0;
-        } else
-            read_tcr_tmdr[1] = 2;
-        break;
-
-    case 0x15:
-        /* Consume a previously held high byte; otherwise read the live counter (p. 159). */
-        if (tmdr_latch & 2) {
-            tmdr_latch &= ~2;
-            data = tmdrh[1];
-        } else {
-            data = (tmdr_value[1] & 0xff00) >> 8;
-        }
-
-        // UM0050 p162: acknowledge by reading both TCR and TMDR.
-        if (read_tcr_tmdr[1] & 1) {
-            tcr &= ~Z180_TCR_TIF1;
-            read_tcr_tmdr[1] = 0;
-        } else
-            read_tcr_tmdr[1] = 2;
-        break;
-
-    case 0x16:
-        data = rldr[1].b.l;
-        break;
-
-    case 0x17:
-        data = rldr[1].b.h;
+        acknowledge_timer(0, 1);
+        acknowledge_timer(1, 1);
         break;
 
     case 0x18:
-        // FRC reads do not change its divider or either PRT. Project the
-        // byte without materializing both timers (UM0050 pp. 157-158).
+        // frc is as of timer_anchor. Since then it has gone down once every ten
+        // PHI (UM0050 pp. 157-158).
         data = frc - (frc_prescale + (half_phi - phi_half() - timer_anchor) / 2) / 10;
         break;
 
@@ -652,21 +555,17 @@ uint8_t Z180Core<CPUTraits>::z180_internal_port_read(uint8_t port) {
     return data;
 }
 
-// Route relocated internal-register writes through the same peripheral decode.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::z180_writecontrol(uint32_t port, uint8_t data) {
-    // normal external write port
+    // Internal register accesses also appear on the external bus (UM0050 p.
+    // 44).
     write_io(port, data);
 
-    // store the data in the internal register
     z180_internal_port_write(port & (0x3f), data);
 }
 
-// Apply register-specific masks and side effects, including DMA requests,
-// clock changes and MMU mapping (Zilog UM0050, internal I/O registers).
-// port is the six-bit internal offset; data is the sampled CPU bus byte.
-// Use the map above the read decoder. Register writes can change clocks and
-// memory views, so affected cases notify the scheduler before it runs again.
+// A write can change the clock, an interrupt or the memory map, so leave the
+// fast path.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::z180_internal_port_write(uint8_t port, uint8_t data) {
     instruction_fast = false;
@@ -674,7 +573,6 @@ void Z180Core<CPUTraits>::z180_internal_port_write(uint8_t port, uint8_t data) {
                                 (port >= 0x14 && port <= 0x18) || port == 0x3f;
     if (timer_register)
         sync_timers();
-    // TN0053 pp1-2: these enhancements are absent from original K silicon.
     if (silicon == Silicon::K && (port == 0x12 || port == 0x13 || (port >= 0x1a && port <= 0x1e)))
         return;
     switch (port) {
@@ -741,50 +639,35 @@ void Z180Core<CPUTraits>::z180_internal_port_write(uint8_t port, uint8_t data) {
         break;
 
     case 0x0c:
-        tmdr[0].b.l = data;
-        tmdr_value[0] = (tmdr_value[0] & 0xff00) | tmdr[0].b.l;
+    case 0x14:
+        tmdr[port >> 4].b.l = data;
         break;
 
     case 0x0d:
-        tmdr[0].b.h = data;
-        tmdr_value[0] = (tmdr_value[0] & 0x00ff) | (tmdr[0].b.h << 8);
+    case 0x15:
+        tmdr[port >> 4].b.h = data;
         break;
 
     case 0x0e:
-        rldr[0].b.l = data;
+    case 0x16:
+        rldr[port >> 4].b.l = data;
         break;
 
     case 0x0f:
-        rldr[0].b.h = data;
+    case 0x17:
+        rldr[port >> 4].b.h = data;
         break;
 
     case 0x10:
-        // UM0050 pp158,163: enabling counting preserves a programmed TMDR.
+        // A started timer counts down from its current TMDR, without loading
+        // the reload register first (UM0050 pp. 158, 163).
         tcr = (tcr & (Z180_TCR_TIF1 | Z180_TCR_TIF0)) | (data & ~(Z180_TCR_TIF1 | Z180_TCR_TIF0));
-        // TOUT is the timer output shared with address pin A18 (UM0050 p. 164).
-        // The model retains timeout parity across pin selection: before the
-        // first timeout it is high. Forced levels are applied by handle_io_timers
-        // at a timeout, rather than immediately by this write.
+        // Timer 1's output shares the A18 pin (UM0050 p. 164). In this model,
+        // writing TCR sets it high after an even number of timeouts and low
+        // after an odd number. A level selected by TOC applies from the next
+        // timeout, in handle_io_timers().
         tout_level = !prt1_timeout_odd;
         cycle_update_direct_reads();
-        break;
-
-    case 0x14:
-        tmdr[1].b.l = data;
-        tmdr_value[1] = (tmdr_value[1] & 0xff00) | tmdr[1].b.l;
-        break;
-
-    case 0x15:
-        tmdr[1].b.h = data;
-        tmdr_value[1] = (tmdr_value[1] & 0x00ff) | (tmdr[1].b.h << 8);
-        break;
-
-    case 0x16:
-        rldr[1].b.l = data;
-        break;
-
-    case 0x17:
-        rldr[1].b.h = data;
         break;
 
     case 0x18:
@@ -856,7 +739,8 @@ void Z180Core<CPUTraits>::z180_internal_port_write(uint8_t port, uint8_t data) {
         break;
 
     case 0x30:
-        // UM0050 pp95-97: DWE=1 protects DE, and reads back as 1.
+        // DE can only be changed if DWE is 0 in the same byte. DWE always reads
+        // as 1 (UM0050 pp. 95-97).
         {
             uint8_t const previous = dstat;
             uint8_t const writable = Z180_DSTAT_DIE0 | Z180_DSTAT_DIE1 |
@@ -865,14 +749,13 @@ void Z180Core<CPUTraits>::z180_internal_port_write(uint8_t port, uint8_t data) {
             dstat = (dstat & ~writable) | (data & writable) | Z180_DSTAT_DWE0 | Z180_DSTAT_DWE1;
             if (data & writable & (Z180_DSTAT_DE0 | Z180_DSTAT_DE1))
                 dstat |= Z180_DSTAT_DME;
-            // UM0050 pp107-109: after enabling a channel, edge-sense
-            // transfers are requested by DREQ falling edges. Events from
-            // before that enable are not a queue of pending DMA requests.
+            // DREQ edges from before the enable are not requests (UM0050 pp.
+            // 107-109).
             for (unsigned ch = 0; ch < 2; ++ch)
                 if ((dstat & (0x40 << ch)) && (!(previous & (0x40 << ch)) || !(previous & Z180_DSTAT_DME)))
                     dma_edge_sampled[ch] = dma_edge_accepted[ch] = dma_edge_generation[ch];
-            // UM0050 p106: a memory-to-memory start follows one further CPU
-            // MC. The register-write MC itself does not satisfy that delay.
+            // A memory-to-memory transfer starts after one more CPU cycle, not
+            // counting the cycle of this write (UM0050 p. 106).
             if ((data & writable & Z180_DSTAT_DE0) && ((dmode >> 2) & 3) < 2 &&
                 ((dmode >> 4) & 3) < 2) {
                 dma_allowed = false;
@@ -886,8 +769,8 @@ void Z180Core<CPUTraits>::z180_internal_port_write(uint8_t port, uint8_t data) {
         break;
 
     case 0x32:
-        // Switching to edge-sensed DREQ starts with a fresh edge history;
-        // a previously asserted level is not a new request (UM0050 pp. 107-110).
+        // DREQ edges from before the change to edge mode are not requests
+        // (UM0050 pp. 107-110).
         for (unsigned ch = 0; ch < 2; ++ch)
             if ((data & ~dcntl) & (4 << ch))
                 dma_edge_sampled[ch] = dma_edge_accepted[ch] = dma_edge_generation[ch];
@@ -899,8 +782,7 @@ void Z180Core<CPUTraits>::z180_internal_port_write(uint8_t port, uint8_t data) {
         break;
 
     case 0x34:
-        // UFO is read-only; TRAP can be cleared but not set by a write.
-        // Low three bits independently gate INT0-2 (UM0050 pp. 69-72).
+        // UFO is read-only, and TRAP can only be cleared (UM0050 pp. 69-72).
         itc = (itc & Z180_ITC_UFO) | (itc & data & Z180_ITC_TRAP) | (data & 7);
         break;
 
@@ -940,13 +822,12 @@ void Z180Core<CPUTraits>::z180_internal_port_write(uint8_t port, uint8_t data) {
     }
     if (timer_register)
         schedule_timers();
-    // A serial port can have a new deadline: ask for the next grant now.
+    // This write can give a serial port a new deadline. End the grant now, so
+    // that refill_budget() finds it.
     if (port <= 0x0b || port == 0x12 || port == 0x13 || (port >= 0x1a && port <= 0x1d) || port == 0x3f)
         grant_end = half_phi;
 }
 
-// Restore CPU and peripheral reset state while keeping external bus callbacks.
-// Zilog UM0050, Reset and register reset-value descriptions.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::reset_core() {
     pc16 = 0;
@@ -975,10 +856,8 @@ void Z180Core<CPUTraits>::reset_core() {
     memset(mmu, 0, sizeof(mmu));
     tmdrh[0] = 0;
     tmdrh[1] = 0;
-    tmdr_value[0] = 0xffff;
-    tmdr_value[1] = 0xffff;
     tmdr[0].w = tmdr[1].w = 0xffff;
-    rldr[0].w = rldr[1].w = 0xffff; // UM0050 pp. 157, 159, 164: timer reset values.
+    rldr[0].w = rldr[1].w = 0xffff; // timer reset values (UM0050 pp. 157, 159, 164)
     nmi_state = 0;
     nmi_pending = 0;
     irq_state[0] = 0;
@@ -1013,8 +892,8 @@ void Z180Core<CPUTraits>::reset_core() {
     omcr = Z180_OMCR_M1E | Z180_OMCR_M1TE | Z180_OMCR_IOC;
     iocr = 0x00;
 
-    // A Z80 has none of these registers. With these values the core adds no
-    // wait to a memory cycle, one to a port cycle, and no refresh cycle.
+    // A Z80 has none of these registers. With these values, the core adds no
+    // wait to memory cycles, one to port cycles, and no refresh cycles.
     if constexpr (CPUTraits::z80) {
         dcntl = rcr = 0;
         omcr = Z180_OMCR_M1E;
@@ -1024,15 +903,13 @@ void Z180Core<CPUTraits>::reset_core() {
     cycle_reset();
 }
 
-// Advance the FRC divider and PRT counters by cycles whole PHI. Serial
-// deadlines are dispatched separately by the scheduler (UM0050 pp. 157-164).
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::handle_io_timers(int cycles) {
     if (cycles <= 0)
         return;
-    // The FRC falls every ten clocks; a falling edge to an even FRC clocks
-    // both PRTs. Retain the timeout parity and the final multiplexed TOUT
-    // level; instruction/DMA boundaries observe those outputs.
+    // FRC counts down once every ten PHI, and both timers count when it steps
+    // to an even value. One call can cover several timeouts; only the last
+    // one's timer output level matters.
     const unsigned frc_ticks = (frc_prescale + cycles) / 10;
     frc_prescale = (frc_prescale + cycles) % 10;
     const unsigned ticks = (frc_ticks + (frc & 1)) / 2;
@@ -1042,9 +919,10 @@ void Z180Core<CPUTraits>::handle_io_timers(int cycles) {
     for (unsigned ch = 0; ch != 2; ++ch) {
         if (!(tcr & (1 << ch)))
             continue;
-        const unsigned value = tmdr_value[ch];
+        const unsigned value = tmdr[ch].w;
         const unsigned period = unsigned(rldr[ch].w) + 1;
-        // Zero is a real count state: reload occurs on its following tick.
+        // At zero, the next tick loads the reload register, so a full period is
+        // one tick more than its value.
         const unsigned first = value ? value : period;
         const unsigned timeouts = ticks < first ? 0 : 1 + (ticks - first) / period;
         if (timeouts) {
@@ -1071,20 +949,19 @@ void Z180Core<CPUTraits>::handle_io_timers(int cycles) {
             }
         }
         if (ticks <= value)
-            tmdr_value[ch] = value - ticks;
+            tmdr[ch].w = value - ticks;
         else {
             const unsigned remainder = (ticks - value) % period;
-            tmdr_value[ch] = remainder ? period - remainder : 0;
+            tmdr[ch].w = remainder ? period - remainder : 0;
         }
     }
 }
 
-// Z180 machine-cycle execution, UM0050 Tables 51-52 and Figs 9-18,32-49.
-// Instruction handlers remain the only implementation of ISA arithmetic.
-// A handler stays on the host stack until its instruction retires, or the board stops it.
+// Bus cycles (UM0050 Tables 51-52 and Figures 9-18, 32-49). See z180cycles.hpp
+// for terms and state.
 
-// Rebuild direct-read pages after MMU or board-overlay changes. Pages without
-// board-provided pointers continue through the memory callbacks.
+// Refill direct_logical after the MMU, the A18 pin or the board's pages change.
+// Null entries use the memory callbacks.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_update_direct_reads() {
     instruction_fast = false;
@@ -1099,7 +976,6 @@ void Z180Core<CPUTraits>::cycle_update_direct_reads() {
     }
 }
 
-// Clear the resumable bus-cycle state at processor reset.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_reset() {
     board_edge_at = UINT64_MAX;
@@ -1108,7 +984,8 @@ void Z180Core<CPUTraits>::cycle_reset() {
     cycle_stop = leaving = false;
     resume_nominal = 0;
     fast_irq_valid = false;
-    // No decoded instruction survives reset, including a cancelled tail.
+    // An instruction interrupted by stop_after_cycle() doesn't continue after a
+    // reset.
     family = opcode = extra_cycles = 0;
     z80_prefix = 0;
     trapping = third_trap = false;
@@ -1135,16 +1012,15 @@ void Z180Core<CPUTraits>::cycle_reset() {
     interrupt_recovery = dma_nmi = false;
 }
 
-// Publish the selected bus edge to the board and optional test observer.
-// IORQ assertion/release is distinct from the data sample (UM0050 pp. 16-17).
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_send_edge(uint8_t edge) {
-    // UM0050 p108 Fig49: TEND is low from T1 falling through T3
-    // falling of the last write cycle, including all inserted waits.
+    // TEND is active from the fall of T1 to the fall of T3 in the last write
+    // cycle, including its waits (UM0050 p. 108, Figure 49).
     if (cycle.owner == cycle_owner::dma && dma_stage && dma_bcr[dma_channel].w == 1 && (edge == 1 || edge == 4))
         tend(dma_channel, edge == 1);
-    // UM0050 pp16-17 Figs7/8: IOC=1 selects at T1 falling;
-    // IOC=0 selects at T2 rising. Internal I/O also asserts IORQ (UM p44).
+    // IORQ becomes active when T1 falls if IOC is 1, or when T2 rises if it is
+    // 0 (UM0050 pp. 16-17, Figures 7 and 8), also for internal registers (p.
+    // 44).
     if (cycle.io_select_edge && (edge == cycle.io_select_edge || edge == 4))
         io_strobe(cycle.address, cycle.kind == cycle_kind::output, cycle.data, edge != 4);
     if (cycle_observer)
@@ -1165,8 +1041,8 @@ bool Z180Core<CPUTraits>::pass_timer_limit() {
     return true;
 }
 
-// Meet the board at an exact half-PHI boundary. The board services
-// its inputs here and resumes this same handler after the next grant.
+// Clock reached grant_end inside an instruction. Handle what is due, then the
+// instruction continues.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_suspend() {
     if (pass_timer_limit())
@@ -1177,9 +1053,8 @@ void Z180Core<CPUTraits>::cycle_suspend() {
         board_edge();
         fast_irq_valid = false;
         instruction_fast = false;
-        // Only the current time slice ended. No other board or serial event
-        // was scheduled within it.
-        // The callback may have scheduled the board's next edge.
+        // This callback may schedule the board's next edge. If the scheduler
+        // gave a later time, no other event is due.
         if (!yield_requested && scheduler_limit > half_phi) {
             grant_end = std::min(scheduler_limit, board_edge_at);
             return;
@@ -1187,13 +1062,11 @@ void Z180Core<CPUTraits>::cycle_suspend() {
     }
     if (refill_budget())
         return;
-    // The handler stays on this stack until more CPU time is available.
     z180_error("%s", "Z180: active instruction has no scheduler grant");
 }
 
-// Derive the next PRT timeout from the materialized FRC phase. Each timeout
-// can set TIF or change TOUT, even before the CPU next reads a register
-// (UM0050 pp. 157-164). Both PRTs share the FRC's divide-by-20 clock.
+// Find the next timeout. Every one stops the clock, because it can request an
+// interrupt and change the timer output (UM0050 pp. 157-164).
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::schedule_timers() {
     timer_deadline = UINT64_MAX;
@@ -1201,20 +1074,19 @@ void Z180Core<CPUTraits>::schedule_timers() {
         unsigned ticks = UINT_MAX;
         for (unsigned ch = 0; ch != 2; ++ch) {
             if (tcr & (1 << ch)) {
-                unsigned const value = tmdr_value[ch];
+                unsigned const value = tmdr[ch].w;
                 ticks = std::min(ticks, value ? value : unsigned(rldr[ch].w) + 1);
             }
         }
-        // Each PRT decrement needs two FRC steps; the current odd/even phase
-        // may supply one already. Each FRC step takes ten PHI. Subtract its
-        // elapsed prescaler clocks, then convert the remaining PHI to half-PHI.
+        // Timers count at every second FRC step, starting with the next one if
+        // FRC is odd now. A step takes ten PHI.
         uint64_t const falls = 2 * uint64_t(ticks) - (frc & 1);
         timer_deadline = timer_anchor + 2 * (10 * falls - frc_prescale);
     }
     divider_deadline = std::min(timer_deadline, refresh_deadline);
 }
 
-// The refresh divider asks for a cycle each 10, 20, 40 or 80 PHI (UM0050 p. 88).
+// Refresh divider: requests a cycle every 10, 20, 40 or 80 PHI (UM0050 p. 88).
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::schedule_refresh() {
     unsigned const period = 20U << (rcr & 3);
@@ -1222,9 +1094,8 @@ void Z180Core<CPUTraits>::schedule_refresh() {
     divider_deadline = std::min(timer_deadline, refresh_deadline);
 }
 
-// Bring the divider/reload counters to the last completed PHI edge. An odd
-// half-PHI remains pending. Chunk long spans because handle_io_timers takes
-// a signed clock count, then recompute the next timeout from the new phase.
+// Count the timers up to the last completed PHI. handle_io_timers() takes an
+// int, so split long times.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::sync_timers() {
     uint64_t const edge = half_phi - phi_half();
@@ -1245,19 +1116,20 @@ void Z180Core<CPUTraits>::divider_event() {
         fast_irq_valid = false;
     }
     if (half_phi >= refresh_deadline) {
-        // A refresh that is due takes the next bus boundary (UM0050 p. 86).
+        // A due refresh takes the next bus boundary (UM0050 p. 86).
         if (!bus_ack)
             refresh_pending = true;
         schedule_refresh();
     }
 }
 
-// Limit CPU time so a fast opcode fetch cannot cross a timer change. Return
-// false to use individual bus phases when the next edge is too close.
+// End the grant at the next timeout, so that no fast access crosses it. Returns
+// false if that is too soon for a fast opcode fetch.
 template <typename CPUTraits>
 bool Z180Core<CPUTraits>::admit_timers() {
     if (timer_limit != UINT64_MAX) {
-        // Replace the earlier stop; a register write may have moved it.
+        // Any earlier limit may be outdated, because register writes move the
+        // timeout.
         timer_limit = UINT64_MAX;
         if (!yield_requested)
             grant_end = std::min(scheduler_limit, board_edge_at);
@@ -1265,9 +1137,9 @@ bool Z180Core<CPUTraits>::admit_timers() {
     uint64_t const horizon = timer_deadline;
     if (horizon == UINT64_MAX)
         return true;
-    // Each machine cycle samples inputs before it ends, so a fast span ending
-    // at the timeout sees the earlier counter state. The opcode fetch and its
-    // DCNTL waits must fit before that edge.
+    // An opcode fetch with its waits must end before the timeout. Every cycle
+    // samples its inputs before its end, so a span that ends at the timeout
+    // only has samples from before it.
     if (horizon < half_phi + 8 + 2 * memory_wait_states())
         return false;
     if (horizon < grant_end)
@@ -1275,7 +1147,6 @@ bool Z180Core<CPUTraits>::admit_timers() {
     return true;
 }
 
-// A step inside the available time needs no scheduler callback.
 template <typename CPUTraits>
 inline void Z180Core<CPUTraits>::cycle_advance(unsigned ticks) {
     if (!grant_has(ticks))
@@ -1287,9 +1158,7 @@ template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_advance_slow(unsigned ticks) {
     uint64_t const end = half_phi + ticks;
     for (;;) {
-        // No callback occurs inside this span. FRC/PRT already implement
-        // their divider and reload recurrences arithmetically; update them
-        // once at the next externally observable edge or scheduler boundary.
+        // No callback occurs inside a step, so one timer update covers it.
         cycle_clock_step(std::min(end, grant_end) - half_phi);
         if (half_phi == end)
             return;
@@ -1297,8 +1166,8 @@ void Z180Core<CPUTraits>::cycle_advance_slow(unsigned ticks) {
     }
 }
 
-// Create a bus cycle with its initial strobes, synchronization and wait count.
-// Zilog UM0050 pp. 16-30 describes the external memory/I/O phases.
+// Start a bus cycle: work out its waits, its length and the clock edges that
+// the board must see (UM0050 pp. 16-30).
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_begin(cycle_owner owner, cycle_kind kind, uint32_t address, uint8_t data, bool no_arbitration,
                        bool force_memory_wait) {
@@ -1317,10 +1186,11 @@ void Z180Core<CPUTraits>::cycle_begin(cycle_owner owner, cycle_kind kind, uint32
         unsigned const reg = address & 0x3f;
         bool const data_register = (write ? reg == 6 || reg == 7 : reg == 8 || reg == 9) || reg == 0x0b ||
                                    (reg >= 0x0c && reg <= 0x0f) || (reg >= 0x14 && reg <= 0x17);
-        // Model the UM0050 p. 30 synchronization bound with a shared five-PHI phase.
-        // Flush counters before using their phase. T3's candidate rising
-        // edge is four half-PHI ahead; derive q from the shared FRC phase.
-        // This is the same future phase as evaluation at T2 falling.
+        // Accessing a serial or timer data register takes 0 to 4 waits, until
+        // that device's clock is ready (UM0050 p. 30). Zilog doesn't say how to
+        // calculate them. In this model, T3 rises at a multiple of five PHI in
+        // the FRC divider, which sync_timers() sets. Without waits, T3 rises
+        // four half PHI from here.
         if (data_register) {
             sync_timers();
             unsigned const q = (frc_prescale + (phi_half() + 4) / 2) % 5;
@@ -1338,14 +1208,16 @@ void Z180Core<CPUTraits>::cycle_begin(cycle_owner owner, cycle_kind kind, uint32
                           ? (((dcntl >> 4) & 3) ? ((dcntl >> 4) & 3) + 3 : 2)
                           : 2;
         if constexpr (CPUTraits::z80) {
-            // T4 follows the vector, and T5 where the push comes next (UM0080 p. 12).
+            // T4 follows the vector, plus T5 if the push comes next (UM0080 p.
+            // 12).
             cycle.trailing = IM == 0 ? 1 : 2;
             cycle.nominal += cycle.trailing;
         }
     } else if (kind != cycle_kind::nmi)
         cycle.nominal = 1; // internal or release
     if constexpr (CPUTraits::z80) {
-        // The refresh in T4 (UM0080 p. 8), and the wait that each port cycle has (p. 10).
+        // Refresh in T4 (UM0080 p. 8), and the wait of every port cycle (p.
+        // 10).
         bool const opcode_cycle = kind == cycle_kind::fetch || kind == cycle_kind::halt || kind == cycle_kind::nmi;
         if (opcode_cycle)
             cycle.trailing = 1;
@@ -1355,8 +1227,6 @@ void Z180Core<CPUTraits>::cycle_begin(cycle_owner owner, cycle_kind kind, uint32
     cycle_emit(0);
 }
 
-// Perform a memory transfer at its documented sample edge. The direct-page
-// and mapped paths use the same byte and bus-drive rules (UM0050 pp. 19-23).
 template <typename CPUTraits>
 inline void Z180Core<CPUTraits>::cycle_sample_memory() {
     auto const direct = cycle.kind != cycle_kind::write ? cycle_direct_read(cycle.address) : nullptr;
@@ -1368,8 +1238,8 @@ inline void Z180Core<CPUTraits>::cycle_sample_memory() {
         cycle.data = read_memory(cycle.address);
 }
 
-// A Z80 has its refresh at the end of each opcode fetch, from the rise of T3,
-// with I and the R of before the fetch on the bus (UM0080 pp. 8-9).
+// A Z80 refreshes at the end of each opcode fetch, from the rise of T3. Its
+// address is I and the value R had before the fetch (UM0080 pp. 8-9).
 template <typename CPUTraits>
 inline void Z180Core<CPUTraits>::z80_refresh() {
     if constexpr (CPUTraits::z80)
@@ -1377,8 +1247,6 @@ inline void Z180Core<CPUTraits>::z80_refresh() {
             bus.refresh(uint16_t(I << 8 | (R2 & 0x80) | ((R - 1) & 0x7f)));
 }
 
-// Perform the read/write callback at the bus data edge, not at instruction
-// retirement.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_sample_data() {
     switch (cycle.kind) {
@@ -1403,11 +1271,13 @@ void Z180Core<CPUTraits>::cycle_sample_data() {
     cycle_emit(4);
 }
 
-// Execute machine-cycle edges, sampling WAIT at T2/TW falling. Internal I/O
-// retains strobes but ignores external wait insertion (UM0050 pp. 19, 27, 44).
-// Each pin sample, strobe and data transfer has its own edge. Clocks without
-// one pass in one step: a deadline inside a step comes at its exact half-PHI,
-// and no reader needs a pin sample that a later wait clock replaces.
+// Run the clocks of the cycle started by cycle_begin(). WAIT is sampled when T2
+// and each TW fall; internal ports ignore it (UM0050 pp. 19, 27, 44).
+//
+// Stops at each edge with an input sample, a strobe or the data transfer, and
+// takes the time in between in one step. cycle_advance() still stops at a
+// deadline inside such a step. With several TW, only the sample at the last one
+// counts, so skip the others.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_run() {
     if (cycle.kind == cycle_kind::internal || cycle.kind == cycle_kind::release || cycle.kind == cycle_kind::refresh) {
@@ -1424,14 +1294,14 @@ void Z180Core<CPUTraits>::cycle_run() {
         cycle_emit(5);
         return;
     }
-    // An opcode comes when T3 rises, other data when it falls.
-    // UM0050 p72: TTP is not a bus boundary.
+    // Opcodes are read when T3 rises, other data when it falls. A third opcode
+    // trap has one more clock, TTP, before that (UM0050 p. 72).
     bool const opcode_cycle = cycle.kind == cycle_kind::fetch || cycle.kind == cycle_kind::halt ||
                               cycle.kind == cycle_kind::nmi || cycle.kind == cycle_kind::acknowledge;
     unsigned data_edge = (opcode_cycle ? 1 : 2) + (cycle.ttp ? 2 : 0);
     unsigned const to_data = 2 * cycle.waits + 3 + data_edge;
     if (!cycle.edges && half_phi + to_data <= grant_end && half_phi + to_data < divider_deadline) {
-        // Nothing can change a pin before the data edge.
+        // No input can change before the data edge.
         half_phi += to_data;
         if (!(instruction_fast && fast_irq_valid)) {
             cycle_sample_dma_inputs();
@@ -1454,7 +1324,7 @@ void Z180Core<CPUTraits>::cycle_run() {
                 cycle_sample_dma_inputs();
             }
         }
-        // The last TW, or T2, rises.
+        // Last TW, or T2, rises.
         if (unsigned const rise = cycle_observer ? 0 : 2 * cycle.waits + (early_edge ? 0 : 2)) {
             cycle_advance(rise);
             cycle_sample_dma_inputs();
@@ -1483,13 +1353,14 @@ void Z180Core<CPUTraits>::cycle_run() {
     cycle_emit(5);
 }
 
-// Record the decoded family and opcode for the shared Ti timing table.
-// Check whether the longest form of the instruction fits in the available time.
+// Now that the opcode is known, the instruction can stay whole only if its
+// longest form ends before whole_end.
 template <typename CPUTraits>
 inline void Z180Core<CPUTraits>::cycle_decode(unsigned family_arg, unsigned opcode_arg) {
     family = family_arg;
     opcode = opcode_arg;
-    // A device can add its own waits: cycle_device_access() checks again after those.
+    // A device can add its own waits: cycle_device_access() checks again after
+    // those.
     if (instruction_whole && instruction_start + 2 * longest_clock_count(family_arg, opcode_arg) > whole_end)
         cycle_leave_whole();
 }
@@ -1518,8 +1389,8 @@ void Z180Core<CPUTraits>::cycle_record_whole() {
         access[accesses].clocks = memory_clocks(accesses < fetches ? cycle_kind::fetch : cycle_kind::read);
 }
 
-// The Ti clocks of the cases that the table of cycle_prelude does not have.
-// Zilog UM0050 Tables 51-52 specify the machine-cycle sequence.
+// Ti clocks that the table of cycle_prelude() doesn't cover: in a trap, and
+// where they depend on more than the opcode (UM0050 Tables 51-52).
 template <typename CPUTraits>
 unsigned Z180Core<CPUTraits>::cycle_prelude_slow(cycle_kind kind) const {
     if (trapping) {
@@ -1540,8 +1411,8 @@ uint8_t Z180Core<CPUTraits>::cycle_device_access(cycle_kind kind, uint32_t addre
     cycle_run();
     cycle_finish_access(cycle.nominal, false);
     access[bus_number - 1].data = cycle.data;
-    // The callback can change an input, the time grant or the mapping, and the
-    // device can add waits. A Z80 port cycle is longer than a memory cycle.
+    // This callback can change an input, the grant or the mapping, and the
+    // device can add waits. Z80 port cycles are longer than memory cycles.
     instruction_start = half_phi - 2 * (nominal + memory_wait_states() * bus_number);
     instruction_whole = cycle_admit_whole() && !(CPUTraits::z80 && port) &&
                         instruction_start + 2 * longest_clock_count(family, opcode) <= whole_end;
@@ -1554,7 +1425,7 @@ uint8_t Z180Core<CPUTraits>::cycle_device_access(cycle_kind kind, uint32_t addre
     return cycle.data;
 }
 
-// Perform the accesses that need a callback or individual clock edges.
+// Access that needs a callback or has to stop at single clock edges.
 template <typename CPUTraits>
 uint8_t Z180Core<CPUTraits>::cycle_access_slow(cycle_kind kind, uint32_t address, uint8_t data) {
     if (instruction_whole)
@@ -1573,12 +1444,11 @@ uint8_t Z180Core<CPUTraits>::cycle_access_slow(cycle_kind kind, uint32_t address
     return cycle_transaction(kind, address, data);
 }
 
-// Advance internal instruction clocks while preserving arbitration boundaries.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_whole_internal(unsigned count, bool no_arbitration) {
     assert(count);
-    // These Ti boundaries have identical sampled inputs and no requester.
-    // The exact divider recurrence covers the span.
+    // Inputs are the same at each of these Ti, and no other owner wants the
+    // bus.
     if (!fast_irq_valid)
         cycle_sample_stable_inputs();
     cycle_clock_step(2 * count);
@@ -1589,8 +1459,6 @@ void Z180Core<CPUTraits>::cycle_whole_internal(unsigned count, bool no_arbitrati
     refresh_after_sleep = false;
 }
 
-// Use the shared phase engine for a memory access at a physical address.
-// Its board wait callback is required even if a direct physical page exists.
 template <typename CPUTraits>
 uint8_t Z180Core<CPUTraits>::cycle_mapped_access(cycle_kind kind, uint32_t physical, uint8_t data) {
     cycle_begin(cycle_owner::cpu, kind, physical, data, false, true);
@@ -1602,13 +1470,11 @@ uint8_t Z180Core<CPUTraits>::cycle_mapped_access(cycle_kind kind, uint32_t physi
     return cycle.data;
 }
 
-// Restore pending arbitration before resuming an instruction access.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_resume_admission(bool interrupt) {
-    // The pending cycle is finished. Check again whether
-    // the rest of the instruction can run before the next event. Invalidate, but do
-    // not take a new pin sample here: a late IRQ after T2 must wait for the
-    // next real Ti/memory cycle, if this instruction has one at all.
+    // After an access: can the rest of the instruction use the fast path again?
+    // Doesn't sample the pins again. An interrupt that arrived after T2 waits
+    // for the next Ti or memory cycle, if this instruction has one.
     if (grant_has(2) && !cycle_observer && !trapping && (interrupt || instruction_interrupt < 0) &&
         boundary_allowed && !cycle_stop && nominal >= resume_nominal &&
         !bus_released && !sampled_bus_request && !bus_ack && !nmi_pending && !refresh_pending &&
@@ -1618,9 +1484,8 @@ void Z180Core<CPUTraits>::cycle_resume_admission(bool interrupt) {
     }
 }
 
-// Perform a port cycle of a fast instruction with the begin, edges and
-// callbacks of cycle_transaction, without its arbitration layer.
-// Fast execution has no DMA, refresh or BUSREQ requester at this boundary.
+// Port cycle without arbitration: on the fast path, no DMA, refresh or BUSREQ
+// can occur here.
 template <typename CPUTraits>
 uint8_t Z180Core<CPUTraits>::cycle_whole_io(cycle_kind kind, uint32_t port, uint8_t data, unsigned pre) {
     if (pre)
@@ -1633,9 +1498,8 @@ uint8_t Z180Core<CPUTraits>::cycle_whole_io(cycle_kind kind, uint32_t port, uint
     return cycle.data;
 }
 
-// Perform one bus operation. address is logical for CPU memory (ports
-// remain 16-bit); data is the outgoing byte and the return is the sampled byte.
-// no_arbitration suppresses a bus hand-off where instruction timing requires it.
+// address is logical for memory, 16 bits for a port. no_arbitration keeps the
+// bus for the CPU after the cycle, where the instruction requires it.
 template <typename CPUTraits>
 uint8_t Z180Core<CPUTraits>::cycle_transaction(cycle_kind kind, uint32_t address, uint8_t data, bool no_arbitration) {
     if (leaving) {
@@ -1643,7 +1507,9 @@ uint8_t Z180Core<CPUTraits>::cycle_transaction(cycle_kind kind, uint32_t address
         return 0;
     }
     if (nominal < resume_nominal) {
-        // This cycle was complete before the stop.
+        // After a stop inside an instruction, its handler runs again from the
+        // start. This cycle was completed before the stop, so return its byte
+        // again, without clocks.
         if (kind == cycle_kind::internal) {
             ++nominal;
             return 0;
@@ -1651,9 +1517,7 @@ uint8_t Z180Core<CPUTraits>::cycle_transaction(cycle_kind kind, uint32_t address
         nominal += access[accesses].clocks;
         return access[accesses++].data;
     }
-    // The instruction's stable-input path has no DMA/refresh requester.
-    // I/O or external input changes invalidate that condition. Arbitrate
-    // explicitly for observed edges.
+    // On the fast path, no other owner wants the bus.
     if (!instruction_fast || cycle_observer || sampled_bus_request || refresh_pending)
         cycle_arbitrate();
     if (half_phi >= grant_end && !cycle_stop)
@@ -1664,13 +1528,13 @@ uint8_t Z180Core<CPUTraits>::cycle_transaction(cycle_kind kind, uint32_t address
         nominal += kind == cycle_kind::internal;
         return 0;
     }
-    // Bus ownership or a scheduler callback may have ended at this boundary.
-    // If the fast-path conditions hold again, run the complete access.
+    // Other bus owner or board is done, so the fast path may be possible again.
     if (kind <= cycle_kind::write && !trapping && !cycle_observer) {
         if (!instruction_fast) {
             cycle_resume_admission();
         }
-        // Same routing as cycle_whole_access, which also needs the whole cycle.
+        // Same choice as in cycle_whole_access(), if the whole cycle fits in
+        // the grant.
         if (instruction_fast && !refresh_pending && grant_has(2 * (memory_clocks(kind) + memory_wait_states()))) {
             auto const page = kind != cycle_kind::write ? direct_logical[(address >> 12) & 15] : nullptr;
             if (page)
@@ -1697,8 +1561,7 @@ uint8_t Z180Core<CPUTraits>::cycle_transaction(cycle_kind kind, uint32_t address
     return result;
 }
 
-// Account for internal clocks left after explicit bus cycles, then retire
-// the instruction at its interrupt/arbitration boundary.
+// Ti after the last access of the instruction.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_finish_cpu(int nominal_arg) {
     if (leaving)
@@ -1712,20 +1575,19 @@ void Z180Core<CPUTraits>::cycle_finish_cpu(int nominal_arg) {
         cycle_transaction(cycle_kind::internal, 0, 0);
 }
 
-// Notify the board once for RETI (return from interrupt).
-// A peripheral interrupt chain may release its in-service state.
+// Tell the board only once per RETI, because a peripheral ends its interrupt
+// then.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_reti() {
     cycle_leave_whole();
-    // Not again for an instruction that had its last access before a stop.
+    // After a stop, the next run() repeats the handler. If RETI's last access
+    // was before the stop, the board already knows.
     if (leaving || nominal <= resume_nominal)
         return;
     if (bus.reti)
         bus.reti();
 }
 
-// Check whether DMA is enabled and requested without consuming the request edge.
-// Zilog UM0050 pp. 95-109 distinguishes edge and level request modes.
 template <typename CPUTraits>
 inline bool Z180Core<CPUTraits>::cycle_dma_ready(unsigned ch) const { return dma_request(ch, sampled_dreq, dma_edge_sampled[ch]); }
 
@@ -1735,10 +1597,10 @@ inline bool Z180Core<CPUTraits>::dma_idle() const {
         return true;
     if (dma_channel != 0xff || dma_continue != 0xff)
         return false;
-    // Fast spans neither arbitrate nor resample DREQ. They are safe while
-    // no enabled channel requests on the last sample or on the present pins:
-    // pins change only at a grant boundary, ASCI flags at serial deadlines or
-    // through I/O cycles, and each of those ends the span.
+    // Fast paths don't sample DREQ, so no enabled channel may have a request in
+    // the last sample or on the pins now. Pins change only between grants,
+    // serial flags only at their deadlines or by a port cycle, and each of
+    // these ends the fast path.
     for (unsigned ch = 0; ch != 2; ++ch)
         if ((dstat & (0x40 << ch)) && (cycle_dma_ready(ch) || dma_request(ch, dreq, dma_edge_generation[ch])))
             return false;
@@ -1769,12 +1631,12 @@ inline bool Z180Core<CPUTraits>::dma_request(unsigned ch, uint8_t lines, uint64_
     if (route == 1 || route == 2)
         return asci[route - 1].dma_request(receive);
     if (route)
-        return false; // DS006002 p57: selectors 3-7 are reserved.
+        return false; // selectors 3-7 are reserved (DS006002 p. 57)
     return (dcntl & (4 << ch)) ? (edge != dma_edge_accepted[ch]) : bool(lines & (1 << ch));
 }
 
-// Latch a DMA byte transfer and its memory/I/O directions before taking
-// bus ownership (UM0050 DMA modes, pp. 95-109).
+// Keep the current addresses and modes for both bus cycles of the byte (UM0050
+// pp. 95-109).
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_dma_begin(unsigned ch) {
     dma_channel = ch;
@@ -1800,11 +1662,9 @@ void Z180Core<CPUTraits>::cycle_dma_begin(unsigned ch) {
         dma_edge_accepted[req] = dma_edge_sampled[req];
 }
 
-// Execute DMA read/write phases and update addresses/count after the byte.
-// BUSREQ or refresh may suspend a burst without ending it (UM0050 pp. 105, 113).
-// dma_stage=0 reads one byte; stage=1 writes that retained byte. Only the
-// write completion decrements the byte count. Address arithmetic wraps at
-// 20 bits; crossing a 64-KiB boundary costs the carry clock (UM0050 pp. 104-105).
+// Stage 0 reads a byte, stage 1 writes it, and only then does it count. BUSREQ
+// or a refresh can come in between (UM0050 pp. 105, 113). Addresses have 20
+// bits, and stepping over a 64 KiB boundary takes one more clock (pp. 104-105).
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_dma_run() {
     unsigned const ch = dma_channel;
@@ -1836,40 +1696,35 @@ void Z180Core<CPUTraits>::cycle_dma_run() {
         dma_stage = 1;
         return;
     }
-    // A programmed zero count means 65536 bytes: the first decrement wraps
-    // to 65535, and only the final decrement disables the channel (p. 96).
+    // 0 means 65536 bytes (UM0050 p. 96).
     --dma_bcr[ch].w;
     if (!dma_bcr[ch].w) {
         dstat &= ~(0x40 << ch);
     }
-    // Memory-to-memory cycle steal returns one MC to the CPU. I/O DMA
-    // continues while the sampled level/next edge requests another byte
-    // (UM0050 pp105-108); DMODE.MM applies only to memory-to-memory.
+    // An NMI stops the DMA, after the CPU completes its instruction (Zilog
+    // AN0066 pp. 6-6, 6-8).
     if (dma_nmi) {
         dstat &= ~1;
         dma_nmi = false;
-        // Preserve the CPU's interrupt sampling point across DMA. A newly
-        // latched NMI resumes and completes the interrupted CPU instruction
-        // (Zilog AN0066 pp. 6-6, 6-8).
     }
+    // Cycle steal gives the CPU one cycle after each byte, but only from memory
+    // to memory. Port transfers continue while there is a request (UM0050 pp.
+    // 105-108).
     bool const memory = dma_source_mode < 2 && dma_destination_mode < 2;
     dma_continue = (!memory || (dmode & 2)) && cycle_dma_ready(ch) ? ch : 0xff;
     dma_channel = 0xff;
     dma_allowed = false;
 }
 
-// Choose external grant, refresh, DMA or CPU at a legal bus boundary.
-// A suspended burst retains priority over CPU execution (UM0050 pp. 281-282).
-// The loop returns only when the CPU may own the next cycle. Each competing
-// owner either uses clocks or releases its request. It must not execute a CPU
-// access inside a DMA burst.
+// Priority at a bus boundary: BUSREQ, refresh, an unfinished DMA byte, a burst,
+// a new DMA request, CPU (UM0050 pp. 281-282). Returns only once the CPU has
+// the next cycle.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_arbitrate() {
     if (!boundary_allowed)
         return;
-    // Each continue below follows work by another bus owner.
     for (;;) {
-        // The board's events of this moment come before the next cycle.
+        // Board events due now come before the next cycle.
         if (half_phi >= grant_end) {
             if (!cycle_executing)
                 return;
@@ -1885,11 +1740,9 @@ void Z180Core<CPUTraits>::cycle_arbitrate() {
                     busack_cb(true);
             }
             if (!cycle_observer && bus_released && grant_has(2)) {
-                // BUSREQ is constant until this scheduler grant ends. Compose
-                // its complete one-PHI release cycles with the exact divider
-                // recurrences; leave an odd final half-PHI to a single cycle.
-                // No IRQ is accepted or refresh cycle issued while BUSACK is
-                // asserted.
+                // BUSREQ can't change in this grant, so run its release cycles
+                // in one step. No interrupt or refresh occurs while BUSACK is
+                // active. An odd half PHI at the end gets its own cycle.
                 cycle_sample_dma_inputs();
                 sampled_bus_request = true;
                 cycle_clock_step((grant_end - half_phi) & ~uint64_t(1));
@@ -1897,9 +1750,9 @@ void Z180Core<CPUTraits>::cycle_arbitrate() {
                 cycle_begin(cycle_owner::cpu, cycle_kind::release, 0);
                 cycle_run();
             }
-            // UM0050 pp. 105, 113: BUSREQ suspends DMA.
-            // Resume its grant after release. Clearing it here allows CPU
-            // cycles inside a burst, including writes to the live DMA registers.
+            // BUSREQ only suspends a DMA (UM0050 pp. 105, 113). dma_channel
+            // stays set, so that the CPU gets no cycle in the burst, where it
+            // could write the DMA registers.
             if (!sampled_bus_request) {
                 bus_ack = false;
                 if (busack_cb)
@@ -1912,8 +1765,8 @@ void Z180Core<CPUTraits>::cycle_arbitrate() {
             cycle_begin(cycle_owner::refresh, cycle_kind::refresh, refresh_address);
             if (bus.refresh)
                 bus.refresh(refresh_address);
-            // Refresh takes the bus without consuming the suspended DMA
-            // grant or the CPU breakpoint (UM0050 pp86-90,281-282).
+            // A suspended DMA continues after the refresh (UM0050 pp. 86-90,
+            // 281-282).
             cycle_run();
             ++refresh_address;
             continue;
@@ -1944,19 +1797,16 @@ void Z180Core<CPUTraits>::cycle_arbitrate() {
     }
 }
 
-// Latch interrupt inputs at the documented final-cycle sampling edge,
-// separately from DMA stopping on NMI (UM0050 pp. 73, 75, 81).
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_sample_interrupts() {
-    // UM0050 pp73,75,81: falling edge before T3/T1 of the final MC.
-    // Sampling each CPU MC and retaining the last sample implements that
-    // rule without predicting whether a conditional instruction will stop.
+    // Interrupts are sampled at the falling edge before T3 or T1 of an
+    // instruction's last cycle (UM0050 pp. 73, 75, 81). Every cycle samples
+    // them and the last sample stays, so nothing needs to know which cycle is
+    // the last.
     if (nmi_pending) {
         sampled_interrupt = Z180_INT_NMI;
         return;
     }
-    // Priority encoder: lower-priority sources need not be evaluated once
-    // a higher-priority asserted source fixes the result.
     unsigned const pins = (irq_state[0] ? 1 : 0) | (irq_state[1] ? 2 : 0) | (irq_state[2] ? 4 : 0);
     if (unsigned const enabled = pins & itc & 7) {
         sampled_interrupt = enabled & 1 ? Z180_INT_IRQ0 : enabled & 2 ? Z180_INT_IRQ1 : Z180_INT_IRQ2;
@@ -1981,10 +1831,8 @@ void Z180Core<CPUTraits>::cycle_sample_interrupts() {
     sampled_interrupt = irq;
 }
 
-// Resolve enabled interrupt sources in the Z180 priority order.
-// Return a priority index, or -1 if no interrupt may start. EI defers acceptance
-// through the following instruction. SLP can wake from a masked interrupt
-// without taking its handler (UM0050 pp. 34-36, 68-69).
+// Interrupt to start now, or -1. EI delays interrupts by one instruction. A
+// disabled interrupt also ends SLP (UM0050 pp. 34-36, 68-69).
 template <typename CPUTraits>
 int Z180Core<CPUTraits>::cycle_choose_interrupt() {
     if (after_EI || interrupt_recovery)
@@ -1997,7 +1845,6 @@ int Z180Core<CPUTraits>::cycle_choose_interrupt() {
     return irq == Z180_INT_NMI || IFF1 ? irq : -1;
 }
 
-// Run one Ti of an interrupt sequence, using the fast path when it fits.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::cycle_interrupt_internal() {
     if (instruction_fast && !cycle_observer && grant_has(2) &&
@@ -2007,8 +1854,6 @@ void Z180Core<CPUTraits>::cycle_interrupt_internal() {
         cycle_transaction(cycle_kind::internal, 0, 0);
 }
 
-// Perform acknowledge/vector and stack cycles for the selected interrupt.
-// Zilog UM0050 Tables 51-52 distinguishes IM0, IM1, IM2 and NMI sequences.
 template <typename CPUTraits>
 int Z180Core<CPUTraits>::cycle_interrupt() {
     int const irq = instruction_interrupt;
@@ -2031,13 +1876,14 @@ int Z180Core<CPUTraits>::cycle_interrupt() {
     }
     IFF1 = IFF2 = 0;
     uint8_t const vector = cycle_transaction(cycle_kind::acknowledge, pc16, 0);
-    // The stack and vector cycles after the acknowledge are ordinary memory
-    // cycles; IM0 executes its bus byte through the instruction path instead.
+    // IM 0 runs the byte from the bus as an instruction, with no memory cycle
+    // here.
     if (irq != Z180_INT_IRQ0 || IM != 0)
         cycle_resume_admission(true);
     if (irq == Z180_INT_IRQ0 && IM == 0) {
-        // UM0050 Table52 p279: subsequent operands are memory reads at PC,
-        // PC+1; an inserted CALL stacks PC+2. Only the initial byte is ACK.
+        // Only the first byte comes from the acknowledge. Operands come from
+        // memory at PC and PC+1, and a CALL pushes PC+2 (UM0050 Table 52, p.
+        // 279).
         if constexpr (!CPUTraits::z80)
             ++R;
         ++bus_number;
@@ -2057,9 +1903,10 @@ int Z180Core<CPUTraits>::cycle_interrupt() {
     return CPUTraits::z80 ? 19 : 18;
 }
 
-// Run one instruction, and the next ones as long as each fits before the next
-// deadline with the same inputs. Between those only the interrupt decision can
-// change, and the clocks need no value until a callback or the end of the span.
+// Run one instruction, then more while each fits before the next deadline and
+// the inputs stay the same. Only the interrupt decision can change between
+// them. Clocks are not counted until a callback or the end of the loop needs
+// them.
 template <typename CPUTraits>
 inline void Z180Core<CPUTraits>::execute_instructions() {
     unsigned const fetch = memory_clocks(cycle_kind::fetch), waits = memory_wait_states();
@@ -2089,17 +1936,15 @@ inline void Z180Core<CPUTraits>::execute_instructions() {
     cycle_settle(0);
 }
 
-// Run instructions, low-power states and DMA within the supplied half-PHI
-// budget; meet the board before crossing any external deadline.
-// Each iteration retires an instruction, advances an idle/bus cycle, or leaves
-// when the half-PHI budget is exhausted or the board stops the run.
+// Each pass runs an instruction, a low-power step or another bus owner's
+// cycles.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::execute_machine_cycles() {
     while (half_phi < grant_end) {
         if (stopped())
             break;
         if (!cycle_executing) {
-            // run_low_power() acts only in SLP; test that before the call.
+            // run_low_power() only acts in SLP, so test that before the call.
             if (HALT == 2 && run_low_power())
                 continue;
             if (!instruction_fast || cycle_observer || sampled_bus_request || refresh_pending)
@@ -2123,8 +1968,9 @@ void Z180Core<CPUTraits>::execute_machine_cycles() {
                 dma_allowed = HALT != 2;
                 continue;
             }
-            // An NMOS Z80 clears IFF2 before LD A,I or LD A,R copies it, if an interrupt
-            // comes after that instruction (Zilog, Z80 Family Questions and Answers).
+            // If an interrupt follows LD A,I or LD A,R, an NMOS Z80 clears IFF2
+            // before the instruction copies it (Zilog, Z80 Family Questions and
+            // Answers).
             if constexpr (CPUTraits::z80)
                 if (instruction_interrupt == Z180_INT_IRQ0 && family == Z180_TABLE_ed && (opcode & 0xf7) == 0x57)
                     f8 &= ~PF;
@@ -2132,16 +1978,14 @@ void Z180Core<CPUTraits>::execute_machine_cycles() {
             ack_vector = -1;
             if (instruction_interrupt < 0 && trace) {
                 trace(get_state());
-                // The hook can change divider and pin registers.
+                // trace can change inputs and internal registers.
                 instruction_fast = false;
             }
-            // The CPU time budget ends at the next external pin or timer event.
-            // An instruction that passes it meets the board there, before the
-            // handler can perform a later access.
+            // An instruction that crosses the end of the grant calls the board
+            // there, before its later accesses.
             if (instruction_fast && !cycle_observer) {
-                // No callback or timed source has changed these inputs
-                // since the previous fast instruction. Only the budget and
-                // instruction-boundary interrupt decision are new.
+                // Inputs haven't changed since the last fast instruction. Only
+                // the grant and the interrupt are new.
                 instruction_fast = instruction_interrupt < 0 && grant_has(2 * (memory_clocks(cycle_kind::fetch) + memory_wait_states()));
             } else {
                 fast_irq_valid = false;
@@ -2181,11 +2025,10 @@ void Z180Core<CPUTraits>::execute_machine_cycles() {
     }
 }
 
-// The board supplies scheduler deadlines; local serial timers shorten each grant.
 template <typename CPUTraits>
 Z180Core<CPUTraits>::Z180Core(Bus callbacks, uint32_t extal, Silicon revision)
     : bus(std::move(callbacks)), extal_hz(extal), silicon(revision) {
-    // All CPUs share the flag tables. The first one makes them.
+    // Flag tables are shared by all CPUs and built by the first one.
     [[maybe_unused]] static const bool initialized = (init_flags(), true);
     auto now = [this] { return time(); };
     for (auto &a : asci) {
@@ -2196,36 +2039,27 @@ Z180Core<CPUTraits>::Z180Core(Bus callbacks, uint32_t extal, Silicon revision)
     reset();
 }
 
-// Return the active PHI frequency in Hz, after CMR/CCR clock selection
-// (UM0050 pp. 49-52). EXTAL is the external oscillator input frequency.
 template <typename CPUTraits>
 uint32_t Z180Core<CPUTraits>::clock_hz() const {
     if constexpr (CPUTraits::z80)
-        return extal_hz; // A Z80 has no divider.
+        return extal_hz; // a Z80 has no divider
     return clock_multiplier_enabled() ? extal_hz * 2 : (ccr & 0x80) ? extal_hz : extal_hz / 2;
 }
-// Convert EXTAL clocks to half-PHI using CMR/CCR divisors.
 template <typename CPUTraits>
 uint64_t Z180Core<CPUTraits>::clocks_to_cycles(uint64_t clocks) const {
     if constexpr (CPUTraits::z80)
         return clocks * 2;
     return clock_multiplier_enabled() ? clocks * 4 : (ccr & 0x80) ? clocks * 2 : clocks;
 }
-// Convert half-PHI to an elapsed emulated duration.
 template <typename CPUTraits>
 Z180Time Z180Core<CPUTraits>::cycles_to_time(uint64_t n) const { return Z180Time::from_ticks(n, clocks_to_cycles(extal_hz)); }
-// Return the complete half-PHI contained in duration t; round down so
-// the caller cannot grant execution beyond its deadline.
 template <typename CPUTraits>
 uint64_t Z180Core<CPUTraits>::time_to_cycles(Z180Time t) const { return t.floor_ticks(clocks_to_cycles(extal_hz)); }
-// Save time under the old divider before a register write changes clock rate.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::prepare_deferred_clock_change() {
     epoch_time = time();
     epoch_half = half_phi;
 }
-// Rebase the CPU time epoch and serial clocks, then tell the board to
-// recompute waits that depend on PHI.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::notify_clock_changed() {
     board_edge_at = UINT64_MAX;
@@ -2235,11 +2069,10 @@ void Z180Core<CPUTraits>::notify_clock_changed() {
     csio.set_clock(clock_hz());
     if (bus.clock_changed)
         bus.clock_changed(clock_hz());
+    // At the new rate, the board's next event is at a different half PHI.
     if (executing)
         request_yield();
 }
-// Reset CPU execution and peripheral clocks together; board-retained latches
-// and SRAM are owned by the board rather than this processor reset.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::reset() {
     Z180Time const now = epoch_rate.hz ? time() : Z180Time::zero;
@@ -2255,8 +2088,6 @@ void Z180Core<CPUTraits>::reset() {
     csio.reset();
     notify_clock_changed();
 }
-// Run instructions in the grants of the board scheduler. Return when a grant is
-// empty, the board asked for a yield or it called one of the stop functions.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::run() {
     assert(!executing);
@@ -2269,19 +2100,19 @@ void Z180Core<CPUTraits>::run() {
     executing = false;
 }
 
-// Meet the board scheduler at the current deadline and accept its next
-// grant without recursively entering a suspended instruction handler.
 template <typename CPUTraits>
 bool Z180Core<CPUTraits>::refill_budget() {
     yield_requested = false;
-    // Move the epoch by whole seconds, so time() needs no division. The
-    // period is truncated within each second, so the time stays the same.
+    // Move the epoch by whole seconds, so that time() needs no division.
+    // Truncating the period happens within each second, so the time stays the
+    // same.
     if (half_phi - epoch_half >= epoch_rate.hz) {
         uint64_t const seconds = (half_phi - epoch_half) / epoch_rate.hz;
         epoch_time = epoch_time + Z180Time(int64_t(seconds));
         epoch_half += seconds * epoch_rate.hz;
     }
-    // The board sets its edge again in each call.
+    // If the edge is still open, the scheduler callback calls
+    // schedule_board_edge() again.
     board_edge_at = UINT64_MAX;
     uint64_t limit = scheduler ? scheduler() : UINT64_MAX;
     if (limit <= half_phi) {
@@ -2289,8 +2120,8 @@ bool Z180Core<CPUTraits>::refill_budget() {
         grant_end = half_phi;
         return false;
     }
-    // A future deadline includes the callback's input changes. A zero-length
-    // interval above tells the scheduler to exit.
+    // Scheduler callbacks can call request_yield(), for example through
+    // bus_release_w(). This new grant already includes that change.
     yield_requested = false;
     auto next = std::min({asci[0].next_event(), asci[1].next_event(), csio.next_event()});
     if (!next.is_never()) {
@@ -2308,14 +2139,13 @@ bool Z180Core<CPUTraits>::refill_budget() {
     scheduler_limit = half_phi + std::min<uint64_t>(limit - half_phi, 0x3fffffff);
     timer_limit = UINT64_MAX;
     grant_end = std::min(scheduler_limit, board_edge_at);
-    // The board functions that change a pin clear instruction_fast.
+    // set_input() and all other board functions that change an input clear
+    // instruction_fast.
     if (instruction_fast)
         instruction_fast = admit_timers();
     return half_phi < grant_end;
 }
 
-// Arrange a board edge inside a granted interval so a batch need not
-// return at every idle half-PHI.
 template <typename CPUTraits>
 bool Z180Core<CPUTraits>::schedule_board_edge(uint64_t half_deadline) {
     if (!executing || cycle_observer || power_mode ||
@@ -2325,8 +2155,6 @@ bool Z180Core<CPUTraits>::schedule_board_edge(uint64_t half_deadline) {
     grant_end = std::min(grant_end, half_deadline);
     return true;
 }
-// asserted is the logical active state, not voltage. NMI and an edge-sensitive
-// DREQ remember a new assertion (UM0050 pp. 73, 101); INT0-2 are levels.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::set_input(Input input, bool asserted) {
     instruction_fast = false;
@@ -2352,7 +2180,6 @@ void Z180Core<CPUTraits>::set_input(Input input, bool asserted) {
     }
     }
 }
-// Export the CPU registers.
 template <typename CPUTraits>
 typename Z180Core<CPUTraits>::State Z180Core<CPUTraits>::get_state() const {
     return {PC.w,
@@ -2385,8 +2212,6 @@ typename Z180Core<CPUTraits>::DebugState Z180Core<CPUTraits>::debug_state() cons
             {csio.check_interrupt(), asci[0].check_interrupt() != 0, asci[1].check_interrupt() != 0}};
 }
 
-// Import debugger registers and invalidate execution assumptions tied to the
-// previous PC, interrupt state or address mapping.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::set_state(const State &s) {
     PC.w = s.pc;
@@ -2411,13 +2236,13 @@ void Z180Core<CPUTraits>::set_state(const State &s) {
     z80_prefix = 0;
     instruction_fast = false;
     if (!executing) {
-        // An unfinished instruction does not continue with other registers.
+        // An unfinished instruction doesn't continue with other registers.
         cycle_executing = false;
         resume_nominal = 0;
     }
 }
 
-// Time in which the dividers do not run.
+// Let time pass without PHI, not counted by the FRC and refresh dividers.
 template <typename CPUTraits>
 void Z180Core<CPUTraits>::low_power_step(uint64_t ticks) {
     half_phi += ticks;
@@ -2427,12 +2252,12 @@ void Z180Core<CPUTraits>::low_power_step(uint64_t ticks) {
     schedule_refresh();
 }
 
-// K: 1992 Zilog data book pp374-377, STANDBY is 2^19 cycles; CCR3
-// is reserved. N: UM0050 pp37-41,49 adds IDLE and quick recovery.
-// While PHI is stopped, half_phi is elapsed scheduler time in half-PHI units;
-// it must not clock FRC, refresh, PRT, serial or DMA.
-// Apply silicon-specific SLEEP/standby clock stopping and wake-up timing;
-// K silicon must not inherit N-only idle/quick-recovery behaviour.
+// Low-power modes. K revisions only have STANDBY, which takes 2^19 clocks to
+// wake; CCR bit 3 is reserved (1992 Zilog data book pp. 374-377). N revisions
+// also have IDLE and STANDBY with quick recovery (UM0050 pp. 37-41, 49).
+//
+// PHI stops in these modes. half_phi still counts time for the scheduler, but
+// FRC, refresh, timers, serial ports and DMA must not count it.
 template <typename CPUTraits>
 bool Z180Core<CPUTraits>::run_low_power() {
     if (HALT != 2 || !(iocr & 0x20) || !(ccr & 0x48))
@@ -2451,8 +2276,8 @@ bool Z180Core<CPUTraits>::run_low_power() {
     else if (irq_state[2] && (itc & 4))
         source = Z180_INT_IRQ2;
     bool const bus_wake = (ccr & 0x20) && bus_released;
-    // K BUSREQ-only wake temporarily runs the released bus. On release it
-    // re-enters STANDBY without executing the instruction following SLP (p375).
+    // On a K, waking by BUSREQ alone only gives the bus away. STANDBY then
+    // resumes, without running the instruction after SLP (data book p. 375).
     if (power_mode == 4) {
         if (source >= 0) {
             power_mode = 0;
@@ -2462,7 +2287,7 @@ bool Z180Core<CPUTraits>::run_low_power() {
         }
         if (bus_released)
             return false;
-        // Finish the already-started release cycle and drop BUSACK first.
+        // First complete the release cycle and drop BUSACK.
         if (bus_ack) {
             cycle_arbitrate();
             if (bus_ack)
@@ -2471,7 +2296,7 @@ bool Z180Core<CPUTraits>::run_low_power() {
         power_mode = 2;
     }
     if (source < 0 && !bus_wake) {
-        wake_remaining = 0; // Level-triggered recovery withdrawn: restart standby.
+        wake_remaining = 0; // wake signal ended before the delay did, so STANDBY resumes
         low_power_step(grant_end - half_phi);
         return true;
     }

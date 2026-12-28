@@ -2,62 +2,51 @@
 // copyright-holders:Vas Crabb, Sandro Ronco, Miodrag Milanovic
 
 /*
- *   Clocked serial input/output inside the Zilog Z8S180.
- *   CSI/O sends or receives one byte using a separate CKS clock wire. It is
- *   half duplex: software chooses transmit or receive, not both at once.
- *   TXS is transmitted data and RXS received data. CNTR is the control/status
- *   register; TRDR is the unbuffered transmit/receive data register.
+ *   Z8S180 clocked serial port, CSI/O (UM005004-0918 pp. 147-156; Table 22 for
+ *   the divider, Figs. 59-62 for data edges).
  *
- *   The CPU internal-port decoder calls these register methods. The CPU
- *   scheduler calls dispatch for internal-clock edges; there is no input for
- *   an external clock or data. Output callbacks report changed voltage levels.
- *
- *   PHI is the processor clock. A deadline is an emulated instant, not host
- *   wall time. Source: Zilog UM005004-0918 pp. 147-156, especially Table 22
- *   and Figs. 59-62 for the clock divider and data edges.
+ *   Sends or receives one byte at a time. Only the internal clock and the
+ *   outputs CKS and TXS work: no external clock, and data input RXS stays high.
+ *   Callbacks get the pin voltage.
  */
 
 #pragma once
 #include "Z180Types.hpp"
 #include "Z180Time.hpp"
-// Half-duplex clocked serial channel driven by its internal CKS clock
-// (Zilog UM0050 pp. 149-153).
 class Z180CSIO {
 public:
-    // Reset control and shift position, cancel timing, and publish idle-high outputs (UM0050 pp. 148-150).
+    // Set reset values. CKS and TXS go high (UM0050 pp. 148-150).
     void reset();
-    // Stop internal I/O when stopped is true; clear enables/completion and retain data (UM0050 pp. 148-149).
+    // IOCR bit IOSTP changed. Stopping the port clears the enables and end flag
+    // but keeps the data (UM0050 pp. 148-149).
     void set_iostop(bool stopped);
-    // Store PHI frequency hz; the next scheduled edge uses it to choose a new period.
+    // PHI in Hz, used from the next CKS edge.
     void set_clock(uint32_t hz) { clock_rate = hz; }
-    // Return the next CKS deadline, or never while internal I/O is stopped.
+    // Time of the next CKS edge.
     Z180Time next_event() const { return io_stopped ? Z180Time::never : timer.deadline; }
-    // At emulated instant at, deliver one due clock edge and reschedule if transfer remains active.
+    // Run one CKS edge if due.
     void dispatch(Z180Time at) {
         if (!io_stopped && timer.deadline <= at) {
             timer.expire();
             internal_clock();
         }
     }
-    // Attach the owning CPU time reader used to schedule CKS; it must outlive this device.
+    // time returns the CPU's time.
     void bind_time(std::function<Z180Time()> time) { timer.now = time; }
-    // Voltage callbacks owned by the board.
     std::function<void(bool)> cks_cb, txs_cb;
     bool io_stopped = false;
-    // Return control/status with reserved bit 3 zero; reading does not acknowledge completion (p. 149).
-    // trdr_r returns the data byte and clears completion (p. 151).
+    // CNTR and TRDR (UM0050 pp. 149-152). Accessing TRDR clears the end flag,
+    // reading CNTR doesn't. A transfer starts when TE or RE is set in CNTR, not
+    // when TRDR is written.
     uint8_t cntr_r(), trdr_r();
-    // Write byte data as enables and clock selection while preserving the read-only end flag (pp. 149-152).
-    // trdr_w loads data and clears completion; it does not start the transfer (p. 151).
     void cntr_w(uint8_t data), trdr_w(uint8_t data);
-    // Return true when both completion and its interrupt enable are set (UM0050 p. 151).
+    // Interrupt request: end flag and its enable are both set (UM0050 p. 151).
     [[gnu::always_inline]] bool check_interrupt() const { return (cntr & 0xc0) == 0xc0; }
 
 private:
     template <typename> friend class Z180Core;
-    // Handle CKS voltage cks: falling sends a bit, rising receives/counts it.
-    // After eight bits set completion and clear both enables (UM0050 pp. 153-156).
-    // internal_clock toggles CKS and schedules its next half-period (p. 150).
+    // Falling CKS edges send a bit, rising edges receive one. After eight bits,
+    // the end flag is set and both enables are cleared (UM0050 pp. 153-156).
     void clock_edge(uint8_t cks), internal_clock();
     uint32_t clock_rate = 18'000'000;
     Z180Timer timer;

@@ -1,23 +1,18 @@
 /*
- *   Fixed-width storage used by the Zilog Z8S180 core.
- *   Instruction handlers need both a register pair and its individual bytes.
- *   These unions provide those views without changing the emulated byte order.
- *   The helpers perform no bus access and advance no emulated time.
- *
- *   Source for the register layout: Zilog UM005004-0918 pp. 173-179.
- *   The host storage types and bit helper are software implementation choices.
+ *   Z180 core register types: a register pair and its two bytes (UM005004-0918
+ *   pp. 173-179).
  */
 
 #pragma once
 
 #include <cstdint>
 
-// GSSquared's supported targets are little endian.
+// Byte views below need a little-endian host, which all GS2 targets are.
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error The Z180 register byte views require a little endian target.
 #endif
 
-// A 16-bit register or counter, accessible as one word or two bytes.
+// 16-bit register or counter, usable as one word or two bytes.
 union Z180Word {
     uint16_t w = 0;
     struct {
@@ -25,7 +20,7 @@ union Z180Word {
     } b;
 };
 
-// A 20-bit direct memory access (DMA) address; b.l, b.h and b.h2 are its bytes.
+// 20-bit direct memory access (DMA) address; b.l, b.h and b.h2 are its bytes.
 union Z180Address {
     uint32_t d = 0;
     struct {
@@ -33,15 +28,14 @@ union Z180Address {
     } b;
 };
 
-// The registers that an instruction can change (names: z180_state.hpp).
+// Registers that an instruction can change (names: z180_state.hpp).
 struct Z180Registers {
     Z180Word PC, SP, AF, BC, DE, HL, IX, IY, AF2, BC2, DE2, HL2;
     uint8_t R = 0, R2 = 0, IFF1 = 0, IFF2 = 0, HALT = 0, IM = 0, I = 0;
-    uint8_t after_EI = 0;   // defer interrupts through the instruction after EI (p. 69)
-    uint8_t z80_prefix = 0; // a Z80 prefix that was fetched after a prefix without a function (z80.hxx)
+    uint8_t after_EI = 0;   // EI, DI or a Z80 prefix ran: no interrupt before the next instruction (p. 69)
+    uint8_t z80_prefix = 0; // DD or FD after another DD or FD, which starts the next instruction (z80.hxx)
 };
 
-// Return bit 0-31 of value as 0 or 1 for pin and register-field decoding.
 constexpr unsigned z180_bit(uint32_t value, unsigned bit) {
     return (value >> bit) & 1;
 }
