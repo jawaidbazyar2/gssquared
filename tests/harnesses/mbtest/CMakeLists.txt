@@ -22,3 +22,7 @@ target_link_libraries(w6522 PRIVATE
 add_executable(mbchiptest chips/main.cpp)
 target_compile_definitions(mbchiptest PRIVATE SSI263_API=)
 target_link_libraries(mbchiptest PRIVATE gs2_devices_mockingboard gs2_util)
+
+add_executable(phasortest phasor/main.cpp)
+target_compile_definitions(phasortest PRIVATE SSI263_API=)
+target_link_libraries(phasortest PRIVATE gs2_devices_mockingboard gs2_util)

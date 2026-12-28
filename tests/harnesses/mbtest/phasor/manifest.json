@@ -1,0 +1,12 @@
+{
+  "id": "phasortest",
+  "suite": "devices",
+  "version": "1",
+  "scoring": "1",
+  "tags": ["native", "devices", "timing", "accuracy"],
+  "timeout": 30,
+  "completion": "One verdict after exercising the AE card through its registers",
+  "checks": {
+    "card": {"description": "Phasor mode, decode, AY routing, stereo, VIA and SSI interrupts", "source": "mbtest/phasor/main.cpp", "expected": true}
+  }
+}
