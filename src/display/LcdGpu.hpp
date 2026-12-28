@@ -1,18 +1,18 @@
 /*
- *   The LCD panel's scaler (card_monitor::lcd::Panel) on the GPU. On the CPU the filter
- *   takes about 5 weighted samples across and 5 down for each color of each
- *   shown pixel: some 18 million multiply-adds a frame at a 1000 x 750 view,
- *   too slow for a browser on a laptop. Here a fragment shader computes each
- *   shown pixel from the same integer taps.
+ *   LCD panel scaler (card_monitor::lcd::Panel) on the GPU. Every output pixel
+ *   is a sum of about 5 samples across and 5 down for each color. At 1000 x 750
+ *   pixels, that is about 18 million multiplications per frame, too slow for a
+ *   browser on a laptop. A fragment shader does it with the same integer
+ *   weights as the CPU filter.
  *
- *   One texture carries the input: the monitor's samples in its top rows and
- *   the tap tables from Panel::gpu_tables below them. The pass draws the
- *   filtered picture into a target texture of the shown size. Both textures
- *   are SDL_PIXELFORMAT_ABGR8888, so every backend reads bytes 0-3 of a texel
- *   as its red, green, blue and alpha channels.
+ *   Input is one texture: monitor samples in the top rows, weights from
+ *   Panel::gpu_tables() below. Output is a texture of the size shown. Both are
+ *   SDL_PIXELFORMAT_ABGR8888, so that every SDL renderer gives bytes 0-3 of a
+ *   texel as red, green, blue and alpha.
  *
- *   Native builds use SDL's GPU renderer with shaders/lcd.frag.{metal,dxil,spv}.
- *   The web build runs a small WebGL program inside SDL's own GL context.
+ *   Desktop builds use SDL's GPU renderer with
+ *   shaders/lcd.frag.{metal,dxil,spv}. Web builds run a WebGL program in SDL's
+ *   own GL context.
  */
 
 #pragma once
@@ -25,17 +25,18 @@
 class LcdGpu {
 public:
     struct Geometry {
-        // The samples fill rows 0 to capture_height - 1; the column taps
-        // start at row capture_height, the row taps gpu_taps rows later.
+        // Samples are in rows 0 to capture_height - 1. Column weights start at
+        // row capture_height, row weights gpu_taps rows below.
         int capture_height = 0, out_width = 0, out_height = 0;
     };
-    // Prepare the pass for renderer. device is SDL's GPU device, or null on
+    // Create the filter for this renderer. device is SDL's GPU device, null on
     // the web and with the classic renderer.
     bool init(SDL_Renderer *renderer, SDL_GPUDevice *device);
     void shutdown(SDL_GPUDevice *device);
     bool ready() const { return ready_; }
     SDL_Renderer *renderer() const { return renderer_; }
-    // Filter source into target, a render target of out_width x out_height.
+    // Filter source into target, a render target texture of out_width x
+    // out_height.
     bool run(SDL_Texture *source, SDL_Texture *target, const Geometry &geometry);
 
 private:
@@ -49,7 +50,7 @@ private:
 #endif
 };
 
-// Whether this build offers the VGA LCD monitor. The web build offers it only
-// with WebGL on a hardware GPU; native builds always do and fall back to the
-// CPU filter where the GPU pass is not available.
+// True if this computer can offer the VGA LCD monitor. Web builds need WebGL on
+// a hardware GPU. Desktop builds always offer it, because they can also filter
+// on the CPU.
 bool lcd_gpu_offered();

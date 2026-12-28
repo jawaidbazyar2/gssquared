@@ -33,7 +33,10 @@ struct RecentConfigEntry {
 enum class HostOS { GSOS, ProDOS8 };
 enum class HostAccess { Off, ReadOnly, ReadWrite };
 
-/** Where the pictures of slot cards (Videx, VOC) show: nowhere, one in the Apple window, or each on its own window. */
+/**
+ * Where slot card pictures (Videx, VOC) show: nowhere, one of them in the Apple
+ * window, or each in its own window.
+ */
 enum class CardMonitorView { Off, Primary, Separate };
 
 /** Kind of file dialog whose last path is tracked in SystemSettings. */
@@ -55,9 +58,12 @@ class SystemSettings {
     /** When true and Apple II is in full-screen TEXT, Second Sight renders A2 text via VGA text. */
     bool ss_text_mode_ = false;
     std::string voc_input_;
-    /** Empty until the user chooses: the machine's cards then give the default. */
+    /**
+     * Empty until the user chooses a view. Default depends on the installed
+     * cards (video_system_t::card_view()).
+     */
     std::optional<CardMonitorView> card_monitor_;
-    /** The card that Primary shows. */
+    /** Name of the card shown by CardMonitorView::Primary. */
     std::string card_monitor_card_;
     /** GPU monochrome phosphor persistence. */
     bool mono_persistence_ = true;

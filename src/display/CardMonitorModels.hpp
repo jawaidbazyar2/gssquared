@@ -1,7 +1,8 @@
 /*
- * The monitors that can be attached to a video card: the window of the signal
- * that each one shows, from the signal's timing, and whether it can lock to
- * it. A card gives its signal as card_monitor::Signal; nothing here reads a chip.
+ *   Monitors for the video output of a card. For each type, a function takes
+ *   the timing of the card's signal (card_monitor::Signal) and works out which
+ *   part the screen shows and whether the monitor can lock. Nothing here
+ *   depends on one card.
  */
 #pragma once
 
@@ -13,7 +14,7 @@
 
 namespace card_monitor {
 
-// The output blanking in pixels and lines of the frame, from the start of
+// Blanking at the card's output, in pixels and lines from the first pixel of
 // the active display.
 struct Blanking {
     int hfirst = 0, hlength = 0, vfirst = 0, vlength = 0;
@@ -22,30 +23,31 @@ struct Blanking {
     }
 };
 
-// The signal at a card's monitor connector. Positions count from the start of
-// the active display. A frame has both fields when it is interlaced.
+// Signal at a card's monitor connector. Active display means the card's picture
+// without its border; all positions count from its first pixel. An interlaced
+// frame has two fields.
 struct Signal {
     int width = 0, height = 0, total_width = 0, total_height = 0;
     bool interlaced = false;
     // In seconds.
     double line_period = 0, frame_period = 0, pixel_period = 0;
     Blanking blank;
-    // The color outside the active display, as 0xAARRGGBB.
+    // Color outside the active display, 0xAARRGGBB.
     uint32_t border = 0;
     bool hsync_negative = false, vsync_negative = false;
-    // Both sync pulses are present. Without them the monitor has nothing to
-    // lock to, and the four values below stay 0: the leading edges and the
-    // widths, HSync in pixels and VSync in lines of a field.
+    // True if the card sends both sync pulses. Without them no monitor can
+    // lock, and the four values below are 0. hsync and vsync are where the
+    // pulses start, in pixels and field lines; widths use the same units.
     bool sync = false;
     int hsync = 0, vsync = 0;
     double hsync_width = 0;
     int vsync_width = 0;
-    // The composite sync for an RGB monitor is negative.
+    // True if composite sync, used by RGB monitors, is negative.
     bool composite_negative = false;
-    // The rise and fall time of the video outputs from 10% to 90%, in seconds.
+    // Rise and fall time of the video outputs from 10% to 90%, in seconds.
     double edge_time = 0;
-    // The active display has the shape of the IIgs screen: text of 24 rows, or
-    // graphics of 192 or 200 lines.
+    // True if the active display has the shape of the IIgs screen: 24 text
+    // rows, or 192 or 200 lines of graphics (see iigs_frame()).
     bool iigs_screen = false;
 
     int fields() const { return interlaced ? 2 : 1; }
@@ -53,78 +55,77 @@ struct Signal {
     double field_hz() const { return fields() / frame_period; }
 };
 
-// The CRT monitors place the picture by the signal's timing. On the VGA CRT
-// the user sets the size and position controls for the best picture of each
-// mode: the picture keeps the aspect that the monitor's factory raster,
-// below, gives its scan rates, and fills the screen. Both sizes change
-// together until the unblanked signal, the active picture and its border,
-// covers the screen, and further only where the whole active picture needs
-// it. The unblanked signal is centered: border that does not fit is cropped
-// evenly, the active picture never; any rest of the window is blanked
-// signal. The AppleColor RGB has only V-HEIGHT for this (applecolor_placement).
+// VGA CRT: a multisync monitor whose screen shows a fixed part of each line and
+// frame, at any rate. At 31.5 kHz, sync polarity selects the height for 350,
+// 400 or 480 lines (IBM PS/2 Video Subsystem, Oct 1990, Fig. 103). Visible are
+// 656 of 800 dots (Fig. 108) and 362 of 449, 414 of 449 or 496 of 525 lines
+// (Figs. 104-106).
 //
-// VGA, a multisync monitor: it keeps its raster a fixed part of the line and
-// of the frame. At 31.5 kHz the sync polarities select the IBM vertical size
-// for 350, 400 or 480 lines (IBM PS/2 Video Subsystem, Oct 1990, Fig. 103);
-// the windows are 656 of 800 dots (Fig. 108) and 362 of 449, 414 of 449 and
-// 496 of 525 lines (Figs. 104-106). It locks from the IBM 31.469 kHz and
-// 50 Hz (Fig. 6) to the fastest VESA DMT 1.10 timings that the Second Sight's
-// 78 MHz clock makes: 1024 x 768 at 75 Hz (60.023 kHz) and 1024 x 768
-// interlaced (86.96 Hz fields). Its VGA record $61 runs 1.0% below the IBM
-// rates, so each limit has that tolerance.
+// Size and position controls are set for each mode as a user would: active
+// display and border fill the screen, in the proportions that the visible parts
+// above give the mode. Border that doesn't fit is cropped equally at opposite
+// sides; the active display is always complete.
+//
+// Lock range is IBM's 31.469 kHz and 50 Hz (Fig. 6) up to the fastest VESA
+// timings (DMT 1.10) that the Second Sight can make with its 78 MHz clock: 1024
+// x 768 at 75 Hz (60.023 kHz) and 1024 x 768 interlaced (86.96 Hz fields). A 1%
+// tolerance is added because the Second Sight's VGA mode $61 is 1.0% slower
+// than IBM's timing.
 inline constexpr double vga_line = 25'175'000.0 / 800, vga_tolerance = 0.01;
 inline constexpr double vga_window_part = 656.0 / 800.0;
 inline constexpr double vga_line_min = vga_line * (1 - vga_tolerance), vga_line_max = 78'750'000.0 / 1312 * (1 + vga_tolerance);
 inline constexpr double vga_field_min = 50.0 * (1 - vga_tolerance), vga_field_max = 44'900'000.0 / 1264 / 817 * 2 * (1 + vga_tolerance);
-// AppleColor RGB Monitor (Apple TIL01930): its sweep is set at the factory so
-// that the IIgs 640 x 200 picture fills 200 x 150 mm of the 11.5-inch
-// viewable face. The IIgs line is 65 counts of 14 cycles of the 14.318 MHz
-// clock plus 2 for the long count, and 40 counts show (Apple IIe Technical
-// Reference, video display), so the face spans that time x 292.1 / 250.
+// AppleColor RGB: shows a fixed time of each line and frame. Its factory
+// setting makes the 640 x 200 IIgs picture 200 x 150 mm on an 11.5 inch screen
+// (Apple TIL01930). With diagonals of 250 mm and 292.1 mm, the screen shows
+// 292.1 / 250 of the picture time. A IIgs line has 65 cycles of 14 clocks at
+// 14.318 MHz, plus 2 clocks in the long cycle; 40 cycles show the picture
+// (Apple IIe Technical Reference, video display).
 inline constexpr double applecolor_face = 11.5 * 25.4 / 250.0;
 inline constexpr double applecolor_window_time = 40 * 14 / 14'318'180.0 * applecolor_face;
 inline constexpr double applecolor_window_frame = 200 * (65 * 14 + 2) / 14'318'180.0 * applecolor_face;
-// Its lock (A2M6014 schematic and service manual): H-HOLD and V-HOLD are on
-// the back panel, so the user turns them for a mode that does not lock at
-// their factory settings. No source gives the lock ranges; these are the most
-// probable from the parts.
-// Horizontal: a Sanyo LA7822 holds the line oscillator to the sync with its
-// AFC. The factory sets H-HOLD on the IIgs line. The Second Sight firmware's
-// modes, 15.58 to 16.54 kHz, are made to lock at that setting, so the AFC holds at
-// least the 844 Hz from the IIgs line to 16.54 kHz; this takes 844 Hz on each
-// side. H-HOLD must cancel the LA7822's free-running spread, 750 Hz each side
-// (Sanyo No. 1337B), so turned it moves that band 750 Hz further.
-// Vertical: a Sanyo LA7824 has a 20 Hz pull-in range (Sanyo No. 1643B). Sync
-// can only end a sweep early, so it locks up to 20 Hz above the free-running
-// rate. Apple uses Sanyo's sample circuit, V-HOLD 180k plus a 200k control.
-// This takes Sanyo's 55 Hz center at the middle of the control and the rate
-// inverse to the resistance: 40.5 to 85.6 Hz from end to end. It takes a
-// factory rate of 50 Hz: 60 Hz locks with margin, and owners sometimes turn
-// V-HOLD for 50 Hz signals.
+// Rates at which the AppleColor RGB locks (A2M6014 schematic and service
+// manual). For a mode outside the factory setting, the user turns H-HOLD or
+// V-HOLD on the back. No source gives the ranges; these are the most probable
+// values from the parts:
+// - Lines: a Sanyo LA7822 keeps the line oscillator at the sync rate. H-HOLD is
+//   factory-set for the IIgs line. Second Sight firmware has modes from 15.58
+//   to 16.54 kHz that must lock at this setting, so the range is at least the
+//   844 Hz from the IIgs line to 16.54 kHz. This model uses 844 Hz on each
+//   side. H-HOLD must also correct the LA7822's own tolerance of 750 Hz on each
+//   side (Sanyo No. 1337B), so it can shift the range by 750 Hz.
+// - Fields: a Sanyo LA7824 locks up to 20 Hz above its free-running rate (Sanyo
+//   No. 1643B) and not below it, because sync can only end a field early.
+//   V-HOLD, a 180k resistor plus a 200k control as in Sanyo's sample circuit,
+//   sets the free-running rate. This model puts Sanyo's 55 Hz at the middle of
+//   the control, with the rate inverse to resistance: 40.5 to 85.6 Hz from end
+//   to end. Factory rate is taken as 50 Hz: 60 Hz then locks with some margin,
+//   and owners do sometimes turn V-HOLD for 50 Hz signals.
 inline constexpr double iigs_line = 14'318'180.0 / (65 * 14 + 2);
 inline constexpr double applecolor_afc = 36'000'000.0 / 4 / 544 - iigs_line, applecolor_h_hold = 750.0;
 inline constexpr double applecolor_line_min = iigs_line - applecolor_afc, applecolor_line_max = iigs_line + applecolor_afc;
 inline constexpr double applecolor_field_min = 50.0, applecolor_field_max = applecolor_field_min + 20.0;
 inline constexpr double applecolor_v_hold_min = 55.0 * 280 / 380, applecolor_v_hold_max = 55.0 * 280 / 180 + 20.0;
-// Its factory setup uses the IIgs signal (A2M6014 timing chart, service
-// manual): the IIgs's active picture is centered, its middle 34.22 us after
-// the middle of HSync, where the AFC locks, and 138 lines after VSync starts.
-// Width and centering are inside the case, so every mode keeps that position.
-// The beam crosses the middle of the screen half a sweep after its retrace,
-// so the middle moves by half of any change in line or field time.
+// Picture position on the AppleColor RGB. IIgs pictures are factory-centered:
+// 34.22 us after the middle of HSync and 138 lines after VSync starts (timing
+// chart in the A2M6014 service manual). Width and position controls are inside
+// the case, so they stay the same for all modes. At the middle of the screen,
+// the beam is halfway through its sweep, so in a mode with a longer line or
+// field that moment comes later by half the difference.
 inline constexpr double applecolor_middle_x = (3.911 / 2 + 6.844 + 5.867 + 39.111 / 2) * 1e-6;
 inline constexpr double applecolor_middle_y = 138 / iigs_line, iigs_frame_time = 262 / iigs_line;
-// V-HEIGHT on the back panel: VR403 (500 ohm over 220 ohm) picks part of the
-// yoke current's sense voltage, which R421 (1k) mixes with the full voltage
-// through R420 (1.2k) as the vertical feedback. From the middle of the
-// control, taken as the factory setting, to an end, it makes the picture 0.81
-// to 1.30 times as high. More than half way to an end is a heavy adjustment.
+// V-HEIGHT, a control on the back of the AppleColor RGB, makes the picture 0.81
+// to 1.30 times the factory height. Values come from the schematic: VR403 (500
+// ohm, in series with 220 ohm) taps the voltage that measures the yoke current.
+// R421 (1k) and R420 (1.2k) mix this with the full voltage for vertical
+// feedback. wiper is the control position, 0 to 1; factory setting is assumed
+// to be the middle.
 inline constexpr double applecolor_height(double wiper) {
     return (1 / 1.2 + (220 + 500 * 0.5) / 720) / (1 / 1.2 + (220 + 500 * wiper) / 720);
 }
 
-// The line and field rates in Hz that each CRT locks to, the AppleColor RGB
-// with its hold controls turned as needed. Messages show them.
+// Line and field rates in Hz at which each CRT can lock, shown in the out of
+// range message. AppleColor RGB rates include the H-HOLD and V-HOLD ranges.
 struct Limits {
     double line_min, line_max, field_min, field_max;
 };
@@ -133,15 +134,14 @@ inline constexpr Limits applecolor_limits{applecolor_line_min - applecolor_h_hol
                                           applecolor_line_max + applecolor_h_hold, applecolor_v_hold_min,
                                           applecolor_v_hold_max};
 
-// Floor of half a signed difference, so both directions round the same way.
+// Half of value, rounded down even if negative.
 inline int floor_half(int value) {
     return value >= 0 ? value / 2 : -((1 - value) / 2);
 }
 
-// The unblanked part of one axis, in pixels or lines from the start of the
-// active display: blanking starts at blank_first and lasts blank_length of
-// total. start is negative when the unblanked part begins before the active
-// display, in the border of the preceding line or frame.
+// Part of a line or frame that is not blanked: active display plus border.
+// Counts from the start of the active display, so start is negative if there is
+// border before it.
 struct Unblanked {
     int start, length;
 };
@@ -151,45 +151,43 @@ inline Unblanked unblanked(int total, int active, int blank_first, int blank_len
     return {end < active ? end : end - total, length};
 }
 
-// Offset of the active display in a window that is centered on the unblanked
-// part. With no unblanked part, center the window on the active display. The
-// active display always stays in the window.
+// Where the active display starts in a window centered on the unblanked part,
+// or on the active display if everything is blanked. Keeps the active display
+// inside the window.
 inline int active_offset(int window, int active, Unblanked span) {
     const int centered = span.length <= 0 ? floor_half(window - active) : floor_half(window - span.length) - span.start;
     return std::clamp(centered, 0, std::max(0, window - active));
 }
 
-// A monitor's window in pixels and lines, and the offset of the active display
-// in it.
+// Part of the signal that a monitor shows (its window), in pixels and lines,
+// and where the active display starts in it.
 struct Placement {
     int width, height, left, top;
 };
 
-// On the AppleColor RGB, a mode with the shape of the IIgs screen mirrors that
-// screen. The user sets the monitor to show it as GSSquared shows the IIgs
-// screen (ii_frame_src in AppleVideo.cpp): the 19 lines above the picture and
-// 240 lines in all, the lines with border in the IIgs RGB signal (Apple
-// A2M6014 RGB Monitor timing chart), and 3/40 of the width at each side. The
-// whole frame is border color, also where the signal blanks.
+// On the AppleColor RGB, a picture shaped like the IIgs screen matches
+// GSSquared's own IIgs screen (ii_frame_src in AppleVideo.cpp): 19 lines of
+// border above, 240 lines in total, and 3/40 of the width at each side. A IIgs
+// outputs border in all of these 240 lines (Apple A2M6014 RGB Monitor timing
+// chart), so border color also fills the places where the card blanks its
+// signal.
 inline Placement iigs_frame(int active_width, int active_height) {
     const int side = (active_width * 3 + 20) / 40;
     return {side + active_width + side, std::max(240, active_height + 19), side, 19};
 }
 
-// The part of the signal that the monitor shows, and whether the monitor
-// locks to it.
+// Monitor window, and whether the monitor locks.
 struct Scan {
     CardMonitorRaster::Axis horizontal, vertical;
     bool locked;
-    // The lock needs H-HOLD or V-HOLD turned away from its factory setting, or
-    // the picture V-HEIGHT.
+    // Mode needs H-HOLD or V-HOLD off the factory setting, or V-HEIGHT far from
+    // it.
     bool h_hold = false, v_hold = false, v_height = false;
-    // The composite sync does not have the polarity that the monitor takes.
+    // Composite sync is positive but the monitor needs negative.
     bool bad_sync = false;
 };
 
-// The scan of a CRT that shows this window. blanked: the picture is black
-// where the signal blanks.
+// blanked: show black where the card blanks its signal; otherwise border color.
 inline Scan crt_scan(const Signal &signal, const Placement &window, bool locked, bool blanked = true) {
     const auto &blank = signal.blank;
     return {{signal.total_width, (signal.total_width - window.left) % signal.total_width, window.width,
@@ -198,7 +196,7 @@ inline Scan crt_scan(const Signal &signal, const Placement &window, bool locked,
              blank.vfirst, blanked ? blank.vlength : 0},
             locked};
 }
-// No picture, as on a monitor that cannot lock.
+// Scan for a monitor that is not locked. CardMonitor shows it as black.
 inline Scan unlocked_scan(const Signal &signal) {
     const int width = std::clamp(signal.width, 1, signal.total_width);
     const int height = std::clamp(signal.height, 1, signal.total_height);
@@ -211,7 +209,6 @@ inline Unblanked unblanked_lines(const Signal &signal) {
     return unblanked(signal.total_height, signal.height, signal.blank.vfirst, signal.blank.vlength);
 }
 
-// The VGA CRT.
 inline Scan vga_scan(const Signal &signal) {
     const double line_hz = signal.line_hz(), field_hz = signal.field_hz();
     if (!signal.sync || !(line_hz >= vga_limits.line_min && line_hz <= vga_limits.line_max &&
@@ -233,24 +230,25 @@ inline Scan vga_scan(const Signal &signal) {
     return crt_scan(signal, window, true);
 }
 
-// The AppleColor RGB's window at the factory position. V-HEIGHT is set as the
-// user would, within its range: the unblanked signal fills the screen height,
-// unless the active display needs more. heavy: that is a heavy adjustment.
+// AppleColor RGB window. V-HEIGHT is set as a user would: active display and
+// border fill the screen height, but the active display must stay complete.
+// heavy: V-HEIGHT is more than halfway from the factory setting to either end.
 inline Placement applecolor_placement(const Signal &signal, bool &heavy) {
     const auto vspan = unblanked_lines(signal);
     const int fields = signal.fields(), lines = signal.total_height / fields;
     const int active = (signal.height + fields - 1) / fields;
     const double line = signal.line_period, pixel = signal.pixel_period;
-    // The middle of the screen, in pixels from the start of the active display
-    // and in lines of a field from its first line, nearest the active middle.
+    // Middle of the screen, in pixels and field lines from the start of the
+    // active display. As the signal repeats, take the position nearest to the
+    // middle of the active display.
     const auto nearest = [](double value, double size, int period) {
         return value - period * std::round((value - size / 2) / period);
     };
     const double x = nearest(signal.hsync + 0.5 * signal.hsync_width +
         (applecolor_middle_x + (line - 1 / iigs_line) / 2) / pixel, signal.width, signal.total_width);
     const double y = nearest(signal.vsync + (applecolor_middle_y + (lines * line - iigs_frame_time) / 2) / line, active, lines);
-    // Half heights in lines: the active display's need, the unblanked signal's
-    // fill and the screen's at the factory height.
+    // Half heights in lines: needed for the active display, needed with its
+    // border, and shown at the factory setting.
     const double need = std::max(y, active - y);
     const double fill = vspan.length > 0 ?
         std::min(y - double(vspan.start) / fields, double(vspan.start + vspan.length) / fields - y) : need;
@@ -263,15 +261,14 @@ inline Placement applecolor_placement(const Signal &signal, bool &heavy) {
             int(std::lround(width / 2 - x)), int(std::lround((half - y) * fields))};
 }
 
-// The AppleColor RGB.
 inline Scan applecolor_scan(const Signal &signal) {
     const double line_hz = signal.line_hz(), field_hz = signal.field_hz();
-    // A firmware mode on a band edge locks despite rounding.
+    // A mode exactly at a limit must lock, even after rounding.
     constexpr double rounding = 1e-6;
     const auto within = [](double value, double min, double max) {
         return value >= min * (1 - rounding) && value <= max * (1 + rounding);
     };
-    // It takes a negative composite sync (TIL01930).
+    // Monitor needs negative composite sync (Apple TIL01930).
     const bool bad_sync = !signal.composite_negative;
     const bool in_range = !bad_sync && within(line_hz, applecolor_limits.line_min, applecolor_limits.line_max) &&
         within(field_hz, applecolor_limits.field_min, applecolor_limits.field_max);
@@ -296,17 +293,15 @@ inline Scan applecolor_scan(const Signal &signal) {
     return scan;
 }
 
-// The sync as the LCD monitor's controller measures it. False when it finds
-// no signal.
+// Sync as measured by the LCD controller. Returns false if it finds no signal.
 inline bool lcd_measure(const Signal &signal, lcd::Timing &timing) {
     return signal.sync && lcd::measure(signal.line_hz(), signal.total_height / signal.fields(),
         signal.hsync_width * signal.pixel_period, signal.vsync_width, !signal.hsync_negative, !signal.vsync_negative,
         signal.interlaced, timing);
 }
 
-// The window of the LCD monitor: the capture of the preset its controller
-// picks, sampled with the preset's ADC clock and phase. An interlaced signal
-// shows both fields woven.
+// LCD monitor window: the samples its controller captures. Interlaced signals
+// show the lines of both fields.
 inline Scan lcd_scan(const Signal &signal, const lcd::Monitor &lcd) {
     const auto &capture = lcd.capture();
     const int total_width = signal.total_width, total_height = signal.total_height;
@@ -320,8 +315,8 @@ inline Scan lcd_scan(const Signal &signal, const lcd::Monitor &lcd) {
             true};
 }
 
-// What sets the LCD picture's shape: the active display, the blanking, the
-// border's brightness and the sync leading edges.
+// Everything that can change the result of the LCD monitor's Auto function.
+// Rerun Auto if any of it changes.
 struct LcdShape {
     int width = 0, height = 0, total_width = 0, total_height = 0;
     Blanking blank;
@@ -333,6 +328,7 @@ struct LcdShape {
             vsync == o.vsync;
     }
 };
+// True if Auto counts this color as picture (above lcd::noise_margin).
 inline bool lcd_lit(uint32_t color) {
     return ((color >> 16) & 255) > 0x40 || ((color >> 8) & 255) > 0x40 || (color & 255) > 0x40;
 }
@@ -341,11 +337,10 @@ inline LcdShape lcd_shape(const Signal &signal) {
             lcd_lit(signal.border), signal.hsync, signal.vsync};
 }
 
-// The screen that the user runs Auto on, one field: the finest detail that
-// the mode can show, white and black columns one pixel wide with white at both
-// ends of the active display, the border in its color, and black where the
-// card blanks. Auto finds a sharp clock only on a screen with detail; on a
-// plain screen the clock it finds depends on the edges of the signal.
+// Test picture for the LCD monitor's Auto function, one field: alternating
+// white and black columns of one pixel, white at both ends of the active
+// display. Auto can only find the exact clock with detail this fine. Border
+// keeps its color, blanking is black.
 inline lcd::Picture lcd_picture(const Signal &signal) {
     const auto [hfirst, hlength, vfirst, vlength] = signal.blank;
     const int fields = signal.fields();

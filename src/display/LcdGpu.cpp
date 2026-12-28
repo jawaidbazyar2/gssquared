@@ -19,7 +19,7 @@ void LcdGpu::shutdown(SDL_GPUDevice *device) {
 
 bool LcdGpu::run(SDL_Texture *source, SDL_Texture *target, const Geometry &geometry) {
     if (!ready_) return false;
-    // lcd.frag reads the column taps and the row taps from these rows.
+    // Rows where the shader finds column weights and row weights.
     const int32_t tables[4] = {geometry.capture_height, geometry.capture_height + card_monitor::lcd::Panel::gpu_taps, 0, 0};
     SDL_SetGPURenderStateFragmentUniforms(pass_.state, 0, tables, sizeof tables);
     SDL_Texture *saved = SDL_GetRenderTarget(renderer_);
@@ -47,9 +47,9 @@ const char *vertex_source =
     "attribute vec2 a_position;\n"
     "void main() { gl_Position = vec4(a_position, 0.0, 1.0); }\n";
 
-// The filter of lcd.frag.metal in GLSL ES 1.00 for WebGL 1, the GL version
-// SDL's renderer uses. Its loops need constant bounds, so they stop at the tap
-// count with break.
+// lcd.frag.metal in GLSL ES 1.00, the WebGL 1 language that SDL's renderer
+// uses. Loops there need a constant limit, so they run to TAPS and break out
+// early.
 const char *fragment_source = R"(precision highp float;
 uniform sampler2D u_source;
 uniform vec2 u_size;
@@ -107,7 +107,7 @@ bool LcdGpu::init(SDL_Renderer *renderer, SDL_GPUDevice *) {
         fprintf(stderr, "VGA LCD GPU filter: needs WebGL on a hardware GPU (renderer %s)\n", name ? name : "none");
         return false;
     }
-    // SDL keeps its GL context current while it draws; flushing makes sure.
+    // Makes SDL's GL context current.
     SDL_FlushRenderer(renderer);
     const GLuint vertex = compile(GL_VERTEX_SHADER, vertex_source);
     const GLuint fragment = compile(GL_FRAGMENT_SHADER, fragment_source);
@@ -162,9 +162,9 @@ bool LcdGpu::run(SDL_Texture *source, SDL_Texture *target, const Geometry &geome
         fprintf(stderr, "VGA LCD GPU filter: no GL texture (source %u, target %u)\n", source_id, target_id);
         return false;
     }
-    // Run SDL's queued drawing first. SDL then sets its GL state again before
-    // it draws, all but the framebuffer binding; that one, and the rest of
-    // what this pass changes, is put back below.
+    // Let SDL finish its own drawing first. After a flush, SDL sets its GL
+    // state again, except the framebuffer. So this function restores the
+    // framebuffer and all other state it changes.
     if (!SDL_FlushRenderer(renderer_)) return false;
     GLint framebuffer = 0, viewport[4] = {}, program = 0, active = 0, texture = 0, buffer = 0, attribute = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &framebuffer);
@@ -188,8 +188,8 @@ bool LcdGpu::run(SDL_Texture *source, SDL_Texture *target, const Geometry &geome
         glDisable(GL_SCISSOR_TEST);
         glUseProgram(program_);
         glBindTexture(GL_TEXTURE_2D, source_id);
-        // SDL sets these only on textures it draws. WebGL 1 reads a texture
-        // whose size is not a power of two as black unless it clamps.
+        // SDL sets these only on textures that it draws. Without the clamp,
+        // WebGL 1 reads a texture as black unless its size is a power of two.
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -217,7 +217,8 @@ bool LcdGpu::run(SDL_Texture *source, SDL_Texture *target, const Geometry &geome
 }
 
 bool lcd_gpu_offered() {
-    // A context that would draw in software fails with this option.
+    // With this option, the browser gives no context if it would render in
+    // software.
     static const int offered = MAIN_THREAD_EM_ASM_INT({
         try {
             var gl = document.createElement('canvas').getContext('webgl', {failIfMajorPerformanceCaveat: true});

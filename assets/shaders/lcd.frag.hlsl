@@ -1,6 +1,5 @@
-// VGA LCD panel scaler for D3D12: the same as lcd.frag.metal,
-// which describes the texture layout.
-//   scripts/compile_crt_shader.sh dxil lcd
+// VGA LCD panel scaler for D3D12. Same filter as lcd.frag.metal, which
+// describes the texture. Build: scripts/compile_crt_shader.sh dxil lcd
 
 cbuffer LcdPanel : register(b0, space3) {
     int4 tables;

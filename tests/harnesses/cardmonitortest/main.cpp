@@ -1,8 +1,8 @@
 /*
- *   Check the monitors that slot cards can have, with signals of known timing
- *   and no card: the retained scan with its border and blanking, the fit in a
- *   window, which signals each type locks to and shows, and the presets that
- *   the VGA LCD's RTD2556 firmware picks for known timings.
+ *   Slot card monitors (CardMonitor.hpp), tested with calculated signals and no
+ *   card: how the raster puts border and blanking around the picture, picture
+ *   position in a window, which signals each monitor type locks to, and which
+ *   stored mode the VGA LCD picks for a known timing.
  */
 
 #include "display/CardMonitor.hpp"
@@ -13,14 +13,11 @@
 
 using namespace card_monitor;
 
-// Compare coordinates at subpixel precision; these are SDL floating rectangles.
 static bool near(double a, double b) { return std::abs(a - b) < 0.001; }
 
-// A small invented scan makes every expected coordinate explicit. The active
-// image is four pixels by two lines. Overscan is the programmed border color;
-// blanking suppresses the signal to black, including inside a monitor window.
-// Negative window starts exercise counter wrap. IBM VGA/XGA TRM pp. 2-57/58,
-// 2-73 describes blanking counters.
+// Scan small enough to write out every expected pixel: active display of four
+// pixels by two lines, with border and blanking. Windows start at counter
+// position -1, to also test wrapping.
 static void check_crt() {
     using Axis = CardMonitorRaster::Axis;
     const auto visible = Axis::visible(8, 6, 4);
@@ -31,8 +28,8 @@ static void check_crt() {
 
     const Axis horizontal{8, -1, 8, 5, 2};
     const Axis vertical{6, -1, 6, 3, 2};
-    // Window columns visit 7,0,1,2,3,4,5,6; rows visit 5,0,1,2,3,4.
-    // -1 denotes overscan and -2 blanking. Other entries index the source.
+    // What each window column and row shows: -1 is border, -2 blanking, other
+    // numbers a column or row in source.
     const int columns[] = {-1, 0, 1, 2, 3, -1, -2, -2};
     const int rows[] = {-1, 0, 1, -1, -2, -2};
     const std::vector<uint32_t> original = {
@@ -40,14 +37,12 @@ static void check_crt() {
         0xff778899, 0xffabcdef, 0xff123456, 0xff987654
     };
     for (bool interlaced : {false, true}) {
-        // Each scan reads a completed image; no card state is involved here.
         CardMonitorRaster crt;
         auto source = original;
         uint32_t border = 0xff936a25;
         crt.configure(horizontal, vertical, interlaced, border);
         crt.update(source.data(), 4, 2, 0, 1);
         assert(crt.width() == 8 && crt.height() == 6);
-        // Compare every output sample, including border and black samples.
         auto check_pixels = [&](bool signal) {
             for (int y = 0; y < 6; ++y) {
                 for (int x = 0; x < 8; ++x) {
@@ -61,8 +56,8 @@ static void check_crt() {
             }
         };
         check_pixels(true);
-        // Only this rectangle contains source pixels. Direct texture
-        // uploads must not overwrite its surrounding overscan or blanking.
+        // Changed rows sent straight to the texture may only go into this
+        // rectangle, inside the border and blanking.
         const auto &regions = crt.active_regions();
         assert(regions.size() == 1);
         const auto &region = regions.front();
@@ -71,7 +66,6 @@ static void check_crt() {
         crt.uploaded();
         assert(crt.direct_upload(4, 2));
         const auto *retained = crt.pixels();
-        // An empty damage interval means the card produced no changed rows.
         crt.update(source.data(), 4, 2, 2, 1);
         assert(crt.bottom() < crt.top() && crt.pixels() == retained);
         source[5] ^= 0x00ffffff;
@@ -81,15 +75,15 @@ static void check_crt() {
         crt.full_upload();
         assert(crt.top() == 0 && crt.bottom() == crt.height() - 1);
         crt.uploaded();
-        // A direct GPU upload bypasses the retained CPU image. The
-        // next CPU reconstruction must include that earlier change,
-        // even when the newly supplied damage interval is empty.
+        // source_uploaded() says that a changed row went straight to the
+        // texture, so pixels() doesn't have it. update() must add it next time,
+        // even without changed rows.
         source[0] ^= 0x00ffffff;
         crt.source_uploaded();
         crt.update(source.data(), 4, 2, 2, 1);
         check_pixels(true);
         assert(crt.top() == 0 && crt.bottom() == crt.height() - 1);
-        // Border and signal changes invalidate the whole retained scan.
+        // A new border color or a lost signal changes the whole scan.
         border = 0xff123abc;
         crt.configure(horizontal, vertical, interlaced, border);
         crt.update(source.data(), 4, 2, 2, 1);
@@ -102,9 +96,8 @@ static void check_crt() {
     std::puts("PASS scan wrap, overscan, blanking, damage and retained pixels");
 }
 
-// The complete monitor window has one host-selected aspect. Active pixels and
-// overscan share that fit; source raster dimensions do not select another fit.
-// Explicit rectangles cover native, offset browser, tall and widescreen views.
+// Picture position in a window of the same aspect, in one that doesn't start at
+// 0, and in one that is too tall or too wide.
 static void check_rectangles() {
     auto check = [](SDL_FRect target, float aspect, SDL_FRect expected) {
         const auto actual = CardMonitor::frame_rect(target, aspect);
@@ -118,8 +111,8 @@ static void check_rectangles() {
     std::puts("PASS native/browser complete-window aspect fit");
 }
 
-// A signal from its pixel clock and, for each axis, the active display, front
-// porch, sync and total, with no border: it blanks outside the active display.
+// Make a signal without border. clock is the pixel clock. h and v give active
+// display, front porch, sync width and total. hp and vp: positive sync.
 struct AxisTiming { int active, front, sync, total; };
 static Signal signal(double clock, AxisTiming h, AxisTiming v, bool hp, bool vp) {
     Signal s;
@@ -138,16 +131,15 @@ static Signal signal(double clock, AxisTiming h, AxisTiming v, bool hp, bool vp)
     s.edge_time = 3e-9;
     return s;
 }
-// The offset where the active display starts must be the one that shows its
-// first position, to one sample. It can be before the first sample, by the
-// phase of the sample clock.
+// origin() must be the first pixel of the active display. LCD samples may be
+// one position off, because clock phase shifts them.
 static void check_origin(const CardMonitorRaster::Axis &axis) {
     const int at = int(std::lround(axis.origin()));
     assert(axis.origin() > -1 && at < axis.count);
     const int position = axis.position(at);
     assert(std::min(position, axis.total - position) * axis.step() <= 1);
 }
-// Whether the monitor locks and shows the whole active display.
+// True if the monitor locks and shows every pixel of the active display.
 static bool shows(const Scan &scan, const Signal &s) {
     auto whole = [](const CardMonitorRaster::Axis &axis, int active) {
         std::vector<bool> seen(active);
@@ -160,7 +152,8 @@ static bool shows(const Scan &scan, const Signal &s) {
     return scan.locked && whole(scan.horizontal, s.width) && whole(scan.vertical, s.height);
 }
 
-// VESA DMT and IBM VGA timings, and an RGB signal with the IIgs line and frame.
+// Timings from VESA DMT and IBM VGA, and an RGB signal with IIgs line and frame
+// rates.
 static void check_types() {
     const Signal vga480 = signal(25'175'000, {640, 16, 96, 800}, {480, 10, 2, 525}, false, false);
     const Signal vga400 = signal(28'322'000, {720, 18, 108, 900}, {400, 12, 2, 449}, false, true);
@@ -176,13 +169,14 @@ static void check_types() {
         lcd.picture(lcd_picture(s));
         assert(shows(lcd_scan(s, lcd), s));
     }
-    // The AppleColor RGB shows the IIgs screen with its border: 19 lines above
-    // the picture and 240 in all.
+    // On the AppleColor RGB, the IIgs screen has 19 lines of border above it,
+    // 240 lines in total.
     const Scan iigs = applecolor_scan(rgb);
     assert(shows(iigs, rgb) && iigs.vertical.count == 240 && iigs.vertical.position(19) == 0);
     assert(!iigs.h_hold && !iigs.v_hold && !iigs.v_height);
     assert(!vga_scan(rgb).locked);
-    // It takes a negative composite sync only, and no monitor locks without sync.
+    // AppleColor RGB needs negative composite sync. No monitor locks without
+    // sync.
     Signal bad = rgb;
     bad.composite_negative = false;
     assert(applecolor_scan(bad).bad_sync && !applecolor_scan(bad).locked);
@@ -193,8 +187,8 @@ static void check_types() {
     std::puts("PASS each monitor type locks to its signals and shows the active display");
 }
 
-// The preset for a timing: pixel clock, pixels and lines per frame, sync
-// widths in pixels and lines, sync polarities.
+// Preset index that the VGA LCD uses for a timing: -1 if none fits, -2 if no
+// signal. hsync is in pixels, vsync in lines; hp and vp: positive sync.
 static int preset(double clock, int pixels, int lines, int hsync, int vsync, bool hp, bool vp) {
     lcd::Timing t;
     if (!lcd::measure(clock / pixels, lines, hsync / clock, vsync, hp, vp, false, t)) return -2;
@@ -203,19 +197,21 @@ static int preset(double clock, int pixels, int lines, int hsync, int vsync, boo
 }
 
 static void check_presets() {
-    // VGA 640 x 480 and 720 x 400; 640 x 350 has HSync positive and VSync negative.
+    // VGA modes 640 x 480, 720 x 400 and 640 x 350. Only 640 x 350 has positive
+    // HSync and negative VSync.
     assert(preset(25'175'000, 800, 525, 96, 2, false, false) == 9);
     assert(preset(28'322'000, 900, 449, 108, 2, false, true) == 4);
     assert(preset(25'175'000, 800, 449, 96, 2, true, false) == 0);
-    // 640 x 480 with a VSync of 5 lines becomes 720 x 480.
+    // If VSync is 5 lines, the controller picks 720 x 480 instead of 640 x 480.
     assert(preset(25'175'000, 800, 525, 96, 5, false, false) == 15);
     assert(preset(25'175'000, 800, 525, 96, 5, true, true) == 119);
-    // VESA 800 x 600 at 60 Hz. A 640-line mode at 38.17 kHz gets the same
-    // preset: of the presets near its rates, the controller
-    // picks the one nearest its estimate of the active lines.
+    // VESA 800 x 600 at 60 Hz, then a timing with 640 lines at 38.17 kHz.
+    // Several presets fit the second one's line and field rates, and the
+    // controller picks the height closest to its estimate.
     assert(preset(40'000'000, 1056, 628, 128, 4, true, true) == 19);
     assert(preset(38'170.0 * 1056, 1056, 640, 115, 3, false, false) == 19);
-    // Out of range: a 9 kHz line, and fields slower than the 60 ms VSync wait.
+    // No picture at a 9 kHz line rate, which has no preset. A field longer than
+    // 60 ms counts as no signal.
     assert(preset(9'000.0 * 800, 800, 300, 64, 2, false, false) == -1);
     assert(preset(31'469.0 * 800, 800, 2200, 96, 2, false, false) == -2);
     std::puts("PASS VGA LCD presets and limits");

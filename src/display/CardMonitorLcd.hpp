@@ -1,14 +1,17 @@
 /*
- * A current LCD monitor on a card's VGA output. Its controller measures the
- * sync, picks one of its stored modes, samples that mode's part of each line
- * and scales the samples to the panel. The monitor's rules and numbers here are
- * read from the firmware of a monitor with a Realtek RTD2556 controller and a
- * 1920 x 1080 panel (Keil 8051 code, version RT2556.51_D18213); bN:XXXX names a
- * routine or table in its bank N. The register meanings come from the Realtek
- * RTD2660 data sheet: it has the same sync processor and capture registers.
- * What the user does with the monitor's controls (the screen Auto runs on, the
- * 640/720 width choice, Clock, Phase and position) is this model's choice, and
- * each such comment says so.
+ *   Modern LCD monitor on a card's VGA output. Its controller measures the sync
+ *   pulses, looks up the mode in a table of stored modes (presets), samples the
+ *   picture with that preset's clock and scales the samples to the panel.
+ *
+ *   Table and rules come from the firmware of a real monitor with a Realtek
+ *   RTD2556 controller and a 1920 x 1080 panel (Keil 8051 code, version
+ *   RT2556.51_D18213). bN:XXXX in comments is an address in bank N of that
+ *   firmware. Register meanings come from the data sheet of the Realtek
+ *   RTD2660, which has the same sync processor and capture registers.
+ *
+ *   This model also does what a user does with the controls: it runs Auto,
+ *   selects 640 or 720 pixels, and sets Clock, Phase and position. Those
+ *   choices are not in the firmware; comments mark where the model makes them.
  */
 #pragma once
 
@@ -24,25 +27,26 @@
 
 namespace card_monitor::lcd {
 
-// A stored mode. flags: the sync polarities it is made for (bit 0 HN VN, 1 HP
-// VN, 2 HN VP, 3 HP VP), interlace (bit 6) and video inputs (bits 4, 5, 7).
-// Rates are in 0.1 kHz and 0.1 Hz. samples is the ADC clock in samples per
-// line; hstart and vstart put the capture in samples after the HSync leading
-// edge and in lines after the VSync leading edge.
+// Stored mode. flags: HSync and VSync polarity (bit 0 both negative, 1 only
+// HSync positive, 2 only VSync positive, 3 both positive), interlace (bit 6),
+// video input presets (bits 4, 5, 7). Rates are in 0.1 kHz and 0.1 Hz. samples
+// is a full line with blanking. hstart is the picture start in samples after
+// HSync starts, vstart in lines after VSync starts.
 struct Preset {
     uint8_t flags;
     uint16_t width, height, line_rate, field_rate;
     uint8_t line_tolerance, field_tolerance;
     uint16_t samples, lines, hstart, vstart;
 };
-// Two presets that one timing can match, and the sync width up to which the
-// first one is right: HSync in 1/27 us, VSync in lines.
+// Two presets with the same rates. first is right for sync pulses up to this
+// width: HSync in 1/27 us, VSync in lines.
 struct Pair {
     uint8_t first, second;
     uint16_t limit;
 };
 
-// The presets in the order of the firmware's table, which the search keeps.
+// Same order as the firmware table, because a search takes the earlier of two
+// equal presets.
 inline constexpr Preset presets[149] = {
     {0x02, 640, 350, 315, 700, 10, 10, 800, 449, 144, 61},
     {0x02, 640, 350, 315, 700, 10, 10, 800, 449, 144, 61},
@@ -194,7 +198,8 @@ inline constexpr Preset presets[149] = {
     {0x2d, 1920, 1080, 562, 500, 10, 10, 2640, 1125, 239, 39},
     {0x28, 1920, 1080, 675, 600, 10, 10, 2200, 1125, 239, 39},
 };
-// Pairs that the HSync width, the VSync width, the polarity or interlace tell apart.
+// Preset pairs that differ only in HSync width, VSync width, polarity or
+// interlace.
 inline constexpr Pair hsync_pairs[15] = {
     {107, 60, 25}, {14, 25, 65}, {51, 50, 30}, {51, 71, 25}, {103, 73, 25}, {77, 76, 21}, {77, 83, 18},
     {84, 83, 17}, {81, 80, 20}, {124, 125, 21}, {98, 91, 20}, {60, 107, 20}, {71, 50, 40}, {74, 73, 25},
@@ -214,20 +219,21 @@ inline constexpr Pair interlace_pairs[4] = {
     {86, 122, 0}, {144, 141, 0}, {86, 141, 0}, {144, 122, 0},
 };
 
-// The panel shows the capture with the aspect setting 4:3, in 1440 x 1080 of
-// its 1920 x 1080: the user picks the setting that keeps the shape of the 4:3
-// monitors these cards were made for. The factory setting is Full (default
-// settings at b3:6B8D, byte 11).
+// Picture fills 1440 x 1080 panel pixels, the monitor's 4:3 setting. Its
+// factory setting is Full (default settings at b3:6B8D, byte 11), which
+// stretches the 4:3 pictures of these cards. A user would select 4:3, so the
+// model does too.
 inline constexpr float aspect = 4.0f / 3.0f;
 inline constexpr int panel_width = 1440, panel_height = 1080;
 
-// The scaler's filter for enlarging the capture at the factory sharpness, 2 of
-// 0 to 4 (default settings at b3:6B8D, byte 9 bits 5-3; filters at b1:BEB8 to
-// b1:C0B8, chosen through the table at b1:C138). A VGA input uses the same
-// filter across and down (b2:EA3E). Coefficients are in 1/1024. Entry k is for
-// a panel pixel (k + 0.5) / 32 of a sample after sample n; its 4 rows weigh
-// samples n + 2, n + 1, n and n - 1. The second half of the sample mirrors the
-// first.
+// Scaler filter at factory sharpness, 2 of 0 to 4 (default settings at b3:6B8D,
+// byte 9 bits 5-3; filters at b1:BEB8 to b1:C0B8, selected through the table at
+// b1:C138). VGA input uses the same filter across and down (b2:EA3E).
+//
+// A panel pixel at (k + 0.5) / 32 of the way from sample n to n + 1 is a
+// weighted sum of four samples. Rows hold the weights of samples n + 2, n + 1,
+// n and n - 1, in 1/1024, for k = 0 to 15. k = 16 to 31 uses the same weights
+// in reverse order.
 inline constexpr int16_t scale_up_filter[4][16] = {
     {-32, -23, -24, -23, -24, -25, -28, -29, -31, -33, -36, -37, -40, -41, -43, -43},
     {76, 97, 120, 146, 172, 201, 230, 262, 294, 328, 361, 397, 431, 468, 502, 539},
@@ -235,14 +241,14 @@ inline constexpr int16_t scale_up_filter[4][16] = {
     {58, 43, 28, 16, 4, -6, -14, -22, -28, -33, -37, -40, -42, -44, -44, -44},
 };
 
-// The controller counts its 14.318 MHz crystal, but converts the counts as
-// 14318 kHz.
+// Hardware counts a 14.318 MHz crystal, but the firmware calculates with
+// exactly 14318 kHz.
 inline constexpr double crystal_hz = 14'318'180.0;
 inline constexpr unsigned crystal_khz = 14318;
 
-// The sync as the controller measures it: the line period in crystal clocks,
-// the line and field rates in 0.1 kHz and 0.1 Hz, the lines of a field and the
-// active widths of the sync pulses in crystal clocks and lines.
+// Sync timing as measured by the controller. period and hsync are line time and
+// HSync width in crystal clocks. Rates are in 0.1 kHz and 0.1 Hz. lines and
+// vsync are field and VSync length in lines.
 struct Timing {
     int period = 0, line_rate = 0, field_rate = 0, lines = 0, hsync = 0, vsync = 0;
     bool h_positive = false, v_positive = false, interlaced = false;
@@ -253,9 +259,8 @@ struct Timing {
     }
 };
 
-// Measure a signal. False when the controller finds no signal: it needs a
-// line period that its 11-bit stable period counter holds, and a VSync within
-// each 60 ms wait.
+// Returns false if the controller finds no signal. A line time must fit its
+// 11-bit counter, and VSync must come within 60 ms.
 inline bool measure(double line_hz, int lines, double hsync_seconds, int vsync_lines, bool h_positive,
                     bool v_positive, bool interlaced, Timing &timing) {
     if (!(line_hz > 0) || lines < 1 || line_hz / lines < 1 / 0.060) return false;
@@ -273,15 +278,16 @@ inline bool measure(double line_hz, int lines, double hsync_seconds, int vsync_l
     return true;
 }
 
-// The most samples per line that the 210 MHz ADC takes at this line rate, a
-// multiple of 4. This count uses the period register without its +1.
+// Most samples per line at this line rate for a 210 MHz converter, a multiple
+// of 4. Like the firmware, uses the period register value, which is one less
+// than the period.
 inline int max_samples(const Timing &timing) {
     const unsigned rate = (crystal_khz * 20 / unsigned(timing.period - 1) + 1) / 2;
     return rate ? std::min(int(2100000 / rate / 4 * 4), 3200) : 3200;
 }
 
-// Lines that are left for the picture: the total less the lines in 550 us
-// (the VESA CVT minimum for VSync and back porch) and a front porch of 3.
+// Picture height as estimated by the firmware: field lines, minus lines in 550
+// us (VESA CVT minimum for VSync and back porch), minus 3 lines of front porch.
 inline uint16_t active_estimate(int lines, int field_rate) {
     return uint16_t(lines - int(uint32_t(lines) * uint32_t(field_rate) * 11 / 200000) - 3);
 }
@@ -289,7 +295,7 @@ inline int distance(int a, int b) {
     return std::abs(int(int16_t(uint16_t(a - b))));
 }
 
-// The stored mode for a timing, or -1 for none.
+// Preset for a timing, or -1.
 inline int search(const Timing &t) {
     if (t.line_rate < 100 || t.line_rate > 2200 || t.field_rate < 230 || t.field_rate > 1500) return -1;
     constexpr int count = int(std::size(presets));
@@ -309,10 +315,12 @@ inline int search(const Timing &t) {
     };
     auto tiebreak = [&](int i, int best, bool exact) {
         if (!exact) {
-            // A preset whose own line rate, then field rate, fits the signal.
+            // Prefer the preset with the matching line rate, then the matching
+            // field rate.
             if (line_fits(best) != line_fits(i)) return line_fits(best) ? best : i;
             if (field_fits(best) != field_fits(i)) return field_fits(best) ? best : i;
-            // Else the height nearer the estimate, unless both presets have one timing.
+            // Then prefer the height closer to the estimate, unless both
+            // presets have the same timing.
             const bool same = distance(presets[best].line_rate, presets[i].line_rate) <= 10 &&
                 distance(presets[best].field_rate, presets[i].field_rate) <= 10 &&
                 distance(presets[best].lines, presets[i].lines) <= 2;
@@ -339,8 +347,8 @@ inline int search(const Timing &t) {
                     if (presets[pair.first].flags & polarity) return int(pair.first);
                     if (presets[pair.second].flags & polarity) return int(pair.second);
                 }
-        // A card's VGA output has separate syncs, so the presets for video
-        // inputs lose; then the wider preset wins, and the earlier on a tie.
+        // Cards send separate sync, so presets for video inputs lose. After
+        // that, the wider preset wins.
         const bool video_best = presets[best].flags & 0xb0, video_i = presets[i].flags & 0xb0;
         if (video_best != video_i) return video_best ? i : best;
         return presets[i].width > presets[best].width ? i : best;
@@ -360,9 +368,9 @@ inline int search(const Timing &t) {
     if (best >= 0 && presets[best].samples > limit) return -1;
     if (best < 0) best = pass(false);
     if (best < 0) return -1;
-    // 640 x 480 at 60 Hz becomes 720 x 480 when its VSync is longer than 4
-    // lines, and 400 lines at 70 or 85 Hz with HSync positive and VSync
-    // negative become 640 x 350.
+    // 640 x 480 at 60 Hz becomes 720 x 480 if VSync is longer than 4 lines. 400
+    // lines at 70 or 85 Hz become 640 x 350 if HSync is positive and VSync
+    // negative.
     if (best == 9 || best == 15 || best == 119)
         best = t.vsync <= 4 ? 9 : (t.h_positive || t.v_positive) ? 119 : 15;
     if ((best == 4 || best == 5) && t.h_positive && !t.v_positive) best = 0;
@@ -370,8 +378,8 @@ inline int search(const Timing &t) {
     return best;
 }
 
-// The controller supports a timing in these limits, and shows "no support"
-// for others.
+// True if the timing is within the controller's limits. Otherwise the real
+// monitor shows "no support".
 inline bool supports(const Timing &t, int index, int samples) {
     if (index < 0) return false;
     const auto &p = presets[index];
@@ -380,26 +388,25 @@ inline bool supports(const Timing &t, int index, int samples) {
     return uint32_t(samples) * uint32_t(t.line_rate) / 10 / 100 < 2100;
 }
 
-// The screen that the user runs Auto on, one field, in pixels of the card
-// from the start of its active display, with the sync leading edges in the
-// same counts: width pixels a line, lines a field. level is the brightest
-// color of each pixel, which the boundary search compares with the noise
-// margin; blue is the color that the difference sum reads. edge is the rise
-// and fall time of the video, in pixels: a sample in it reads a level on the
-// way from the pixel before.
+// Picture on screen while Auto runs: one field of width x lines card pixels,
+// including blanking, from the start of the active display. hsync and vsync are
+// where the sync pulses start, in the same units. level holds the brightest
+// color component of each pixel, for boundary(); blue holds blue, for
+// difference_sum(). edge is how long the signal takes to change color, in
+// pixels: samples during that time get a level in between.
 struct Picture {
     int width = 0, lines = 0, hsync = 0, vsync = 0;
     std::vector<uint8_t> level, blue;
     double edge = 0;
-    // The active display: pixels and lines of the field from its start.
+    // Active display size in pixels and lines.
     int active_width = 0, active_lines = 0;
 };
-// Samples after the HSync or lines after the VSync leading edge.
+// First and last sample after HSync starts, or line after VSync starts.
 struct Window {
     int first = 0, last = -1;
 };
-// The bright part of the picture, in samples after the HSync and lines after
-// the VSync leading edge, as the capture start counts them.
+// Bright part of the picture, in samples after HSync starts and lines after
+// VSync starts.
 struct Box {
     bool lit = false;
     int left = 0, right = 0, top = 0, bottom = 0;
@@ -407,18 +414,18 @@ struct Box {
     int height() const { return bottom - top + 1; }
 };
 
-// The noise margin of the boundary search and the 64 steps of the ADC phase
-// in a sample (RTD2660 registers 0x76-0x78 and 0x7C).
+// Auto counts levels above noise_margin as picture (RTD2660 registers 0x76-0x78
+// and 0x7C). Phase control shifts samples in 64 steps per sample.
 inline constexpr int noise_margin = 0x40, phases = 64;
 
-// One line of a plane of the picture, counted from the VSync leading edge.
+// One line of level or blue. Line 0 is the first after VSync starts.
 inline const uint8_t *picture_line(const Picture &picture, const std::vector<uint8_t> &plane, int line) {
     return plane.data() + size_t(((picture.vsync + line + 1) % picture.lines + picture.lines) % picture.lines) *
         size_t(picture.width);
 }
-// The level of sample s at an ADC clock of samples per line. Phase p takes it
-// p/64 of a sample after the start of its period. No source gives where phase
-// 0 falls against the video; here it falls on the HSync leading edge.
+// Level at sample s of a line. Phase shifts all samples by phase/64 of a
+// sample. No source says where phase 0 is in the signal; this model puts it at
+// the start of HSync.
 inline int sample_level(const Picture &picture, const uint8_t *line, int samples, int s, int phase) {
     const int64_t at = (int64_t(phases) * s + phase) * picture.width, period = int64_t(phases) * samples;
     const int x = int((picture.hsync + at / period) % picture.width);
@@ -428,10 +435,9 @@ inline int sample_level(const Picture &picture, const uint8_t *line, int samples
     return line[x];
 }
 
-// The auto function's boundary search. It starts after the HSync pulse and
-// the clamp pulse (its end at the RTD2660 reset value, 16), stops just before
-// the next HSync, and searches from the line after the VSync pulse to the
-// second last line.
+// Auto: find the edges of the bright part. Searches from after HSync and the
+// clamp pulse, which ends at sample 16 (RTD2660 reset value), to just before
+// the next HSync, and from the line after VSync to the second last line.
 inline Box boundary(const Picture &picture, const Timing &t, int samples, int phase) {
     Box box;
     if (picture.width < 1 || picture.lines < 1 || samples < 1) return box;
@@ -454,8 +460,7 @@ inline Box boundary(const Picture &picture, const Timing &t, int samples, int ph
     return box;
 }
 
-// Where the active display falls, in samples after the HSync and lines after
-// the VSync leading edge.
+// Active display position, in the same units as boundary().
 inline Box active_box(const Picture &picture, int samples, int phase) {
     Box box;
     for (int s = 0; s < samples; ++s) {
@@ -476,10 +481,10 @@ inline Box active_box(const Picture &picture, int samples, int phase) {
     return box;
 }
 
-// The auto function's difference sum, in the edge mode on blue as the
-// firmware sets it (RTD2660 registers 0x79-0x7D): over the window, each blue
-// difference between neighbour samples that is over the threshold. A line
-// the same as the one before has the same sum.
+// Auto: sum the differences in blue between neighboring samples, counting only
+// those above a threshold (RTD2660 registers 0x79-0x7D, in the firmware's
+// mode). This sum is largest when no sample falls on the edge between two
+// pixels. A line equal to the one before it has the same sum.
 inline uint32_t difference_sum(const Picture &picture, int samples, int phase, int threshold, Window h, Window v) {
     uint32_t total = 0, sum = 0;
     const uint8_t *previous = nullptr;
@@ -501,22 +506,21 @@ inline uint32_t difference_sum(const Picture &picture, int samples, int phase, i
     return total;
 }
 
-// The capture of a frame: the preset, the ADC clock and phase, and the window
-// that the panel shows, in samples after the HSync and lines after the VSync
-// leading edge.
+// What the monitor captures from a frame: preset, samples per line, clock
+// phase, and the part shown on the panel, in samples after HSync starts and
+// lines after VSync starts.
 struct Capture {
     int index = -1;
     int samples = 0, hstart = 0, width = 0, vstart = 0, height = 0, phase = 0;
 };
 
-// The controller. For the best picture the user presses Auto for each new
-// mode and each new shape of its picture, with the whole picture on the
-// screen, and then centers the picture in the capture: a smaller picture gets
-// even bands, a bigger one loses the same at both sides. The monitor itself
-// runs Auto only for presets wider than 720.
+// Monitor controller plus the choices of its user. For the best picture, the
+// model runs Auto for every new mode and picture shape, then centers the
+// picture. A real monitor runs Auto by itself only for presets wider than 720
+// pixels.
 class Monitor {
 public:
-    // Follow the signal of one frame. False when there is no signal.
+    // Take the timing of this frame. Returns false if there is no signal.
     bool follow(bool signal, const Timing &timing) {
         if (!signal) {
             signal_ = false;
@@ -529,13 +533,13 @@ public:
     }
     bool supported() const { return signal_ && supports(timing_, index_, samples_); }
     const Capture &capture() const { return capture_; }
-    // A new mode needs Auto.
+    // True if the mode is new and Auto must run.
     bool needs_picture() const { return supported() && pending_; }
-    // Auto, from the preset's values. 400-line modes at 70 and 85 Hz have the
-    // same timing 640 or 720 samples wide; Realtek's RTD2662 firmware lets the
-    // user pick the width (GET_MODESELECT_TYPE, Mode.c:447-466). The user who
-    // sets the best picture picks the width whose samples fall on the card's
-    // pixels in the shorter repeating pattern, 720 on a tie.
+    // Run Auto. 400-line modes at 70 or 85 Hz have the same timing with 640 and
+    // 720 pixels; Realtek's RTD2662 firmware lets the user select the width
+    // (GET_MODESELECT_TYPE, Mode.c:447-466). This model runs Auto for both and
+    // takes the width whose samples repeat in the shorter pattern on the card's
+    // pixels, or 720 if equal.
     void picture(const Picture &picture) {
         if (!supported()) return;
         pending_ = false;
@@ -570,13 +574,14 @@ private:
         pending_ = true;
         set_capture();
     }
-    // The capture start register, which the clock must leave room after.
+    // Capture start register value. A line needs at least this many samples
+    // more than the picture width.
     static int start_register(int hstart) { return (hstart <= 983 ? 10 : hstart - 973) + 2; }
     void set_capture() {
         const auto &p = presets[index_];
         capture_ = {index_, samples_, hstart_, p.width, vstart_, p.height, phase_};
-        // A 350-line mode shows as a 400-line mode with 25 lines above and
-        // below, and its capture starts 4 lines after VSync at the earliest.
+        // 350 lines are shown as a 400-line mode with 25 extra lines above and
+        // below. Line 1 of those 400 is at least 4 lines after VSync starts.
         if (p.width == 640 && p.height == 350) {
             int start = std::max(vstart_, 4 + 25);
             if (start + 350 + 3 > timing_.lines) start = std::max(0, timing_.lines - 353);
@@ -584,7 +589,7 @@ private:
             capture_.height = 400;
         }
     }
-    // Auto for one preset, from its table values.
+    // Run Auto, starting from this preset's values.
     void adjust(const Picture &picture, int index) {
         index_ = index;
         const auto &p = presets[index];
@@ -594,17 +599,16 @@ private:
         phase_ = 0;
         auto_adjust(picture);
     }
-    // Auto (firmware b4:ECBA) sets the clock and the phase. Then the user sets
-    // Clock and Phase by hand (tune) and centers the picture with the position
-    // controls; the monitor's own position step would leave a picture that
-    // fits the capture where it is. When an Auto step fails, the rest does
-    // not change.
+    // Auto (b4:ECBA) sets clock and phase; if a step fails, the values stay.
+    // After that the model sets Clock and Phase as a user would (tune()) and
+    // centers the picture. A real monitor's own position step doesn't move a
+    // picture that is fully visible.
     void auto_adjust(const Picture &picture) {
         const auto &p = presets[index_];
         Box box = boundary(picture, timing_, samples_, phase_);
         if (!box.lit) return;
-        // The clock changes only when the picture fills at least 95% of the
-        // preset's part of the line (b4:E648).
+        // Auto only changes the clock if the bright part is at least 95% of the
+        // preset's width (b4:E648).
         const int before = samples_;
         if (uint32_t(box.width()) * p.samples >= uint32_t(p.width) * 95 * uint32_t(before) / 100) {
             int samples = samples_;
@@ -616,10 +620,10 @@ private:
         tune(picture);
         box = boundary(picture, timing_, samples_, phase_);
         if (!box.lit) return;
-        // The user crops border that does not fit evenly, but keeps the whole
-        // active display when it fits. The capture starts at least 1 sample
-        // after the start register and 3 lines after the first line that the
-        // controller can start on.
+        // Crop border that doesn't fit equally at opposite sides, but keep the
+        // active display complete if it fits. Controller limits for the
+        // position: at least 1 sample after the smallest start register value,
+        // and 3 lines after the first line that can be captured.
         const Box active = active_box(picture, samples_, phase_);
         int left = box.left - (p.width - box.width()) / 2, top = box.top - (p.height - box.height()) / 2;
         if (active.lit && active.width() <= p.width) left = std::clamp(left, active.right - p.width + 1, active.left);
@@ -629,7 +633,8 @@ private:
         const int last = std::max(first, timing_.lines - p.height);
         vstart_ = std::clamp(top, first, last);
     }
-    // Scale the clock until the bright part is as wide as the preset (b4:D180).
+    // Change the clock until the bright part is as wide as the preset
+    // (b4:D180).
     bool coarse_clock(const Picture &picture, int &samples, Box &box) const {
         const int width = presets[index_].width, limit = max_samples(timing_);
         int previous = 0;
@@ -646,10 +651,10 @@ private:
         }
         return false;
     }
-    // The hardware phase sweep (b4:B10A): the difference sums of 16 phases 4
-    // apart. Plain: the largest and smallest sum, and the first phase with
-    // the largest. Weighted: around each phase t1 - |t1 - t0| - |t1 - t2|,
-    // around the circle, and the first phase with the largest above 0.
+    // Difference sums of 16 phases, 4 apart (b4:B10A). high and low are the
+    // largest and smallest sum, phase the first one with the largest. weighted:
+    // a sum t1 counts as t1 - |t1 - t0| - |t1 - t2|, with t0 and t2 its
+    // neighbors, so a phase with good neighbors wins.
     struct Sweep {
         uint32_t high = 0, low = 0xffffffff;
         int phase = 0;
@@ -673,15 +678,15 @@ private:
         }
         return result;
     }
-    // An odd clock moves to the even neighbour on a multiple of 4.
+    // Even clock next to an odd one, a multiple of 4.
     static int even_clock(int clock) {
         if (!(clock & 1)) return clock;
         return ((clock + 1) & 3) ? clock - 1 : clock + 1;
     }
-    // The fine step (b4:A391) tries the even clocks near the coarse one inside
-    // the bright part, and keeps the one whose sum changes most with the
-    // phase: there each sample falls at the same place in its pixel. Without
-    // a clear winner the coarse clock stays, made even.
+    // Fine step (b4:A391): try even clocks near the coarse one. At the exact
+    // clock, all samples hit the same spot in their pixels, so the sum varies
+    // most between phases. If no clock is clearly best, keep the coarse clock,
+    // made even.
     bool fine_clock(const Picture &picture, int &samples, int before, Box &box) {
         const auto &p = presets[index_];
         const uint32_t area = uint32_t(p.width) * p.height;
@@ -709,7 +714,7 @@ private:
             samples = best;
             return true;
         }
-        // Check the winner again with a higher threshold at its best phase.
+        // Test the best clock again with a higher threshold.
         const Sweep s = sweep(picture, best, 0xa0, false);
         box = boundary(picture, timing_, best, s.phase);
         if (!box.lit) return false;
@@ -719,14 +724,15 @@ private:
         samples = (s.high && ratio >= 5) || fits ? best : even_clock(coarse);
         return true;
     }
-    // After Auto the user turns Clock and Phase until no bars move through the
-    // picture, as monitor guides advise for vertical lines (Dell P2423 guide:
-    // "Adjust the Phase and Pixel Clock controls via OSD"). Clock: the value
-    // whose samples fall on the card's pixels in the shortest repeating
-    // pattern, inside the OSD range around Auto's clock (b2:A4AB), with the
-    // active display no wider than before in the capture; the nearest such
-    // value wins a tie. Phase: the one that keeps every sample farthest from
-    // a pixel edge.
+    // After Auto, set Clock and Phase like a user who turns them until the
+    // picture has no bars (Dell P2423 guide: "Adjust the Phase and Pixel Clock
+    // controls via OSD").
+    // - Clock: take the value whose samples repeat in the shortest pattern on
+    //   the card's pixels. It must be within the control's range around Auto's
+    //   value (b2:A4AB), and the active display must fit the capture, or at
+    //   least not get wider. If two are equal, the one closer to Auto's value
+    //   wins.
+    // - Phase: take the value that keeps all samples farthest from pixel edges.
     void tune(const Picture &picture) {
         const auto &p = presets[index_];
         const int pixels = picture.width;
@@ -741,7 +747,8 @@ private:
             if (r < b || (r == b && std::abs(clock - samples_) < std::abs(best - samples_))) best = clock;
         }
         samples_ = best;
-        // Distances in 1/(64 x samples) of a card pixel, over one repeat.
+        // Distance of a sample from the nearest pixel edge, in 1/(64 x samples)
+        // of a pixel, for one full pattern.
         const int64_t period = int64_t(phases) * best;
         int64_t margin = -1;
         int phase = phase_;
@@ -756,9 +763,9 @@ private:
         }
         phase_ = phase;
     }
-    // The phase (b4:AE2A): a weighted sweep inside the bright part, then the
-    // sums of 5 phases 2 apart around its result, weighted the same way. The
-    // phase stays when no weighted sum is above 0.
+    // Auto phase step (b4:AE2A): a weighted sweep of 16 phases, then the same
+    // rule for phases 2 apart around the best one. Phase stays if no weighted
+    // sum is above 0.
     void auto_phase(const Picture &picture, const Box &box) {
         if (box.width() > 4 && box.height() > 4) {
             hwindow_ = {box.left + 2, box.right - 2};
@@ -785,16 +792,15 @@ private:
     Capture capture_;
 };
 
-// The panel picture as the emulator shows it. The scaler enlarges the
-// capture to the panel's 4:3 area, across and then down, each panel pixel from
-// the 4 samples around its position. A window smaller than the panel shows,
-// in each of its pixels, the average of the panel pixels it covers. No source
-// gives the scaler's start phase; here sample and panel pixel centers line up
-// at both ends.
+// Panel picture at output size. A panel pixel in the 4:3 area is made from four
+// samples, across and then down. If the window is smaller than the panel, each
+// output pixel averages the panel pixels it covers. Weights of both steps are
+// combined in advance (Taps). No source gives the scaler's start position; here
+// samples and panel share the same edges.
 class Panel {
 public:
-    // Set up for a capture of width x height samples shown in out_width x
-    // out_height pixels, at most the panel's size. True when the taps changed.
+    // Set capture size in samples and output size in pixels, at most the panel
+    // size. Returns true if the weights changed.
     bool configure(int width, int height, int out_width, int out_height) {
         out_width = std::clamp(out_width, 1, panel_width);
         out_height = std::clamp(out_height, 1, panel_height);
@@ -812,12 +818,12 @@ public:
     }
     int width() const { return out_width_; }
     int height() const { return out_height_; }
-    // The same taps as texels for the GPU filter (LcdGpu.hpp), which
-    // reads 8-bit channels: output column o in texel (o, k) of the first
-    // gpu_taps rows, output row o in the same texel of the next gpu_taps rows.
-    // Bytes 0 and 1 of a texel hold its weight in 1/4096 plus 32768; bytes 2
-    // and 3 the first sample plus 4096 times the number of taps. Fills
-    // 2 * gpu_taps rows of width texels. False when a pixel needs more taps.
+    // Write the weights for the GPU filter (LcdGpu.hpp) into 2 * gpu_taps rows
+    // of width texels. Texel (o, k) in the first gpu_taps rows is weight k of
+    // output column o; the other gpu_taps rows are the same for output rows. In
+    // each texel, bytes 0-1 are the weight in 1/4096 plus 32768, bytes 2-3 the
+    // first sample plus 4096 times the number of weights. Returns false if a
+    // pixel needs more than gpu_taps weights.
     static constexpr int gpu_taps = 15;
     bool gpu_tables(uint32_t *rows, int width) const {
         std::fill_n(rows, size_t(2 * gpu_taps) * width, 0u);
@@ -834,8 +840,8 @@ public:
         };
         return put(across_, rows) && put(down_, rows + size_t(gpu_taps) * width);
     }
-    // Filter rows top to bottom of a width x height capture of XRGB pixels.
-    // Returns the first and last output rows that changed.
+    // Filter changed rows top to bottom of a capture of width x height XRGB
+    // pixels. Returns the first and last output row that changed.
     std::pair<int, int> update(const uint32_t *capture, int top, int bottom) {
         top = std::max(top, 0);
         bottom = std::min(bottom, height_ - 1);
@@ -878,12 +884,13 @@ public:
 
 private:
     static constexpr int weight_bits = 12, weight_one = 1 << weight_bits;
-    // Consecutive samples from first on and their weights for one output pixel.
+    // Weights of the samples for one output pixel, starting at sample first.
     struct Taps {
         int first = 0;
         std::vector<int> weight;
     };
-    // Each output pixel covers out_width / panel of the panel's pixels.
+    // Weights for one direction. An output pixel covers panel / out panel
+    // pixels.
     static std::vector<Taps> filter(int samples, int panel, int out) {
         const auto &f = scale_up_filter;
         std::vector<Taps> result(static_cast<size_t>(out));
@@ -891,14 +898,15 @@ private:
         for (int o = 0; o < out; ++o) {
             std::fill(sum.begin(), sum.end(), 0.0);
             int low = samples, high = -1;
-            // Panel pixel p covers [p * out, (p + 1) * out); this output pixel
-            // covers [o * panel, (o + 1) * panel) in the same units.
+            // Overlap of panel pixel p with output pixel o, in 1/(panel x out)
+            // of the picture.
             for (int p = int(int64_t(o) * panel / out); p < panel && int64_t(p) * out < int64_t(o + 1) * panel; ++p) {
                 const int64_t cover = std::min(int64_t(p + 1) * out, int64_t(o + 1) * panel) -
                     std::max(int64_t(p) * out, int64_t(o) * panel);
                 if (cover <= 0) continue;
                 const double part = double(cover) / panel;
-                // The position of panel pixel p in samples, in 1/32 of a sample.
+                // Position of panel pixel p between samples, in 1/32 of a
+                // sample.
                 const int64_t at = (32 * int64_t(p) + 16) * samples / panel - 16;
                 const int n = int((at >= 0 ? at : at - 31) / 32), k = int(at - 32 * int64_t(n));
                 int w[4];
@@ -923,7 +931,8 @@ private:
                 total += t.weight.back();
                 if (std::abs(t.weight.back()) > std::abs(t.weight[size_t(largest)])) largest = i - low;
             }
-            // Rounding must not change the brightness of a flat area.
+            // Weights must add up to exactly 1, or a solid color would change
+            // brightness.
             t.weight[size_t(largest)] += weight_one - total;
         }
         return result;

@@ -1,11 +1,8 @@
 /*
- * Turn a card's active image into the complete monitor scan. Overscan is the
- * border color around the active display. Blanking is the interval where the
- * card suppresses the video signal.
- * CardMonitor supplies the monitor window and completed card pixels, and
- * reads the retained output and its changed-row range.
- * IBM VGA/XGA Technical Reference, ch. 2, CRTC blanking and Attribute $11.
- * These retained host pixels never replace the card's native active raster.
+ *   Builds the image that a CRT or LCD monitor shows from a card's picture:
+ *   active display, border color around it, and black where the card blanks its
+ *   signal. Source: IBM VGA/XGA Technical Reference, ch. 2, CRTC blanking and
+ *   Attribute $11.
  */
 #pragma once
 
@@ -15,61 +12,53 @@
 #include <functional>
 #include <vector>
 
-// Owned by one CardMonitor texture.
-// The active card image remains separate from these retained monitor pixels.
 class CardMonitorRaster {
 public:
-    // A monitor that takes the changed rows of the composed window itself,
-    // as the LCD panel's scaler does, instead of a texture upload. False
-    // keeps the rows pending, as a failed upload does.
+    // Takes changed rows instead of a texture, for the LCD panel scaler.
+    // Returns false if it didn't take them, so they stay marked as changed.
     std::function<bool(const uint32_t *pixels, int top, int bottom)> sink;
-    // The card's line and frame counters wrap independently of the
-    // monitor window. Horizontal units are pixels; vertical units are lines.
-    // Each value belongs to this scan.
-    // IBM VGA/XGA TRM pp. 2-57/58, 2-73: blank end is a modulo comparator.
+    // One direction of the scan, in pixels or lines. Counts from 0, the start
+    // of the active display, to total - 1 and wraps. A monitor shows the
+    // positions from start on (its window). Blanking can continue past the end
+    // of the count (IBM VGA/XGA TRM pp. 2-57/58, 2-73).
     struct Axis {
-        // total is the counter period; start/count select the monitor window;
-        // blank_start/blank_count select the signal-suppression interval.
         int total = 1, start = 0, count = 1, blank_start = 0, blank_count = 0;
-        // A monitor that samples the line with its own clock takes samples
-        // per line, the first one at the given sample after start; each
-        // sample shows the counter position phase/64 of a sample after the
-        // start of its period. 0 takes one sample per counter position.
+        // LCD only: samples per line, taken with the monitor's own clock. first
+        // is the sample where the window starts, and phase shifts all samples
+        // by phase/64 of a sample. If samples is 0, each position is one pixel.
         int samples = 0, first = 0, phase = 0;
-        // A change to either window or blanking invalidates retained pixels.
         bool operator==(const Axis &other) const {
             return total == other.total && start == other.start && count == other.count &&
                 blank_start == other.blank_start && blank_count == other.blank_count &&
                 samples == other.samples && first == other.first && phase == other.phase;
         }
-        // Build the unblanked window from a positive counter period and the
-        // first blank position/length. A full-period blank leaves no window.
+        // Window with all positions that are not blanked; empty if all are.
         static Axis visible(int total, int first, int length) {
             length = std::min(total, length);
             return {total, (first + length) % total, total - length, first % total, length};
         }
-        // Map a window offset to the counter, including negative window starts.
+        // Counter position of a window column or row. start can be negative.
         int position(int offset) const {
             if (samples)
                 return int((start + (64 * int64_t(first + offset) + phase) * total / (64 * int64_t(samples))) % total);
             return ((start + offset) % total + total) % total;
         }
-        // The window offset of the counter's start, where the active display
-        // starts, and the offsets that one counter position takes.
+        // origin() is the window column or row where the active display starts,
+        // step() the columns or rows per counter position.
         double origin() const {
             const double offset = (total - start % total) % total * step() - first - phase / 64.0;
             return offset < count ? offset : offset - total * step();
         }
         double step() const { return samples ? double(samples) / total : 1; }
-        // Is this nonnegative counter position inside the wrapping blank interval?
+        // position must not be negative.
         bool blank(int position) const {
             return (position + total - blank_start) % total < blank_count;
         }
     };
 
-    // Set the two monitor windows. border is an opaque ARGB pixel;
-    // signal=false blacks a scan the caller cannot present. map_fields places
-    // the odd field of an interlaced scan at its phase of phase_total.
+    // border is opaque ARGB. Without a signal, the scan is black. map_fields:
+    // each field of an interlaced signal keeps its own lines, with the odd
+    // field offset by its sync phase, phase of phase_total.
     void configure(Axis horizontal, Axis vertical, bool interlaced, uint32_t border, bool signal = true,
                    int phase = 1, int phase_total = 2, bool odd_field = false, bool map_fields = false) {
         const bool complex = interlaced && map_fields;
@@ -85,38 +74,32 @@ public:
         phase_ = phase; phase_total_ = std::max(1, phase_total); complex_ = complex; odd_field_ = odd_field;
     }
 
-    // Output texture dimensions in pixels.
     int width() const { return x.count; }
     int height() const { return y.count; }
-    // Borrow the configured windows until the next configure call.
     const Axis &horizontal() const { return x; }
     const Axis &vertical() const { return y; }
 
-    // The complete scan texture retains blanking and overscan. Later frames
-    // can update these native source rectangles directly, without copying each
-    // row into another CPU image first.
-    // Destination rectangle plus its source origin.
-    // Regions belong to this scan; callers may borrow them until update().
+    // Rectangles of the scan that show the active display. Border and blanking
+    // stay in the texture, so changed card pixels can be copied straight into
+    // these.
     struct Region { int left, top, width, height, source_x, source_y; };
     const std::vector<Region> &active_regions() const { return regions; }
-    // True permits direct source-to-texture copies for this source size; all
-    // retained border/blank pixels must already have been uploaded.
+    // True if changed rows of the card's picture can go straight to the
+    // texture.
     bool direct_upload(int width, int height) const {
         return valid && signal_ && !split_border && !complex_ && width_ == width && height_ == height && damage_bottom < damage_top;
     }
-    // Direct uploads leave the CPU staging image behind; a later full
-    // upload must reconstruct it, including rows changed in earlier frames.
+    // Changed rows went straight to the texture. pixels() doesn't have them, so
+    // the next update() rebuilds the whole scan.
     void source_uploaded() { source_stale = true; }
-    // Force a complete reconstruction, for example after texture recreation.
+    // Rebuild the whole scan at the next update(), for example for a new
+    // texture.
     void invalidate() { valid = false; }
 
-    // Read a packed width-by-height array of opaque ARGB pixels. top/bottom
-    // are inclusive changed source rows; bottom < top means no source changes.
-    // Rebuild everything when geometry, border or signal changes; otherwise
-    // retain rows outside the supplied damage range. Source storage is borrowed
-    // only for this call, while output vectors remain owned by the scan.
-    // Each entry is the border color before its exclusive beam-position end;
-    // the final live color follows the last entry, as the card sent it.
+    // Copy changed rows top to bottom of the card's picture into the scan; none
+    // if bottom < top. source is width x height opaque ARGB pixels. A
+    // BorderChange gives the border color until the beam reaches position end.
+    // After the last change, the color from configure() applies.
     struct BorderChange { int end; uint32_t color; };
     void update(const uint32_t *source, int width, int height, int top, int bottom,
                 const std::vector<BorderChange> *border_changes = nullptr) {
@@ -125,20 +108,17 @@ public:
         split_border = changing_border;
         if (width_ != width || height_ != height) geometry_valid_ = false;
         if (source_stale || width_ != width || height_ != height) valid = false;
-        // An unchanged native cache needs neither a scan walk nor an upload.
         if (valid && bottom < top && !chronology_dirty_) return;
         if (complex_) {
             update_fields(source, width, height, top, bottom, border_changes);
             return;
         }
         if (!valid) {
-            // Resolve wrap, blank and active boundaries only when the mode or
-            // color changes. Ordinary changed rows use copies/fills, not modulo
-            // arithmetic or per-pixel conditionals in the WebAssembly loop.
+            // Only changes with the mode or border color, so most frames just
+            // copy changed rows.
             build_spans(width);
-            // Coalesce consecutive source lines once per monitor geometry.
-            // Combining these with the horizontal spans gives texture
-            // rectangles even when the visible window wraps a counter.
+            // Merge rows that are adjacent in the card's picture into
+            // rectangles, even if the window wraps past the end of the count.
             regions.clear();
             for (const auto &span : spans) {
                 if (span.source < 0) continue;
@@ -166,14 +146,12 @@ public:
         source_stale = false;
     }
 
-    // Borrow output pixels until the next update.
     const uint32_t *pixels() const { return output.data(); }
-    // Inclusive output rows needing upload; bottom < top means none.
+    // Rows changed since uploaded(). None if bottom < top.
     int top() const { return damage_top; }
     int bottom() const { return damage_bottom; }
-    // Mark all retained output rows for a newly allocated texture.
+    // For a new texture, which needs all rows.
     void full_upload() { damage_top = 0; damage_bottom = height() - 1; }
-    // Clear damage only after the caller has uploaded the requested rows.
     void uploaded() { damage_top = height(); damage_bottom = -1; }
 
 private:
@@ -188,8 +166,6 @@ private:
             else spans.push_back({col, source, 1});
         }
     }
-    // Both the aligned and fractional-field paths use the same scan, blanking
-    // and timed-border equations; only the destination row placement differs.
     void compose_line(uint32_t *dest, int sy, const uint32_t *source, int width, int height,
                       const std::vector<BorderChange> *changes) const {
         if (sy < 0 || !signal_ || y.blank(sy)) {
@@ -217,10 +193,13 @@ private:
             }
         }
     }
-    // For a fractional field phase, sample each line at one fixed horizontal
-    // reference. This is a host reconstruction, not an analog beam model.
-    // Odd line placement is relative to the aligned half-line convention;
-    // source addresses and timed-border beam positions remain the card's coordinates.
+    // Interlaced signal on a CRT. Odd field lines are not always exactly
+    // halfway between even ones, so a scan row can show a line of each field.
+    // This gives the host a still picture; beam movement is not modeled.
+    //
+    // even and odd are the frame lines for a row, -1 for none. weight is how
+    // much of the row the odd line covers, in 1/phase_total. uniform: both
+    // lines are blanked, or both are border.
     struct FieldRow { int even = -1, odd = -1, weight = 0, nearest_odd = -1; bool uniform = false; };
     void update_fields(const uint32_t *source, int width, int height, int top, int bottom,
                        const std::vector<BorderChange> *changes) {
@@ -235,13 +214,13 @@ private:
                 auto &map = field_rows[row];
                 map = {};
                 if (!(sy & 1)) map.even = sy;
-                // Find the odd source interval intersecting this output row,
-                // retaining the fractional phase until coverage is sampled.
+                // Odd field line that covers part of this row, and the size of
+                // that part.
                 int q = sy * d - shift;
                 int k = q / d;
                 if (q < 0 && q % d) --k;
-                // In a gap, select the closest odd field line in the same
-                // unwrapped coordinate; ties go to the earlier line.
+                // Nearest odd field line for a row without a line. If two are
+                // equally near, take the earlier one.
                 const int lower = (k & 1) ? k : k - 1;
                 const int nearest = q - lower * d <= (lower + 2) * d - q ? lower : lower + 2;
                 map.nearest_odd = ((nearest % y.total) + y.total) % y.total;
@@ -252,9 +231,9 @@ private:
                     map.odd = ((k % y.total) + y.total) % y.total;
                     map.weight = overlap;
                 }
-                // Outside active video, two equally blank or equally overscan
-                // lines cannot change when field chronology changes. Timed
-                // border colors are handled conservatively at composition.
+                // If both lines are blanked, or both are border, it doesn't
+                // matter which field is newer, unless the border color changes
+                // during the frame.
                 if (map.even >= 0 && map.odd >= 0) {
                     auto uniform = [&](int line) {
                         return !signal_ || y.blank(line) ? 1 : line >= height ? 2 : 0;
@@ -263,7 +242,6 @@ private:
                     map.uniform = a && a == b;
                 }
                 if (map.even >= 0 && map.odd >= 0) chronology_dependent_ = true;
-                // Cache geometry independently of which field is current.
                 if (map.even < 0 && map.odd < 0) chronology_dependent_ = true;
             }
             scratch[0].resize(x.count);
@@ -278,7 +256,8 @@ private:
                 (map.even >= 0 && map.odd >= 0 && !(map.uniform && !changes)) ||
                 (map.even < 0 && map.odd < 0);
             if (map.even < 0 && map.odd < 0) {
-                // Reconstruct uncovered rows without adding artificial black.
+                // No line covers this row. Repeat a line of the newer field,
+                // because a black row would show as a gap.
                 const int sy = y.position(row);
                 if (odd_field_) { map.odd = map.nearest_odd; map.weight = d; }
                 else map.even = (sy + y.total - 1) % y.total;
@@ -294,7 +273,7 @@ private:
             } else {
                 compose_line(scratch[0].data(), map.even, source, width, height, changes);
                 compose_line(scratch[1].data(), map.odd, source, width, height, changes);
-                // Only overlapping partial lines need per-channel coverage.
+                // Newer odd line, which covers only part of the even line.
                 for (int col = 0; col < x.count; ++col) {
                     const uint32_t a = scratch[1][col], b = scratch[0][col];
                     auto channel = [&](int bit) {
@@ -318,8 +297,8 @@ private:
     int phase_ = 1, phase_total_ = 2;
     uint32_t border_ = 0xff000000;
     int damage_top = 0, damage_bottom = -1;
-    // One horizontal run: source >= 0 indexes active pixels, -1 selects
-    // overscan and -2 selects black. Used only while rebuilding this scan.
+    // Run of columns. source is its first pixel in the card's picture, -1 for
+    // border or -2 for black.
     struct Span { int left, source, count; };
     std::vector<Span> spans;
     std::vector<Region> regions;

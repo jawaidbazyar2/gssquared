@@ -119,10 +119,11 @@ struct video_output_t {
     std::multimap<int, layer_t> bases;
     std::multimap<int, layer_t> overlays;
     bool primary = false;
-    // Web: this output is a cell of the primary's canvas, on the same window
-    // and renderer.
+    // Web only: this output has no window of its own. It is part of the
+    // primary's canvas and uses its window and renderer.
     bool beside = false;
-    // A mouse button went down on a beside output's picture.
+    // Used only with beside: a mouse button was pressed on this picture and is
+    // still down.
     bool mouse_down = false;
 };
 
@@ -232,14 +233,15 @@ protected:
     // Primary-only wrapper: present_output(*outputs[0]). Called by frame() after
     // guest composition and before host overlays are drawn.
     void present_scene();
-    // Place each card's picture as Display > Card Monitor says.
+    // Put each card's picture where Display > Card Monitor says.
     void sync_card_monitor_outputs();
     bool ensure_upload_texture(video_output_t &out, int w, int h);
     // Clear, run this output's layers, restore the swapchain target.
     void compose_output(video_output_t &out, bool force_full_frame);
     uint64_t add_exclusive(video_output_t &out, int weight, FrameHandler handler);
     void remove_exclusive(video_output_t &out, uint64_t id);
-    // One card's picture and the output that has its layers.
+    // Picture of one card (see register_card_picture). bound is the output that
+    // has its layers now, or null.
     struct card_picture_t {
         uint64_t id = 0;
         int weight = 1;
@@ -252,15 +254,17 @@ protected:
         uint64_t exclusive_id = 0;
         uint64_t base_id = 0;
         uint64_t overlay_id = 0;
-        // The card's extra output in Separate. The user can close its window.
+        // output is the card's own output in Separate view, or null. closed:
+        // the user closed that output's window.
         video_output_t *output = nullptr;
         bool closed = false;
     };
     void bind_card_layers(card_picture_t &card, video_output_t *out);
     CardMonitorView card_view() const;
-    // Store the choice; closed card windows open again.
+    // Store the choice. Reopens card windows that the user closed.
     void set_card_view(CardMonitorView view, const std::string &card);
-    // The card that Primary shows: the user's choice, or the last registered.
+    // Index of the card shown in Primary: the user's choice, or the last one
+    // registered.
     size_t primary_card() const;
 
 public:
@@ -343,24 +347,25 @@ public:
     RGBA_t get_mono_color() { return mono_color_table[display_mono_color]; };
     float get_mono_persistence() { return mono_persistence_table[display_mono_color]; };
 
-    // Card pictures (Videx, VOC). Exclusive claims the VOC/Videx
-    // picture; optional base/overlay run when exclusive returns false (VOC
-    // camera + Mega II key). Display > Card Monitor places those layers on
-    // the Apple window (Primary, one card) or an extra output for each card
-    // (Separate). Closing the last extra window restores Primary.
-    // own_monitor: the card always has a picture, on a monitor of its own.
-    // Such a card starts in Separate, because it hides the Apple's in Primary.
-    // Returns the id for unregister_card_picture().
+    // Card pictures (Videx, VOC). Exclusive claims the VOC/Videx picture;
+    // optional base/overlay run when exclusive returns false (VOC camera + Mega
+    // II key). Display > Card Monitor places those layers on the Apple window
+    // (Primary, one card) or an extra output for each card (Separate). Closing
+    // the last extra window restores Primary. own_monitor: handler always
+    // claims the output, so in Primary the card would hide the Apple picture.
+    // Any such card makes Separate the default. Returns the ID for
+    // unregister_card_picture().
     uint64_t register_card_picture(int weight, const char *name, FrameHandler handler,
         FrameHandler base = {}, FrameHandler overlay = {}, bool own_monitor = false);
     void unregister_card_picture(uint64_t id);
     bool has_card_output() const { return !card_pictures.empty(); }
-    // The choices of Display > Card Monitor: Off, Primary for each card, Separate.
+    // Choices in Display > Card Monitor: Off, Primary for each card, Separate.
     std::vector<std::string> card_monitor_views() const;
     int card_monitor_view() const;
     void set_card_monitor_view(int view);
-    // Move a mouse event on a card's extra output to the same place of the
-    // Apple picture, which the guest's mouse follows. False: no such event.
+    // Map a mouse event on a card's extra output to the same place in the Apple
+    // picture, which is where the guest's mouse is. Returns false if the event
+    // is anything else.
     bool map_card_mouse(SDL_Event &event);
     // True while composing a non-primary output (Videx AN0+TEXT is Primary-only).
     bool composing_extra_output() const { return composing != nullptr && !composing->primary; }
@@ -384,8 +389,8 @@ public:
 private:
     bool overlay_chroma_blit(video_output_t &out, SDL_Texture *texture, SDL_FRect *srcrect,
         const SDL_FRect &adj_target, bool respect_mode);
-    // Extra outputs cannot sample another window's SDL textures. Copy into this
-    // output's upload_texture (ReadPixels on the primary, see read_texture).
+    // Extra outputs can't sample another window's SDL textures. Copy into this
+    // output's upload_texture (read_texture() on the primary's renderer).
     SDL_Texture *adopt_texture(video_output_t &out, SDL_Texture *texture);
     std::vector<std::unique_ptr<card_picture_t>> card_pictures;
     uint64_t next_layer_id = 1;

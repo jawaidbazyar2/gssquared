@@ -214,7 +214,7 @@ Secondary video output events:
 
 - Window close → card
 - Resize → videosystem letterboxes that output from its stored `aspect_ratio` and recreates `scene_target` if the pixel size changed
-- Mouse: `map_card_mouse()` remaps the pointer from the output’s `content` into **primary** `content` coordinates. The event then goes through the existing Apple mouse path, not the OSD
+- Mouse: `map_card_mouse()` remaps the pointer from the output’s `content` into **primary** `content` coordinates. Then the event goes through the existing Apple mouse path, not the OSD
 - Keys on a focused card window go to the Apple keyboard (same machine)
 
 `content` on the primary remains the Apple guest hole for mouse mapping. A card whose picture has a border sets the `content` of its output to its active display; videosystem does not invent a second mouse coordinate space.
