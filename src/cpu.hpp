@@ -19,7 +19,9 @@
 
 #include <cstdint>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <vector>
 
 #include <SDL3/SDL.h>
 
@@ -200,6 +202,7 @@ struct cpu_state : public cpu_regs {
     uint64_t i_change_cycle = 0; /* architectural cycle of the last I-bit edge */
     uint64_t reset_asserted = 0; /** bits 0-10 correspond to various RESET sources. */
     bool _reset_pending = false; /* if set, the CPU is in the process of resetting */
+    BatchExit *batch_exit = nullptr; /* exit reason of the batch that runs; null between batches */
 
     //uint64_t irq_sample1 = 0; /* IRQ level at the start of the last cycle */
     //uint64_t irq_sample0 = 0; /* IRQ level at the start of the current cycle */
@@ -250,12 +253,20 @@ struct cpu_state : public cpu_regs {
 
     void set_processor(processor_type new_cpu_type);
     void reset();
+    // End the batch that runs, after the instruction that it executes now.
+    void end_batch() { if (batch_exit) *batch_exit = BatchExit::EventChanged; }
     
     void set_mmu(MMU *mmu) {
         this->mmu = mmu;
         invalidate_read_caches();
     }
     void set_wdm_handler(uint8_t operand, wdm_handler_t handler);
+
+    // A batch has a copy of the registers and stores it back at its end. An
+    // action that changes them waits for that, and ends the batch.
+    void after_batch(std::function<void()> action);
+    void run_batch_end_actions();
+    std::vector<std::function<void()>> batch_end_actions;
 };
 
 #define HLT_INSTRUCTION 1

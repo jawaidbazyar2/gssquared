@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <time.h>
 #include <cstdlib>
+#include <utility>
 
 #include "cpu.hpp"
 
@@ -55,6 +56,19 @@ void cpu_state::reset() {
     core->reset(this);
     if (core)
         core->note_i_changed(this, old_i);
+}
+
+void cpu_state::after_batch(std::function<void()> action) {
+    if (!batch_exit) {
+        action();
+        return;
+    }
+    batch_end_actions.push_back(std::move(action));
+    end_batch();
+}
+
+void cpu_state::run_batch_end_actions() {
+    for (auto &action : std::exchange(batch_end_actions, {})) action();
 }
 
 void cpu_state::set_wdm_handler(uint8_t operand, wdm_handler_t handler) {

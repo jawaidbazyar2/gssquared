@@ -2410,6 +2410,7 @@ GS2_FORCE_INLINE void invalid_nop(Regs &r, const BusCtx *bus, int bytes, int cyc
 public:
 int run(cpu_state *ext_cpu, NClock *clock, int max_insns, BatchExit *exit_reason) {
     BatchExit reason = BatchExit::Limit;
+    ext_cpu->batch_exit = &reason;
     Regs r(ext_cpu, clock);
     const BusCtx bus_ctx(ext_cpu, clock, &reason);
     const BusCtx *bus = &bus_ctx;
@@ -5091,9 +5092,11 @@ int run(cpu_state *ext_cpu, NClock *clock, int max_insns, BatchExit *exit_reason
 
     bus->clk->commit_fast_cycles(r.fast_cycles_rem);
     r.store_back(ext_cpu);
+    ext_cpu->batch_exit = nullptr;
     if (exit_reason) {
         *exit_reason = reason;
     }
+    if (!ext_cpu->batch_end_actions.empty()) ext_cpu->run_batch_end_actions();
     return max_insns - rem;
 }
 
