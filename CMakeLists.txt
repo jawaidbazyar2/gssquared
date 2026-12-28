@@ -639,7 +639,7 @@ add_library(gs2_ntsc
     src/display/PhosphorPersist.cpp
 )
 
-# The monitors that slot cards can have on their video output.
+# Monitors for the video output of slot cards.
 add_library(gs2_card_monitor
     src/display/CardMonitor.cpp
     src/display/LcdGpu.cpp

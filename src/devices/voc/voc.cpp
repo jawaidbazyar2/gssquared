@@ -460,7 +460,9 @@ void init_voc(computer_t *computer, SlotType_t slot) {
     d->card_picture = vs->register_card_picture(1, "Video Overlay Card",
         [d, computer](bool force_full_frame) -> bool {
             bool ret = voc_frame(d, force_full_frame);
-            // On an extra output the Apple window still draws from the scan.
+            // VOC picture replaces the Apple's display, so drop the Apple scan.
+            // If the VOC has its own window, the Apple window still needs that
+            // scan.
             if (ret && !force_full_frame && computer->video_system->active_compose_output()->primary
                 && computer->clock && computer->clock->get_video_scanner()) {
                 computer->clock->get_video_scanner()->get_frame_scan()->clear();
@@ -482,7 +484,8 @@ void init_voc(computer_t *computer, SlotType_t slot) {
     voc_init_camera(d);
 #endif
 
-    // Software reads the field in $C0B0, also while the picture does not show.
+    // $C0B0 tells software the current field, so it must change every frame,
+    // even when no VOC picture is drawn.
     computer->device_frame_dispatcher->registerHandler([d]() {
         if (d->interlace_enabled() && host_shr_enabled(d->computer)) {
             d->field_parity = !d->field_parity;

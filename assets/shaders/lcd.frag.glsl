@@ -1,8 +1,8 @@
 #version 450
-// VGA LCD panel scaler for Vulkan: the same as lcd.frag.metal,
-// which describes the texture layout. SDL's fragment resource sets for SPIR-V:
-// sampled textures in set 2, uniform buffers in set 3.
-// Build: glslangValidator -V -S frag lcd.frag.glsl -o lcd.frag.spv
+// VGA LCD panel scaler for Vulkan. Same filter as lcd.frag.metal, which
+// describes the texture. SDL_GPU wants fragment shader textures in descriptor
+// set 2 and uniform buffers in set 3. Build: glslangValidator -V -S frag
+// lcd.frag.glsl -o lcd.frag.spv
 
 layout(set = 2, binding = 0) uniform sampler2D u_source;
 layout(set = 3, binding = 0, std140) uniform LcdPanel

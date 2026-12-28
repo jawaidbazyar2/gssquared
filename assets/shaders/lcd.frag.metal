@@ -1,13 +1,15 @@
-// VGA LCD panel scaler (src/display/LcdGpu.hpp).
-// Each shown pixel is the sum of its column taps times its row taps over the
-// monitor's samples, the same integer taps as card_monitor::lcd::Panel on the CPU.
+// VGA LCD panel scaler (src/display/LcdGpu.hpp). Each output pixel is a
+// weighted sum of samples, with separate weights for column and row. Weights
+// are the same integers as in card_monitor::lcd::Panel on the CPU.
 //
-// u_source rows 0 to tables.x - 1 hold the samples (bytes B, G, R, A of each
-// XRGB pixel, so .bgr is the color). Row tables.x + k holds tap k of each
-// shown column, row tables.y + k tap k of each shown row: bytes 0-1 are the
-// weight in 1/4096 plus 32768, bytes 2-3 the first sample plus 4096 times the
-// tap count. Hand-written, like crt.frag.metal; lcd.frag.glsl is the Vulkan copy.
-
+// Rows 0 to tables.x - 1 of u_source hold the samples, as XRGB pixels: bytes B,
+// G, R, A, so .bgr is the color. Row tables.x + k holds weight k of each output
+// column, row tables.y + k weight k of each output row. In a weight, bytes 0-1
+// are its value in 1/4096 plus 32768, bytes 2-3 the first sample plus 4096
+// times the number of weights.
+//
+// Hand-written, like crt.frag.metal. lcd.frag.glsl and lcd.frag.hlsl are the
+// same filter for Vulkan and D3D12.
 #include <metal_stdlib>
 
 using namespace metal;

@@ -107,11 +107,11 @@ Use full-screen mode to make your classic Apple II games the full size of your m
 
 **Display → Card Monitor** selects where a slot card's own video output shows:
 
-* **Off:** the main window shows only the Apple display. The card keeps running.
+* **Off:** the main window shows only the Apple display, while the card keeps running.
 * **Primary:** the card's picture takes the main window. With more than one such card, the menu has one Primary choice for each.
 * **Separate:** the main window keeps the Apple display and each card has a window of its own. In the browser the pictures appear side by side.
 
-**F11** goes to the next choice. The choice is remembered in app settings. Until you make one, a card with a monitor of its own starts with Separate, and the other cards with Primary.
+**F11** goes to the next choice, which is remembered in app settings. Until you make one, a card with a monitor of its own starts with Separate, and the other cards with Primary.
 
 * With a [Videx VideoTerm](Cards_Videx.md), the second window shows 80-column text.
 * With a [Video Overlay Card](Cards_VOC.md), the second window shows the card’s output, including any live video mix. The main window shows the normal IIgs screen.

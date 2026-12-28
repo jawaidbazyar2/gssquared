@@ -15,8 +15,9 @@ CardMonitor::CardMonitor(video_system_t *video_system, const char *name)
 CardMonitor::~CardMonitor() {
     for (auto &[window, texture] : textures) {
         video_output_t *out = video_system->find_output_by_window_id(window);
-        if (!out) continue; // the closed window took its textures with it.
-        // A screenshot can borrow the shown one.
+        // Closing a window already deleted its textures.
+        if (!out) continue;
+        // Edit > Copy Screen reads the last texture shown.
         if (out->last_texture == texture.value) out->last_texture = nullptr;
         if (texture.value) SDL_DestroyTexture(texture.value);
         if (texture.lcd_source) SDL_DestroyTexture(texture.lcd_source);
@@ -28,7 +29,7 @@ bool CardMonitor::draw(Type type, const Frame &frame) {
     video_output_t &out = *video_system->active_compose_output();
     SDL_FRect area = out.target;
 #if defined(__linux__) || defined(__EMSCRIPTEN__)
-    // The menu bar is part of the main window; keep the picture below it.
+    // Keep the picture below the menu bar, which is part of the main window.
     const float menu = menuBarHeight() * SDL_GetWindowPixelDensity(video_system->window);
     if (out.primary && area.y < menu)
         area = frame_rect({area.x, menu, area.w, area.y + area.h - menu}, area.w / area.h);
@@ -40,8 +41,8 @@ bool CardMonitor::draw(Type type, const Frame &frame) {
     }
     Texture &texture = textures[window];
 #if defined(__EMSCRIPTEN__)
-    // The web build shows the LCD only with its GPU filter; the CPU filter is
-    // too slow for a browser.
+    // CPU filtering is too slow in a browser. Without the GPU filter, fall back
+    // to the VGA CRT.
     if (type == VGA_LCD && !use_lcd_gpu(out.renderer)) type = VGA_CRT;
 #endif
     SDL_Texture *picture = nullptr;
@@ -51,12 +52,13 @@ bool CardMonitor::draw(Type type, const Frame &frame) {
         const SDL_FRect source = {0, 0, float(texture.width), float(texture.height)};
         const SDL_FRect shown = picture_rect(area, texture.aspect);
         SDL_RenderTexture(out.renderer, picture, &source, &shown);
-        // The video system's Shadow Mask and screen copy use these.
+        // Used by the video system for Shadow Mask and Copy Screen.
         out.last_texture = picture;
         out.last_srcrect = source;
         out.last_dstrect = shown;
         out.double_scanlines = false;
-        // The active display, which the mouse follows.
+        // Position of the active display in the window. Apple mouse mapping
+        // uses it.
         const auto &h = texture.raster.horizontal(), &v = texture.raster.vertical();
         const float x = shown.w / h.count, y = shown.h / v.count;
         out.content = {shown.x + float(h.origin()) * x, shown.y + float(v.origin()) * y,
@@ -88,8 +90,8 @@ Scan CardMonitor::scan(Type type, const Signal &signal) {
 void CardMonitor::follow_signal(Type type, const Frame &frame, const Scan &scan) {
     const Signal &signal = frame.signal;
     const double line_hz = signal.line_hz(), field_hz = signal.field_hz();
-    // A monitor locks to timing that holds for a whole frame. The states that
-    // pass while a mode is programmed never reach the screen.
+    // Ignore states shorter than a frame: they occur while a program is still
+    // setting the registers of a new mode.
     if (frame.programmed && scan.locked != lock_candidate) {
         lock_candidate = scan.locked;
         lock_since = frame.number;
@@ -111,7 +113,7 @@ void CardMonitor::follow_signal(Type type, const Frame &frame, const Scan &scan)
                 snprintf(message, sizeof message, "%s: out of range (%.2f kHz, %.2f Hz)", monitor.c_str(),
                     line_hz / 1000.0, field_hz);
             } else {
-                // Name the rate the monitor cannot follow, with the range it takes.
+                // Show the rate that is out of range, or both.
                 const auto &limits = type == VGA_CRT ? vga_limits : applecolor_limits;
                 const bool line_out = line_hz < limits.line_min || line_hz > limits.line_max;
                 const bool field_out = field_hz < limits.field_min || field_hz > limits.field_max;
@@ -152,12 +154,8 @@ void CardMonitor::follow_signal(Type type, const Frame &frame, const Scan &scan)
     }
 }
 
-// Recreate the texture when the card changes geometry; force a full upload
-// when switching windows because each texture has its own retained pixels.
-// Null means no drawable texture.
 SDL_Texture *CardMonitor::prepare_texture(SDL_Renderer *dest, Texture &texture, const SDL_FRect &area, Type type,
                                           const Frame &frame, bool full) {
-    // Reject incomplete or excessive modes before allocating pixels.
     const Signal &signal = frame.signal;
     if (signal.width < 1 || signal.height < 1 || signal.width > MAX_DIMENSION || signal.height > MAX_DIMENSION)
         return nullptr;
@@ -167,10 +165,9 @@ SDL_Texture *CardMonitor::prepare_texture(SDL_Renderer *dest, Texture &texture, 
     follow_signal(type, frame, shown);
     texture.raster.configure(shown.horizontal, shown.vertical, signal.interlaced, signal.border, !out_of_range,
         frame.field_phase, signal.total_width, frame.odd_field, signal.interlaced && !on_lcd);
-    // On the LCD the texture holds the panel's picture at the size it is
-    // shown, or at the panel's own size when it is shown larger, filtered from
-    // the monitor's samples: on the GPU when it can, else on the CPU as each
-    // changed row arrives.
+    // LCD texture holds the panel picture at output size, or at panel size if
+    // the window is larger. Filter it on the GPU if possible, otherwise on the
+    // CPU, one changed row at a time.
     bool gpu = false;
     if (on_lcd) {
         const SDL_FRect content = picture_rect(area, texture.aspect);
@@ -211,7 +208,7 @@ SDL_Texture *CardMonitor::prepare_texture(SDL_Renderer *dest, Texture &texture, 
         texture.width = width;
         texture.height = height;
         texture.lcd_gpu = gpu;
-        // The GPU filter draws into the texture, in the byte order it reads.
+        // GPU filter output has red in the first byte (LcdGpu.hpp).
         texture.value = SDL_CreateTexture(dest, gpu ? SDL_PIXELFORMAT_ABGR8888 : SDL_PIXELFORMAT_XRGB8888,
             gpu ? SDL_TEXTUREACCESS_TARGET : SDL_TEXTUREACCESS_STREAMING, texture.width, texture.height);
         if (!texture.value) return nullptr;
@@ -228,16 +225,15 @@ SDL_Texture *CardMonitor::prepare_texture(SDL_Renderer *dest, Texture &texture, 
     return texture.value;
 }
 
-// Give the raster the changed rows and send the part of the scan that they
-// change. False keeps the raster's rows for the next frame.
+// Send changed rows to the texture. If this returns false, the raster keeps
+// them for the next frame.
 bool CardMonitor::upload(Texture &texture, const Frame &frame, bool full) {
     auto &raster = texture.raster;
     const int width = frame.signal.width, height = frame.signal.height;
     const int top = full ? 0 : std::max(0, frame.top), bottom = full ? height - 1 : std::min(height - 1, frame.bottom);
     if (!full && !raster.sink && !frame.border_changes && raster.direct_upload(width, height)) {
-        // The scan texture already contains the border and blanking. Upload
-        // changed active pixels at their exact scan coordinates with the native
-        // pitch; the usual full-width region needs no SDL row repacking either.
+        // Border and blanking are already in the texture, so copy changed rows
+        // straight from the card's pixels.
         for (const auto &region : raster.active_regions()) {
             const int first = std::max(top, region.source_y);
             const int last = std::min(bottom + 1, region.source_y + region.height);
@@ -249,8 +245,8 @@ bool CardMonitor::upload(Texture &texture, const Frame &frame, bool full) {
         }
         return true;
     }
-    // A renderer switch or recreated texture cannot borrow its old GPU
-    // contents, including rows previously uploaded without a staging copy.
+    // pixels() lacks rows that went directly to a texture, and this texture
+    // needs all of them.
     if (full) raster.invalidate();
     raster.update(frame.pixels, width, height, top, bottom, frame.border_changes);
     if (full) raster.full_upload();
@@ -267,7 +263,8 @@ bool CardMonitor::upload(Texture &texture, const Frame &frame, bool full) {
     return true;
 }
 
-// The GPU filter works on the main window's renderer. Set it up on first use.
+// GPU filter for the LCD, created on first use. Only works with the main
+// window's renderer.
 bool CardMonitor::use_lcd_gpu(SDL_Renderer *dest) {
     if (dest != video_system->renderer) return false;
     if (!lcd_gpu_tried) {
@@ -277,10 +274,10 @@ bool CardMonitor::use_lcd_gpu(SDL_Renderer *dest) {
     return lcd_gpu.ready();
 }
 
-// Size the GPU filter's input for this capture and these taps: the samples in
-// the top rows, the tap tables below. Writes the tables when they changed and
-// sets full when every sample row must be sent again. False when this size
-// needs more taps than the shader reads, so the CPU filters it.
+// Prepare the GPU filter's input texture: samples in the top rows, weights
+// below. Rewrites weights if they changed. Sets full if the texture is new and
+// needs all samples. Returns false if this size needs more weights than the
+// shader can read.
 bool CardMonitor::prepare_lcd_source(SDL_Renderer *dest, Texture &texture, bool &full) {
     if (texture.lcd_tables < 0) return false;
     constexpr int taps = lcd::Panel::gpu_taps;
@@ -311,15 +308,13 @@ bool CardMonitor::prepare_lcd_source(SDL_Renderer *dest, Texture &texture, bool 
     return true;
 }
 
-// A notice lasts 4 s, over the picture or over a steady message.
 void CardMonitor::show_notice(const std::string &text) {
     notice = text;
     notice_until = SDL_GetTicksNS() + 4'000'000'000ull;
 }
 
-// The steady message is centered: the monitor has no picture then. A notice
-// sits near the top, over a picture. The font follows the monitor height in
-// output pixels.
+// Steady messages go in the middle, because there is no picture. Notices go
+// near the top, over the picture.
 void CardMonitor::draw_screen_messages(SDL_Renderer *dest, const SDL_FRect &area) {
     if (!notice.empty() && SDL_GetTicksNS() >= notice_until) notice.clear();
     if ((steady_message.empty() && notice.empty()) || area.w < 1 || area.h < 1) return;
@@ -342,8 +337,8 @@ void CardMonitor::draw_screen_messages(SDL_Renderer *dest, const SDL_FRect &area
     SDL_SetRenderDrawBlendMode(dest, blend);
 }
 
-// One message in a dark box. A message wider than 90% of the monitor breaks
-// after its first colon (monitor name, then the problem), then at spaces.
+// Draw a message in a dark box. If wider than 90% of the monitor, break it
+// after its first colon, which follows the monitor name, then at spaces.
 void CardMonitor::draw_message_box(SDL_Renderer *dest, const std::string &message, const SDL_FRect &area,
                                    bool centered) {
     const float limit = area.w * 0.9f;
@@ -377,7 +372,8 @@ void CardMonitor::draw_message_box(SDL_Renderer *dest, const std::string &messag
     box.y = std::round(centered ? area.y + (area.h - box.h) * 0.5f : area.y + area.h * 0.06f);
     SDL_SetRenderDrawColor(dest, 0, 0, 0, 200);
     SDL_RenderFillRect(dest, &box);
-    // The font's own renderer is the main window's; a surface draws on each.
+    // Fonts belong to the main window's renderer, but a surface can be drawn
+    // with any window's renderer.
     for (size_t i = 0; i < lines.size(); ++i) {
         SDL_Surface *surface = TTF_RenderText_Blended(text->font, lines[i].c_str(), 0, {255, 255, 255, 255});
         SDL_Texture *line = surface ? SDL_CreateTextureFromSurface(dest, surface) : nullptr;

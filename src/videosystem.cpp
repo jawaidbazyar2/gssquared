@@ -130,7 +130,7 @@ void video_system_t::destroy_output(video_output_t &out) {
     out.voc_pass.destroy(out.gpu_device);
     out.crt_pass.destroy(out.gpu_device);
     if (out.beside) {
-        return; // the window and renderer are the primary's.
+        return; // uses the primary's window and renderer
     }
     if (out.renderer) {
         SDL_DestroyRenderer(out.renderer);
@@ -196,9 +196,9 @@ video_output_t *video_system_t::focused_video_output() const {
     return nullptr;
 }
 
-// Register a secondary guest-video window, or on the web a cell of the canvas
-// (update_display() places it). Same 4:3 pin as primary.
-// Caller owns lifetime (on_close / remove_output); videosystem presents it.
+// Register a secondary guest-video window. On the web it is a part of the
+// canvas, placed by update_display(). Same 4:3 pin as primary. Caller owns
+// lifetime (on_close / remove_output); videosystem presents it.
 video_output_t *video_system_t::add_output(const char *title, int nom_w, int nom_h, std::function<void()> on_close) {
     if (nom_w <= 0 || nom_h <= 0 || outputs.empty() || !outputs[0]) {
         return nullptr;
@@ -1119,8 +1119,8 @@ void video_system_t::toggle_crt_shader() {
     set_crt_shader_enabled(!crt_shader_enabled, true);
 }
 
-// GPU readback of part of a texture of any access type, with its color mod.
-// Caller owns the surface.
+// GPU readback of part of a texture, with its color mod. Also works for
+// textures that SDL can't lock. Caller owns the surface.
 static SDL_Surface *read_texture(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_FRect &srcrect) {
     const int w = static_cast<int>(srcrect.w);
     const int h = static_cast<int>(srcrect.h);
@@ -1259,7 +1259,8 @@ void video_system_t::remove_exclusive(video_output_t &out, uint64_t id) {
     remove_layer(out, id);
 }
 
-// Move a card's layers to this output. nullptr: the card's picture shows nowhere.
+// Move a card's layers to this output. With nullptr, remove them, so the card's
+// picture isn't shown.
 void video_system_t::bind_card_layers(card_picture_t &card, video_output_t *out) {
     if (card.bound == out) {
         return;
@@ -1354,7 +1355,7 @@ int video_system_t::card_monitor_view() const {
     }
 }
 
-// Menu/F11 setter. The next frame() moves the pictures.
+// Menu/F11 setter. Pictures move at the next frame().
 void video_system_t::set_card_monitor_view(int view) {
     const auto views = card_monitor_views();
     if (view < 0 || view >= static_cast<int>(views.size())) {
@@ -1388,13 +1389,15 @@ bool video_system_t::map_card_mouse(SDL_Event &event) {
         SDL_FPoint point;
         SDL_RenderCoordinatesFromWindow(out.renderer, x, y, &point.x, &point.y);
         if (out.beside) {
-            // The control panel lies over the canvas and takes the event.
+            // Control panel is open and covers the canvas, so it gets the
+            // event.
             if (osd_control_panel_open) {
                 out.mouse_down = false;
                 continue;
             }
-            // A drag that starts on the picture ends there, also when the
-            // pointer left it. Otherwise the guest's button stays down.
+            // If a button was pressed on this picture, the guest must see its
+            // release, even if the pointer has left the picture. Otherwise the
+            // button stays down.
             if (!out.mouse_down && !SDL_PointInRectFloat(&point, &out.content)) {
                 continue;
             }
@@ -1468,8 +1471,8 @@ SDL_Texture *video_system_t::adopt_texture(video_output_t &out, SDL_Texture *tex
         return nullptr;
     }
 
-    // Mega II's frame is a static or a target texture, and the surface can have
-    // the pixel format of the renderer.
+    // Mega II's frame is not a streaming texture, so SDL can't lock it. Read it
+    // back; the surface may use another pixel format.
     bool copied = false;
     void *pixels = nullptr;
     int pitch = 0;
@@ -1559,15 +1562,15 @@ void video_system_t::compose_output(video_output_t &out, bool force_full_frame) 
     } else {
         SDL_SetRenderTarget(out.renderer, nullptr);
     }
-    if (!out.beside) { // the primary cleared the canvas.
+    if (!out.beside) { // otherwise the primary has already cleared the canvas
         SDL_SetRenderDrawColor(out.renderer, 0, 0, 0, 255);
         SDL_RenderClear(out.renderer);
     }
 
     composing = &out;
-    // Without the VOC's base layer (Off, or its picture on an extra output) the
-    // Apple window stays Mega II; overlay_active is set later on the extra
-    // compose if mixing.
+    // overlay_active applies to the output with the VOC's base layer. Any other
+    // output, such as the Apple window when the VOC has its own, must show Mega
+    // II without the overlay.
     if (out.bases.empty()) {
         overlay_active = false;
     }
@@ -1638,10 +1641,9 @@ void video_system_t::frame(bool force_full_frame) {
     }
 }
 
-// Compose output 0 and the outputs beside it (no present). With such outputs
-// each picture gets a cell of the same shape, the Apple's first, in a row
-// across the middle of `target`. `target` stays the whole area for the menu
-// and the OSD.
+// Compose output 0 and the outputs beside it (no present). Pictures side by
+// side have the same size and form a row in the middle of `target`, Apple
+// first. Afterwards `target` is the whole area again, for the menu and the OSD.
 void video_system_t::update_display(bool force_full_frame) {
     if (outputs.empty() || !outputs[0]) {
         return;

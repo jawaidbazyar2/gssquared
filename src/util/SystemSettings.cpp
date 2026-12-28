@@ -198,7 +198,8 @@ bool SystemSettings::load() {
             const auto view = (*display)["card_monitor"].value_or(std::string());
             if (view == "off") card_monitor_ = CardMonitorView::Off;
             else if (view == "primary") card_monitor_ = CardMonitorView::Primary;
-            // Older versions store only this choice, and also store the default.
+            // Older versions write card_monitor_separate even if the user never
+            // chose, so only true counts as a choice.
             else if (view == "separate" || (*display)["card_monitor_separate"].value_or(false))
                 card_monitor_ = CardMonitorView::Separate;
             card_monitor_card_ = (*display)["card_monitor_card"].value_or("");
@@ -295,7 +296,8 @@ bool SystemSettings::save() const {
     toml::table display;
     display.insert("ss_text_mode", ss_text_mode_);
     display.insert("voc_input", voc_input_);
-    // Saving unrelated preferences must leave the cards' default in effect.
+    // Store the view only once the user has chosen one. Until then, the
+    // installed cards decide the default.
     if (card_monitor_) {
         display.insert("card_monitor", *card_monitor_ == CardMonitorView::Off ? "off"
             : *card_monitor_ == CardMonitorView::Primary ? "primary" : "separate");
