@@ -109,7 +109,9 @@ GSSquared offers the card on the **Apple IIe Enhanced** and **Apple IIe Enh+6581
 
 ## Debugging
 
-The debugger and the [debug protocol](DebugProtocol.md) read and write memory without Apple bus cycles, so the card does not see those accesses and a paused machine stays paused. A debugger read of `$C0B0`–`$C0BF` returns the card's output latch. The debugger's `ss-z180` panel shows the Z180 and capture state.
+The debugger and the [debug protocol](DebugProtocol.md) read and write memory without Apple bus cycles, so the card does not see those accesses and a paused machine stays paused. A debugger read of `$C0B0`–`$C0BF` returns the card's output latch. The debugger's `ss-z180`, `z180`, `oti087` and `bt481` panels show the board and its chips. They do not change the card.
+
+`dump` and `watch` show the card's memory: `"ssram"` is its 128 KB of RAM, `"ssvram"` its 1 MB of video RAM, and `"z180"` the 64 KB that the Z180 sees now. `list "z180" 0100` shows the Z180's instructions. The Z180 can be inside an instruction when the machine stops; the list then starts at its PC. See [Using the Debugger](UsingTheDebugger.md#card-memory).
 
 If a card timing check fails, the card stops and its monitor goes black. A message names the failed check, and the machine keeps running. The card stays stopped until the machine is started again.
 

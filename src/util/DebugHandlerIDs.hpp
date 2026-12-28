@@ -22,5 +22,8 @@
 #define DH_SSC 0x0000000000000014
 #define DH_VOC 0x0000000000000015
 #define DH_THUNDERCLOCK 0x0000000000000016
-// Separate the Second Sight board/processor panel from the simulated display panel.
+// Separate the Second Sight panels (board and chips) from the simulated display panel.
 #define DH_SECOND_SIGHT_Z180 0x0000000000000017
+#define DH_SECOND_SIGHT_CPU 0x0000000000000018
+#define DH_SECOND_SIGHT_OTI087 0x0000000000000019
+#define DH_SECOND_SIGHT_BT481 0x000000000000001A

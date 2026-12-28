@@ -135,6 +135,16 @@ uint8_t OTI087::memory_r(uint32_t address) {
     return result;
 }
 
+uint8_t OTI087::peek_memory(uint32_t address) {
+    const graphics_t saved_gc = gc;
+    uint8_t saved_latch[sizeof(latch)];
+    std::copy(std::begin(latch), std::end(latch), saved_latch);
+    const uint8_t data = memory_r(address);
+    gc = saved_gc;
+    std::copy(std::begin(saved_latch), std::end(saved_latch), latch);
+    return data;
+}
+
 // Choose packed or planar writes after bank/aperture decode so CPU and DMA
 // (direct memory access) copies share the same VGA write-mode effects.
 void OTI087::memory_w(uint32_t address, uint8_t data) {

@@ -17,6 +17,7 @@
 
 #include "ss_z180.hpp"
 #include "ss_card.hpp"
+#include "ss_debug.hpp"
 #include "ss_display.hpp"
 #include "ss_settings.hpp"
 #include "computer.hpp"
@@ -87,24 +88,10 @@ static void secondsight_save_eeprom(secondsight_z180_state_t *st) {
     st->computer->persist_card_property(st->slot, "eeprom", text);
 }
 
-// Catch st up to computer's host clock and allocate a debugger panel snapshot.
-// The caller owns the returned formatter.
-static DebugFormatter *secondsight_z180_debug(secondsight_z180_state_t *st) {
+// The card at the present host time, for the debugger.
+static SSCard &secondsight_card_now(secondsight_z180_state_t *st) {
     st->card->catch_up(st->computer->clock->get_c14m());
-    auto *df = new DebugFormatter;
-    auto &card = *st->card;
-    const auto state = card.processor().get_state();
-    const auto &capture = card.capture_state();
-    df->addLine("Second Sight (with Z180)");
-    df->addLine("Z180 PC: %04X physical: %05X clock: %u T states: %llu", state.pc,
-                card.processor().physical_address(state.pc), card.processor().clock_hz(), state.tstates);
-    df->addLine("Apple data in: %02X out: %02X event: %02X pending: %d bands: %02X", capture.host_input, card.output_latch(),
-                capture.event_address, capture.pending, capture.bands);
-    df->addLine("D3: %d inhibit: %d B: %d HIRES: %d PAGE2: %d RAMWRT: %d 80STORE: %d", capture.mode_d3,
-                capture.copy_inhibit, capture.bank_held, capture.hires, capture.page2, capture.ramwrt, capture.store80);
-    df->addLine("Copies: %llu events: %llu stalls: %llu held 14M ticks: %llu", card.copies, card.events, card.stalls,
-                card.stall_ticks);
-    return df;
+    return *st->card;
 }
 
 // Load the selected 128 KiB EPROM through the normal resource path; reject
@@ -265,6 +252,16 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
         delete st;
         return true;
     });
-    computer->register_debug_display_handler("ss-z180", DH_SECOND_SIGHT_Z180,
-                                             [st]() { return secondsight_z180_debug(st); });
+    computer->register_debug_display_handler("ss-z180", DH_SECOND_SIGHT_Z180, [st]() {
+        // In the order of SSSettings::Firmware.
+        static const char *const firmware[] = {"1.4-BEEF", "1.5-CBFC", "2.0-3277"};
+        return secondsight_debug_board(secondsight_card_now(st), firmware[st->firmware], st->int0_pullup);
+    });
+    computer->register_debug_display_handler("z180", DH_SECOND_SIGHT_CPU,
+                                             [st]() { return secondsight_debug_z180(secondsight_card_now(st)); });
+    computer->register_debug_display_handler("oti087", DH_SECOND_SIGHT_OTI087,
+                                             [st]() { return secondsight_debug_oti087(secondsight_card_now(st)); });
+    computer->register_debug_display_handler("bt481", DH_SECOND_SIGHT_BT481,
+                                             [st]() { return secondsight_debug_bt481(secondsight_card_now(st)); });
+    secondsight_debug_memory([st]() -> SSCard & { return secondsight_card_now(st); }, computer->debug_memory);
 }

@@ -81,6 +81,9 @@ public:
     void advance(uint64_t ticks);
     // CPU bus callbacks: physical 20-bit byte addresses, with device side effects.
     uint8_t memory_read(uint32_t address);
+    // The byte that memory_read returns, for the debugger: no latch and no bus
+    // byte changes.
+    uint8_t peek_memory(uint32_t address);
     // Drive data and store through the same physical address decoder as reads.
     void memory_write(uint32_t address, uint8_t data);
     // Read a Z180 I/O port, including board acknowledgement and status effects.

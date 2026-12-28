@@ -450,6 +450,7 @@ add_library(gs2_devices_secondsight
     # Second Sight firmware execution, board wiring, video chips and monitor.
     src/devices/secondsight/ss_card.cpp
     src/devices/secondsight/ss_z180.cpp
+    src/devices/secondsight/ss_debug.cpp
     src/devices/secondsight/ss_settings.cpp
     src/devices/secondsight/ss_display.cpp
     src/devices/secondsight/oti087.cpp

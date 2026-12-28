@@ -440,6 +440,17 @@ uint8_t SSCard::memory_read(uint32_t address) {
     return bus_data;
 }
 
+uint8_t SSCard::peek_memory(uint32_t address) {
+    address = cpu->a18_tout_address(address & 0xfffff);
+    if ((address < 0x20000 && rom_overlay) || (address >= 0x60000 && address < 0x80000))
+        return rom[address & 0x1ffff];
+    if (address < 0x40000)
+        return sram[address & 0x1ffff];
+    if (address >= 0x80000 && vga.memory_read_selected(oak_address(address)))
+        return vga.peek_memory(oak_address(address));
+    return bus_data;
+}
+
 // Write data to a 20-bit physical byte address, using the map above. A CPU
 // write drives the data bus even if ROM is selected and discards the store.
 // Address bit 18 can instead be the timer output pin (UM0050 pp. 157-164).

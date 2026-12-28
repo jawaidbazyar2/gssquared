@@ -59,9 +59,11 @@ public:
     }
     // Read Command A without changing the hidden-access counter.
     uint8_t command_r() const { return cra; }
-    // Debugger copies of the masks (Brooktree L481A_C pp. 14-20).
+    // Debugger copies of Command B and the masks (Brooktree L481A_C pp. 14-20).
     // These bypass the indirect-address and hidden-command read sequences.
+    uint8_t command_b() const { return crb; }
     uint8_t pixel_mask() const { return indirect_read(0); }
+    bool eight_bit_palette() const { return eight_bit(); }
     uint8_t overlay_pixel_mask() const { return overlay_mask; }
     // Decode an explicit indirect index without selecting it or consuming DAC
     // data. Both the mask port and passive observers use this map (L481A_C p. 14).

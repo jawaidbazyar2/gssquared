@@ -156,6 +156,8 @@ public:
     uint8_t memory_r(uint32_t address);
     // Decoded memory write with plane/mask effects; unselected addresses do nothing.
     void memory_w(uint32_t address, uint8_t data);
+    // The byte that memory_r returns, for the debugger: the latches keep their values.
+    uint8_t peek_memory(uint32_t address);
     // Raw display-byte inspection, bypassing CPU aperture and latch effects.
     uint8_t mem_linear_r(uint32_t address) const { return linear_byte(address); }
     // Raw display-byte store, bypassing CPU aperture and latch effects.

@@ -24,6 +24,7 @@ add_subdirectory(performance/cpuperftest)
 
 # Second Sight reset and clock contracts.
 add_subdirectory(harnesses/sscardtest)
+add_subdirectory(harnesses/ssdebugtest)
 add_subdirectory(harnesses/ssclocktest)
 add_subdirectory(harnesses/ssoaktest)
 # CRT presentation from the original card firmware's mode timings.
