@@ -96,30 +96,22 @@ class MMU_IIgs : public MMU {
         uint8_t dma_bank_register = 0;
 
         //cpu_state *cpu = nullptr;
-        // The RAM byte of the write that a card holds. Null is the ordinary
-        // Mega II bus decode.
-        uint8_t *held_write_destination = nullptr;
-        // M2B0 is on slots 1-6 of a ROM 03 board and only on slot 3 of a
-        // ROM 01 board (Apple IIgs Technical Note 68). Slot 7 has the color
-        // reference on that pin.
+        // ROM 03 boards have the M2B0 signal (bit 16 of the CPU address) in
+        // slots 1-6, ROM 01 boards only in slot 3 (Apple IIgs Technical Note
+        // 68). Slot 7 has the color reference on that pin.
         bool slot_has_m2b0(SlotType_t slot) const override {
             return is_rom03 ? slot >= SLOT_1 && slot <= SLOT_6 : slot == SLOT_3;
         }
-        bool observe_megaii_access(uint32_t address, uint8_t &value, bool read);
-        void repeat_bus_cycle() override;
-        // The bank of a card's access is in $C037 (Apple IIgs Technical Note 68,
+        // $C037 holds the bank for slot card DMA (Apple IIgs Technical Note 68,
         // "Direct Memory Access").
         uint32_t card_address(uint16_t address) const override {
             return uint32_t(dma_bank_register) << 16 | address;
         }
-        // The slots have the 1 MHz bus, also for an access to fast RAM or ROM.
+        // Slot bus cycles are slow (1 MHz), even when a card accesses fast RAM
+        // or ROM.
         void end_bus_cycle() override {
             set_next_cycle_type(CYCLE_TYPE_SYNC);
             MMU::end_bus_cycle();
-        }
-        void megaii_store(uint32_t address, uint8_t value, uint8_t *destination) {
-            if (destination) *destination = value;
-            else megaii->write(address & 0xffff, value);
         }
 
     public:
@@ -282,43 +274,23 @@ class MMU_IIgs : public MMU {
             else return megaii->read(address & 0xFFFF);
         } */
 
-        // A read on the Mega II bus. The observer sees the original CPU
-        // address first and may supply the byte. source is the byte of a read
-        // that bypasses the Mega II decode; null uses that decode.
-        uint8_t megaii_bus_read(uint32_t address, const uint8_t *source = nullptr) {
-            if (!bus_observers.empty()) {
-                uint8_t value = megaii->floating_bus_read();
-                if (observe_megaii_access(address, value, true)) return value;
-            }
-            return source ? *source : megaii->read(address & 0xffff);
-        }
-        // A write on the Mega II bus. The observer sees it, and may hold it
-        // with RDY, before it completes. destination is the same for a write.
-        void megaii_bus_write(uint32_t address, uint8_t value, uint8_t *destination = nullptr) {
-            if (!bus_observers.empty()) {
-                held_write_destination = destination;
-                if (observe_megaii_access(address, value, false)) return;
-            }
-            megaii_store(address, value, destination);
+        // observe_bus_access() for the Mega II bus.
+        bool report_megaii_access(uint32_t address, uint8_t &value, bool read);
+        inline bool observe_megaii_access(uint32_t address, uint8_t &value, bool read) {
+            return !bus_observers.empty() && report_megaii_access(address, value, read);
         }
 
-        // A shadow copy also reaches the observer. m2b0 is the original CPU
-        // bank bit, saved before soft switches redirected the RAM destination
-        // (Apple IIgs Technical Note 68, "The Mega II Bank 0 Signal").
-        inline void megaiiWrite(uint32_t address, uint8_t value, bool m2b0) {
-            // Select the bus cycle before the observer runs: the periods of
-            // an RDY hold are slow cycles too.
-            set_next_cycle_type(CYCLE_TYPE_SYNC);
-            const uint32_t original = (address & 0xffff) | (uint32_t(m2b0) << 16);
+        inline void megaiiWrite(uint32_t address, uint8_t value) { 
             if ((address & 0x1'0000) && g_bank_latch) {
                 uint32_t idx = address & 0x1'FFFF;
                 if (is_aux_linear()) {
                     idx = 0x1'0000 | iigs_aux_linear_to_phys((uint16_t)idx);
                 }
-                megaii_bus_write(original, value, megaii->get_memory_base() + idx);
+                megaii->get_memory_base()[idx] = value;
             } else {
-                megaii_bus_write(original, value);
+                megaii->write(address & 0xFFFF, value);
             }
+            set_next_cycle_type(CYCLE_TYPE_SYNC);
         }
 
         void megaii_compose_map();
