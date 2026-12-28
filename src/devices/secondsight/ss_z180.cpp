@@ -182,6 +182,9 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     };
     st->card->held_progress = [mmu](uint64_t ticks) { mmu->advance_bus_hold(ticks); };
     // Every slot bus access before the current cycle has been observed.
+    // This is not a C14M timer, because timer events cut the CPU's batches
+    // short. With a 14 MHz CPU in the web build, that costs at least four
+    // times as much as this handler.
     st->time_target = std::make_shared<SSCard *>(st->card.get());
     computer->clock->set_cycle_handler([target = st->time_target, clock = computer->clock] {
         if (SSCard *card = *target) card->advance(clock->get_c14m());
