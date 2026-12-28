@@ -3,29 +3,21 @@
  *   Copyright holders: Nathan Woods, Peter Trauner, Angelo Salese.
  *   See secondsight-video.LICENSE for the BSD-3-Clause terms.
  *
- *   Turn Second Sight's Oak OTI-087X video RAM (VRAM) into a host pixel image.
- *   The CRTC (cathode-ray-tube controller) supplies the starting address, row
- *   stride and screen dimensions. Text fetches characters and font rows; planar
- *   modes combine bits from four separate memory planes; packed modes fetch
- *   consecutive pixel bytes. The Brooktree Bt481 palette/converter supplies
- *   RGB (red, green, blue) colors. Scanout means these display-memory reads.
+ *   Makes the picture from the video RAM of the Oak OTI-087X: text, planar, VGA
+ *   256-color, CGA and Oak packed modes, and the hardware cursor. Output is
+ *   opaque ARGB8888.
  *
- *   SecondSightDisplay calls the renderer. OTI087 owns memory, registers and cached rows.
- *   Callers own the destination surface. The output is opaque ARGB8888: eight bits each for
- *   alpha, red, green and blue. Rendering never advances the processor clock.
- *   A display-address latch retains the address until its scheduled load;
- *   recorded changes split the image into rows using the appropriate address.
+ *   If a program changes registers during the frame, the renderer draws each
+ *   part of the picture with the registers that it had.
  *
- *   Sources: Oak OTI-087 February 1993 databook pp. 21, 39-46 and OTI-087X addendum;
- *   IBM VGA/XGA Technical Reference May 1992 pp. 2-72 to 2-95 (address generation
- *   and palettes); Brooktree Bt481A L481A_C pp. 7-8 (direct-color bit positions).
- *   Video analysis: https://github.com/Webifi/second-sight-reference,
- *   docs/06-video.md, docs/15-oak-drawing.md and
- *   docs/reference/oti087-registers.md. The analyzed Oak Windows cursor driver
- *   is STD8_HC.DRV, SHA-256
+ *   Sources: Oak OTI-087 February 1993 databook pp. 21, 39-46 and OTI-087X
+ *   addendum; IBM VGA/XGA Technical Reference May 1992 pp. 2-72 to 2-95
+ *   (address generation and palettes); Brooktree Bt481A L481A_C pp. 7-8
+ *   (direct-color bit positions). Video analysis:
+ *   https://github.com/Webifi/second-sight-reference, docs/06-video.md,
+ *   docs/15-oak-drawing.md and docs/reference/oti087-registers.md. Oak's
+ *   Windows driver in the comments is STD8_HC.DRV, SHA-256
  *   523f60c849db7f865fce075e80a890aa1f5dbc3fb243d5b0c7e950525f6d5fa9.
- *   SIMD means one host instruction handles several pixels; scalar fallbacks
- *   apply the same conversion one pixel at a time.
  */
 
 #include "oti087.hpp"
@@ -39,20 +31,21 @@
 #endif
 
 namespace {
-// Extract bit n as zero or one when decoding a documented register field.
 constexpr unsigned bit(uint32_t value, unsigned n) {
     return (value >> n) & 1;
 }
-// Two cursor bits choose color 0, color 1, leave the screen alone, or invert
-// its palette index. Oak's Windows cursor driver copies AND/XOR masks into
-// these planes (second-sight-reference docs/06-video.md, "Hardware cursor").
+// What the two cursor bits of a pixel do: show color 0, show color 1, leave the
+// screen as it is, or invert the palette index of the screen. Oak's Windows
+// cursor driver uses the two cursor planes in this way, for its AND and XOR
+// masks (second-sight-reference docs/06-video.md, "Hardware cursor").
 enum class CursorOp { color0, color1, transparent, invert };
 constexpr CursorOp cursor_codes[] = {CursorOp::color0, CursorOp::color1, CursorOp::transparent, CursorOp::invert};
 
-// VRAM retains four 64K planes per 256K block. Each pan alignment selects
-// four constant plane offsets, including the next column after lane three.
-// Thus a one-pixel pan uses the same vector loop as an aligned scanline.
-// Split at plane-storage boundaries; callers bound the populated memory.
+// Copy count bytes of packed pixels into display order. Each block of 256 KiB
+// in the VRAM is stored as four planes of 64 KiB. Lane is the plane of the
+// first byte: as a template argument it makes the four plane offsets constants,
+// so a row that starts at any plane uses the same vector loop. Callers make
+// sure that all the bytes are in the VRAM.
 template<unsigned Lane>
 void packed_bytes_lanes(uint8_t *dest, uint8_t const *memory, uint32_t address, unsigned count) {
     auto byte = [&](uint32_t a) { return memory[(a & 0xc0000) | ((a & 3) << 16) | ((a >> 2) & 0xffff)]; };
@@ -60,13 +53,13 @@ void packed_bytes_lanes(uint8_t *dest, uint8_t const *memory, uint32_t address, 
     constexpr unsigned a1 = ((Lane + 1) & 3) * 0x10000 + ((Lane + 1) >> 2);
     constexpr unsigned a2 = ((Lane + 2) & 3) * 0x10000 + ((Lane + 2) >> 2);
     constexpr unsigned a3 = ((Lane + 3) & 3) * 0x10000 + ((Lane + 3) >> 2);
-    // Limit each group to the current 256 KiB block before forming plane
-    // pointers; the next iteration recalculates them across the wrap.
+    // p is correct only inside one block of 256 KiB.
     while (count >= 4) {
         unsigned groups = std::min(count / 4, (0x40000 - (address & 0x3ffff)) / 4);
         if constexpr (Lane != 0) {
             if (!groups) {
-                // Finish this storage block, then continue at aligned lane 0.
+                // All other bytes are in the next block, which starts at plane
+                // 0.
                 unsigned const tail = 0x40000 - (address & 0x3ffff);
                 for (unsigned i = 0; i < tail; ++i) *dest++ = byte(address++);
                 packed_bytes_lanes<0>(dest, memory, address, count - tail);
@@ -122,22 +115,18 @@ void packed_bytes(uint8_t *dest, uint8_t const *memory, uint32_t address, unsign
     }
 }
 
-// RASHn selects an unpopulated megabyte on this card. Use fixed $FF bytes
-// there, including a row that crosses the boundary; never mirror RASLn.
-// See second-sight-reference docs/15-oak-drawing.md, "Hardware scrolling".
+// packed_bytes() for a range that can go past the end of the VRAM. Bytes after
+// the end are $FF, as in linear_byte().
 void packed_bytes_bounded(uint8_t *dest, uint8_t const *memory, uint32_t address, unsigned count) {
     unsigned const valid = address < OTI087::VRAM_SIZE ? std::min(count, OTI087::VRAM_SIZE - address) : 0;
     packed_bytes(dest, memory, address, valid);
     std::fill(dest + valid, dest + count, 0xff);
 }
 
-// Expand packed pixels with exactly the Bt481 channel bit placement; vector
-// and scalar paths must leave unused low color bits zero (L481A_C pp. 7-8).
-// Convert count pixels from source bytes to dest ARGB words. palette has
-// 256 resolved Bt481 colors for indexed mode; direct modes use command bits.
+// Make colors from the bytes of packed pixels, in the color format of the
+// Bt481. palette has the color of each 8-bit pixel. Unused low bits of a color
+// are zero (L481A_C pp. 7-8).
 void packed_colors(uint32_t *dest, uint8_t const *source, unsigned count, Bt481 const &dac, uint32_t const *palette) {
-    // Sleep outputs black. Indexed bytes use the already masked palette;
-    // direct color decodes two/three/four input bytes for each output pixel.
     unsigned const bytes = dac.bytes_per_pixel();
     uint8_t const command = dac.command_r();
     if (dac.asleep()) {
@@ -174,8 +163,8 @@ void packed_colors(uint32_t *dest, uint8_t const *source, unsigned count, Bt481 
             source += 16; dest += 8; count -= 8;
         }
     } else if (bytes == 3) {
-        // A load covers 16 bytes; keep at least eight pixels before loading
-        // twelve bytes of output, so the final source row is never overread.
+        // A load reads 16 bytes and uses 12. While eight pixels are left, the
+        // 16 bytes are inside the source row.
         const auto order = command & 2 ? wasm_i8x16_make(0,1,2,16,3,4,5,16,6,7,8,16,9,10,11,16)
                                       : wasm_i8x16_make(2,1,0,16,5,4,3,16,8,7,6,16,11,10,9,16);
         while (count >= 8) {
@@ -228,8 +217,6 @@ void packed_colors(uint32_t *dest, uint8_t const *source, unsigned count, Bt481 
 }
 } // namespace
 
-// Freeze display controls and the test-input byte for later raster replay.
-// Memory and beam timing remain owned by the live controller.
 OTI087::display_registers_t OTI087::display_registers() const {
     display_registers_t state{sequencer, crtc, gc, attribute, {}, ramdac, setup, enable,
                               uint8_t(scan_test() && system_data ? *system_data : 0xff)};
@@ -237,8 +224,8 @@ OTI087::display_registers_t OTI087::display_registers() const {
     return state;
 }
 
-// Select controls for a saved span; render_changes restores the live copy.
-// Rebuild derived colors because the saved palette may differ from the last span.
+// Use saved registers to draw a part of the picture. Callers must put the
+// chip's own registers back.
 void OTI087::display_registers(const display_registers_t &state) {
     sequencer = state.sequencer;
     crtc = state.crtc;
@@ -251,24 +238,24 @@ void OTI087::display_registers(const display_registers_t &state) {
     test_data = state.test_data;
     rendering_snapshot = true;
     packed_scanout = packed() && !scan_test();
+    // A saved palette can be a different one.
     render_colors_valid = false;
 }
 
-// Preserve the color/control state up to this pixel, not just this line.
-// No memory write logging or scanline timer is needed. Palette staging
-// writes do not reach here until the complete RGB triplet is committed.
+// A palette write comes here only with its last component, which changes the
+// color (Bt481::display_write()).
 void OTI087::record_display_change() {
     int const position = vpos() * timing.total_width + hpos();
-    // At frame origin there are no earlier pixels to preserve. Several writes
-    // at one position need only the first pre-write state; the next saved
-    // state, or the final live state, includes all those writes.
+    // At the start of the frame there is no picture before the beam. Of more
+    // than one write at the same position, only the registers before the first
+    // one drew anything.
     if (position <= 0 || (!display_changes.empty() && position <= display_changes.back().position))
         return;
     display_changes.push_back({position, display_registers()});
 }
 
-// IBM p2-75, Figure 2-65. Address-bit selection is common to text and all VGA shift
-// modes. Oak packed pixels use their own eight-byte start-address units.
+// CRTC address bits (IBM p. 2-75, Figure 2-65), for text and all VGA graphics
+// modes. Oak packed modes don't use them: draw_packed() has its own address.
 uint32_t OTI087::display_address(uint32_t counter, unsigned row_scan) const {
     uint32_t address = counter;
     if (crtc.dw)
@@ -283,29 +270,28 @@ uint32_t OTI087::display_address(uint32_t counter, unsigned row_scan) const {
 }
 
 unsigned OTI087::serializer_load_shift() const {
-    // IBM Type 1 convention (pp2-11, 2-49/50): load every 1/2/4 character
-    // clocks, SH4 taking priority. Oak's planar/word-address register model
-    // fits this better than XGA Type 2's Extended Graphics exception.
-    // No Oak source identifies its type or suppressed-load output. Model a
-    // group of consecutive bytes per map, consumed before the next reload.
-    // Oak packed scanout is separate.
+    // How many characters the serializer shows from one load: 1, 2 or 4. SH4
+    // has priority (IBM Type 1, pp. 2-11, 2-49, 2-50). No Oak source says which
+    // IBM type the chip follows, or what it shows for the characters without a
+    // load. Its planar and word modes agree better with Type 1 than with the
+    // XGA's exception (Type 2, Extended Graphics). This model loads 1, 2 or 4
+    // bytes that follow each other in each plane and shows them one after the
+    // other. Packed modes don't use this.
     return bit(sequencer.data[1], 4) ? 2 : bit(sequencer.data[1], 2) ? 1 : 0;
 }
 
-// Select one byte from the group loaded at this character-clock position.
-// count_shift divides the address count; load_shift sets the group size.
+// Address of the byte for a character: the address of its load, and the place
+// of the character in that load. count_shift: the address counter goes on only
+// every 1, 2 or 4 characters.
 uint32_t OTI087::serializer_address(const scan_row_t &row, unsigned character,
                                   unsigned count_shift, unsigned load_shift) const {
     unsigned const lane_mask = (1U << load_shift) - 1;
     uint32_t const counter = row.address + crtc.byte_panning + ((character & ~lane_mask) >> count_shift);
-    // Select CRTC address bits when loading a group, then select its byte.
-    // Apply the Extended Memory (EM) plane-size mask after both steps.
-    // With EM clear, the model clears bits 14/15 in each of four planes
-    // to provide 64 KiB total; higher Oak segment bits are retained.
+    // Apply the mask two times: the place in the load can carry into the bits
+    // that sequencer_write() switches off.
     return (display_address(counter, row.scan) + (character & lane_mask)) & sequencer.address_mask;
 }
 
-// Convert palette indices once for all rows using the current register span.
 void OTI087::prepare_render_colors() {
     if (render_colors_valid)
         return;
@@ -316,13 +302,15 @@ void OTI087::prepare_render_colors() {
     render_colors_valid = true;
 }
 
-// IBM p2-95 lists different pan units for 9-dot text and 256-color pixels.
+// One panning step is a different distance in nine-dot text and in 256-color
+// modes (IBM p. 2-95).
 unsigned OTI087::horizontal_pan(const scan_row_t &row) const {
     if (row.split && bit(attribute.data[0x10], 5))
         return 0;
-    // Packed modes use IBM's eight-dot rule: zero means no shift, then
-    // one pixel per step. Oak's BIOS sets pan zero in packed modes
-    // (second-sight-reference docs/15-oak-drawing.md, "Horizontal pixel panning").
+    // Packed modes use IBM's rule for eight dots: one pixel for each step. No
+    // Oak document states it, and the Oak's BIOS programs zero there
+    // (second-sight-reference docs/15-oak-drawing.md, "Horizontal pixel
+    // panning").
     if (packed())
         return row.pan & 7;
     if (!gc.alpha_dis && !bit(sequencer.data[1], 0))
@@ -332,8 +320,8 @@ unsigned OTI087::horizontal_pan(const scan_row_t &row) const {
     return row.pan & 7;
 }
 
-// Constant-register frames can calculate a row directly. During raster
-// changes the caller supplies the accumulated start-of-line latch instead.
+// If the registers stay the same in the whole frame, the row follows from y. If
+// they change, render_changes() counts the rows and supplies the current one.
 OTI087::scan_row_t OTI087::scan_row(unsigned y) const {
     if (render_row)
         return *render_row;
@@ -345,15 +333,16 @@ OTI087::scan_row_t OTI087::scan_row(unsigned y) const {
     unsigned const scan = (split ? line - split_line : line) / scan_repeat +
                           (split ? 0 : crtc.preset_row_scan);
     unsigned const rows = scan / crtc.maximum_scan_line;
-    // Line compare clears the address counter in either field. The odd
-    // field's initial offset belongs only to the region before that reset.
+    // In both fields the address starts at zero at the split. Only above it
+    // does the odd field start one row later.
     return {(split ? 0 : crtc.start_addr) + (rows * fields + (split ? 0 : y % fields)) * crtc.offset * 2,
             scan % crtc.maximum_scan_line, (split ? line - split_line : line) % scan_repeat, split,
             attribute.pel_shift};
 }
 
-// IBM pp2-71/103: add the *current* offset only when the row rolls over.
-// A mid-frame write therefore changes following rows without moving old ones.
+// At the end of a character row the CRTC adds the pitch, with the value that
+// the pitch register has then (IBM pp. 2-71, 2-103). A change during the frame
+// thus moves only the rows below it.
 void OTI087::next_scan_row(scan_row_t &row, unsigned field_line) const {
     if ((field_line + 1) % vertical_divisor() == 0 && field_line / vertical_divisor() == crtc.line_compare) {
         row = {0, 0, 0, true, row.pan};
@@ -368,8 +357,8 @@ void OTI087::next_scan_row(scan_row_t &row, unsigned field_line) const {
     row.address += crtc.offset * (get_interlace_mode() ? 4 : 2);
 }
 
-// Replay only register boundaries, while retaining the address accumulator
-// across them. A palette split and a pitch split on the same row coexist.
+// Row state goes on from one part to the next, so a new pitch and a new palette
+// in the same row both show at the right place.
 void OTI087::render_changes(ss_video_buffer_t surface) {
     auto live = display_registers();
     unsigned change = 0;
@@ -381,8 +370,9 @@ void OTI087::render_changes(ss_video_buffer_t surface) {
         unsigned const field_line = beam_y % total;
         unsigned const y = field_line * fields + beam_y / total;
         int x = 0;
-        // The preceding row has already advanced its address. A write at
-        // column zero changes this row's controls, not that earlier increment.
+        // Apply the changes up to the first pixel of this row. Its address was
+        // calculated when the row above it ended, so a new pitch doesn't move
+        // this row.
         while (change < display_changes.size() &&
                display_changes[change].position <= int(beam_y) * timing.total_width) {
             ++change;
@@ -414,14 +404,14 @@ void OTI087::render_changes(ss_video_buffer_t surface) {
     rendering_snapshot = false;
 }
 
-// Scan packed pixels using Oak start/offset units and the active Bt481 depth.
 void OTI087::draw_packed(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
     unsigned const bytes = ramdac.bytes_per_pixel();
-    // Start = CRTC start * 8; pitch = CRTC offset * 16, bypassing the VGA
-    // word/dword mux. These units are inferred from Oak BIOS settings and
-    // XFree86 OAKAdjust (second-sight-reference docs/06-video.md,
-    // "Packed-pixel mode and the CRTC", and docs/15-oak-drawing.md,
-    // "Display features that cost no drawing").
+    // A packed mode counts the start address in units of 8 bytes and the pitch
+    // in units of 16 bytes, without the VGA's word and doubleword modes. These
+    // units are inferred from the settings of the Oak's BIOS and from XFree86
+    // OAKAdjust (second-sight-reference docs/06-video.md, "Packed-pixel mode
+    // and the CRTC", and docs/15-oak-drawing.md, "Display features that cost no
+    // drawing").
     packed_row.resize(clip.width() * bytes);
     for (int y = clip.top; y <= clip.bottom; ++y) {
         auto const row = scan_row(y);
@@ -431,7 +421,6 @@ void OTI087::draw_packed(ss_video_buffer_t &surface, ss_video_rect_t const &clip
     }
 }
 
-// Resolve the VGA attribute palette and color-select bits before DAC lookup.
 VideoColor OTI087::attribute_color(uint8_t index) const {
     index &= attribute.data[0x12] & 15;
     uint8_t palette = attribute.data[index];
@@ -441,12 +430,9 @@ VideoColor OTI087::attribute_color(uint8_t index) const {
     return ramdac.pixel_select(palette);
 }
 
-// Fetch character, attribute and font-plane bytes at CRTC addresses; apply
-// blink and cursor rules before converting the palette index to color.
 template<bool Test>
 void OTI087::draw_text(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
-    // Standard VGA character/attribute planes 0/1 and font plane2. Use the
-    // same physical VRAM translation as CPU accesses, including odd/even mode.
+    // Characters are in plane 0, attributes in plane 1 and the font in plane 2.
     unsigned const dots = char_dots();
     unsigned const count_shift = serializer_count_shift();
     unsigned const load_shift = serializer_load_shift();
@@ -467,10 +453,10 @@ void OTI087::draw_text(ss_video_buffer_t &surface, ss_video_rect_t const &clip) 
             unsigned bank = fonts ? (bit(attr, 3) ? sequencer.char_sel.A : sequencer.char_sel.B) : 0;
             uint32_t font = bank * 0x2000 + ch * 32 + (glyph_row & 31);
             uint8_t glyph = Test ? 0xff : linear_byte(font * 4 + 2);
-            // IBM pp2-72/99: underline is a glyph-row attribute, so it
-            // follows font selection, blink and the line-graphics ninth dot.
-            // SUL is the desired (one-based) line minus one; glyph_row is
-            // already zero-based, just like the cursor row comparators.
+            // An underline replaces the font's byte for one row of the
+            // character. So blink and the ninth dot of line graphics apply to
+            // it too (IBM pp. 2-72, 2-99). glyph_row is the line number minus
+            // one, as is the value in the Underline Location register.
             if ((attr & 0x77) == 1 && glyph_row == crtc.underline_loc)
                 glyph = 0xff;
             bool cursor = crtc.cursor_enable && bit(frames, 4) && counter == crtc.cursor_addr + crtc.cursor_skew &&
@@ -485,12 +471,14 @@ void OTI087::draw_text(ss_video_buffer_t &surface, ss_video_rect_t const &clip) 
     }
 }
 
-// OTI-087 p33, attribute-controller scan test. The card leaves SD15:8 open;
-// use $FF there and the last Z180 bus byte on SD7:0 by convention (Second
-// Sight reference, docs/reference/oti087-registers.md, ext $03). Like VRAM,
-// the retained byte is sampled for rendering, with register changes keeping
-// the sampled value for the preceding span. No writes or latches are changed.
+// In a scan test, the Oak shows its data pins in place of the VRAM (OTI-087
+// databook p. 33). SD15:8 supply the font or the pixels. They are open on this
+// card, and this model reads them as $FF. SD7:0 supply the text attributes: the
+// last byte on the Z180's data bus (second-sight-reference
+// docs/reference/oti087-registers.md, extended register $03).
 void OTI087::draw_scan_test(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
+    // For a part of the picture with saved registers, test_data already has the
+    // byte that was saved with them.
     if (!rendering_snapshot)
         test_data = system_data ? *system_data : 0xff;
     if (!packed() && !gc.alpha_dis) {
@@ -508,17 +496,17 @@ void OTI087::draw_scan_test(ss_video_buffer_t &surface, ss_video_rect_t const &c
     surface.fill(color, clip);
 }
 
-// Combine one bit from each VGA plane into the attribute-controller index.
-// A nine-dot character clock still loads eight bits per map, so the ninth dot
-// samples index zero (model choice: IBM p2-93 defines the ninth dot for text only).
+// A character of nine dots still has only eight bits in each plane. IBM defines
+// the ninth dot only for text (p. 2-93); here it gets color index zero, which
+// is this model's choice.
 template<bool Nine>
 void OTI087::draw_planar(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
     constexpr unsigned dots = Nine ? 9 : 8;
     unsigned const count_shift = serializer_count_shift();
     unsigned const load_shift = serializer_load_shift();
     auto colors = render_attribute_colors;
-    // Monochrome attribute logic changes the palette index, not VRAM.
-    // Resolve it once per span rather than branching for every pixel.
+    // With monochrome attributes, other rules select the color. Apply them to
+    // the 16 colors here, so that the loop below needs no test for each pixel.
     if (bit(attribute.data[0x10], 1))
         for (unsigned i = 0; i < colors.size(); ++i) {
             unsigned color = i & attribute.data[0x12] & 5;
@@ -548,14 +536,13 @@ void OTI087::draw_planar(ss_video_buffer_t &surface, ss_video_rect_t const &clip
     }
 }
 
-// Interpret VGA 256-color shift mode using CRTC address generation; this
-// layout differs from Oak packed-pixel scanout.
+// VGA 256-color modes. Their addresses come from the CRTC as in the other VGA
+// modes, not as in the Oak's packed modes.
 template<bool Nine>
 void OTI087::draw_vga256(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
-    // Four consecutive PELs come from the four maps at one CRTC address.
-    // Use the same plane storage as CPU accesses, independently of CH4.
-    // The output geometry already accounts for attribute PW (pixel width),
-    // so only the remaining shift-mode repetition is applied here.
+    // Four planes give the four bytes of one address, with chain-4 on or off.
+    // With attribute mode bit 6 set, each byte is one pixel of two dots, and
+    // timing.width already counts these pixels.
     bool const eight_bit = bit(attribute.data[0x10], 6);
     unsigned const count_shift = serializer_count_shift();
     unsigned const load_shift = serializer_load_shift();
@@ -566,7 +553,8 @@ void OTI087::draw_vga256(ss_video_buffer_t &surface, ss_video_rect_t const &clip
         auto const row = scan_row(y);
         unsigned const pan = horizontal_pan(row);
         if (Nine && eight_bit) {
-            // PW pairs consecutive dots, so some pairs include the zero ninth dot.
+            // A pixel is two dots that follow each other, so some pixels
+            // contain the ninth dot of a character, which is zero.
             unsigned const dot = (clip.left + pan) * 2;
             unsigned character = dot / 9, column = dot % 9;
             uint8_t samples[9] = {};
@@ -601,10 +589,10 @@ void OTI087::draw_vga256(ss_video_buffer_t &surface, ss_video_rect_t const &clip
             uint8_t pixels[4];
             for (unsigned p = 0; p < 4; ++p)
                 pixels[p] = linear_byte(address + p) & plane_mask;
-            // Four attribute inputs are sampled twice in 256-color mode
-            // (IBM p2-22). Plane enables gate those inputs on both samples.
-            // PW=0 uses low-then-high nibbles as a model convention; IBM's
-            // supported mode13 programming sets PW=1 (p2-92).
+            // With attribute mode bit 6 clear, each dot shows four bits of a
+            // byte (IBM p. 2-22). Low four bits first is this model's choice:
+            // IBM's own 256-color mode always sets attribute mode bit 6 (p.
+            // 2-92).
             unsigned column = Nine ? dot % 9 : dot & (group_width - 1);
             if (eight_bit)
                 for (; column < 4 && x <= clip.right; ++column, ++x)
@@ -619,15 +607,14 @@ void OTI087::draw_vga256(ss_video_buffer_t &surface, ss_video_rect_t const &clip
     }
 }
 
-// Overlay the Oak two-plane hardware cursor after the underlying raster.
-// Cursor storage and position come from the OTI-087X extended registers.
 void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
     uint8_t const control = ext[0x4c];
     if (!bit(control, 0) || ramdac.asleep())
         return;
-    // WHATVGA tested the cursor in 256-color modes only (second-sight-reference
-    // docs/06-video.md, "Hardware cursor"). Its colors pass through the
-    // Bt481 palette and pixel mask, including unchained VGA 256-color modes.
+    // Show the cursor only in 256-color modes, because the test program WHATVGA
+    // tested it only there (second-sight-reference docs/06-video.md, "Hardware
+    // cursor"). Its colors go through the palette and the pixel mask of the
+    // Bt481.
     if (ramdac.bytes_per_pixel() != 1 ||
         !(packed() || (gc.alpha_dis && gc.shift256 && bit(attribute.data[0x10], 6))))
         return;
@@ -637,30 +624,31 @@ void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip
     if (px > 63 || py > 63)
         return; // p45: presets end at 63, never wrap
     unsigned const skew = crtc.disp_enable_skew * char_dots() * horizontal_multiplier() / pixel_divisor();
-    // Oak p44 measures cursor position from the start of the display area.
-    // Oak's Windows driver uses signed corner coordinates (STD8_HC.DRV file
-    // offsets $56AD-$56C6 and $5537-$557A). It treats Y as the row before
-    // the cursor. This model applies Y+1 at every preset, including negative Y.
-    // WHATVGA rounds X to a multiple of four and reports imperfect positions;
-    // driver avoids X=-14, but the faulty positions are undocumented. Draw
-    // each signed X exactly as programmed (second-sight-reference
-    // docs/06-video.md, "How Oak's driver positions it").
+    // Cursor positions count from the start of the display area (Oak p. 44).
+    // Oak's Windows driver uses signed positions, and its Y is the row above
+    // the cursor (STD8_HC.DRV file offsets $56AD-$56C6 and $5537-$557A), so
+    // this model adds one to each Y. WHATVGA rounds X to a multiple of four and
+    // reports wrong positions, and the driver avoids X = -14, but no document
+    // lists the wrong positions. This model draws the cursor at each X as it is
+    // programmed (second-sight-reference docs/06-video.md, "How Oak's driver
+    // positions it").
     int const x0 = int(int16_t((ext[0x40] << 8) | ext[0x41])) + int(skew);
     int const yreg = int16_t((ext[0x42] << 8) | ext[0x43]);
-    // Probably the comparator uses field lines: each pattern row appears
-    // in both fields (second-sight-reference docs/06-video.md, "Probably:
-    // twice as tall in interlace"). This scales position and height
-    // independently of presets.
+    // In an interlaced mode the chip probably counts the lines of a field, so
+    // each row of the cursor shows in both fields (second-sight-reference
+    // docs/06-video.md, "Probably: twice as tall in interlace"). Position and
+    // height are then two times as large.
     unsigned const field_shift = get_interlace_mode() ? 1 : 0;
     unsigned const fields = 1U << field_shift;
     int const y0 = (yreg + 1) * int(fields);
-    // The cursor base uses eight-byte units. Each 64-pixel row occupies
-    // eight bytes in each of two planes (Oak databook pp. 44-46).
+    // Cursor address registers count units of eight bytes. A row of 64 pixels
+    // has eight bytes in each of the two planes (Oak databook pp. 44-46).
     uint32_t const address = ((ext[0x47] << 16) | (ext[0x48] << 8) | ext[0x49]) << 3;
     ss_video_rect_t area{x0, x0 + 63 - int(px), y0, y0 + (64 - int(py)) * int(fields) - 1};
     area = area.intersect(clip);
     area = area.intersect(surface.bounds());
-    // p46 bit1 permits the cursor over overscan, but never sync/blanking.
+    // Bit 1 lets the cursor go into the border, but never into the blanking
+    // (Oak p. 46).
     if (!bit(control, 1))
         area = area.intersect({int(skew), int(skew) + timing.width - 1, 0, timing.height - 1});
     uint32_t const color0 = render_dac_colors[ext[0x4a]];
@@ -673,14 +661,12 @@ void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip
             if (blanked(x, y))
                 continue;
             unsigned const sx = x - x0 + px, sy = (unsigned(y - y0) >> field_shift) + py;
-            // Oak's Windows driver (STD8_HC.DRV offsets $53D2-$541B and
-            // $87A9-$87E7) uses the first eight bytes of each row for
-            // plane A and the next eight for B (second-sight-reference
-            // docs/06-video.md, "Hardware cursor"). Its per-byte nibble swap
-            // reorders pixels, never planes. Probably bit2 changes only
-            // the order within each byte, as described
-            // (Oak databook p. 46). The code table states this model's
-            // interpretation of the two plane bits.
+            // In each row, the first eight bytes are plane A and the next eight
+            // plane B, as Oak's Windows driver writes them (STD8_HC.DRV offsets
+            // $53D2-$541B and $87A9-$87E7; second-sight-reference
+            // docs/06-video.md, "Hardware cursor"). Bit 2 of the control
+            // register probably changes only the order of the pixels in each
+            // byte (Oak databook p. 46).
             uint8_t const a = linear_byte(address + sy * 16 + sx / 8);
             uint8_t const b = linear_byte(address + sy * 16 + 8 + sx / 8);
             unsigned const lane = bit(control, 2) ? 7 - (sx & 7) : (sx & 7);
@@ -694,16 +680,16 @@ void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip
                 case CursorOp::transparent:
                     break;
                 case CursorOp::invert: {
-                    // Oak p21: P[7:0] carries the index to the external palette
-                    // chip. The cursor's invert operation (second-sight-reference
-                    // docs/06-video.md, "Hardware cursor") therefore complements
-                    // that index before the Bt481 mask and palette lookup.
-                    // Recover it from scanout, not RGB: palette entries can
-                    // have equal colors and need not form complementary pairs.
+                    // Palette indexes go from the Oak to the Bt481 (Oak p. 21),
+                    // so the Oak inverts the index before the Bt481 applies its
+                    // pixel mask and its palette (second-sight-reference
+                    // docs/06-video.md, "Hardware cursor"). Read the index from
+                    // the VRAM: the drawn color doesn't give it, because two
+                    // indexes can have the same color.
                     unsigned index = attribute.data[0x11];
                     if (x >= int(skew) && x < int(skew) + timing.width && y < timing.height) {
-                        // Solid and transparent cursors need no background
-                        // fetch. Resolve a row only at its first inverted pixel.
+                        // Find the row and its pan only here, because few lines
+                        // have an inverted pixel.
                         if (inverted_row != y) {
                             row = scan_row(y);
                             pan = horizontal_pan(row);
@@ -730,8 +716,6 @@ void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip
     }
 }
 
-// Clip the requested surface and dispatch the active VGA mode; blanking and
-// the hardware cursor are applied to the same visible region.
 void OTI087::render(ss_video_buffer_t surface, ss_video_rect_t clip) {
     auto bounds = clip.intersect(surface.bounds());
     if (bounds.empty())
@@ -770,12 +754,13 @@ void OTI087::render(ss_video_buffer_t surface, ss_video_rect_t clip) {
             for (int x = bounds.left; x <= bounds.right; x++)
                 if (!active.contains(x, y) && !blanked(x, y))
                     surface.pixel(y, x) = ramdac.pixel_select(attribute.data[0x11]);
-    // Blanking can begin inside the displayed rectangle. Fill intervals,
-    // not individual pixels, so the common raster has no per-pixel test.
+    // Blanking can start inside the picture. Fill it as a range, which needs no
+    // test for each pixel.
     int const hb_start = horizontal_blank_first() * dots * horizontal_multiplier() / pixel_divisor();
     int const hb_end = hb_start + horizontal_blank_length() * dots * horizontal_multiplier() / pixel_divisor();
     for (int y = bounds.top; y <= bounds.bottom; ++y) {
-        // Probe vertical blank separately from horizontal blank at x=0.
+        // blanked(0, y) would also be true when only column 0 is in the
+        // horizontal blanking.
         unsigned const line = y / ((get_interlace_mode() ? 2 : 1) * vertical_divisor());
         unsigned const vt = crtc.vert_total + 2;
         if ((line + vt - vertical_blank_first() % vt) % vt < vertical_blank_length())
@@ -789,8 +774,6 @@ void OTI087::render(ss_video_buffer_t surface, ss_video_rect_t clip) {
     draw_cursor(surface, bounds);
 }
 
-// Render only packed rows whose VRAM or palette dependency changed.
-// Start-address latch changes split the frame into independently addressed spans.
 bool OTI087::render_packed_frame(ss_video_buffer_t surface) {
     unsigned const bytes = ramdac.bytes_per_pixel();
     bool const active_changes = !display_changes.empty() &&
@@ -799,14 +782,13 @@ bool OTI087::render_packed_frame(ss_video_buffer_t surface) {
         !(attribute.index & 0x20) || crtc.disp_enable_skew || (ext[0x4c] & 1) || surface.width != timing.width ||
         surface.height != timing.height || surface.width <= 0 || surface.height <= 0)
         return false;
-    // The row-reuse path assumes the active rectangle is outside blanking.
-    // Nonstandard blank windows use the same interval renderer as other modes.
+    // This path draws no blanking, so there must be none inside the picture.
     if (horizontal_blank_first() <= crtc.horz_disp_end || vertical_blank_first() <= crtc.vert_disp_end ||
         horizontal_blank_first() + horizontal_blank_length() > crtc.horz_total + 5u ||
         vertical_blank_first() + vertical_blank_length() > crtc.vert_total + 2u)
         return false;
-    // Row reuse needs ordered start-address changes beginning at line zero.
-    // Reject ambiguous spans so the general renderer handles them instead.
+    // This path needs the start addresses in the order of their lines, the
+    // first one at line zero.
     if (!starts.empty()) {
         if (starts.front().line != 0)
             return false;
@@ -818,8 +800,8 @@ bool OTI087::render_packed_frame(ss_video_buffer_t surface) {
     if (bytes == 1)
         for (unsigned i = 0; i < palette.size(); ++i)
             palette[i] = ramdac.pixel_select(i);
-    // Equal VRAM bytes are not enough: geometry, packing, sleep and palette
-    // can change their visible colors. Any such change invalidates every row.
+    // After a change of the size, the color format, the palette or the sleep
+    // state, a row with the same bytes looks different.
     bool const width_changed = packed_width != surface.width;
     bool const redraw = !packed_valid || width_changed || packed_height != surface.height ||
                         packed_command != ramdac.command_r() || packed_asleep != ramdac.asleep() ||
@@ -839,7 +821,8 @@ bool OTI087::render_packed_frame(ss_video_buffer_t surface) {
         crtc.line_compare, unsigned(get_interlace_mode()), vertical_divisor(),
         attribute.pel_shift | (unsigned(attribute.data[0x10] & 0x20) << 8) | (bytes << 16)};
     bool const address_changes = starts.size() > 1 && starts[1].line < surface.height;
-    // Width changes the populated-memory bound even when row addresses do not.
+    // A new width can put the end of a row outside the VRAM, also when the row
+    // addresses stay the same.
     if (!packed_addresses_valid || width_changed || address_changes || packed_address_state != address_state) {
         packed_addresses.resize(surface.height);
         packed_rows_in_memory = true;
@@ -860,19 +843,20 @@ bool OTI087::render_packed_frame(ss_video_buffer_t surface) {
             }
         }
         packed_address_state = address_state;
-        // A frame containing address changes cannot seed the constant cache.
+        // Addresses with a change of the start address in them are correct for
+        // this frame only.
         packed_addresses_valid = !address_changes;
     }
-    // Bound checks belong to address preparation, not the common pixel copy.
-    // The general path supplies fixed undriven bytes for an unpopulated row.
+    // Part of a row is outside the VRAM, which only the general renderer can
+    // draw.
     if (!packed_rows_in_memory)
         return false;
     for (int y = 0; y < surface.height; ++y) {
         packed_bytes(packed_row.data(), memory.data(), packed_addresses[y], row_bytes);
         uint8_t *previous = packed_source.data() + y * row_bytes;
         uint32_t *pixels = frame_pixels.data() + y * surface.width;
-        // Compare the displayed source bytes, after current address translation,
-        // so a page flip or stride change is detected without per-write dirty flags.
+        // Comparing the shown bytes also finds a page flip or a new pitch, and
+        // a VRAM write doesn't have to set a flag.
         if (redraw || std::memcmp(previous, packed_row.data(), row_bytes)) {
             std::memcpy(previous, packed_row.data(), row_bytes);
             packed_colors(pixels, packed_row.data(), surface.width, ramdac, palette.data());
@@ -889,13 +873,12 @@ bool OTI087::render_packed_frame(ss_video_buffer_t surface) {
     return true;
 }
 
-// Draw a full frame into surface, replaying retained display-address/pan
-// boundaries. Restore the live register values after rendering those spans;
-// presenting a frame must not change what the emulated CPU reads.
+// Drawing must not change what the Z180 reads from the chip, so each path puts
+// the chip's own registers back.
 void OTI087::render_frame(ss_video_buffer_t surface) {
-    // The usual page flip latches after the active picture. Keep the packed
-    // SIMD/row-reuse path for that complete picture under its previous state;
-    // only changes during active scanout need the row accumulator replay.
+    // A program usually changes the start address after the last displayed
+    // line. In that case the complete picture has the registers from before the
+    // change, and the fast path for packed modes can draw it.
     if (!display_changes.empty() && !get_interlace_mode() && surface.width == timing.width &&
         surface.height == timing.height && display_changes.front().position >= timing.height * timing.total_width) {
         auto live = display_registers();
@@ -931,7 +914,6 @@ void OTI087::render_frame(ss_video_buffer_t surface) {
     crtc.start_addr = address;
 }
 
-// Expose scanout geometry and palette to presentation without changing registers.
 ss_video_frame_t OTI087::display_state() const {
     ss_video_frame_t state{};
     state.mode = packed()        ? ss_video_mode_t::Packed
@@ -955,12 +937,12 @@ ss_video_frame_t OTI087::display_state() const {
     return state;
 }
 
-// Interpret CGA-compatible shift/address modes through the VGA palette path.
 template<bool Nine>
 void OTI087::draw_cga(ss_video_buffer_t &surface, const ss_video_rect_t &clip) {
     constexpr unsigned dots = Nine ? 9 : 8;
-    // IBM p2-84: even/odd bits from maps 0/1 become C0/C1; maps 2/3
-    // supply C2/C3. All four maps share the regular CRTC address mux.
+    // Planes 0 and 1 have the low two bits of the colors, and planes 2 and 3
+    // the high two: planes 0 and 2 for the first four pixels, planes 1 and 3
+    // for the next four (IBM p. 2-84).
     unsigned const count_shift = serializer_count_shift();
     unsigned const load_shift = serializer_load_shift();
     for (int y = clip.top; y <= clip.bottom; y++) {

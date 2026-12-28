@@ -238,7 +238,7 @@ static bool test_bram_roundtrip() {
     return true;
 }
 
-// Two models of one card do not fit in one machine.
+// Two models of one card don't fit in one machine.
 static bool test_card_models() {
     SystemConfig_t sc{};
     sc.platform_id = PLATFORM_APPLE_IIGS;
@@ -257,7 +257,7 @@ static bool test_card_models() {
     return true;
 }
 
-// The properties of a card stay in its [[cards]] entry.
+// A card's properties stay in its [[cards]] entry.
 static bool test_card_properties() {
     namespace fs = std::filesystem;
     const auto tmp = fs::temp_directory_path() / "gssquared_card_properties.gs2";

@@ -212,7 +212,6 @@ std::optional<device_id> parse_card_type(const std::string& value, std::string& 
         {"vidhd", DEVICE_ID_VIDHD},
         {"bazfast3", DEVICE_ID_PD_BLOCK3},
         {"second_sight", DEVICE_ID_SECOND_SIGHT},
-        // Select the Second Sight model that runs the physical card firmware.
         {"second_sight_z180", DEVICE_ID_SECOND_SIGHT_Z180},
         {"uthernet2", DEVICE_ID_UTHERNET2},
         {"super_serial", DEVICE_ID_SUPER_SERIAL},
@@ -559,7 +558,6 @@ const char* card_type_name(device_id id) {
         case DEVICE_ID_VIDHD: return "vidhd";
         case DEVICE_ID_PD_BLOCK3: return "bazfast3";
         case DEVICE_ID_SECOND_SIGHT: return "second_sight";
-        // Preserve the firmware-executing Second Sight choice when saving a machine.
         case DEVICE_ID_SECOND_SIGHT_Z180: return "second_sight_z180";
         case DEVICE_ID_UTHERNET2: return "uthernet2";
         case DEVICE_ID_SUPER_SERIAL: return "super_serial";
@@ -585,7 +583,6 @@ static const char* card_display_name(device_id id) {
         case DEVICE_ID_VIDHD: return "VIDHD";
         case DEVICE_ID_PD_BLOCK3: return "BazFast 3";
         case DEVICE_ID_SECOND_SIGHT: return "Second Sight";
-        // Distinguish the firmware-executing Second Sight in configuration messages.
         case DEVICE_ID_SECOND_SIGHT_Z180: return "Second Sight (with Z180)";
         case DEVICE_ID_UTHERNET2: return "Uthernet II";
         case DEVICE_ID_SUPER_SERIAL: return "Super Serial Card";

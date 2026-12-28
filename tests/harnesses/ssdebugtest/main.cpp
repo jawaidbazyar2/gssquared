@@ -1,12 +1,12 @@
 /*
- *   Check that the debugger shows the Second Sight and does not change it.
- *   Two cards run the original 1.4 firmware for one second. The second one has
- *   its panels opened and its memories read at each frame and after each Apple
- *   access. Each Z180 instruction, the GetStatus reply and the memories must
- *   be the same on both.
+ *   Checks that the debugger shows Second Sight and doesn't change it. Two
+ *   cards run the original firmware (1.4-BEEF) for one second. For one of them,
+ *   the debugger's panels are open, and its memories are read at each frame and
+ *   after each Apple access. Both cards must run the same instructions and have
+ *   the same memories and the same reply to the Apple.
  *
- *   GetStatus is the firmware's host command 0: write $C0B0, wait for $C0B8,
- *   then read $C0B2 (ROM_BEEF.asm).
+ *   This reply comes from the firmware's GetStatus command: write 0 to $C0B0,
+ *   wait for $C0B8, then read $C0B2 (ROM_BEEF.asm).
  */
 
 #include "debugger/Monitor.hpp"
@@ -20,7 +20,7 @@
 #include <memory>
 #include <tuple>
 
-// The debugger library refers to these globals of the application.
+// Variables of gs2.cpp that the debugger library needs.
 gs2_app_t gs2_app_values;
 uint64_t debug_level = 0;
 
@@ -69,7 +69,7 @@ static void check_commands(DebugMemory &memory) {
     monitor.execute("nowatch 2");
     assert(watches.size() == 0);
     assert(monitor.execute("dump \"ssram\" 02/0000").front().find("Error:") == 0);
-    // The firmware starts at 0 of the EPROM; the list continues where it stopped.
+    // A list without an address goes on after the last one.
     const auto first = monitor.execute("list \"z180\" 0000"), next = monitor.execute("list \"z180\"");
     assert(first.size() == 31 && next.size() == 31 && first[1].find("0000  ") == 0 && next[1] > first[30]);
     assert(monitor.execute("list \"ssram\" 0000").front().find("Error:") == 0);

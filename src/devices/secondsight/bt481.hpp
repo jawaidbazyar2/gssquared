@@ -3,70 +3,60 @@
  *   Copyright holders: Dirk Best.
  *   See secondsight-video.LICENSE for the BSD-3-Clause terms.
  *
- *   The Brooktree Bt481 is Second Sight's RAMDAC: palette RAM plus digital-
- *   to-analog color conversion. Oak supplies pixel bytes and register accesses.
- *   Indexed pixels select a palette entry; direct-color pixels carry red, green
- *   and blue bits themselves. RGB means red, green and blue; the model returns host colors.
- *   An overlay is a separate four-bit input that can replace the pixel color;
- *   Second Sight's normal rendering supplies zero on those inputs.
+ *   Brooktree Bt481, Second Sight's RAMDAC: it makes colors from the Oak's
+ *   pixels, with a palette or directly from pixels of 15 to 32 bits. Its four
+ *   overlay inputs, which can replace the color of a pixel, are zero on this
+ *   card.
  *
- *   OTI087 owns this chip. Palette entries and access counters belong to the
- *   chip; VideoColor values are copies.
  *   Sources: Brooktree Bt481A datasheet L481A_C pp. 6-8 (palette and pixel
- *   formats), 14-20 (masks and command registers). The corresponding public
- *   scan is https://imrad.com.ua/userdata/modules/productFiles/JgfPJxY2_BT481AKPJ110.pdf .
+ *   formats), 14-20 (masks and command registers):
+ *   https://imrad.com.ua/userdata/modules/productFiles/JgfPJxY2_BT481AKPJ110.pdf
  */
 
 #pragma once
 #include <cstdint>
 #include <array>
 
-// Value-type host color: eight bits each for alpha, red, green and blue.
-// Owned by the containing palette or caller; it has no chip state.
+// Opaque ARGB8888 host color.
 struct VideoColor {
     uint32_t value;
-    // Wrap an already packed ARGB word; default is opaque black.
     constexpr VideoColor(uint32_t value = 0xff000000) : value(value) {}
-    // Pack three eight-bit components with opaque alpha ($FF).
     constexpr VideoColor(uint8_t r, uint8_t g, uint8_t b)
         : value(0xff000000u | (uint32_t(r) << 16) | (uint32_t(g) << 8) | b) {}
-    // Extract the red component, 0-255.
     constexpr uint8_t r() const { return value >> 16; }
-    // Extract the green component, 0-255.
     constexpr uint8_t g() const { return value >> 8; }
-    // Extract the blue component, 0-255.
     constexpr uint8_t b() const { return value; }
-    // Return the packed word expected by the host pixel buffer.
     constexpr operator uint32_t() const { return value; }
 };
 
-// RAMDAC register/palette state shared by Video Graphics Array (VGA)
-// register I/O and pixel conversion.
 class Bt481 {
 public:
-    // Reset control/access state without erasing palette RAM.
+    // A reset doesn't change the palette's colors.
     void reset();
-    // Supply absolute emulated seconds for sleep/wake recovery.
+    // Set the current time in absolute emulated seconds, for the recovery from
+    // sleep.
     void advance(double seconds) { now = seconds; }
-    // Read register-select pins 0-3.
+    // Read or write a port of the chip. rs has the low two bits of the VGA
+    // port: 0 address for writes ($3C8), 1 color ($3C9), 2 pixel mask ($3C6), 3
+    // address for reads ($3C7). While Command A bit 2 is set, the same ports
+    // are for the overlay palette and Command A.
     uint8_t vga_r(uint32_t rs);
-    // Write data through register-select pins 0-3, including hidden command access.
     void vga_w(uint32_t rs, uint8_t data);
-    // Palette RAM changes at the blue component; mask/command writes can
-    // change output immediately. Address and staging writes need no raster work.
+    // True if a write to port rs can change the picture: a mask or command
+    // write, or the blue component, which stores the color.
     bool display_write(uint8_t rs) const {
         return (rs & 3) == 2 || ((rs & 3) == 1 && addr_rgb == 2);
     }
-    // Read Command A without changing the hidden-access counter.
+    // Command register A. This read doesn't count for the hidden access to it
+    // (vga_w()).
     uint8_t command_r() const { return cra; }
-    // Debugger copies of Command B and the masks (Brooktree L481A_C pp. 14-20).
-    // These bypass the indirect-address and hidden-command read sequences.
+    // Registers for the debugger (L481A_C pp. 14-20). These reads change
+    // nothing in the chip.
     uint8_t command_b() const { return crb; }
     uint8_t pixel_mask() const { return indirect_read(0); }
     bool eight_bit_palette() const { return eight_bit(); }
     uint8_t overlay_pixel_mask() const { return overlay_mask; }
-    // Decode an explicit indirect index without selecting it or consuming DAC
-    // data. Both the mask port and passive observers use this map (L481A_C p. 14).
+    // An indirect register by its index (L481A_C p. 14).
     uint8_t indirect_read(unsigned offset) const {
         switch (offset) {
             case READ_MASK_REGISTER: return read_mask;
@@ -76,78 +66,81 @@ public:
             default: return 0xff;
         }
     }
-    // Number of Oak input bytes consumed by each pixel in the selected format.
     unsigned bytes_per_pixel() const;
-    // Number of input clocks per output pixel for Oak timing conversion.
+    // Clocks per output pixel.
     unsigned pixels_per_clock_divisor() const;
-    // Input clocks from a pixel and its BLANK* at the inputs to its analog
-    // output (L481A_C Table 13, pipeline delay).
+    // Clocks from a pixel at the inputs to its color at the output (L481A_C
+    // Table 13, pipeline delay).
     unsigned pipeline_clocks() const;
-    // Resolve an indexed byte plus four overlay pins to a masked output color.
+    // Color of an 8-bit pixel. overlay has the four overlay inputs.
     VideoColor pixel_select(uint8_t index, uint8_t overlay = 0) const;
-    // Resolve the overlay palette index, honoring sleep and component precision.
     VideoColor overlay_select(uint8_t index) const;
-    // Decode the packed input word in Command A format; overlay can override it.
+    // Color of a pixel in the format that Command A selects.
     VideoColor direct_color(uint32_t pixel, uint8_t overlay = 0) const;
-    // True while power-down is selected or modelled wake recovery is pending.
+    // True if the outputs are black, during sleep and the recovery from it.
     bool asleep() const { return (pin_6_8 && (crb & 1)) || now < recovery_end; }
 
-    // Read the palette address counter, which may already point past a prefetched color.
+    // Address register. After a write of a read address it is already one
+    // higher, because the chip has loaded the color and moved on.
     uint8_t address_r();
-    // Select an indexed write address and restart at its red component.
+    // Set the address for writes. Its red component comes next.
     void address_w(uint8_t data);
-    // Read the staged red/green/blue component and advance to the next one.
+    // Read or write one component of the color, in the order red, green, blue.
+    // Writing blue stores the color and moves to the next address.
     uint8_t palette_r();
-    // Write one component; the blue write commits the color and advances the address.
     void palette_w(uint8_t data);
-    // Read pixel mask or the indirect register selected by Command A bit 0.
+    // Pixel mask, or while Command A bit 0 is set, the indirect register that
+    // address_w() selected. A new overlay mask takes effect at the next write
+    // of the pixel mask.
     uint8_t mask_r();
-    // Write the selected mask/control; pixel-mask writes commit pending overlay masks.
     void mask_w(uint8_t data);
-    // Select a read address, prefetch its color and advance the address counter.
+    // Set the address for reads: load its color and move to the next address.
     void address_read_w(uint8_t data);
-    // Read the shared palette/overlay address counter.
+    // Same functions for the overlay as above for the palette. Addresses 0 to
+    // 15 are the 16 overlay colors, 16 to 19 the four cursor colors. Palette
+    // and overlay share one address register. While cursor register bit 3
+    // selects the Bt482's cursor RAM, a read address loads no color.
     uint8_t overlay_address_r();
-    // Select an overlay write address and restart component sequencing.
     void overlay_address_w(uint8_t data);
-    // Read a staged overlay component and advance to the next one.
     uint8_t overlay_r();
-    // Write an overlay component; commit at blue and wrap addresses 0-15.
     void overlay_w(uint8_t data);
-    // Select an overlay read address and prefetch unless cursor-RAM mode is selected.
     void overlay_address_read_w(uint8_t data);
-    // Load Command A; format changes affect subsequent pixels and register decode.
+    // Write Command A. It applies from the next access and the next pixel on.
     void command_w(uint8_t data);
-    // Direct palette inspection by index; bypasses hardware read sequencing.
+    // Direct access to the palette, without the address register.
     VideoColor get_color(unsigned index) const { return palette.at(index); }
-    // Direct palette replacement by index; bypasses hardware component sequencing.
     void set_color(unsigned index, VideoColor color) { palette.at(index) = color; }
 
 private:
-    // Indirect indices (L481A_C pp. 14-20): 0 masks pixel index bits;
-    // 1 stages the four overlay mask bits; 2 is Command B; 3 stores cursor
-    // control retained for Bt482-compatible register access.
-    // Command A: bit 7 direct color, 6 16-bit vs 15-bit, 5 three-byte vs
-    // multiplexed input, 4 24/32-bit vs 15/16-bit, 2 extended register select,
-    // 1 RGB byte order, 0 indirect-register select. Bit 3 is retained here.
-    // Command B: bit 0 sleep, 1 eight-bit palette, 6 overlay in direct color;
-    // other bits are retained, including analog sync controls not rendered.
+    // Register bits that this model uses (L481A_C pp. 14-20). Other bits are
+    // only stored.
+    // - Command A: 7 direct color; 6 pixels of 16 bits, else 15; 5 input on one
+    //   clock edge, else on both; 4 pixels of 24 or 32 bits, else of 15 or 16;
+    //   2 ports for the overlay palette and Command A; 1 blue in the first
+    //   byte, else red (24 and 32 bits); 0 indirect registers at the pixel mask
+    //   port.
+    // - Indirect registers: 0 pixel mask; 1 overlay mask; 2 Command B; 3 cursor
+    //   register of the Bt482.
+    // - Command B: 6 overlay also over direct color; 1 color components of
+    //   eight bits, else six; 0 sleep.
     static constexpr int READ_MASK_REGISTER = 0, OVERLAY_MASK_REGISTER = 1;
     static constexpr int COMMAND_REGISTER_B = 2, CURSOR_REGISTER = 3;
     uint8_t cra = 0, crb = 0x1e;
-    // Staging buffer holds one RGB triplet; addr_rgb selects red=0, green=1, blue=2.
+    // Color that the color port reads or writes now. addr_rgb: 0 red, 1 green,
+    // 2 blue.
     uint8_t color[3] = {};
     uint8_t addr = 0, addr_rgb = 0, indirect_index = 0;
     uint8_t read_mask = 0xff, overlay_mask = 0x0f, overlay_mask_pending = 0x0f;
     uint8_t cursor = 0, hidden_reads = 0;
+    // 6*/8 input (pin 2), high on this card.
     bool pin_6_8 = true;
     double now = 0, recovery_end = 0;
-    // 256 pixel colors, 16 overlays and four compatible cursor colors.
+    // 256 pixel colors, 16 overlay colors and four cursor colors.
     std::array<VideoColor, 276> palette{};
-    // Eight-bit precision requires both the physical pin and Command B bit 1.
+    // Components of eight bits need both the pin and Command B bit 1 (L481A_C
+    // p. 11).
     bool eight_bit() const { return pin_6_8 && (crb & 2); }
-    // Prefetch RGB at addr from palette base 0 or overlay base 256; advance addr.
+    // base is 0 for the pixel palette, 256 for the overlay palette.
     void palette_read_load(unsigned base);
-    // Store Command B and begin modelled recovery when leaving power-down.
     void command_b_w(uint8_t data);
 };

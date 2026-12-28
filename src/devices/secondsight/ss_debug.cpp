@@ -1,10 +1,10 @@
 /*
- *   Second Sight panels and memory views for the debugger. A panel copies the
- *   chips' state. It never reads a port, because a port read has effects: it
- *   can clear an interrupt request or move a palette address.
+ *   Second Sight panels and memory views for the debugger. They read the state
+ *   of the chips directly, because reading a port would change the chips: it
+ *   can clear an interrupt or move on to the next palette color.
  *
- *   Register names follow Zilog UM0050 pp. 55-115 and 173-179, the Oak OTI-087
- *   databook pp. 29-46 and the Brooktree Bt481A data sheet L481A_C pp. 14-20.
+ *   Register names: Zilog UM0050 pp. 55-115 and 173-179, Oak OTI-087 databook
+ *   pp. 29-46, Brooktree Bt481A data sheet L481A_C pp. 14-20.
  */
 
 #include "ss_debug.hpp"
@@ -59,7 +59,8 @@ DebugFormatter *secondsight_debug_z180(SSCard &card) {
                 d.nmi_pending, d.after_ei, d.il, d.itc);
     df->addLine("TCR: %02X IOCR: %02X CSI/O: %d ASCI0: %d ASCI1: %d", d.tcr, d.iocr, d.serial_irq[0], d.serial_irq[1],
                 d.serial_irq[2]);
-    // PC can point into an instruction that the processor has started.
+    // If the processor stopped in the middle of an instruction, PC can point
+    // past the first byte, and the first line of the list is wrong.
     uint16_t pc = s.pc;
     for (const auto &line : list_z180(card, pc, 6)) df->addLine(line);
     return df;
@@ -82,7 +83,7 @@ DebugFormatter *secondsight_debug_oti087(SSCard &card) {
     return df;
 }
 
-// Eight colors on each line, as red, green and blue.
+// Eight colors per line, as red, green and blue.
 template <typename Color>
 static void add_colors(DebugFormatter *df, unsigned count, Color color) {
     for (unsigned base = 0; base < count; base += 8) {
@@ -118,7 +119,7 @@ void secondsight_debug_memory(std::function<SSCard &()> card, DebugMemory &memor
         const auto &video = std::as_const(card().video());
         for (uint32_t i = 0; i < count; ++i) out[i] = video.mem_linear_r(start + i);
     }});
-    // The addresses of the Z180's program, as its MMU maps them now.
+    // Program addresses of the Z180, as its MMU maps them now.
     memory.add({"z180", 0x10000, [card](uint32_t start, uint32_t count, uint8_t *out) {
         SSCard &now = card();
         for (uint32_t i = 0; i < count; ++i) out[i] = peek_z180(now, uint16_t(start + i));

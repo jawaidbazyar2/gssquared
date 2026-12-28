@@ -3,26 +3,21 @@
  *   Copyright holders: Nathan Woods, Peter Trauner, Angelo Salese.
  *   See secondsight-video.LICENSE for the BSD-3-Clause terms.
  *
- *   The Oak OTI-087X is Second Sight's VGA (Video Graphics Array) controller.
- *   It owns one MiB of video RAM (VRAM), decodes Z180 memory/I/O accesses and
- *   produces a raster: pixels scanned left to right, then top to bottom.
- *   The CRTC (cathode-ray-tube controller) counts pixels/lines and generates
- *   blanking intervals, when the monitor must not display video. The RAMDAC
- *   is the Brooktree Bt481 palette memory and digital-to-analog converter;
- *   the model returns RGB (red, green, blue) colors rather than voltages.
+ *   Oak OTI-087X, Second Sight's VGA controller, with 1 MiB of video RAM
+ *   (VRAM). This model does the Z180's memory and I/O accesses and draws the
+ *   picture. Its CRTC counts the characters and lines of the raster. Colors
+ *   come from the Bt481 RAMDAC (bt481.hpp).
  *
- *   SSCard owns OTI087: it changes registers and advances time.
- *   A latch retains a value for later use; register writes can prepare a new
- *   screen address before the display latches it. An event is a scheduled
- *   change such as the start of vertical blanking. Time is in emulated seconds;
- *   an attosecond is 10^-18 seconds, used to round clock periods consistently.
+ *   SSCard calls advance() before each access of the Z180. Times are in
+ *   emulated seconds. Each period is a whole number of attoseconds (10^-18
+ *   seconds), so that all video times round in the same way.
  *
  *   Sources: Oak OTI-087 February 1993 databook pp. 29-46 and OTI-087X addendum
- *   (https://bitsavers.org/components/oakTechnology/OTI-087_Feb1993.pdf);
- *   IBM VGA/XGA Technical Reference May 1992, VGA registers; Brooktree Bt481A
- *   L481A_C pp. 6-8, 14-20 for palette and color formats.
- *   Wide-latch analysis: https://github.com/Webifi/second-sight-reference,
- *   docs/15-oak-drawing.md and docs/reference/oti087-registers.md.
+ *   (https://bitsavers.org/components/oakTechnology/OTI-087_Feb1993.pdf); IBM
+ *   VGA/XGA Technical Reference May 1992, VGA registers; Brooktree Bt481A
+ *   L481A_C pp. 6-8, 14-20 for palette and color formats. Wide-latch analysis:
+ *   https://github.com/Webifi/second-sight-reference, docs/15-oak-drawing.md
+ *   and docs/reference/oti087-registers.md.
  */
 
 #pragma once
@@ -35,34 +30,25 @@
 #include "bt481.hpp"
 #include "ss_eeprom.hpp"
 
-// Pixel rectangle passed by value. Inclusive edges
-// match the CRTC last-pixel/last-line convention; inverted bounds are empty.
+// Edges are inclusive, as in the CRTC registers: right < left or bottom < top
+// is an empty rectangle.
 struct ss_video_rect_t {
     int left, right, top, bottom;
-    // Number of included columns; use empty() before treating it as a size.
     int width() const { return right - left + 1; }
-    // Number of included rows; use empty() before treating it as a size.
     int height() const { return bottom - top + 1; }
-    // True when either pair of inclusive edges is inverted.
     bool empty() const { return right < left || bottom < top; }
-    // Whether screen pixel (x,y) lies inside these inclusive edges.
     bool contains(int x, int y) const { return x >= left && x <= right && y >= top && y <= bottom; }
-    // Return the overlap with b; an inverted result represents no overlap.
     ss_video_rect_t intersect(ss_video_rect_t b) const {
         return {std::max(left, b.left), std::min(right, b.right), std::max(top, b.top), std::min(bottom, b.bottom)};
     }
 };
 
-// Borrowed host surface; pitch counts
-// uint32_t pixels between rows, not bytes. The caller owns the allocation.
 struct ss_video_buffer_t {
     uint32_t *pixels;
     int width, height, pitch; // pitch in uint32_t pixels
-    // Full drawable rectangle of this borrowed buffer.
     ss_video_rect_t bounds() const { return {0, width - 1, 0, height - 1}; }
-    // Borrow the pixel at row y, column x; callers clip coordinates first.
+    // Callers clip x and y.
     uint32_t &pixel(int y, int x) { return pixels[y * pitch + x]; }
-    // Paint area in opaque host color, clipping it to this buffer.
     void fill(uint32_t color, ss_video_rect_t area) {
         area = area.intersect(bounds());
         if (area.empty())
@@ -72,179 +58,166 @@ struct ss_video_buffer_t {
     }
 };
 
-// Geometry/timing owned by OTI087 and borrowed by presentation.
-// Totals include blanking; periods use integer attosecond rounding.
+// Raster of a mode. Totals include the blanking and, in an interlaced mode,
+// both fields.
 struct ss_video_timing_t {
     int width = 640, height = 480, total_width = 800, total_height = 525;
     uint32_t pixel_clock = 25175000;
     unsigned pixel_divisor = 1;
-    // CRTC (cathode-ray tube controller) character count of a line before
-    // conversion to integer texture pixels, so that three-byte RAMDAC pixels do
-    // not round the monitor's horizontal geometry.
+    // How many characters the CRTC counts in a line. If a pixel takes three
+    // clocks, total_width is a rounded number; this one is exact.
     unsigned line_characters = 100;
-    // The clock inputs of the accepted raster, not of partially programmed
-    // registers. Vertical counts above always include both fields.
+    // Clock of this raster. While the firmware programs the next mode, the
+    // clock registers can already have its value.
     uint32_t oscillator_clock = 25175000;
     bool interlaced = false, board_half_clock = false;
-    // Round the pixel period to whole attoseconds before multiplying by the
-    // raster totals, consistently with the other video timing calculations.
+    // A pixel's period in attoseconds is rounded first and multiplied then, as
+    // for all video times.
     uint64_t frame_units() const {
         uint64_t ticks = uint64_t(total_width) * total_height * pixel_divisor;
         return (1000000000000000000ULL / pixel_clock) * ticks;
     }
-    // Duration of one complete raster in seconds, including blanking.
     double frame_period() const { return double(frame_units()) * 1e-18; }
-    // Duration of one complete raster row in seconds.
     double line_period() const { return double(frame_units() / total_height) * 1e-18; }
-    // Duration of one output pixel position in seconds.
     double pixel_period() const { return double(frame_units() / (total_height * total_width)) * 1e-18; }
-    // Active video rectangle; raster totals also include blank positions.
     ss_video_rect_t visible() const { return {0, width - 1, 0, height - 1}; }
 };
 
 enum class ss_video_mode_t { Text, Planar, VGA256, Packed, CGA };
-// Caller-owned copy of mode, geometry and palette; safe to retain
-// because it contains no pointers into the card.
+// Mode that the chip displays, for the debugger.
 struct ss_video_frame_t {
     ss_video_mode_t mode;
     int width, height;
-    unsigned pitch, start, depth; // packed: byte units; legacy: VGA offset/address units
+    // depth is in bits per pixel. pitch and start are in bytes in a packed
+    // mode, else in the address units of the VGA mode.
+    unsigned pitch, start, depth;
     uint8_t palette[256][3];
 };
 
-// Owns VGA registers, one MiB of VRAM, the Bt481 and the serial EEPROM;
-// the board supplies absolute time before accessing these devices.
 class OTI087 {
 public:
     static constexpr uint32_t VRAM_SIZE = 0x100000;
-    // Allocate one MiB of VRAM and initialize deterministic power-up state.
     OTI087();
-    // Reset registers and pending chip events; retain VRAM and EEPROM contents.
+    // Reset of the chip. VRAM and EEPROM keep their contents.
     void reset();
-    // Absolute emulated seconds; call before bus accesses and at host frame end.
+    // Run the chip up to this time, in absolute emulated seconds.
     void advance(double seconds);
-    // Absolute emulated seconds last supplied by the board.
     double time() const { return now; }
-    // Earliest pending chip transition in absolute seconds; infinity means none.
+    // Time of the chip's next event in absolute seconds, or infinity.
     double next_event() const;
-    // Current horizontal output-pixel position, including blanking.
+    // Current position of the beam, in output pixels and raster lines. It
+    // counts from the first displayed pixel and line, through the blanking and,
+    // in an interlaced mode, through both fields.
     int hpos() const;
-    // Current raster row, including blanking and both interlaced fields.
     int vpos() const;
-    // Count of frames completed, used by cursor and text blink logic.
     uint64_t frame_number() const { return frames; }
-    // Positive seconds until the next occurrence of output position (x,y).
+    // Seconds until the beam comes to (x,y) again, always more than zero.
     double time_until_pos(int y, int x = 0) const;
-    // Borrow geometry/timing.
     const ss_video_timing_t &display_timing() const { return timing; }
     unsigned odd_field_sync_phase() const;
-    // Copy active mode, addressing units and resolved palette for inspection.
     ss_video_frame_t display_state() const;
 
-    // Read the 16-bit port with its side effects on the register state.
+    // Z180 accesses, with all their effects on the chip. A memory address is
+    // the one after the board's latches (SSCard::oak_address()). If the chip
+    // doesn't answer at the address, a read returns $FF and a write does
+    // nothing.
     uint8_t io_r(uint32_t port);
-    // Whether this enabled chip drives the specified port read.
+    // True if the chip answers a read of this port or address.
     bool io_read_selected(uint16_t port) const;
-    // Whether this board-supplied physical byte address selects video memory.
     bool memory_read_selected(uint32_t address) const {
         uint32_t offset;
         return decode_memory(address, false, offset);
     }
-    // Write data to an indexed VGA/Oak port, applying its register side effects.
     void io_w(uint32_t port, uint8_t data);
-    // Decoded memory read with latch effects; unselected addresses return $FF.
     uint8_t memory_r(uint32_t address);
-    // Decoded memory write with plane/mask effects; unselected addresses do nothing.
     void memory_w(uint32_t address, uint8_t data);
-    // The byte that memory_r returns, for the debugger: the latches keep their values.
+    // Byte that memory_r() would return, for the debugger, without a change of
+    // the chip's latches.
     uint8_t peek_memory(uint32_t address);
-    // Raw display-byte inspection, bypassing CPU aperture and latch effects.
+    // Byte at an address in display order, for the debugger. Banks and latches
+    // have no part in this.
     uint8_t mem_linear_r(uint32_t address) const { return linear_byte(address); }
-    // Raw display-byte store, bypassing CPU aperture and latch effects.
     void mem_linear_w(uint32_t address, uint8_t data) { linear_byte_w(address, data); }
 
-    // Apply the board output-clock divider and recompute raster timing.
+    // For an AppleColor RGB, the U12 RGB timing logic halves the clock (board
+    // ports $A8 and $A9).
     void output_divider_w(int state) {
         output_divider = bool(state);
         recompute_params();
     }
-    // Cable sense: nonzero=AppleColor RGB, zero=VGA; read by mode-setting firmware.
+    // Monitor cable that the firmware senses. applecolor: an AppleColor RGB,
+    // else a VGA monitor.
     void monitor_type_w(int applecolor) { vga_cable = !applecolor; }
-    // Selected pixel oscillator frequency in Hz (Oak OTI-068 frequency table p. 7).
+    // Frequency of the selected clock in Hz (Oak OTI-068 frequency table p. 7).
     uint32_t vclk_hz() const;
-    // Read the write cache enable, extended $22 bit 3 (databook p. 42).
+    // True if the write cache is on, which makes VRAM writes shorter (extended
+    // $22 bit 3, databook p. 42).
     bool write_cache_enabled() const { return ext[0x22] & 8; }
-    // Whether the enabled vertical interrupt latch requests service.
+    // True if the chip requests an interrupt at the end of the picture (CINT).
     bool cint_r() const { return crtc.irq_latch && !crtc.irq_disable; }
-    // Electrical vertical-sync output after Oak polarity/test controls.
+    // Levels of the sync pins.
     int vsync_r();
-    // Horizontal sync, including CRTC skew and Miscellaneous Output polarity.
     int hsync_r() const;
-    // Polarities of the sync pulses at the pins; see vsync_r for the toggle in
-    // extended $03 bit 5.
+    // True if a sync pulse is low at its pin. vsync_r() explains extended $03
+    // bit 5.
     bool hsync_negative() const { return miscellaneous_output & 0x40; }
     bool vsync_negative() const { return ((miscellaneous_output >> 7) ^ (ext[3] >> 5)) & 1; }
-    // Characters or lines of a CRTC retrace pulse. It starts where the counter
-    // equals start and ends where the low bits (mask) of the counter equal
-    // end; the counter wraps at total first (IBM VGA/XGA TRM pp. 2-60, 2-71).
-    // 0 when the counter never matches end, so the pulse never ends.
+    // Length of a CRTC retrace pulse in characters or lines, or 0 for a pulse
+    // that never ends. A pulse starts when the counter is at start. It ends
+    // when the counter's low bits (mask) are equal to end; the counter goes
+    // back to zero at total (IBM VGA/XGA TRM pp. 2-60, 2-71).
     static int retrace_length(int start, int end, int mask, int total) {
         for (int n = 1; n < total; ++n)
             if ((((start + n) % total) & mask) == end) return n;
         return 0;
     }
-    // Borrow the board's retained SD7:0 byte; the owner outlives this chip.
-    // Scan-test convention: second-sight-reference
-    // docs/reference/oti087-registers.md, extended register $03.
+    // Byte on the card's data bus, which the scan test shows
+    // (draw_scan_test()).
     void bind_system_data(const uint8_t &data) { system_data = &data; }
-    // Electrical output is CINTn; true here means asserted (low at the pin).
+    // Called with the current state of the interrupt request.
     std::function<void(bool)> cint_callback;
-    // Borrow the palette/converter owned by this chip.
     Bt481 &dac() { return ramdac; }
     const Bt481 &dac() const { return ramdac; }
-    // Resolve the eight-bit overscan (border) palette index through the Bt481.
+    // Overscan (border) color.
     VideoColor border_color() const { return ramdac.pixel_select(attribute.data[0x11]); }
-    // Borrow persistent configuration memory for load/save.
     SerialEEPROM93C46 &serial_eeprom() { return eeprom; }
 
-    // Native ARGB output. Rendering is deferred to frame end. A start-address
-    // latch change records a row boundary, never a timer for every scanline.
-    // Draw the clipped region into borrowed pixels; do not advance chip time.
+    // Draw the part clip of the picture from the current registers and VRAM.
     void render(ss_video_buffer_t surface, ss_video_rect_t clip);
-    // Draw all rows with the display-address changes recorded for this frame.
+    // Draw the picture of this frame. If registers or the start address changed
+    // during the frame, each part of the picture gets the values that it had.
     void render_frame(ss_video_buffer_t surface);
-    // The completed picture of the present raster, timing.width x timing.height
-    // opaque pixels: the rows that changed since frame_taken(), bottom < top for
-    // none, and the border color before each write of this frame if it varies.
-    // The pointers stay good until the next call.
+    // Picture of this frame, timing.width x timing.height opaque pixels, for
+    // the monitor. top and bottom are the first and last row that changed since
+    // frame_taken(); bottom < top means none. border_changes has the border
+    // colors of the frame, or is null if there was only one. All pointers are
+    // good until the next call.
     struct frame_t {
         const uint32_t *pixels;
         int top, bottom;
         const std::vector<CardMonitorRaster::BorderChange> *border_changes;
     };
     frame_t completed_frame();
-    // The monitor has the changed rows. Without this they stay pending.
+    // Call this when the monitor has the changed rows. Until then,
+    // completed_frame() gives them again.
     void frame_taken() { present_top = 0; present_bottom = -1; }
-    // Read-only interlace flag for host field presentation (Oak $14 bit 7).
     bool display_interlaced() const { return get_interlace_mode(); }
 
 private:
     uint8_t miscellaneous_output;
     uint8_t feature_control;
 
-    // Sequencer registers: plane-write enables, font banks and pixel-clock division.
     struct sequencer_t {
         uint8_t index;
         uint8_t data[0x100];
         uint8_t map_mask;
         uint32_t address_mask;
-        // Font-bank selectors used by text attribute bit 3.
+        // Font for characters with attribute bit 3 set (A) and clear (B).
         struct {
             uint8_t A, B;
         } char_sel;
     } sequencer;
 
-    // CRTC counters and display-address latches, including split-screen and IRQ state.
     struct crtc_t {
         uint8_t index;
         uint8_t data[0x100];
@@ -293,7 +266,6 @@ private:
         uint8_t irq_latch;
     } crtc;
 
-    // Graphics controller: read latches and CPU write/compare/mask settings.
     struct graphics_t {
         uint8_t index;
         uint8_t latch[4];
@@ -316,7 +288,7 @@ private:
         bool plain_write;
     } gc;
 
-    // Attribute controller: 16-color lookup, blink, pixel panning and index/data phase.
+    // state: whether the next write to port $3C0 is an index (0) or data (1).
     struct attribute_t {
         uint8_t index, data[0x15];
         int state;
@@ -324,7 +296,8 @@ private:
     } attribute;
 
     std::vector<uint8_t> memory;
-    // Aperture decode depends on register writes, not on each CPU byte.
+    // Where the VRAM is in the address space, and its bank. Only register
+    // writes change this.
     uint32_t memory_base = 0, memory_size = 0, bank_window = 0;
     uint32_t memory_bank[2] = {};
     uint8_t ext[0x80] = {}, latch[8] = {};
@@ -337,21 +310,21 @@ private:
     Bt481 ramdac;
     SerialEEPROM93C46 eeprom;
     ss_video_timing_t timing;
-    // The periods of timing, for the beam position. Each takes two 64-bit divisions.
+    // Kept, because their calculation needs two 64-bit divisions each.
     double line_time = timing.line_period(), pixel_time = timing.pixel_period();
     double now = 0, blank_origin = 0, next_frame = 0, next_blank = 0, next_line_zero = 0, next_latch = 0;
     double next_interrupt = 0, next_raster = 0;
     uint64_t frames = 0;
-    // Display address from a latch edge at this raster line. Owned by
-    // OTI087; execution records it, rendering consumes it.
+    // From raster line line on, the picture starts at this address.
     struct start_change_t {
         int line;
         uint32_t address;
     };
     std::vector<start_change_t> starts;
-    // Display controls saved before a visible register write. OTI087 owns the
-    // copies; execution records them and rendering replays them. Video memory
-    // and clock deadlines are not copied.
+    // Display registers from before a write that changed the picture during the
+    // frame. At the end of the frame each part of the picture is drawn with its
+    // own registers. There is no such copy of the VRAM, so the picture shows
+    // what the VRAM has at the end.
     struct display_registers_t {
         sequencer_t sequencer;
         crtc_t crtc;
@@ -361,82 +334,85 @@ private:
         Bt481 dac;
         uint8_t setup, enable, test_data;
     };
-    // End of a span drawn with the saved controls. Position counts output
-    // pixels in beam order, including blanking and both interlaced fields.
+    // position: end of the part of the frame with these registers, in output
+    // pixels in the order of the beam, with the blanking and both fields.
     struct display_change_t {
         int position;
         display_registers_t registers;
     };
     std::vector<display_change_t> display_changes;
-    // Derived colors live across the rows of one register span. Raster replay
-    // invalidates them at a state boundary, not for each line or pixel.
+    // Colors for the part that is drawn now.
     std::array<uint32_t, 256> render_dac_colors{};
     std::array<uint32_t, 16> render_attribute_colors{};
     bool render_colors_valid = false;
-    // Address generator at the start of a displayed row. The renderer owns
-    // this temporary value. Address is in CRTC counter units, scan is the
-    // glyph/plane row, repeat counts duplicate scans, and split marks the
-    // region below line compare, where the address counter restarts at zero.
-    // Pan is attribute $13 at the start of the line: IBM p2-95 gives it no
-    // retrace latch, so a write shows from the next line.
+    // Where the picture gets the bytes of a displayed row. address is the
+    // CRTC's address count, scan the row in the character, and repeat how many
+    // times the line has been shown before. Below the line compare value
+    // (split), the address starts again at zero. pan is attribute register $13
+    // from the start of the row: it has no retrace latch, so a write shows from
+    // the next row (IBM VGA/XGA TRM p. 2-95).
     struct scan_row_t {
         uint32_t address;
         unsigned scan, repeat;
         bool split;
         uint8_t pan;
     };
-    // Borrowed only during render_changes; null lets each row derive its address.
+    // Row for the draw functions while render_changes() runs. If it is null,
+    // they calculate the row from its number.
     const scan_row_t *render_row = nullptr;
-    // Copy display controls, including the DAC palette and sampled test byte.
     display_registers_t display_registers() const;
-    // Install replay controls without changing time; invalidate derived colors.
     void display_registers(const display_registers_t &state);
-    // Save the pre-write controls through the current beam position.
+    // Call this before a write that changes the picture: it keeps the current
+    // registers for the part that the beam has drawn.
     void record_display_change();
-    // Draw saved spans into the caller's surface, then restore live controls.
+    // Draw each part of the picture with its own registers.
     void render_changes(ss_video_buffer_t surface);
-    // Return address state for texture row y, weaving fields when interlaced.
+    // State for row y of the picture. In an interlaced mode, even rows are from
+    // one field and odd rows from the other.
     scan_row_t scan_row(unsigned y) const;
-    // Advance past field_line within one field, applying row repeats and split.
+    // Go from line field_line of a field to its next line: count the repeats,
+    // the rows of the character and the split.
     void next_scan_row(scan_row_t &row, unsigned field_line) const;
-    // Map a CRTC counter and glyph row to a byte address within a VGA plane.
+    // Address in a plane for a value of the CRTC's address count and a row in
+    // the character.
     uint32_t display_address(uint32_t counter, unsigned row_scan) const;
-    // Fetch byte for character-clock position; shifts encode counter division
-    // and bytes loaded together as powers of two. See IBM pp. 2-49/50, 2-75.
+    // Address in a plane for a character of the row. Shifts are powers of two:
+    // how many characters pass for each address count, and how many bytes are
+    // loaded together (IBM VGA/XGA TRM pp. 2-49, 2-50, 2-75).
     uint32_t serializer_address(const scan_row_t &row, unsigned character, unsigned count_shift,
                                 unsigned load_shift) const;
-    // Return log2 of the modeled group loaded for serial pixel output.
     unsigned serializer_load_shift() const;
-    // Return log2 of the character clocks for each count of the memory address.
     unsigned serializer_count_shift() const { return crtc.div4 ? 2 : crtc.div2 ? 1 : 0; }
-    // Cache DAC and attribute colors once per register span.
     void prepare_render_colors();
-    // Return leftward pixel displacement; split permits the line-compare reset.
+    // How many pixels the row moves to the left. A program can switch this off
+    // below the split.
     unsigned horizontal_pan(const scan_row_t &row) const;
-    // Scan-line division doubles counter durations; total includes two encoded
-    // trailing lines (IBM CRTC vertical-total and mode-control registers).
+    // A CRTC can count each line two times (mode control bit 2, sldiv). Its
+    // vertical total register has the total minus two (IBM VGA/XGA TRM, CRTC
+    // vertical total and mode control registers).
     unsigned vertical_divisor() const { return crtc.sldiv ? 2 : 1; }
     unsigned field_total() const { return (crtc.vert_total + 2) * vertical_divisor(); }
-    // Sequencer 1 bit 0 selects eight or nine dots per character, including
-    // graphics. IBM p. 2-50 recommends eight dots in graphics; a nine-dot
-    // mode can display 360 pixels with a shorter total at a similar line rate,
-    // as in Sequential Systems' SECOND/MISC/XXX disk mode file.
+    // Dots of a character, eight or nine (sequencer register 1 bit 0). IBM
+    // recommends eight in graphics (p. 2-50). But with nine, a graphics mode
+    // can show 360 pixels in a shorter line, as in Sequential Systems'
+    // SECOND/MISC/XXX disk mode file.
     unsigned char_dots() const { return (sequencer.data[1] & 1) ? 8 : 9; }
-    // Interlaced texture rows are woven, but the beam visits a complete
-    // even field followed by a complete odd field, including both blanks.
+    // Raster line after the end of the picture. In an interlaced mode, the beam
+    // does the complete even field first, with its blanking, and then the odd
+    // one, so this is the end of the odd field's picture.
     unsigned active_end_line() const {
         return timing.interlaced ? (timing.total_height + timing.height) / 2 : timing.height;
     }
     void vertical_interrupt();
-    // Raster deadlines change only at a raster edge or a timing-register
-    // write. CPU accesses need only their cached minimum, plus the EEPROM.
+    // Set the time of the next raster event. An access then has to compare only
+    // this time and the EEPROM's.
     void update_raster_deadline();
     std::vector<uint32_t> frame_pixels;
-    // Derived display data only. Compare source bytes and DAC output before
-    // reusing a row; register writes and debug captures need no dirty hooks.
+    // Last picture of a packed mode and the bytes that it came from. A row is
+    // drawn again only if its bytes or the colors are different.
     std::vector<uint8_t> packed_source, packed_row;
-    // Constant-register frames reuse row addresses. Keep every dependency so
-    // pitch, split, preset and interlace changes invalidate this derived data.
+    // Address of each row. They are good while the registers in
+    // packed_address_state (pitch, split, preset row, interlace) stay the same.
     std::vector<uint32_t> packed_addresses;
     std::array<uint32_t, 10> packed_address_state{};
     bool packed_addresses_valid = false;
@@ -448,37 +424,39 @@ private:
     int present_top = 0, present_bottom = -1;
     std::vector<CardMonitorRaster::BorderChange> border_changes;
 
-    // Return whether Oak setup/enable bits permit VGA register and memory access (databook pp. 29-30).
+    // True if the chip is enabled and answers at its ports and its memory
+    // (databook pp. 29-30).
     bool enabled() const;
-    // Decode programmed counters/clocks into raster geometry and event times
-    // (Oak pp. 39-40; IBM VGA/XGA Technical Reference, CRTC registers).
+    // Calculate the raster and the times of its events from the registers (Oak
+    // pp. 39-40; IBM VGA/XGA TRM, CRTC registers).
     void recompute_params();
-    // Schedule the edge where the programmed start address becomes active (Oak pp. 39-40).
+    // Set the time at which the chip takes a new start address (Oak pp. 39-40).
     void schedule_display_latch();
-    // Copy the programmed start address into the active value and record the affected raster row.
     void display_latch();
-    // Drive serial EEPROM data/select/clock from extended $18 and report the pin levels (Oak p. 41).
+    // Drive the EEPROM's pins from extended $18 or $06 (Oak p. 41).
     void eeprom_update();
-    // Return oscillator-select bits after board wiring and extended-register decoding (Oak pp. 40-41).
+    // Levels of the clock select pins CSEL3-0 (Oak pp. 40-41).
     uint8_t csel_pins() const;
-    // Return how many output pixel positions each CRTC character count spans.
+    // Output pixels for each dot of a character, before pixel_divisor().
     unsigned horizontal_multiplier() const;
-    // Return the selected clock-to-output-pixel divisor, including board clock division.
+    // Clocks per output pixel.
     unsigned pixel_divisor() const;
-    // Form the active screen address from VGA low bits and Oak extension bits (Oak pp. 39-40).
+    // Start address from the VGA registers and the Oak's higher bits (Oak pp.
+    // 39-40).
     uint32_t latch_start_addr();
-    // Oak $14 bit 7 selects alternate even/odd-line fields (databook pp. 39-40).
+    // Extended $14 bit 7: a frame has two fields, with the even and the odd
+    // lines (databook pp. 39-40).
     bool get_interlace_mode() const { return ext[0x14] & 0x80; }
-    // Return whether the raster is inside the programmed vertical-sync interval, including wrap.
+    // True if the beam is in the vertical retrace pulse, which can continue
+    // past the end of the frame.
     bool vertical_retrace();
-    // Miscellaneous Output bit 0 chooses monochrome $3B0 or color $3D0 ports.
+    // Base of the CRTC ports: $3Bx for monochrome or $3Dx for color
+    // (Miscellaneous Output bit 0).
     uint16_t get_crtc_port() const { return miscellaneous_output & 1 ? 0x3d0 : 0x3b0; }
-    // Read the Oak register selected by index, with the EEPROM pins as they are
-    // now and the wide-latch byte-index increment (Oak pp. 31-46).
+    // Read or write the extended register that index selects (pp. 31-46).
+    // Reading $36 also moves to the next byte of the latch.
     uint8_t extended_r();
-    // Write data to the selected Oak register with its mask and side effects (Oak pp. 31-46).
     void extended_w(uint8_t data);
-    // Forward a VGA DAC write and invalidate cached colors used by scanout.
     void dac_w(uint8_t rs, uint8_t data) {
         if (ramdac.display_write(rs))
             record_display_change();
@@ -487,46 +465,41 @@ private:
         if (command != ramdac.command_r())
             recompute_params();
     }
-    // Apply data to the selected CRTC counter/control field and retain register protection rules.
     void crtc_write(uint8_t data);
-    // Apply data to the selected graphics plane, latch, compare or mask field.
     void gc_write(uint8_t data);
-    // Use the index/data toggle to interpret data; status reads reset that toggle (IBM VGA attribute registers).
     void attribute_write(uint8_t data);
-    // Store data in the selected sequencer register and decode plane/font selections.
     void sequencer_write(uint8_t data);
-    // Return the programmed row stride in the addressing units of the selected mode.
+    // Pitch of the rows, in the address units of the mode.
     uint16_t offset() const;
-    // Return the byte produced for plane 0-3 by the selected VGA write mode,
-    // using CPU data, retained read latch and write masks (IBM VGA graphics registers).
+    // Byte that a VGA write stores in a plane: from the write mode, the plane's
+    // read latch and the masks (IBM VGA graphics registers).
     uint8_t vga_latch_write(int plane, uint8_t data);
-    // Rotate CPU write data by graphics-controller count, wrapping the byte.
     uint8_t rotate_right(uint8_t value) const { return (value >> gc.rotate_count) | (value << (8 - gc.rotate_count)); }
-    // Oak $21 bits 3:2 = 01 selects packed pixels (databook p. 42).
+    // Oak $21 bits 3:2 = 01 selects a packed mode (databook p. 42).
     bool packed() const { return (ext[0x21] & 12) == 4; }
     bool scan_test() const { return (ext[3] & 0x87) == 0x85; }
-    // Test whether address selects the configured aperture. On true, write
-    // the translated offset; write selects read versus write bank (Oak pp. 42-46).
+    // True if the chip's memory window has this address. offset is then the
+    // address in the VRAM, from the read bank or the write bank (Oak pp.
+    // 42-46).
     bool decode_memory(uint32_t address, bool write, uint32_t &offset) const;
     void update_memory_mapping();
-    // Convert a linear display address to the four-plane backing-store layout.
+    // Place in memory for an address in display order.
     uint32_t storage_address(uint32_t address) const;
-    // Return a raw linear display byte after storage-address translation; no CPU latch effects.
     uint8_t linear_byte(uint32_t address) const;
-    // Store data at a raw linear display address after storage translation.
     void linear_byte_w(uint32_t address, uint8_t data);
-    // Translate chain-four addressing: the low two address bits choose a VGA plane.
+    // With chain-4 on, the low two address bits select the plane.
     uint32_t chain4_address(uint32_t address) const;
-    // Read address into all plane latches, then return the selected plane or
-    // color-compare result (IBM VGA graphics-controller read modes).
+    // Read in a VGA mode. It loads all four latches; read mode 1 returns the
+    // result of the color compare (IBM VGA graphics controller read modes).
     uint8_t planar_r(uint32_t address);
-    // Apply a CPU byte write at address using map mask, write mode and retained latches.
     void planar_w(uint32_t address, uint8_t data);
-    // Apply the Oak packed-pixel write/expansion mode at address using byte data (Oak pp. 42-46).
+    // Write in a packed mode, with the Oak's latch, pixel mask and color
+    // expansion (Oak pp. 42-46).
     void packed_w(uint32_t address, uint8_t data);
-    // Apply IBM VGA write equations to the selected saved latch byte. Oak
-    // wide-latch use is inferred (second-sight-reference
-    // docs/15-oak-drawing.md, "The latch: copying 4 pixels per access").
+    // What a VGA write makes of one byte: data is the Z180's byte and saved the
+    // byte in the latch. For the Oak's wide latch the same rules are used,
+    // which no document states (second-sight-reference docs/15-oak-drawing.md,
+    // "The latch: copying 4 pixels per access").
     uint8_t vga_write_byte(unsigned plane, uint8_t data, uint8_t saved) const {
         auto bit = [](unsigned value, unsigned n) { return (value >> n) & 1; };
         if (gc.plain_write)
@@ -553,45 +526,38 @@ private:
         }
         return (data & mask) | (saved & ~mask);
     }
-    // Render clipped packed pixels into borrowed surface using Bt481 color conversion.
     void draw_packed(ss_video_buffer_t &surface, const ss_video_rect_t &clip);
-    // Render packed rows with source/palette reuse; return false when another
-    // mode or frame change requires the general renderer. surface remains caller-owned.
+    // Faster way to draw a picture of a packed mode: it draws only the rows
+    // that changed. Returns false if it can't draw this picture, and the caller
+    // must use render().
     bool render_packed_frame(ss_video_buffer_t surface);
-    // Render clipped character cells, font/attribute bytes and text cursor into surface.
     template<bool Test> void draw_text(ss_video_buffer_t &surface, const ss_video_rect_t &clip);
     void draw_scan_test(ss_video_buffer_t &surface, const ss_video_rect_t &clip);
-    // Combine one bit from each of four planes into a 16-color pixel in surface.
-    // Nine adds the zero ninth dot of a nine-dot character clock.
+    // Nine: characters have nine dots.
     template<bool Nine> void draw_planar(ss_video_buffer_t &surface, const ss_video_rect_t &clip);
-    // Render chained/unchained VGA 256-color bytes through the palette into surface.
     template<bool Nine> void draw_vga256(ss_video_buffer_t &surface, const ss_video_rect_t &clip);
-    // Render the legacy Color Graphics Adapter compatible two-bit pixel organization.
     template<bool Nine> void draw_cga(ss_video_buffer_t &surface, const ss_video_rect_t &clip);
-    // Overlay the Oak two-plane hardware cursor within clip (Oak pp. 34-36).
+    // Oak hardware cursor, 64 x 64 pixels with two bits for each (Oak pp.
+    // 44-46).
     void draw_cursor(ss_video_buffer_t &surface, const ss_video_rect_t &clip);
-    // Return whether output pixel x,y lies in a programmed blank interval, including wrap.
+    // True if the output pixel x,y is in the blanking.
     bool blanked(int x, int y) const;
-    // Resolve attribute palette entry index through VGA color selection and the Bt481.
     VideoColor attribute_color(uint8_t index) const;
 public:
-    // Borrow stored Oak OTI-087X register groups.
-    // Inspection must not select an index, reset the attribute flip-flop or
-    // consume RAMDAC data (Oak databook pp. 29-46; IBM VGA register definitions).
-    // Share indexed register decoding with the port path; inspection must not
-    // duplicate split-counter reconstruction (IBM VGA/XGA TRM pp. 2-64 to 2-95).
+    // Registers for the port reads and the debugger. These functions change
+    // nothing in the chip (IBM VGA/XGA TRM pp. 2-64 to 2-95).
     uint8_t crtc_read(unsigned offset) const;
     uint8_t sequencer_read(uint8_t offset) const { return sequencer.data[offset]; }
     uint8_t gc_read(unsigned offset) const;
     uint8_t attribute_read(unsigned offset) const;
     const auto &crtc_state() const { return crtc; }
-    // Blanking at the output. The vertical start register holds the line where
-    // blanking begins, minus 1 (IBM VGA/XGA TRM p. 2-73); blanking ends with
-    // the line whose low eight bits equal the end register. Horizontal output
-    // blanking also comes one character after its register counts. IBM's
-    // 640 x 480 timing with these registers has 8 border dots and 8 border
-    // lines at each side, and 18 characters and 29 lines of blanking (IBM PS/2
-    // Video Subsystem, Oct 1990, Figs. 106, 108 and 109).
+    // Blanking at the output, in characters and lines. It starts one later than
+    // the blank start registers say (IBM VGA/XGA TRM p. 2-73 for the lines),
+    // and it ends where the low bits of the count are equal to the end
+    // registers. With the registers of IBM's 640 x 480 mode this gives IBM's
+    // timing: 8 border dots and 8 border lines at each side, 18 characters and
+    // 29 lines of blanking (IBM PS/2 Video Subsystem, Oct 1990, Figs. 106, 108
+    // and 109).
     unsigned horizontal_blank_first() const { return crtc.horz_blank_start + 1u; }
     unsigned horizontal_blank_length() const {
         unsigned const n = (crtc.horz_blank_end - crtc.horz_blank_start) & 63;
@@ -602,6 +568,5 @@ public:
         unsigned const n = (crtc.vert_blank_end - crtc.vert_blank_start) & 255;
         return n ? n : 256;
     }
-    // Cable sense: true when a VGA monitor is attached.
     bool vga_monitor() const { return vga_cable; }
 };

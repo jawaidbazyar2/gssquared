@@ -1,47 +1,6 @@
 /*
- *   Second Sight is a video card with its own Z8S180 processor and memory.
- *   The U7 Lattice chip watches Apple bus accesses. It captures video writes
- *   and asks the U17 copy controller to put them in the card's static RAM
- *   (SRAM). Other accesses become events: requests for the firmware to handle.
- *   The Oak OTI-087X Video Graphics Array (VGA) controller turns video
- *   memory written by the firmware into pixels.
- *
- *   This file joins those parts. The machine's memory mapper calls observe(); the
- *   card runs its processor and video clocks up to each Apple access. Reads
- *   can return the byte held in the U3 Apple data-out latch. A latch holds a
- *   value until its next load. A pending event can hold RDY (Ready) low to
- *   make the Apple wait before finishing another access.
- *
- *   Mega II is the IIgs chip providing the Apple II memory and expansion bus.
- *   Host ticks count the Apple 14.31818 MHz clock, about 70 ns per tick.
- *   A slow Apple bus cycle normally takes fourteen ticks. PHI is the Z180
- *   processor clock. A T-state is one PHI period; a half-PHI is the interval
- *   between successive rising and falling edges. PH0 is the Apple bus clock.
- *   ACK acknowledges a captured host event. RUN permits another event;
- *   STALL holds the Apple access until the acknowledgement has settled.
- *   BUSREQ asks the Z180 to give up its bus; BUSACK says it has done so. DMA
- *   (direct memory access) copies bytes without executing a CPU instruction.
- *   DREQ is a request input to one of the Z180's two DMA channels.
- *
- *   IRQ is an interrupt request. The card runs behind the Apple, so the
- *   Apple gets a card-to-Apple IRQ edge late, by TIME_STEP at most.
- *   RTS is the serial request-to-send output, wired here to select ROM
- *   (read-only memory).
- *   EPROM is the erasable read-only chip containing the firmware. EEPROM
- *   is electrically erasable memory holding the video configuration.
- *
- *   The application owns SSCard. The card has no time of its own: it runs up to
- *   each Apple access in observe(), and advance() keeps it near the Apple's
- *   clock between accesses.
- *   Sources: Second Sight manual, card operation; Jawaid
- *   Bazyar's ROM_BEEF.asm (Reset, ClearScreen and host-command routines), at
- *   https://github.com/jawaidbazyar2/secondsight . Zilog UM005004-0918 pp. 16-30
- *   and 95-113 describe processor bus ownership and DMA. Board grant lengths
- *   below are scheduling choices; those Zilog pages do not specify card delays.
- *   Board analysis: https://github.com/Webifi/second-sight-reference,
- *   docs/07-glue-logic.md, docs/05-z180.md, docs/04-capture-logic.md,
- *   docs/reference/oti087-registers.md and
- *   data/lattice/Lattice_original-BE8C.ldf (the chip's equation listing).
+ *   Apple bus, Z180 memory and ports, and timing of the Second Sight card.
+ *   Parts, terms and sources are listed in ss_card.hpp.
  */
 
 #include "ss_card.hpp"
@@ -51,30 +10,24 @@
 #include <cstring>
 #include <utility>
 
-// A transfer's first observable phase precedes its falling-edge sample. The
-// model's PH0 high is seven ticks before the falling edge (slot_bus.hpp).
+// PH0 rise of the bus cycle that ends with the PH0 fall at tick fall. PH0 is
+// high for the last seven ticks of a cycle.
 static uint64_t slot_high(uint64_t fall) { return fall >= 7 ? fall - 7 : 0; }
 
-// The last PH0 fall at or before an absolute tick.
+// Last PH0 fall at or before tick ticks. A video line has 912 ticks and 65 bus
+// cycles; only its last cycle is longer than 14 ticks (slot_bus.hpp).
 static uint64_t slot_fall_at_or_before(uint64_t ticks) {
     const uint64_t position = ticks % 912;
     return ticks - position + std::min<uint64_t>(position / 14, 64) * 14;
 }
 
-// Connect the processor pins to the board decode and VGA chip. The serial RTS
-// output selects the ROM overlay, so its callback must update direct-read pages.
 SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattice_map, bool int0_pullup)
     : capture(lattice_map), int0_pullup(int0_pullup), ticks_per_second(rate) {
-    // image supplies exactly ROM_SIZE bytes; rate is host ticks per second.
     std::memcpy(rom.data(), image, rom.size());
-    // SD7:0 is this bus; SD15:8 is open. Oak's scan-test convention borrows
-    // the byte already retained by every CPU access, including direct reads.
-    // Second-sight-reference docs/reference/oti087-registers.md,
-    // extended register $03.
+    // In its scan test mode, the Oak shows the byte on its data pins (extended
+    // register $03). SD7:0 are on the card's data bus and SD15:8 are open
+    // (second-sight-reference docs/reference/oti087-registers.md).
     vga.bind_system_data(bus_data);
-    // The CPU has no knowledge of Apple addresses or video chips. These
-    // callbacks translate its physical memory and I/O cycles into card actions.
-    // An interrupt acknowledge reads whatever byte the card bus last held.
     Z180::Bus bus;
     bus.memory_read = [this](uint32_t a) { return memory_read(a); };
     bus.memory_write = [this](uint32_t a, uint8_t d) { memory_write(a, d); };
@@ -83,24 +36,29 @@ SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattic
     bus.irq_ack = [this] { return interrupt_bus_byte(); };
     bus.clock_changed = [this](uint32_t hz) { clock_changed(hz); };
     cpu = std::make_unique<Z180>(std::move(bus), EXTAL_HZ, Z180::Silicon::K);
+    // RTS0 high puts the ROM at $00000, RTS0 low the SRAM.
     cpu->serial(0).rts_handler = [this](bool level) {
         rom_overlay = level;
         update_direct_reads();
     };
-    // VGA register I/O needs one wait, which the Z180's own I/O wait always gives.
+    // No wait states from the board for an I/O access: the Oak's registers need
+    // one, which the Z180 always adds itself (UM0050 pp. 28-30).
     cpu->set_bus_wait([this](uint32_t a, bool write, bool io) { return io ? 0U : memory_wait(a, write); });
-    // IORQ is the Z180 I/O-request signal. Its select and release edges
-    // matter separately from the data read/write (UM0050 pp. 16-17).
+    // Board ports $A0-$A7 act at the edges of IORQ, not at the time of the data
+    // transfer (UM0050 pp. 16-17).
     cpu->set_io_strobe([this](uint32_t port, bool write, uint8_t data, bool asserted) {
-        // As at the fall, an edge of the Z180 in the same half-PHI comes first.
+        // Do a due PH0 rise first, but only if it is at least one half-PHI
+        // before this edge of IORQ. In the same half-PHI, the edge of IORQ
+        // comes first.
         if (rise_due && card_time() - tick_period >= rise_time)
             transfer_rise();
         ax_selected = asserted;
         unsigned reg = port & 7;
         if (reg == 0) {
-            // BCLK, the U4 Z180 I/O decoder latch clock, rises at the final
-            // write-data edge, also when relocated internal I/O owns the CPU's
-            // data transfer. Until then the Apple reads the byte of before.
+            // At the end of the write (BCLK of the U4 Z180 I/O decoder), the
+            // byte goes into the U3 Apple data-out latch. Until then the Apple
+            // reads the previous byte. This also happens if the firmware has
+            // moved the Z180's internal registers to this port.
             if (!asserted && write) {
                 host_output = data;
             }
@@ -114,9 +72,9 @@ SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattic
         else
             strobe(reg, write ? data : bus_data);
     }, 0xf8, 0xa0);
-    // The U17 copy controller writes only after the CPU has surrendered the
-    // bus. The CPU then releases BUSREQ at the end of /WR without a scheduler
-    // return if it can.
+    // Now that the Z180 has released the bus, the U17 copy controller can
+    // write. If the Z180 core can't end BUSREQ itself after the write, it must
+    // stop for the scheduler.
     cpu->set_busack([this](bool asserted) {
         if (!asserted)
             return;
@@ -136,33 +94,36 @@ SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattic
     reset(0, true);
 }
 
-// Service the board at this card time and return the end of the Z180's next grant.
+// Called by the Z180 core when it has run to the end of its time. Does what the
+// board must do now, and returns the half-PHI count up to which the Z180 can
+// run next.
 uint64_t SSCard::schedule() {
     const Z180Time now = card_time();
     service_card_deadlines(now);
     if (next_step != Step::none && now >= next_time) {
         if (next_step == Step::fall)
             transfer_fall();
-        // The Apple continues. Its next access is at least 7 ticks away,
-        // which is more than the rest of a machine cycle.
+        // Now the Apple can continue. At the end of its machine cycle the Z180
+        // stops, always before the Apple's next access, which is 7 ticks away
+        // or more.
         next_step = Step::none;
         next_time = Z180Time::never;
         cpu->stop_after_cycle();
     }
-    // Without a next step, the grant is for the rest of the machine cycle.
+    // With no step left, 16 PHI are enough for the end of the machine cycle.
     Z180Time end = limit_card_deadline(next_step == Step::none ? now + cpu->phi_time(16) : next_time);
     return cpu->half_cycles() + std::max<uint64_t>(1, (end - now).ceil_ticks(edge_rate));
 }
 
-// Run the card until its next step is done. The Z180 completes the machine
-// cycle in which that comes, also inside an instruction.
+// Run the Z180 up to next_step. It stops at the end of a machine cycle, which
+// can be in the middle of an instruction.
 void SSCard::run() {
     while (next_step != Step::none)
         cpu->run();
 }
 
-// Run through this absolute host tick. Only its last PH0 fall counts: the Apple
-// can start an access after it.
+// Run the card up to the last PH0 fall at or before tick ticks, not to ticks
+// itself, because the Apple can start an access right after that fall.
 void SSCard::run_through(uint64_t ticks) {
     next_time = transfer_deadline(slot_fall_at_or_before(ticks));
     if (card_time() >= next_time) return;
@@ -170,16 +131,12 @@ void SSCard::run_through(uint64_t ticks) {
     run();
 }
 
-// Called after each cycle of the Apple's clock, when the card has observed
-// every access before ticks.
 void SSCard::advance(uint64_t ticks) {
     if (ticks < step_ticks) return;
     step_ticks = ticks + TIME_STEP;
     run_through(ticks);
 }
 
-// Replace the EPROM, Lattice map and INT0 pull-up as a power cycle; keep the
-// display and nonvolatile EEPROM objects that the application already owns.
 void SSCard::change_hardware(uint64_t ticks, const uint8_t *image, SSCapture::LatticeMap lattice_map, bool int0_pullup) {
     std::memcpy(rom.data(), image, rom.size());
     capture.lattice_map = lattice_map;
@@ -187,8 +144,9 @@ void SSCard::change_hardware(uint64_t ticks, const uint8_t *image, SSCapture::La
     reset(ticks, true);
 }
 
-// Apple reset restarts the Z180, but does not clear the Lattice chip or host
-// latches. Only power-on clears SRAM and those board-level retained outputs.
+// Apple reset, which goes to the Z180, the U17 copy controller and the Oak.
+// Without a reset input, the U7 Lattice chip, U4 Z180 I/O decoder and U15 Z180
+// memory decoder keep their state.
 void SSCard::reset(uint64_t ticks, bool power_on) {
     if (!power_on)
         catch_up(ticks);
@@ -197,10 +155,9 @@ void SSCard::reset(uint64_t ticks, bool power_on) {
     phase_decode = {};
     phase_high = false;
     step_ticks = ticks;
-    // ticks anchors the reset to host time. A power cycle initializes RAM
-    // and retained card latches; an Apple reset only restarts the processor.
-    // Zero-filled SRAM is a deterministic emulator choice, not power-up data.
     if (power_on) {
+        // Real SRAM has random data after power-on. Zeros make every run the
+        // same.
         sram.fill(0);
         capture.power_on();
         vga_half = linear = rgb = apple_irq = false;
@@ -209,15 +166,16 @@ void SSCard::reset(uint64_t ticks, bool power_on) {
         host_output = 0;
         copies = events = held_cycles = 0;
     }
-    // U7 Lattice chip and the U4 Z180 I/O decoder/U15 Z180 memory decoder outputs have no Apple reset input.
+    // A Z180 reset sets RTS0 high.
     rom_overlay = true;
     bus_request = ax_selected = ack_selected = false;
     copy_phase = CopyPhase::idle;
     copy_pending = false;
     copy_deadline = Z180Time::never;
     cpu->reset();
-    // The card holds DMA request 0 active. Fixed-source memory fills need
-    // that request (UM0050 pp. 105-109; ROM_BEEF.asm ClearScreen).
+    // DREQ0 is always active on this board, so DMA channel 0 never waits for a
+    // request. This is how the firmware fills memory (ROM_BEEF.asm ClearScreen,
+    // UM0050 pp. 105-109).
     cpu->set_input(Z180::Input::DREQ0, true);
     update_direct_reads();
     host_epoch = Z180Time::from_ticks(ticks, ticks_per_second) - cpu->time();
@@ -231,13 +189,12 @@ void SSCard::reset(uint64_t ticks, bool power_on) {
         irq_handler(apple_irq);
 }
 
-// hz is the new PHI frequency in cycles per second. Yield so the card can
-// convert deadlines at that rate.
-// Zilog UM0050 pp. 34-41 describe the clock multiplier and divider.
 void SSCard::clock_changed(uint32_t hz) {
     edge_rate = hz * 2;
     if (cpu) {
         update_periods();
+        // Until now, the time that the Z180 can run was calculated with the old
+        // rate. Stop for the scheduler, which calculates it again.
         cpu->request_yield();
     }
 }
@@ -246,12 +203,13 @@ void SSCard::update_periods() {
     tick_period = cpu->cycles_to_time(1);
     phi_period = cpu->phi_time(1);
     copy_write_period = cpu->phi_time(COPY_WRITE_PHI);
-    // The external wait of an Oak access, in PHI. Without the Oak's DRAM
-    // timeline, use the reference's no-contention counts at 18 MHz
-    // (second-sight-reference docs/05-z180.md, "A functional timing estimate"):
-    // reads 5, writes 5, or 3 with the write cache on. Round the half-PHI count
-    // up, so that no CPU access is before the video chip is ready. The U15 Z180
-    // memory decoder forces its own count, so that count is a floor.
+    // Wait states for an access to the Oak's memory. This model has no timing
+    // of the Oak's DRAM. It uses the reference's counts for 18 MHz without
+    // contention: 5 for a read, 5 for a write, 3 for a write with the write
+    // cache on (second-sight-reference docs/05-z180.md, "A functional timing
+    // estimate"). At other rates the time stays the same, rounded up to a whole
+    // PHI. In all cases the U15 Z180 memory decoder forces FORCED_MEMORY_WAITS
+    // or more.
     const auto waits = [this](unsigned clocks) {
         const auto ticks = cpu->time_to_cycles(Z180Time::from_seconds(double(clocks) / 18'000'000));
         return std::max(FORCED_MEMORY_WAITS, unsigned((ticks + 1) / 2));
@@ -260,8 +218,8 @@ void SSCard::update_periods() {
     oak_cached_write_wait = waits(3);
 }
 
-// Expose only ROM/SRAM pages whose reads have no board-side decode action;
-// the CPU must still update the retained data-bus byte on each direct read.
+// Pages of 64 KiB. Like memory_read(), a direct read also stores its byte in
+// bus_data.
 void SSCard::update_direct_reads() {
     for (unsigned page = 0; page < 4; ++page)
         cpu->set_direct_read_page(page, (rom_overlay && page < 2 ? rom.data() : sram.data()) + ((page & 1) << 16),
@@ -270,8 +228,7 @@ void SSCard::update_direct_reads() {
         cpu->set_direct_read_page(page, rom.data() + ((page & 1) << 16), bus_data, &bus_valid);
 }
 
-// Convert the U17 copy controller's release edge to a CPU half-PHI edge
-// without rounding earlier; BUSREQ releases only after the SRAM write.
+// At the end of the copy's /WR.
 bool SSCard::schedule_copy_release(Z180Time now) {
     if (copy_phase != CopyPhase::write_start && copy_phase != CopyPhase::write_end)
         return false;
@@ -279,6 +236,7 @@ bool SSCard::schedule_copy_release(Z180Time now) {
     return schedule_copy_edge(release, now);
 }
 
+// Rounded up to a half-PHI, so that BUSREQ doesn't end before the SRAM write.
 bool SSCard::schedule_copy_edge(Z180Time at, Z180Time now) {
     if (at <= now)
         return false;
@@ -286,11 +244,8 @@ bool SSCard::schedule_copy_edge(Z180Time at, Z180Time now) {
     return cpu->schedule_board_edge(cpu->half_cycles() + (at - now).ceil_ticks(edge_rate));
 }
 
-// Bridge the VGA raster clock to integer CPU time. Cache by the exact double
-// value so unchanged raster deadlines have identical rounding.
 Z180Time SSCard::vga_deadline(double event) {
-    // Timing-register writes and raster events can change the deadline. Its
-    // binary64 value is the complete conversion input, including after reset.
+    // Most calls have the same event as the last one, so keep its conversion.
     if (event_seconds != event) {
         event_seconds = event;
         event_time = Z180Time::from_seconds(event);
@@ -303,11 +258,9 @@ void SSCard::advance_vga() {
     vga.advance(std::max(cpu_time(), card_time() >= vga_deadline(event) ? event : 0.0));
 }
 
-// Translate host ticks to card time using the same truncated oscillator
-// period as from_ticks; batching must not change when a bus access occurs.
+// Same result as Z180Time::from_ticks(ticks, ticks_per_second). Most calls are
+// in the same second as the last one, and then need no division.
 Z180Time SSCard::transfer_deadline(uint64_t ticks) {
-    // Retain from_ticks' whole-second boundary and truncated tick period.
-    // Consecutive captured bytes normally share this host-clock second.
     const uint32_t rate = ticks_per_second.hz;
     if (!rate)
         return Z180Time::never;
@@ -319,7 +272,6 @@ Z180Time SSCard::transfer_deadline(uint64_t ticks) {
     return transfer_epoch_time + Z180Time::from_ticks(ticks - transfer_epoch_tick, ticks_per_second);
 }
 
-// U17 copy controller edges. See UM0050 pp. 28-30 for BUSREQ/BUSACK.
 void SSCard::run_copy_edges(Z180Time now) {
     while (copy_deadline <= now) {
         Z180Time const edge = copy_deadline;
@@ -336,10 +288,11 @@ void SSCard::run_copy_edges(Z180Time now) {
                 copy_grant(edge, card_time());
             break;
         case CopyPhase::write_start:
-            // /WR starts: write what the U5/U6 address latches and the U2
-            // Apple data-in latch hold now, not what they held at CATCH
-            // (second-sight-reference docs/07-glue-logic.md, "Copy timing
-            // budget"). The latch drives the card data bus.
+            // Start of /WR. Byte and address are what the U2 Apple data-in
+            // latch and the U5/U6 address latches have at this moment, because
+            // a later CATCH can have changed them (second-sight-reference
+            // docs/07-glue-logic.md, "Copy timing budget"). This byte is now on
+            // the card's data bus.
             copy_phase = CopyPhase::write_end;
             copy_pending = false;
             copy_deadline = edge + copy_write_period;
@@ -361,15 +314,16 @@ void SSCard::run_copy_edges(Z180Time now) {
     }
 }
 
-// A CATCH while the U17 copy controller is busy sets its one pending edge;
-// later edges merge. This is an approximation: the controller is undumped.
+// While the U17 copy controller is busy, it remembers one CATCH; more than one
+// gives one copy. This is an assumption, because its logic is not dumped.
 void SSCard::copy_capture(Z180Time when, Z180Time now) {
     copy_pending = true;
     if (copy_phase == CopyPhase::idle) {
         copy_phase = CopyPhase::synchronize;
         copy_deadline = next_phi_edge(when, now);
-        // Inside board_edge the CPU continues without a scheduler call, so an
-        // edge it cannot hold needs one.
+        // After the callback for a copy step, the Z180 core runs on without the
+        // scheduler. If it can't call back at the next step, it must stop for
+        // the scheduler.
         if (!schedule_copy_edge(copy_deadline, now) && copy_in_cpu_edge)
             cpu->request_yield();
     }
@@ -382,8 +336,8 @@ void SSCard::copy_grant(Z180Time when, Z180Time now) {
     copy_deadline = next_phi_edge(when, now);
 }
 
-// Count from the CPU's own PHI phase so the edge converts back to the same
-// half-PHI deadline exactly.
+// Calculated from the Z180's current PHI phase, because converting when to PHI
+// and back could round to a different half-PHI.
 Z180Time SSCard::next_phi_edge(Z180Time when, Z180Time now) const {
     if (cpu->phi_phase()) {
         Z180Time const last = now - tick_period;
@@ -392,22 +346,18 @@ Z180Time SSCard::next_phi_edge(Z180Time when, Z180Time now) const {
     return now > when ? now : now + phi_period;
 }
 
-// The U7 Lattice chip pending-event output feeds both Z180 INT1 and DMA request 1;
-// acknowledging the host port must drop both signals together.
+// IRQ_PENDING, an output of the U7 Lattice chip, is wired to both inputs.
 void SSCard::drive_event() {
     cpu->set_input(Z180::Input::INT1, capture.pending);
     cpu->set_input(Z180::Input::DREQ1, capture.pending);
 }
 
-// Translate a Z180 byte address to the address presented to Oak. An aperture
-// is the memory range through which the CPU reaches video RAM. Board latches
-// provide its upper address bits; Oak's own bank registers act afterwards.
 uint32_t SSCard::oak_address(uint32_t address) const {
     return (linear ? 0x100000 : 0) | (vga_half ? 0x80000 : 0) | (address & 0x7ffff);
 }
 
-// The memory decoder's wait overlaps the programmed DCNTL waits rather than
-// adding a second wait train; UM0050 p. 30 samples WAIT at T2.
+// Waits from the board and waits programmed in DCNTL are at the same time, so
+// the longer of the two counts (UM0050 p. 30).
 unsigned SSCard::memory_wait(uint32_t address, bool write) {
     address = cpu->a18_tout_address(address);
     if (address < 0x80000)
@@ -415,11 +365,16 @@ unsigned SSCard::memory_wait(uint32_t address, bool write) {
     return write && vga.write_cache_enabled() ? oak_cached_write_wait : oak_wait;
 }
 
-// Read a 20-bit Z180 physical byte address. Return the byte driven by ROM,
-// SRAM or Oak; an unselected device leaves the previous bus byte in place.
-// ROM_BEEF.asm Reset uses the overlay to copy ROM into RAM, then removes it.
-// Map: 00000-1FFFF ROM or SRAM, 20000-3FFFF SRAM mirror, 40000-5FFFF
-// half-select latch, 60000-7FFFF ROM mirror, 80000-FFFFF Oak aperture.
+// Z180 memory map:
+//   $00000-$1FFFF  ROM while RTS0 is high, else SRAM
+//   $20000-$3FFFF  SRAM
+//   $40000-$5FFFF  no memory; address bit 16 goes to the half-select latch
+//   $60000-$7FFFF  ROM
+//   $80000-$FFFFF  Oak
+// After a reset the firmware starts from the ROM at $00000, copies its code to
+// the SRAM at $20000 and sets RTS0 low (ROM_BEEF.asm Reset). Pin A18 of the
+// Z180 can be the output of its timer in place of the address bit (UM0050 pp.
+// 157-164). A read that no device answers gets the last byte on the data bus.
 uint8_t SSCard::memory_read(uint32_t address) {
     address = cpu->a18_tout_address(address & 0xfffff);
     if ((address < 0x20000 && rom_overlay) || (address >= 0x60000 && address < 0x80000)) {
@@ -450,9 +405,8 @@ uint8_t SSCard::peek_memory(uint32_t address) {
     return bus_data;
 }
 
-// Write data to a 20-bit physical byte address, using the map above. A CPU
-// write drives the data bus even if ROM is selected and discards the store.
-// Address bit 18 can instead be the timer output pin (UM0050 pp. 157-164).
+// Same address map as memory_read(). A write to ROM stores nothing, but its
+// byte stays on the data bus.
 void SSCard::memory_write(uint32_t address, uint8_t data) {
     address = cpu->a18_tout_address(address & 0xfffff);
     bus_data = data;
@@ -468,18 +422,20 @@ void SSCard::memory_write(uint32_t address, uint8_t data) {
         vga.memory_w(oak_address(address), data);
 }
 
-// Decode the low nibble of Z180 ports $A0-$AF: $A0 acknowledges the host,
-// $A1 bit 2 inhibits copies and bit 3 enables IIgs bank selection. $A2/$A3
-// have no action here. $A4/$A5 read and clear dirty-band bits; $A6/$A7 read
-// the event address. $A8/$A9 select VGA/RGB timing; $AA/$AB disable/enable
-// linear addressing; $AC/$AD assert/release Apple IRQ; $AE/$AF do nothing.
-// port is the low nibble, data is the driven byte. Port selection itself
-// acts, on reads too. See ROM_BEEF.asm Reset and its IN0/OUT0 $A0-$AD uses.
+// Board ports. Any access does the action, even a read:
+//   $A0      ACK: the firmware has taken the event
+//   $A1      write: bit 2 stops the copies, bit 3 enables the IIgs bank signal
+//   $A2-$A7  nothing here; io_read() returns the data of $A4-$A7
+//   $A8/$A9  timing for a VGA monitor / for AppleColor RGB
+//   $AA/$AB  linear latch off / on
+//   $AC/$AD  set / clear the Apple's IRQ
+//   $AE/$AF  nothing
+// See ROM_BEEF.asm Reset and its IN0 and OUT0 instructions for $A0-$AD.
 void SSCard::strobe(unsigned port, uint8_t data) {
     switch (port) {
         case 0: {
-            // Debugger/direct port accesses have no surrounding IORQ callback.
-            // Give those accesses the same select/release edges at this time.
+            // A test can call io_read() or io_write() without the Z180. Then
+            // there are no edges of IORQ, so make them here.
             const bool direct = !ack_selected;
             if (direct) ack_selected = true;
             phase(phase_high, card_time());
@@ -492,7 +448,8 @@ void SSCard::strobe(unsigned port, uint8_t data) {
         }
         case 1:
             capture.configure(data);
-            // The decoder inputs are live even during a held Apple phase.
+            // A new mode applies at once, also to an Apple access that RDY
+            // holds.
             phase_decode = capture.transfer(phase_transfer);
             phase(phase_high, card_time());
             break;
@@ -517,8 +474,9 @@ void SSCard::strobe(unsigned port, uint8_t data) {
     }
 }
 
-// Return the Apple data-in latch at $A0 or capture status at $A4-$A7.
-// Other VGA-selected ports go to Oak; unselected bits retain the data bus.
+// $A0 reads the U2 Apple data-in latch, $A4-$A7 the state of the U7 Lattice
+// chip (SSCapture::status). Data bits that no device drives keep the value of
+// the last byte on the bus.
 uint8_t SSCard::io_read(uint16_t port) {
     if ((port & 0xf0) == 0xa0) {
         const unsigned reg = port & 15;
@@ -539,15 +497,14 @@ uint8_t SSCard::io_read(uint16_t port) {
     return bus_data;
 }
 
-// Apply board port strobes or forward VGA/DAC register writes to Oak.
-// The $A0 output latch uses the IORQ release edge during real CPU cycles.
 void SSCard::io_write(uint16_t port, uint8_t data) {
     bus_data = data;
     bus_valid = true;
     if ((port & 0xf0) == 0xa0) {
         const unsigned reg = port & 15;
-        // Direct fixture/debug accesses complete here. Machine cycles load
-        // U3 Apple data-out latch and release ACK through the IORQ edge callback.
+        // With a real Z180 access, the U3 Apple data-out latch loads at the end
+        // of IORQ, in the constructor's set_io_strobe callback. A test that
+        // calls io_write() has no IORQ.
         if (reg == 0 && !ack_selected) {
             host_output = data;
         }
@@ -559,36 +516,35 @@ void SSCard::io_write(uint16_t port, uint8_t data) {
         vga.advance(cpu_time());
         double const event = vga.next_event();
         vga.io_w(port, data);
-        // The present grant ends no later than the event of before.
+        // Until now the Z180 could run up to the old event. If this write made
+        // an earlier one, stop for the scheduler.
         if (vga.next_event() < event)
             cpu->request_yield();
     }
 }
 
-// Advance the two card-owned deadlines in the same order at every scheduler edge.
 inline void SSCard::service_card_deadlines(Z180Time now) {
     advance_copy(now);
     if (cpu->bus_acknowledged())
         schedule_copy_release(now);
     else if (copy_phase == CopyPhase::synchronize)
         schedule_copy_edge(copy_deadline, now);
-    // cpu_time() can round below now, so one pass can leave a later Oak event
-    // whose deadline has also passed. A grant limited to it would be empty.
+    // cpu_time() can round to a time before now. One pass could then leave an
+    // Oak event that is already due, and the Z180 would get no time to run.
     for (double event = vga.next_event(); now >= vga_deadline(event); event = vga.next_event())
         vga.advance(std::max(cpu_time(), event));
 }
 
-// A scheduled board edge already supplies its own deadline.
 inline Z180Time SSCard::limit_card_deadline(Z180Time end) {
     return std::min({end, vga_deadline(vga.next_event()), copy_wake()});
 }
 
-// Apply U7 Lattice chip pin changes, then pass a copy edge to the U17 copy
-// controller. CATCH does not depend on RUN: see the chip's equation listing,
-// data/lattice/Lattice_original-BE8C.ldf, blocks A7/A2/B1. A held phase
-// can pair a new address with the old byte in the U2 Apple data-in latch.
+// CATCH also comes while RUN is low, but the U2 Apple data-in latch doesn't
+// load then. So a write that RDY holds can first copy the previous byte to its
+// address (data/lattice/Lattice_original-BE8C.ldf, blocks A7/A2/B1).
 void SSCard::phase(bool high, Z180Time timestamp) {
-    // U17 copy controller edges before this one act on the latches as they were.
+    // First do the U17 copy controller's steps that come before this edge,
+    // because the edge can change the latches that they use.
     advance_copy(timestamp);
     phase_high = high;
     const auto edge = capture.phase(phase_transfer, phase_decode, high, ack_selected);
@@ -598,14 +554,15 @@ void SSCard::phase(bool high, Z180Time timestamp) {
         copy_address = (phase_decode.bank ? 0x10000 : 0) | phase_transfer.address;
         Z180Time const now = card_time();
         copy_capture(timestamp, now);
-        // The first PHI edge after CATCH can be the current half-PHI itself.
+        // CATCH can be exactly at a PHI edge. In that case the copy
+        // controller's first step is due now.
         advance_copy(now);
     }
 }
 
-// The next bus cycle of the Apple access ends at this PH0 fall. The card does
-// not stop for the PH0 rise: it changes no input of the Z180, which can see it
-// only through ports $A0-$A7.
+// Set the next step to the PH0 fall at tick ticks, which ends the Apple's bus
+// cycle. There is no stop at the PH0 rise: it changes no input of the Z180, and
+// the firmware can see its effect only through ports $A0-$A7.
 void SSCard::expect_fall(uint64_t ticks) {
     rise_time = transfer_deadline(slot_high(ticks));
     rise_due = true;
@@ -613,8 +570,8 @@ void SSCard::expect_fall(uint64_t ticks) {
     next_step = Step::fall;
 }
 
-// One physical PH0 rise. Before it, the new address alone changes nothing in
-// the chip's feedback terms.
+// At the PH0 rise the U7 Lattice chip gets the access. An address change while
+// PH0 is low has no effect in it.
 void SSCard::transfer_rise() {
     rise_due = false;
     phase_transfer = *access;
@@ -622,13 +579,14 @@ void SSCard::transfer_rise() {
     phase(true, rise_time);
 }
 
-// Sample the U3 Apple data-out latch at one physical fall. The access ends
-// here unless RDY is low: then the same cycle comes again. The chip releases
-// STALL only at a PH0 rise, so RDY goes high long before the fall.
+// This PH0 fall ends the access, or with RDY low only the bus cycle: the Apple
+// then repeats it. RDY never changes at the fall, because the chip ends STALL
+// only at a PH0 rise.
 inline void SSCard::transfer_fall() {
     if (rise_due)
         transfer_rise();
-    // RDY does not hold a card's access (DMA): it ends, and an event is lost.
+    // RDY can't hold an access that a card makes by DMA. Such an access ends,
+    // and if it was an event, the firmware doesn't get it.
     held = capture.stall && !access->dma;
     if (phase_decode.drive) {
         access->data = host_output;
@@ -636,29 +594,28 @@ inline void SSCard::transfer_fall() {
     }
     phase(false, next_time);
     if (!held) {
-        // The next bus cycle has another address.
+        // No access is on the slot until the next PH0 rise.
         phase_transfer = {};
         phase_decode = {};
     }
 }
 
-// Run the card through this host time, for a reset or to read its state.
 void SSCard::catch_up(uint64_t ticks) {
     run_through(ticks);
     advance_vga();
 }
 
-// Take one bus cycle of the Apple at its own PH0 edges, before the MMU completes it.
 bool SSCard::observe(slot_bus_transfer_t &transfer) {
-    // An access that the U7 Lattice chip does not use takes no card time: on a
-    // IIe these are most of the bus cycles. While the card holds IRQ low, each
-    // cycle does: the Apple must see the IRQ end. RDY can stay low after a
-    // card's access (DMA), and it then holds the next access of any kind.
+    // Skip an access that the U7 Lattice chip doesn't use; on a IIe that is
+    // most of them. Do not skip in two cases. While the card holds the Apple's
+    // IRQ low, it must run up to each access, so that the Apple sees the end of
+    // the IRQ in time. While RDY is low after a DMA access, it holds the next
+    // access of any kind.
     if (!SSCapture::uses(transfer) && !apple_irq && !capture.stall)
         return false;
-    // Virtual disk DMA may submit a whole block at one host tick. The bus
-    // can carry one byte per cycle: assign those bytes successive card-side
-    // event times. This does not advance the Apple clock or drop a byte.
+    // A disk device can write a whole block by DMA at one host tick. A real bus
+    // carries one byte per cycle, so give each byte its own bus cycle in the
+    // card's time. This doesn't change the Apple's clock.
     const uint64_t fall = slot_bus_fall_at_or_after(std::max(transfer.ticks, next_transfer_tick));
     access = &transfer;
     expect_fall(fall);
@@ -670,8 +627,6 @@ bool SSCard::observe(slot_bus_transfer_t &transfer) {
     return held;
 }
 
-// The debugger reads the card's port as the Apple would see it, without the
-// access itself: catch the card up to the current host time, then sample U3.
 void SSCard::inspect(slot_bus_transfer_t &transfer, uint64_t ticks) {
     if ((transfer.address & 0xfff0) != 0xc0b0) return;
     catch_up(ticks);

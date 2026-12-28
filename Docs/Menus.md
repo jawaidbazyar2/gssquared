@@ -115,7 +115,7 @@ Capture Mouse - see [Using a Mouse](Mouse.md)
 
 **Keyboard** lets you choose the host keys for Open Apple and Closed Apple. These layouts are available even when no machine is running. **Delete as Backspace** is available only while emulating an Apple IIe model. It makes Backspace act like Left Arrow. On a IIgs, **Show IIgs Keyboard** opens a clickable keyboard that follows the language selected in the IIgs Control Panel. See [Using a Keyboard](KeyboardShortcuts.md).
 
-**Second Sight** selects the firmware and Lattice chip for **Second Sight (with Z180)**. The menu shows only when the machine has that card. The choices are saved in the machine's `.gs2` file and applied at power-on or **Machine → Restart**. Every firmware/chip pairing is selectable. Changing firmware leaves the chip choice intact. Defaults are 1.4-BEEF (original) and Original (BE8C). **INT0 pull-up** adds a card modification that lets the VGA retrace interrupt reach the Z180; the default is the stock card. See [Second Sight](Cards_SecondSight.md).
+**Second Sight** selects the firmware and Lattice chip for **Second Sight (with Z180)**, and shows only when the machine has that card. Its choices are saved in the machine's `.gs2` file and applied at power-on or **Machine → Restart**. Every firmware/chip pairing is selectable. Changing firmware leaves the chip choice intact. Defaults are 1.4-BEEF (original) and Original (BE8C). **INT0 pull-up** adds a card modification that lets the VGA retrace interrupt reach the Z180; the default is the stock card. See [Second Sight](Cards_SecondSight.md).
 
 **Debug → CPU Trace** enables or disables CPU instruction trace recording into the ring buffer (on by default). Toggling it here updates the live machine (if running) and saves the default in `system_settings.toml` (`debug.cpu_trace`). You can still toggle tracing temporarily inside the debugger window with **T**.
 
@@ -173,9 +173,9 @@ Both are useful when recording video and you want a clean picture. Preferences a
 **Shadow Mask** applies a GPU CRT effect. Shortcut: **F7**. Available on macOS, Windows, and Linux. Same as the [`-g`](CommandLine.md) flag at boot.  
 **Phosphor Persistence** keeps a short glow on green / amber / white monitors. On by default when the GPU decoder is available. See [Displays](Displays.md).
 
-**Second Sight → Monitor → VGA CRT / VGA LCD / AppleColor RGB** selects the monitor attached to **Second Sight (with Z180)**. AppleColor RGB is the default. VGA LCD is a current LCD monitor on the VGA cable; the web build shows it only with a hardware GPU. The ROM reads the monitor sense at each card mode change. A change of cable takes effect at the next card mode change; **Machine → Restart** shows it at once.
+**Second Sight → Monitor → VGA CRT / VGA LCD / AppleColor RGB** selects the monitor attached to **Second Sight (with Z180)**. AppleColor RGB is the default. VGA LCD is a current LCD monitor on the VGA cable; the web build shows it only with a hardware GPU. A new cable choice takes effect at the next card mode change, when the ROM reads the monitor sense; **Machine → Restart** shows it at once.
 
-The **Second Sight** menu shows only when the machine has Second Sight (with Z180), and the choice is saved in the machine's `.gs2` file. See [Second Sight](Cards_SecondSight.md).
+This **Second Sight** menu shows only when the machine has Second Sight (with Z180), and the choice is saved in the machine's `.gs2` file. See [Second Sight](Cards_SecondSight.md).
 
 Hover speed and display widgets appear automatically when the mouse is over the window and is not captured. There is no Hover Enable menu item. See [On-Screen Display](OSD.md).
 

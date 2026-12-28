@@ -3,45 +3,33 @@
  *   Copyright holders: Nathan Woods, Peter Trauner, Angelo Salese.
  *   See secondsight-video.LICENSE for the BSD-3-Clause terms.
  *
- *   Decode the Video Graphics Array (VGA) registers in the Oak OTI-087X
- *   controller on Second Sight.
- *   OTI087's I/O decoder calls these functions after software selects a register
- *   index. Writes split packed register bits into fields; the memory and display
- *   paths consume those fields. Reads reconstruct the software-visible byte.
+ *   Indexed VGA registers of the Oak OTI-087X: CRTC, graphics and attribute
+ *   registers. A write splits the register into fields; a read makes the
+ *   register from them.
  *
- *   CRTC means cathode-ray-tube controller: the counters that choose the display
- *   address, pixel/line totals, blank intervals and text cursor. The graphics
- *   controller chooses video-memory planes (separate arrays of pixel bits) and
- *   masked-write rules. Its latches retain bytes from a previous memory read.
- *   OTI087 owns all fields. Source: IBM VGA/XGA Technical Reference,
- *   May 1992, pp. 2-64 to 2-95 (CRTC, graphics and attribute registers). Oak
- *   OTI-087 databook pp. 39-44 adds upper address bits and wide-latch controls.
- *   Register analysis: https://github.com/Webifi/second-sight-reference,
- *   docs/14-custom-code.md.
+ *   Sources: IBM VGA/XGA Technical Reference, May 1992, pp. 2-64 to 2-95; Oak
+ *   OTI-087 databook pp. 39-44 for the upper address bits and the wide-latch
+ *   controls. Register analysis:
+ *   https://github.com/Webifi/second-sight-reference, docs/14-custom-code.md.
  */
 
 #include "oti087.hpp"
 
 namespace {
-// Extract bit n as zero or one when decoding a documented register field.
 constexpr unsigned bit(uint32_t value, unsigned n) {
     return (value >> n) & 1;
 }
 } // namespace
 
-// Pack split CRTC timing and address fields back into their indexed register
-// bytes (IBM VGA/XGA Technical Reference, CRTC register map).
-// CRTC indices (hex; IBM VGA/XGA TRM pp. 2-64 to 2-81):
-// 00 horizontal total; 01 display end; 02 blank start; 03 blank end/skew;
-// 04 retrace start; 05 retrace end/skew; 06 vertical total; 07 overflow bits;
-// 08 preset row/byte pan; 09 character height, line doubling and overflow;
-// 0A/0B text cursor first/last row; 0C/0D display start high/low;
-// 0E/0F cursor address high/low; 10 vertical retrace start; 11 retrace end,
-// interrupt control and write protection; 12 vertical display end;
-// 13 row stride; 14 underline/address units; 15/16 vertical blank start/end;
-// 17 sync/address controls; 18 split-screen line; 24 attribute access phase.
-// Retrace is the interval used to return the monitor beam. Pan shifts the
-// displayed origin within a row. Overflow registers hold upper counter bits.
+// CRTC indices (hex; IBM VGA/XGA TRM pp. 2-64 to 2-81): 00 horizontal total; 01
+// display end; 02 blank start; 03 blank end/skew; 04 retrace start; 05 retrace
+// end/skew; 06 vertical total; 07 overflow bits; 08 preset row/byte pan; 09
+// character height, line doubling and overflow; 0A/0B text cursor first/last
+// row; 0C/0D display start high/low; 0E/0F cursor address high/low; 10 vertical
+// retrace start; 11 retrace end, interrupt control and write protection; 12
+// vertical display end; 13 row stride; 14 underline/address units; 15/16
+// vertical blank start/end; 17 sync/address controls; 18 split-screen line; 24
+// attribute access phase.
 uint8_t OTI087::crtc_read(unsigned offset) const {
     switch (offset) {
         case 0x00: {
@@ -113,9 +101,10 @@ uint8_t OTI087::crtc_read(unsigned offset) const {
             return (crtc.cursor_addr >> ((offset & 1) ^ 1) * 8) & 0xff;
         }
         case 0x10: {
-            // Convention: no EGA light-pen alias when CRTC03 bit7 is clear.
-            // Return programmed 10/11 at every beam position (second-sight-
-            // reference docs/14-custom-code.md, "The current line").
+            // On an EGA, registers $10 and $11 read as the light pen position
+            // while register $03 bit 7 is clear. This model always gives the
+            // written values (second-sight-reference docs/14-custom-code.md,
+            // "The current line").
             return crtc.vert_retrace_start & 0xff;
         }
         case 0x11: {
@@ -164,9 +153,7 @@ uint8_t OTI087::crtc_read(unsigned offset) const {
     }
 }
 
-// Store data at the selected CRTC index while honoring write protection.
-// The caller recomputes timing afterwards. Overflow bits belong to several
-// counters, so each write preserves the bits stored in other registers.
+// After a write to a timing register, io_w() calculates the raster again.
 void OTI087::crtc_write(uint8_t data) {
     crtc.data[crtc.index] = data;
     unsigned offset = crtc.index;
@@ -228,8 +215,8 @@ void OTI087::crtc_write(uint8_t data) {
             break;
         }
         case 0x07: {
-            // Overflow bit 4 belongs to the split-screen line and remains
-            // writable even when protection locks the other timing fields.
+            // Bit 4 belongs to the line of the split screen, which the write
+            // protection doesn't cover.
             crtc.line_compare &= ~0x100;
             crtc.line_compare |= ((data & 0x10) << (8 - 4));
 
@@ -301,8 +288,8 @@ void OTI087::crtc_write(uint8_t data) {
             crtc.irq_clear = bit(data, 4);
             crtc.vert_retrace_end = (crtc.vert_retrace_end & ~0xf) | (data & 0x0f);
 
-            // Interrupt clear is active low. Writing a zero acknowledges
-            // the latched vertical interrupt; the caller updates its output pin.
+            // Zero in this bit ends the interrupt. io_w() then updates the
+            // interrupt pin.
             if (crtc.irq_clear == 0) {
                 crtc.irq_latch = 0;
             }
@@ -359,14 +346,13 @@ void OTI087::crtc_write(uint8_t data) {
     }
 }
 
-// Return the guest-visible graphics-controller register bit layout.
-// Graphics-controller indices (IBM VGA/XGA TRM pp. 2-82 to 2-89):
-// 00 set/reset color (bits 3:0); 01 enables that color per plane (3:0);
-// 02 compare color (3:0); 03 rotate count (2:0), logic operation (4:3);
-// 04 read-plane number (1:0); 05 write mode (1:0), compare-read mode (3),
-// odd/even reads (4), CGA shift (5), 256-color shift (6); 06 graphics/text
-// (0), odd/even chaining (1), CPU window (3:2); 07 compare-plane enables
-// (3:0); 08 per-pixel bit mask (7:0). Unimplemented indices read as $FF.
+// Graphics-controller indices (hex; IBM VGA/XGA TRM pp. 2-82 to 2-89): 00
+// set/reset color (bits 3:0); 01 enables that color per plane (3:0); 02 compare
+// color (3:0); 03 rotate count (2:0), logic operation (4:3); 04 read-plane
+// number (1:0); 05 write mode (1:0), compare-read mode (3), odd/even reads (4),
+// CGA shift (5), 256-color shift (6); 06 graphics/text (0), odd/even chaining
+// (1), CPU window (3:2); 07 compare-plane enables (3:0); 08 per-pixel bit mask
+// (7:0). Others read as $FF.
 uint8_t OTI087::gc_read(unsigned offset) const {
     switch (offset) {
         case 0x00: {
@@ -409,8 +395,6 @@ uint8_t OTI087::gc_read(unsigned offset) const {
     }
 }
 
-// Decode VGA rotate, read/write mode, map and mask controls for the VRAM path
-// (IBM VGA/XGA Technical Reference, Graphics Controller registers).
 void OTI087::gc_write(uint8_t data) {
     unsigned offset = gc.index;
     switch (offset) {
@@ -466,8 +450,8 @@ void OTI087::gc_write(uint8_t data) {
                      !gc.logical_op && gc.bit_mask == 0xff;
 }
 
-// Convert CRTC Offset to the active byte/word/dword address stride.
-// IBM VGA/XGA Technical Reference, CRTC Offset and Underline Location.
+// CRTC address counts are in bytes, words or doublewords (IBM VGA/XGA TRM, CRTC
+// Offset and Underline Location registers).
 uint16_t OTI087::offset() const {
     if (crtc.dw)
         return crtc.offset << 3;
@@ -477,10 +461,8 @@ uint16_t OTI087::offset() const {
         return crtc.offset << 2;
 }
 
-// Compute a plane write from the retained read latch and current VGA write
-// mode; a masked bit retains the latch value, not the incoming CPU byte.
 uint8_t OTI087::vga_latch_write(int offs, uint8_t data) {
-    // The IBM and Oak wide-latch paths use the same equations; only the
-    // saved byte differs (IBM VGA/XGA TRM pp. 2-83 to 2-89).
+    // Rules of a VGA write (IBM VGA/XGA TRM pp. 2-83 to 2-89), with the latch
+    // of the plane.
     return vga_write_byte(offs, data, gc.latch[offs]);
 }

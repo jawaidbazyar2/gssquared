@@ -1,37 +1,19 @@
 /*
- *   Second Sight's Oak OTI-087X, Brooktree Bt481 and Z180 memory-DMA checks.
- *   DMA (direct memory access) transfers bytes without CPU instructions.
- *   VGA means Video Graphics Array; its CRTC (cathode-ray-tube controller)
- *   generates scan addresses and timing. CGA is the older Color Graphics
- *   Adapter pixel format retained by VGA. Each fixture
- *   owns its card and inspects registers, memory or rendered pixels.
- *   The checks run without firmware or an SDL window. Main takes no arguments
- *   and returns zero after all assertions pass.
+ *   Checks Second Sight's video chips, the Oak OTI-087X and the Brooktree
+ *   Bt481, and the Z180's DMA in the video memory. No firmware and no window.
  *
- *   Sources: IBM VGA/XGA Technical Reference, May 1992, chapter 2 (pages noted
- *   per fixture); Oak OTI-087 databook, February 1993, pp. 29-46 and OTI-087X
- *   addendum; Brooktree Bt481A L481A_C, pp. 6-8 and 14-20. Software-derived
- *   lane, pitch and cursor rules are described in the Second Sight reference:
- *   https://github.com/Webifi/second-sight-reference
- *   docs/06-video.md, "The 64-bit latch lane rule", "Packed-pixel mode and
- *   the CRTC" and "Hardware cursor"; docs/15-oak-drawing.md, "Display features
- *   that cost no drawing"; docs/14-custom-code.md, "The current line";
- *   docs/reference/oti087-registers.md; firmware/v1.5/src/text.asm and
+ *   Expected values come from the documents and are calculated here in a
+ *   different way than in the model, for example bit by bit. Where no document
+ *   gives the behavior, the comment at the check says so, and the check only
+ *   keeps the model's choice.
+ *
+ *   Sources: IBM VGA/XGA Technical Reference, May 1992, chapter 2; Oak OTI-087
+ *   databook, February 1993, pp. 29-46 and OTI-087X addendum; Brooktree Bt481A
+ *   L481A_C, pp. 6-8 and 14-20. Rules from the card's software:
+ *   https://github.com/Webifi/second-sight-reference, docs/06-video.md,
+ *   docs/14-custom-code.md, docs/15-oak-drawing.md,
+ *   docs/reference/oti087-registers.md, firmware/v1.5/src/text.asm and
  *   firmware/v1.5/src/textsetup.asm.
- *   Missing hardware definitions are identified at the corresponding fixture
- *   and implementation. Passing those checks validates the stated model, not
- *   undocumented silicon behavior.
- *
- *   VGA writes use an independent bit-by-bit truth table for all four write
- *   modes, four logical functions, eight rotations, four bit masks and sixteen
- *   map masks in planar and packed modes. Other checks cover read comparison,
- *   banks, odd/even and chain-4 addressing, apertures, expansion, wide latches,
- *   CRTC timing/addressing, raster events, register changes
- *   within a frame, text/CGA serialization, palettes, cursor clipping and DMA0.
- *   Bt481 checks cover every 15/16-bit input word, every pixel mask/index pair,
- *   6/8-bit palette sequencing, 24/32-bit formats and command-register access.
- *
- *   Included in the normal developer-tools build; run with CTest.
  */
 #include "devices/secondsight/ss_card.hpp"
 #include <array>
@@ -53,7 +35,7 @@ static void equal(uint64_t actual, uint64_t expected, int line) {
 static void reg(OTI087 &v, unsigned port, unsigned index, unsigned value) {
     v.io_w(port, index); v.io_w(port + 1, value);
 }
-// Register blocks: sequencer, graphics controller, CRTC and Oak extensions.
+// Write an indexed register: sequencer, graphics controller, CRTC, Oak.
 static void seq(OTI087 &v, unsigned i, unsigned d) { reg(v, 0x3c4, i, d); }
 static void gc(OTI087 &v, unsigned i, unsigned d) { reg(v, 0x3ce, i, d); }
 static void cr(OTI087 &v, unsigned i, unsigned d) { reg(v, 0x3d4, i, d); }
@@ -61,12 +43,13 @@ static void oak(OTI087 &v, unsigned i, unsigned d) { reg(v, 0x3de, i, d); }
 static unsigned read(OTI087 &v, unsigned port, unsigned i) {
     v.io_w(port, i); return v.io_r(port + 1);
 }
-// Reset the attribute index/data toggle, write register i, then enable display.
+// Write an attribute register. Reading $3DA makes the next write an index, and
+// the last write ($20) switches the picture on again.
 static void attr(OTI087 &v, unsigned i, unsigned d) {
     v.io_r(0x3da); v.io_w(0x3c0, i); v.io_w(0x3c0, d); v.io_w(0x3c0, 0x20);
 }
-// Enable Oak I/O and the A0000 memory window with all four VGA planes writable.
-// Leave bank and format changes to the fixture that needs them (Oak pp. 29-31).
+// Enable the chip and its memory at $A0000, with writes to all four planes (Oak
+// pp. 29-31).
 static void enable(OTI087 &v) {
     v.io_w(0x46e8, 0x18); v.io_w(0x102, 1); v.io_w(0x46e8, 8);
     v.io_w(0x3c2, 3); seq(v, 0, 3); seq(v, 1, 1); seq(v, 2, 15); seq(v, 4, 6);
@@ -76,9 +59,9 @@ static void beam(OTI087 &v, unsigned y, unsigned x = 0) {
     v.advance(v.time() + v.time_until_pos(y, x));
     EQ(v.vpos(), y); EQ(v.hpos(), x);
 }
-// Make a small scan: 64 dots, 8 visible lines; 160 dots and 16 lines total.
-// packed selects Oak byte-per-pixel mode. Otherwise c256 selects VGA
-// 256-color output, which combines two dots per pixel (32 visible pixels).
+// Set a small raster: 64 x 8 dots displayed, 160 x 16 with the blanking. packed
+// selects the Oak's 8-bit packed mode, else c256 selects the VGA's 256-color
+// mode, where a pixel is two dots and the picture 32 pixels wide.
 static void mode(OTI087 &v, bool packed = false, bool c256 = true) {
     v.reset();
     enable(v);
@@ -95,21 +78,19 @@ static void mode(OTI087 &v, bool packed = false, bool c256 = true) {
     for (unsigned i = 0; i < 256; ++i) v.dac().set_color(i, VideoColor(0, 0, i));
     beam(v, 0);
 }
-// The sentinel exposes pixels left unwritten by the renderer.
+// Pixels that the renderer doesn't write keep the value $DEADBEEF.
 static std::vector<uint32_t> frame(OTI087 &v) {
     const auto &t = v.display_timing();
     std::vector<uint32_t> pixels(t.width * t.height, 0xdeadbeef);
     v.render_frame({pixels.data(), t.width, t.height, t.width});
     return pixels;
 }
-// Expected opaque color for the fixture's palette: blue equals index i.
+// Palette of mode(): color i has i in its blue component.
 static uint32_t color(unsigned i) { return 0xff000000 | i; }
 
-// A per-bit truth table rather than a copy of the byte-wide implementation.
-// IBM pp2-79--88: mode1 ignores every control except map/address selection.
-// cpu is the written byte; plane chooses a map; sr/esr are set/reset and its
-// enable bits; mask selects changed bits; latch holds that plane's prior read.
-// Return the expected byte after rotation and the selected logical function.
+// Byte that a VGA write must store in plane (IBM pp. 2-79 to 2-88), one bit at
+// a time. Write mode 1 stores the latch. sr and esr are the set/reset
+// registers, mask is the bit mask.
 static uint8_t written(unsigned mode, unsigned function, unsigned rotate, unsigned cpu,
                        unsigned plane, unsigned sr, unsigned esr, unsigned mask, unsigned latch) {
     if (mode == 1) return latch;
@@ -163,7 +144,8 @@ static void memory_checks() {
             EQ(v.memory_r(0xa0000 + (packed ? 0x80 : 0x20)), expected);
         }
     }
-    // Oak p42: independent read/write segments; planar bank steps are 256KB.
+    // Reads and writes have their own bank (Oak p. 42). In a planar mode, a
+    // bank has 256 KiB: 64 KiB in each plane.
     gc(v, 5, 0); gc(v, 0, 0); gc(v, 1, 0); gc(v, 3, 0); gc(v, 8, 255); seq(v, 2, 15);
     for (bool packed : {false, true}) {
         oak(v, 0x21, packed ? 4 : 0); seq(v, 4, packed ? 14 : 6);
@@ -177,14 +159,15 @@ static void memory_checks() {
         }
     }
     oak(v, 0x25, 0); oak(v, 0x21, 0); seq(v, 4, 2); seq(v, 2, 15);
-    // IBM pp2-54, 2-84, 2-86: odd/even access selects the plane pair;
-    // GC chaining replaces A0 within that mode, without shifting the address.
+    // Odd/even mode: address bit 0 selects the plane. With the chain bit,
+    // address bit 16 then takes its place, so $A0003 is in plane 1 of offset 2
+    // (IBM pp. 2-54, 2-84, 2-86).
     gc(v, 6, 7); gc(v, 5, 0x10);
     v.memory_w(0xa0002, 0x61); v.memory_w(0xa0003, 0x72);
     EQ(v.mem_linear_r(8), 0x61); EQ(v.mem_linear_r(9), 0x72);
     EQ(v.memory_r(0xa0002), 0x61); EQ(v.memory_r(0xa0003), 0x72);
     gc(v, 6, 5); v.memory_w(0xa0003, 0x93); EQ(v.mem_linear_r(13), 0x93);
-    // IBM memory window boundaries (p2-86).
+    // Four memory windows (IBM p. 2-86).
     for (unsigned map = 0; map < 4; ++map) {
         const unsigned base[] = {0xa0000, 0xa0000, 0xb0000, 0xb8000};
         const unsigned size[] = {0x20000, 0x10000, 0x8000, 0x8000};
@@ -196,12 +179,11 @@ static void memory_checks() {
 }
 
 static void font_address_checks() {
-    // IBM VGA/XGA Technical Reference pp2-54, 2-84, 2-86: SEQ4 bit2
-    // disables odd/even writes; GC5 bit4 selects odd/even reads. GC6 bit1
-    // does not turn sequential map access into odd/even addressing.
-    // Second Sight reference, firmware/v1.5/src/text.asm copy_user_font and
-    // textsetup.asm copy_font_8x16/copy_font_8x8: consecutive source bytes
-    // occupy the first 16 or 8 rows of each 32-byte plane-2 character cell.
+    // Font upload of firmware 1.5 (text.asm copy_user_font, textsetup.asm
+    // copy_font_8x16 and copy_font_8x8). Each character has 32 bytes in plane
+    // 2, and the font uses the first 8 or 16. Sequencer register 4 bit 2
+    // switches odd/even mode off for writes; the chain bit alone must not
+    // switch it on (IBM pp. 2-54, 2-84, 2-86).
     std::array<uint8_t, 4096> font;
     for (unsigned glyph = 0; glyph < 256; ++glyph)
         for (unsigned row = 0; row < 16; ++row)
@@ -229,7 +211,8 @@ static void font_address_checks() {
                 EQ(v.memory_r(base + address), expected);
             }
     }
-    // Independently vary the read/write odd/even controls and address mux.
+    // Odd/even mode for writes, for reads, and the chain bit are three separate
+    // bits.
     for (unsigned write_oe = 0; write_oe < 2; ++write_oe)
     for (unsigned read_oe = 0; read_oe < 2; ++read_oe)
     for (unsigned chain = 0; chain < 2; ++chain) {
@@ -260,17 +243,17 @@ static void font_address_checks() {
 
 static void oak_checks() {
     OTI087 v; enable(v); oak(v, 0x21, 4); seq(v, 4, 14);
-    // Oak wide-latch enable must not widen ordinary mode-0 byte uploads.
+    // A write in mode 0 without the pixel mask stores one byte, also with the
+    // wide latch on.
     for(unsigned wide : {0U,16U}) for(unsigned maps=0;maps<16;++maps) {
         oak(v,0x22,wide); seq(v,2,maps);
         for(unsigned p=0;p<4;++p) v.mem_linear_w(p,0xee);
         for(unsigned p=0;p<4;++p) v.memory_w(0xa0000+p,0x31+p);
         for(unsigned p=0;p<4;++p) EQ(v.mem_linear_r(p),(maps&(1<<p)) ? 0x31+p : 0xee);
     }
-    // Oak databook p44: color expansion. Second Sight reference,
-    // docs/15-oak-drawing.md, "Color expansion: 4 pixels from 4 bits": each
-    // 8-bit host write fills four pixels, selected by A0, with the wide
-    // latch either off or on.
+    // Color expansion (Oak p. 44): each write makes four pixels, with the wide
+    // latch on or off. Address bit 0 selects the half of the group
+    // (docs/15-oak-drawing.md, "Color expansion: 4 pixels from 4 bits").
     for (unsigned wide : {0U, 16U})
     for (unsigned order : {0U, 16U}) {
         oak(v, 0x22, wide); oak(v, 0x30, 13 | order); oak(v, 0x31, 0xa5); oak(v, 0x32, 0x5a);
@@ -282,7 +265,8 @@ static void oak_checks() {
             EQ(v.mem_linear_r(i), mask ? ((0xb2 >> (7-i)) & 1 ? 0xa5 : 0x5a) : 0xee);
         }
     }
-    // Explicit planar exception in Oak p44: high/low nibble plane enables.
+    // In a planar mode, the pixel mask selects planes: its high four bits at an
+    // even address, its low four at an odd one (Oak p. 44).
     oak(v, 0x21, 0); seq(v, 4, 6); oak(v, 0x30, 15); oak(v, 0x34, 0x69);
     oak(v, 0x33, 0x96); oak(v, 0x31, 5); oak(v, 0x32, 10);
     for (unsigned a = 0; a < 2; ++a) {
@@ -304,10 +288,10 @@ static void oak_checks() {
                 ? 0x40 + (i ^ (swap ? 4 : 0)) : 0xee);
         }
     }
-    // Exercise every mask on both four-byte lane selections, with mask
-    // reversal and source-half swap independent (Oak pp42--44; Second Sight
-    // reference, docs/06-video.md, "The 64-bit latch lane rule"). Disabled
-    // lanes retain memory.
+    // Copies from the wide latch, with each value of the pixel mask. Mask bit
+    // order and the swap of the two latch halves are separate settings (Oak pp.
+    // 42-44; docs/06-video.md, "The 64-bit latch lane rule"). A pixel with its
+    // mask bit clear must not change.
     for (unsigned swap : {0U,32U}) for (unsigned order : {0U,16U}) {
         oak(v,0x22,16|swap); oak(v,0x30,8|order);
         for (unsigned mask=0;mask<256;++mask) {
@@ -322,24 +306,27 @@ static void oak_checks() {
             }
         }
     }
-    // Content-addressable byte selection and auto-increment.
+    // With $22 bit 0 set, address bits 2:0 select the byte of the latch.
+    // Register $36 reads the latch and moves to its next byte.
     oak(v, 0x22, 1); oak(v, 0x30, 0); seq(v, 2, 15);
     for (unsigned i = 0; i < 8; ++i) { v.memory_w(0xa0200+i, 0); EQ(v.mem_linear_r(0x200+i), 0x40+i); }
     oak(v, 0x35, 7); v.io_w(0x3de, 0x36); EQ(v.io_r(0x3df), 0x47);
     EQ(read(v, 0x3de, 0x35), 0);
-    // Swap is orthogonal to content-addressable selection (Oak p42).
-    // Second Sight reference, docs/15-oak-drawing.md, "Filling from the latch
-    // registers": content addressing stores one byte at its own pixel.
+    // A swap applies here too (Oak p. 42), and one byte is stored, also with
+    // the pixel mask on (docs/15-oak-drawing.md, "Filling from the latch
+    // registers").
     oak(v,0x22,0x21); oak(v,0x30,8); oak(v,0x34,255);
     for(unsigned i=0;i<8;++i) v.mem_linear_w(0x300+i,0xee);
     v.memory_w(0xa0301,0);
     for(unsigned i=0;i<8;++i) EQ(v.mem_linear_r(0x300+i),i==1 ? 0x45 : 0xee);
     oak(v,0x30,0);
-    // Linear aperture and board half flag address the same physical memory.
+    // A linear window shows the same memory as the banks. $19 puts 1 MiB at
+    // $100000.
     gc(v, 5, 0); oak(v, 5, 0x19); oak(v, 0x22, 0);
     v.memory_w(0x180010, 0x7b); EQ(v.mem_linear_r(0x80010), 0x7b);
     EQ(v.memory_read_selected(0xfffff), false); EQ(v.memory_read_selected(0x200000), false);
-    // Oak register aliases and all OTI-068 clock selects (p35, generator p7).
+    // Registers that show bits of other registers, and the 16 clocks (Oak p.
+    // 35; OTI-068 clock generator p. 7).
     const unsigned clocks[] = {25175000,28322000,65000000,44900000,28322000,36000000,40000000,36000000,
                                25175000,28322000,78000000,65000000,63000000,72000000,40000000,50000000};
     for (unsigned c = 0; c < 16; ++c) { oak(v, 6, c); EQ(v.vclk_hz(), clocks[c]); EQ((v.io_r(0x3cc)>>2)&3, c&3); }
@@ -366,7 +353,8 @@ static void timing_checks() {
     cr(v,0x11,0x3e); beam(v,8); EQ(v.cint_r(),false); EQ(v.io_r(0x3c2)&0x80,0x80);
     cr(v,0x11,0x1e); EQ(v.cint_r(),true);
     cr(v,0x11,0); cr(v,0x16,0xc7); EQ(read(v,0x3d4,0x16),0xc7);
-    // Register protection leaves the line-compare overflow bit writable.
+    // Write protection doesn't cover the bit of register $07 that belongs to
+    // the split screen.
     cr(v,0x11,0x80); cr(v,0,0x77); EQ(read(v,0x3d4,0),15);
     cr(v,7,0); EQ(read(v,0x3d4,7)&0x10,0);
     cr(v,0x11,0); cr(v,0x17,0xc7); EQ(v.display_timing().total_height,32); EQ(v.display_timing().height,16);
@@ -374,15 +362,15 @@ static void timing_checks() {
     EQ(std::abs(v.display_timing().frame_period()/period-2)<1e-9,true);
     seq(v,1,1); oak(v,0x14,0x80); oak(v,0x15,3); EQ(v.display_timing().total_height,32);
     beam(v,28,0); EQ(v.io_r(0x3da)&8,0); beam(v,28,12); EQ(v.io_r(0x3da)&8,8);
-    // Interlaced beam lines 0..15 and 16..31 contain the even/odd fields.
-    // Their 16 visible image rows end at beam line24, not beam line16.
+    // In interlace, the beam does lines 0-15 for the even field and 16-31 for
+    // the odd one. So the picture ends at line 24, eight lines into the odd
+    // field.
     beam(v,0); auto frames=v.frame_number(); beam(v,24); EQ(v.frame_number(),frames);
     beam(v,0); EQ(v.frame_number(),frames+1);
-    // Oak p40 specifies the odd-field VSYNC position in characters. The
-    // model infers that the start-address latch follows that same edge.
-    // Seq1 bit0 alone selects eight or nine dots, in alpha and graphics alike.
-    // The fixture selects a two-dot pixel divisor and tests both sides of the
-    // inferred edge without taking its expected position from the model.
+    // In the odd field, retrace starts at the character position in $15 (Oak p.
+    // 40). That the chip also takes the new start address there is the model's
+    // choice. Sequencer register 1 bit 0 selects eight or nine dots for a
+    // character, in text and in graphics. A pixel is two dots here.
     for (unsigned graphics : {0U, 1U}) for (unsigned clock8 : {0U, 1U})
         for (unsigned position : {0U, 1U, 3U, 7U}) {
             OTI087 scan; mode(scan);
@@ -399,11 +387,10 @@ static void timing_checks() {
             EQ(scan.display_state().start, 0x20);
             EQ(scan.io_r(0x3da) & 8, 8);
         }
-    // Sequential Systems' disk mode files SECOND/MISC/XX and SECOND/MISC/XXX
-    // describe two planar modes with 40 displayed characters. Switching from
-    // eight to nine dots per character and changing CRTC $00/$02/$04 shortens
-    // the line from 68 to 62 characters: 360 instead of 320 pixels at a
-    // similar line rate.
+    // Two disk mode files of Sequential Systems, SECOND/MISC/XX and
+    // SECOND/MISC/XXX: 40 characters of eight dots (320 pixels) or of nine (360
+    // pixels), with a line of 68 or 62 characters, so the line rate stays
+    // almost the same.
     for (unsigned xxx : {0U, 1U}) {
         OTI087 v; mode(v, false, false);
         seq(v, 1, xxx ? 0 : 1); cr(v, 0, xxx ? 0x39 : 0x3f); cr(v, 1, 0x27);
@@ -414,9 +401,9 @@ static void timing_checks() {
         beam(v, 0, sync - 1); EQ(v.hsync_r(), 0);
         beam(v, 0, sync); EQ(v.hsync_r(), 1);
     }
-    // A nine-dot graphics character shows its eight serializer bits, then
-    // index zero. Bytes are maps 0-3 of characters 0 and 1; the lists are
-    // line 0 palette indices with eight-dot and nine-dot characters.
+    // With nine dots, a graphics character shows its eight dots and then index
+    // zero. maps has planes 0-3 of characters 0 and 1; eight and nine are the
+    // indexes of the first line.
     struct NineDots { unsigned gc5, attr10; uint8_t maps[8]; std::vector<unsigned> eight, nine; };
     NineDots const nine_dots[] = {
         {0x00, 0x01, {0xf1, 0x3c, 0, 0, 0, 0, 0x81, 0xff}, // planar
@@ -444,16 +431,16 @@ static void deadline_checks() {
     OTI087 v; mode(v,true);
     double edge = v.time() + v.time_until_pos(8);
     EQ(std::abs(v.next_event()-edge)<1e-12,true);
-    // A memory access must not move the pending raster deadline. A
-    // timing-register write must immediately replace it.
+    // A memory access must not move the time of the next event. A write to a
+    // timing register must.
     v.memory_r(0xa0000);
     EQ(std::abs(v.next_event()-edge)<1e-12,true);
     seq(v,1,9);
     beam(v,0);
     edge = v.time() + v.time_until_pos(8);
     EQ(std::abs(v.next_event()-edge)<1e-12,true);
-    // Display end sets the interrupt; retrace latches the address on its own
-    // (IBM pp2-67/70).
+    // An interrupt comes at the end of the picture, and the new start address
+    // only at the retrace (IBM pp. 2-67, 2-70).
     cr(v,0x0d,0x20);
     v.advance(edge);
     EQ(v.cint_r(),true); EQ(v.display_state().start,0);
@@ -467,13 +454,15 @@ static void deadline_checks() {
 static void raster_checks() {
     OTI087 v; mode(v);
     for (unsigned a=0; a<512; ++a) for(unsigned p=0;p<4;++p) v.mem_linear_w(a*4+p,a&255);
-    beam(v,2,3); cr(v,0x13,1); // row 2 retains address 16; subsequent rows add 2.
+    // Row 2 keeps its address 16. Each row after it adds the new pitch of 2.
+    beam(v,2,3); cr(v,0x13,1);
     beam(v,8);
     auto pixels=frame(v);
     const unsigned rows[]={0,8,16,18,20,22,24,26};
     for(unsigned y=0;y<8;++y) EQ(pixels[y*32],color(rows[y]));
-    EQ(read(v,0x3d4,0x13),1); // rendering does not alter live registers.
-    // Split at line 3 clears the address regardless of the earlier offset.
+    // Drawing must not change the chip's registers.
+    EQ(read(v,0x3d4,0x13),1);
+    // With a split at line 3, the address starts again at zero there.
     mode(v); for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,1);
     beam(v,3,8);
     v.io_w(0x3c8,1); v.io_w(0x3c9,0x44); v.io_w(0x3c9,0x55);
@@ -485,7 +474,9 @@ static void raster_checks() {
     beam(v,2,5); v.io_w(0x3c6,0x0f); beam(v,8); pixels=frame(v);
     for(unsigned y=0;y<8;++y) for(unsigned x=0;x<32;++x)
         EQ(pixels[y*32+x],y<2||(y==2&&x<5)?color(0x21):color(1));
-    // Byte-mode unchained C256: pixel p from plane p, plus IBM pan table.
+    // In a 256-color mode without chain-4, pixel p comes from plane p. A step
+    // of two in the panning register moves the picture by one pixel (IBM p.
+    // 2-95).
     mode(v); v.io_w(0x3c6,255);
     for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,a&255);
     for(unsigned pan=0;pan<4;++pan) {
@@ -495,7 +486,7 @@ static void raster_checks() {
     cr(v,0x18,2); cr(v,7,0); cr(v,9,0); attr(v,0x10,0x61);
     beam(v,12); beam(v,0); pixels=frame(v);
     EQ(pixels[3*32],color(0)); EQ(pixels[2*32],color(67));
-    // IBM p2-75: DWORD wraps MA12/13 to address bits0/1.
+    // In doubleword mode, address bits 13:12 go to bits 1:0 (IBM p. 2-75).
     mode(v); cr(v,0x14,0x40); cr(v,0x0c,0x10); cr(v,0x0d,0);
     v.mem_linear_w(0x10004,0x7d); beam(v,12); beam(v,0); pixels=frame(v); EQ(pixels[0],color(0x7d));
     std::puts("PASS cumulative offset, pixel-level palette/mask changes, unchained scanout, panning and split");
@@ -507,11 +498,13 @@ static void text_and_cga_checks() {
     v.mem_linear_w((2*8192+32)*4+2,0x80); v.mem_linear_w(32*4+2,0);
     auto pixels=frame(v); EQ(pixels[0],color(1)); EQ(pixels[1],color(0));
     seq(v,3,0); v.mem_linear_w(32*4+2,0x80); pixels=frame(v); EQ(pixels[0],color(9));
-    // Underline across eight dots, ninth dot only for line graphics (IBM p2-99).
+    // An underline covers the eight dots. Only for line graphics characters
+    // does the ninth dot copy the eighth (IBM p. 2-99).
     cr(v,9,7); cr(v,0x14,2); v.mem_linear_w(1,1); pixels=frame(v);
     for(unsigned x=0;x<8;++x) EQ(pixels[2*64+x],color(1));
     EQ(pixels[3*64+1],color(0));
-    // CGA data comes from maps0/1, with maps2/3 supplying the upper pair.
+    // In CGA graphics, planes 0 and 1 have the low two bits of the colors, and
+    // planes 2 and 3 the high two (IBM p. 2-84).
     mode(v,false,false); gc(v,5,0x20);
     const uint8_t bytes[]={0x1b,0xe4,0x6c,0x93};
     for(unsigned p=0;p<4;++p) v.mem_linear_w(p,bytes[p]);
@@ -523,8 +516,7 @@ static void text_and_cga_checks() {
     std::puts("PASS text font/intensity/underline and four-map CGA serialization");
 }
 
-// Brooktree L481A_C pp6-8,14-20. These test the chip directly, then the
-// raster fixtures above check that its committed output changes reach Oak.
+// Bt481 alone (L481A_C pp. 6-8, 14-20).
 static void dac_checks() {
     Bt481 d;
     for (unsigned depth : {6U,8U}) {
@@ -545,7 +537,7 @@ static void dac_checks() {
         for (unsigned i=0;i<256;++i) EQ(d.pixel_select(i),VideoColor(i&mask,(i&mask)^0x55,(i&mask)^0xaa));
     }
     d.mask_w(255);
-    // All 15/16-bit input words, including discarded top/low component bits.
+    // All 15- and 16-bit pixels. Unused low bits of each component are zero.
     for (unsigned format : {0x80U,0xc0U}) {
         d.command_w(format); EQ(d.bytes_per_pixel(),2);
         for (unsigned word=0;word<65536;++word) {
@@ -560,12 +552,13 @@ static void dac_checks() {
         EQ(d.direct_color(0x00123456),format&2 ? 0xff123456 : 0xff563412);
         EQ(d.direct_color(0x80123456),format&32 ? (format&2 ? 0xff123456 : 0xff563412) : uint32_t(d.get_color(128)));
     }
-    // Hidden command access needs four reads.
+    // Hidden access: four reads of the mask port open Command A for one write.
     d.command_w(0); d.vga_w(2,0x7f); EQ(d.command_r(),0); EQ(d.pixel_mask(),0x7f);
     for (unsigned i=0;i<4;++i) d.vga_r(2);
     d.vga_w(2,0x84); EQ(d.command_r(),0x84); EQ(d.vga_r(2),0x84);
     d.vga_w(2,0); EQ(d.command_r(),0);
-    // Overlay-mask writes stage until the next pixel-mask write (p14).
+    // A new overlay mask takes effect at the next write of the pixel mask
+    // (L481A_C p. 14).
     d.command_w(1); d.address_w(1); d.mask_w(5); EQ(d.overlay_pixel_mask(),15);
     d.address_w(0); d.mask_w(255); EQ(d.overlay_pixel_mask(),5);
     d.set_color(261,VideoColor(0x12,0x34,0x56)); EQ(d.pixel_select(0,15),0xff123456);
@@ -573,9 +566,10 @@ static void dac_checks() {
 }
 
 static void address_checks() {
-    // IBM p2-75 byte/word/dword address mux, p2-64 byte panning and
-    // pp2-73/77 row-scan substitutions. Each tuple gives an independently
-    // specified counter and expected map address, not the renderer's formula.
+    // CRTC address bits in byte, word and doubleword mode (IBM p. 2-75), byte
+    // panning (p. 2-64) and the bits that the row of the character replaces
+    // (pp. 2-73, 2-77). Each example has a CRTC count and its address,
+    // calculated by hand.
     struct Example { unsigned counter, mode, underline, address; };
     const Example examples[] = {
         {0x1234,0xc3,0,0x1234}, {0x2000,0x83,0,0x4001},
@@ -589,7 +583,7 @@ static void address_checks() {
     }
     OTI087 v; mode(v);
     for(unsigned a=0;a<1024;++a) for(unsigned p=0;p<4;++p) v.mem_linear_w(4*a+p,a&255);
-    cr(v,8,0x20); auto pixels=frame(v); EQ(pixels[0],color(1)); // one byte-pan address
+    cr(v,8,0x20); auto pixels=frame(v); EQ(pixels[0],color(1));
     cr(v,8,2); cr(v,9,0x43); pixels=frame(v);
     const unsigned preset[]={0,0,8,8,8,8,16,16};
     for(unsigned y=0;y<8;++y) EQ(pixels[32*y],color(preset[y]));
@@ -598,13 +592,13 @@ static void address_checks() {
     cr(v,9,0x43); cr(v,0x17,0xc0);
     v.mem_linear_w(0,1); v.mem_linear_w(0x8000,2); v.mem_linear_w(0x10000,3); v.mem_linear_w(0x18000,4);
     pixels=frame(v); for(unsigned y=0;y<4;++y) EQ(pixels[32*y],color(y+1));
-    // Compare bits 8 and 9 must not be discarded by either register write.
+    // Bits 8 and 9 of the split line are in registers $07 and $09.
     cr(v,0x18,0x9a); cr(v,7,0x10); cr(v,9,0x40);
     const OTI087 &view=v; EQ(view.crtc_state().line_compare,0x39a);
     cr(v,7,0); EQ(view.crtc_state().line_compare,0x29a);
     cr(v,9,0); EQ(view.crtc_state().line_compare,0x9a);
-    // A write exactly at row start applies to the next addition, not the
-    // addition which has already delivered this row (IBM p2-103).
+    // At the end of a row the CRTC adds the pitch. A new pitch, written at the
+    // start of row 2, thus moves row 3 first (IBM p. 2-103).
     mode(v); for(unsigned a=0;a<256;++a) for(unsigned p=0;p<4;++p) v.mem_linear_w(4*a+p,a);
     beam(v,2); cr(v,0x13,1); beam(v,8); pixels=frame(v);
     const unsigned offsets[]={0,8,16,18,20,22,24,26};
@@ -615,39 +609,44 @@ static void address_checks() {
 static void display_control_checks() {
     OTI087 v; mode(v);
     for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,1);
-    // Blanking is independent of display end (IBM pp2-58/73). Output
-    // blanking begins one count after its start register and ends with the
-    // count its end register names (OTI087::horizontal_blank_first).
+    // Blanking can start inside the picture (IBM pp. 2-58, 2-73). At the output
+    // it starts one count after the start register and ends with the count in
+    // the end register (OTI087::horizontal_blank_first()).
     cr(v,2,2); cr(v,3,4); cr(v,0x15,2); cr(v,0x16,4);
     auto pixels=frame(v);
     for(unsigned y=0;y<8;++y) for(unsigned x=0;x<32;++x)
         EQ(pixels[y*32+x],(x>=12&&x<20)||(y>=3&&y<=4) ? color(0) : color(1));
     beam(v,3,0); EQ(v.io_r(0x3da)&1,1); beam(v,6,0); EQ(v.io_r(0x3da)&1,0);
-    // Sync skew changes the pulse edges; screen off keeps those pulses.
+    // Retrace delay moves the sync pulse. Sync pulses continue when the screen
+    // is off.
     mode(v); cr(v,5,0x30); beam(v,0,48); EQ(v.hsync_r(),0);
     beam(v,0,52); EQ(v.hsync_r(),1); seq(v,1,0x21);
     EQ(v.hsync_r(),1); pixels=frame(v);
-    // The mid-line screen-off preserves the part already scanned.
+    // Pixels from before the screen went off must stay.
     EQ(pixels[0],color(1)); EQ(pixels[32],color(0));
-    // Restore at frame start so the following checks use a constant mode.
+    // Skew delays the picture; its place shows the overscan color.
     mode(v); cr(v,3,0x33); attr(v,0x11,0x2a); pixels=frame(v);
     EQ(pixels[0],color(0x2a)); EQ(pixels[4],color(1));
-    // PS and Color Select replace P5:P4 and supply P7:P6 (IBM pp2-92/96).
+    // Bits 7:6 of the index come from the color select register, and with
+    // attribute mode bit 7 also bits 5:4 (IBM pp. 2-92, 2-96).
     mode(v,false,false); for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,0);
     v.mem_linear_w(0,0xff); attr(v,1,0x25); attr(v,0x14,0x0a);
     pixels=frame(v); EQ(pixels[0],color(0xa5));
     attr(v,0x10,0x81); pixels=frame(v); EQ(pixels[0],color(0xa5));
     attr(v,0x14,0x09); pixels=frame(v); EQ(pixels[0],color(0x95));
-    // C256 has a four-bit stream when attribute PW is clear (IBM p2-22).
+    // With attribute mode bit 6 clear, each dot shows four bits of a byte (IBM
+    // p. 2-22). That the low four bits come first is the model's choice.
     mode(v); attr(v,0x10,1); v.mem_linear_w(0,0xa3); pixels=frame(v);
     EQ(pixels[0],color(3)); EQ(pixels[1],color(10));
     attr(v,0x12,5); pixels=frame(v); EQ(pixels[0],color(1)); EQ(pixels[1],color(0));
-    // Nine-dot panning table: 8 means no shift; 0 means one dot (p2-95).
+    // With nine dots, a panning value of 8 means no shift, and 0 means one dot
+    // (IBM p. 2-95).
     mode(v,false,false); gc(v,6,4); attr(v,0x10,0); seq(v,1,0);
     v.mem_linear_w(0,1); v.mem_linear_w(1,1); v.mem_linear_w(32*4+2,0x80);
     attr(v,0x13,8); beam(v,12); beam(v,0); pixels=frame(v); EQ(pixels[0],color(1));
     attr(v,0x13,0); beam(v,12); beam(v,0); pixels=frame(v); EQ(pixels[0],color(0));
-    // Mode F's four logical colors pass through its programmable palette.
+    // Monochrome graphics of mode $0F: black, normal, blinking and bright,
+    // through the palette registers.
     mode(v,false,false); attr(v,0x10,0x0b); attr(v,1,7); attr(v,4,7); attr(v,5,15);
     v.mem_linear_w(0,0x50); v.mem_linear_w(1,0); v.mem_linear_w(2,0x30); v.mem_linear_w(3,0);
     pixels=frame(v); EQ(pixels[0],color(0)); EQ(pixels[1],color(7));
@@ -656,8 +655,10 @@ static void display_control_checks() {
 }
 
 static void sequencer_checks() {
-    // IBM pp2-49/50 reload cadence, using the labeled Type 1 consecutive
-    // map-byte convention. Word mode makes suppressed reloads observable.
+    // How many characters the chip shows from one load of the memory: 1, 2 or 4
+    // (IBM pp. 2-49, 2-50). That the Oak shows the bytes that follow each other
+    // (IBM Type 1) is the model's choice. In word mode, a load at the wrong
+    // character gives a wrong address.
     const unsigned addresses[3][8] = {
         {0,2,4,6,8,10,12,14}, {0,1,4,5,8,9,12,13}, {0,1,2,3,8,9,10,11}
     };
@@ -682,12 +683,14 @@ static void sequencer_checks() {
     mode(v,false,false); cr(v,0x17,0x8b); seq(v,1,5);
     for(unsigned a=0;a<32;++a) for(unsigned p=0;p<4;++p) v.mem_linear_w(a*4+p,((a>>p)&1)*255);
     auto pixels=frame(v);
-    for(unsigned c=0;c<8;++c) EQ(pixels[c*8],color(c)); // count-by-two is independent
+    // Mode control bit 3 (count by two) is a separate setting.
+    for(unsigned c=0;c<8;++c) EQ(pixels[c*8],color(c));
     mode(v,true); for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,a&255);
     auto ordinary=frame(v); seq(v,1,0x15); EQ(frame(v)==ordinary,true);
 
-    // IBM p2-54 specifies capacity only. Check the model's four 16KB maps,
-    // retaining Oak segment bits; these alias equations are a convention.
+    // With the extended memory bit clear, the VGA has 64 KiB (IBM p. 2-54).
+    // That each plane then repeats every 16 KiB inside the Oak's bank is the
+    // model's choice.
     v.reset(); enable(v); seq(v,4,4);
     for(unsigned p=0;p<4;++p) v.mem_linear_w(0x1048c+p,0xee);
     for(unsigned quarter=0;quarter<4;++quarter) {
@@ -706,7 +709,7 @@ static void sequencer_checks() {
     v.mem_linear_w(0,0x31); v.mem_linear_w(0x10000,0x79);
     seq(v,4,4); pixels=frame(v); EQ(pixels[0],color(0x31));
     seq(v,4,6); pixels=frame(v); EQ(pixels[0],color(0x79));
-    // The EM limit does not take memory from Oak's native packed extension.
+    // In a packed mode, the extended memory bit has no effect.
     mode(v,true); seq(v,4,12); oak(v,0x25,1); v.memory_w(0xa4004,0x93);
     EQ(v.mem_linear_r(0x14004),0x93); EQ(v.memory_r(0xa4004),0x93);
     std::puts("PASS Type 1 SL/SH4 convention in four VGA paths, independent counting and EM capacity convention");
@@ -714,7 +717,8 @@ static void sequencer_checks() {
 
 static void cursor_checks() {
     OTI087 v; mode(v,true); for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,1);
-    oak(v,0x48,0x20); // cursor base 0x2000 * 8 = 0x10000
+    // Cursor at $2000 x 8 = $10000.
+    oak(v,0x48,0x20);
     oak(v,0x4a,2); oak(v,0x4b,3);
     v.mem_linear_w(0x10000,0xcc); v.mem_linear_w(0x10008,0xaa);
     const uint32_t expected[]={color(2),color(3),color(1),color(254),
@@ -722,15 +726,17 @@ static void cursor_checks() {
     for(unsigned reverse : {0U,4U}) {
         oak(v,0x4c,1|reverse); auto pixels=frame(v);
         for(unsigned x=0;x<8;++x) EQ(pixels[64+x],expected[reverse?7-x:x]);
-        EQ(pixels[0],color(1)); // nonnegative Y=0 starts on output row 1
+        // Y = 0 puts the cursor at row 1.
+        EQ(pixels[0],color(1));
     }
     oak(v,0x4c,1); oak(v,0x44,61); auto pixels=frame(v);
-    EQ(pixels[64+3],color(1)); // preset 61 leaves precisely three cursor columns
+    // A crop of 61 leaves three columns of the cursor.
+    EQ(pixels[64+3],color(1));
     oak(v,0x44,64); pixels=frame(v); EQ(pixels[64],color(1));
     oak(v,0x44,0); oak(v,0x45,64); pixels=frame(v); EQ(pixels[64],color(1));
     oak(v,0x45,0);
-    // A mid-line cursor move preserves pixels already scanned. Palette and
-    // pitch changes on the same line remain active alongside the cursor.
+    // Cursor, palette mask and pitch change in the same line. Pixels before the
+    // beam must stay.
     beam(v,2,8); oak(v,0x41,16); cr(v,0x13,1); v.io_w(0x3c6,3); beam(v,8);
     pixels=frame(v); EQ(pixels[64],color(2)); EQ(pixels[2*64],color(2)); EQ(pixels[2*64+16],color(2));
     for(unsigned rate=0;rate<4;++rate) {
@@ -748,19 +754,17 @@ static void cursor_checks() {
 }
 
 static void cursor_position_checks() {
-    // Oak's Windows cursor driver uses signed coordinates and treats Y as
-    // the preceding row (STD8_HC.DRV offsets $56AD-$56C6 and $5537-$557A).
-    // The model applies Y+1 even to negative Y. Test clipping at negative X,
-    // including positions where
-    // the driver applies an unexplained workaround (second-sight-reference
-    // docs/06-video.md, "Hardware cursor").
+    // Oak's Windows driver uses signed positions, and its Y is the row above
+    // the cursor (STD8_HC.DRV offsets $56AD-$56C6 and $5537-$557A). This model
+    // also adds one to a negative Y. X = -14 is in the list because the driver
+    // avoids it for an unknown reason (docs/06-video.md, "Hardware cursor").
     OTI087 v;
     for (int x : {-65,-64,-15,-14,-2,0,3})
     for (int y : {-65,-64,-2,-1,0,2,7}) {
         mode(v,true);
         for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,1);
         for(unsigned a=0;a<1024;++a) v.mem_linear_w(0x10000+a,0);
-        // Pattern source row 2, column 2 selects color1; other pixels color0.
+        // One pixel of the cursor, at row 2 and column 2, has the second color.
         v.mem_linear_w(0x10000+2*16+8,0x20);
         oak(v,0x48,0x20); oak(v,0x4a,2); oak(v,0x4b,3); oak(v,0x4c,5);
         oak(v,0x40,uint16_t(x)>>8); oak(v,0x41,x);
@@ -790,10 +794,10 @@ static void cursor_position_checks() {
 }
 
 static void cursor_index_checks() {
-    // Oak p21: the cursor precedes the P[7:0] bus to the external RAMDAC.
-    // Inversion complements the index, then Bt481 L481A_C p14's pixel mask
-    // selects a palette entry. Equal source colors with different inverted
-    // colors rule out both RGB inversion and reverse lookup of the framebuffer.
+    // An inverted cursor pixel inverts the palette index before the Bt481 (Oak
+    // p. 21), which then applies its pixel mask and palette (L481A_C p. 14).
+    // Colors 0 and 1 are the same here, but their inverted indexes have
+    // different colors: a renderer that inverts the drawn color would fail.
     auto palette = [](unsigned i) -> uint32_t {
         return i < 2 ? 0xff123456 : uint32_t(VideoColor(i ^ 0x71, i * 37, i * 13));
     };
@@ -811,7 +815,8 @@ static void cursor_index_checks() {
         for (unsigned a = 0; a < 2048; ++a) v.mem_linear_w(a, source(a));
         for (unsigned a = 0; a < 1024; ++a) v.mem_linear_w(0x10000 + a, 255);
         oak(v, 0x48, 0x20); oak(v, 0x4c, 5); v.io_w(0x3c6, mask);
-        // IBM pp2-64, 2-77, 2-95: byte pan, line-compare reset and fine pan.
+        // Panning, byte panning and the split must move the index and the
+        // picture together (IBM pp. 2-64, 2-77, 2-95).
         attr(v, 0x13, packed ? 3 : 6); attr(v, 0x10, packed ? 0x21 : 0x61);
         cr(v, 8, packed ? 0 : 0x20); cr(v, 7, 0); cr(v, 9, 0); cr(v, 0x18, 2);
         beam(v, 0);
@@ -824,8 +829,8 @@ static void cursor_index_checks() {
             EQ(pixels[y * width + x], palette(index) & (precision == 8 ? 0xffffffff : 0xfffcfcfc));
         }
     }
-    // Changes on the same raster line must affect both the underlying index
-    // and the cursor lookup at that pixel, without changing the scanned part.
+    // A new mask, palette and pitch in the same line also apply to an inverted
+    // pixel. Pixels before the beam must stay.
     mode(v, true);
     for (unsigned a = 0; a < 2048; ++a) v.mem_linear_w(a, 1);
     for (unsigned a = 0; a < 1024; ++a) v.mem_linear_w(0x10000 + a, 255);
@@ -836,8 +841,8 @@ static void cursor_index_checks() {
     auto pixels = frame(v);
     for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 64; ++x)
         EQ(pixels[y * 64 + x], !y ? color(1) : y < 2 || (y == 2 && x < 16) ? color(254) : 0xff315793);
-    // p46 permits cursor pixels in overscan only when bit1 is set. Its
-    // inversion source is the full overscan index (IBM p2-94), not black.
+    // Bit 1 lets the cursor go into the border (Oak p. 46). There it inverts
+    // the index of the overscan color, which has eight bits (IBM p. 2-94).
     mode(v, true); attr(v, 0x11, 0x35); oak(v, 0x48, 0x20);
     oak(v, 0x41, 60); oak(v, 0x4c, 7); cr(v, 2, 12);
     std::vector<uint32_t> border(96 * 8);
@@ -847,9 +852,9 @@ static void cursor_index_checks() {
 }
 
 static void cursor_size_checks() {
-    // Oak pp44-46 measures this 64x64 cursor in pixels. IBM p2-92 PW takes
-    // two dot clocks per pixel; it changes the output width, not cursor size.
-    // The sequencer dot-clock divide (p2-50) changes time, not pixel count.
+    // A cursor has 64 x 64 pixels (Oak pp. 44-46), also when a pixel is two
+    // dots (IBM p. 2-92). A slower dot clock (IBM p. 2-50) changes only the
+    // time.
     OTI087 v;
     for (unsigned kind = 0; kind < 4; ++kind)
     for (unsigned clock : {1U, 9U})
@@ -877,10 +882,10 @@ static void cursor_size_checks() {
 }
 
 static void packed_address_checks() {
-    // Second Sight reference, docs/06-video.md, "Packed-pixel mode and the
-    // CRTC": pitch = offset * 16. docs/15-oak-drawing.md, "Display features
-    // that cost no drawing" cites XFree86 OAKAdjust for start = byte address / 8.
-    // IBM pp2-65--77 define the preset, repeated-row and line-compare counters.
+    // A packed mode counts the pitch in units of 16 bytes (docs/06-video.md,
+    // "Packed-pixel mode and the CRTC") and the start address in units of eight
+    // (docs/15-oak-drawing.md, "Display features that cost no drawing"). Preset
+    // row, repeated rows and split work as in a VGA (IBM pp. 2-65 to 2-77).
     OTI087 v; mode(v,true);
     for(unsigned a=0;a<4096;++a) v.mem_linear_w(a,a&255);
     auto pixels=frame(v); EQ(pixels[64],color(64));
@@ -898,8 +903,8 @@ static void packed_address_checks() {
     EQ(pixels[0],color(8)); EQ(pixels[64],color(24)); EQ(pixels[2*64],color(40));
     cr(v,0x18,2); cr(v,7,0); cr(v,9,0); pixels=frame(v);
     EQ(pixels[6*64],color(0)); EQ(pixels[7*64],color(0));
-    // Force the interval renderer as well: both paths must clear the odd
-    // field's starting offset when line compare resets the address counter.
+    // With the hardware cursor on, the general renderer draws the picture. Its
+    // odd field must also start at address zero below the split.
     oak(v,0x4c,1); oak(v,0x44,64); pixels=frame(v);
     EQ(pixels[6*64],color(0)); EQ(pixels[7*64],color(0));
     std::puts("PASS packed row reuse across pitch, start, split, preset, double scan and interlace");
@@ -908,7 +913,9 @@ static void packed_address_checks() {
 static void dma_checks() {
     std::array<uint8_t,SSCard::ROM_SIZE> rom{}; rom[0]=0x76;
     SSCard card(rom.data(),18'000'000); auto &v=card.video(); enable(v);
-    card.memory_read(0x50000); // Board half-select supplies Oak A19 for A0000.
+    // On the board, the half-select latch gives the Oak its address bit 19 for
+    // the window at $A0000.
+    card.memory_read(0x50000);
     oak(v,0x23,1); oak(v,0x24,2); gc(v,5,1); seq(v,2,11);
     for(unsigned a=0;a<16;++a) {
         v.mem_linear_w(0x40000+4*0x100+a,0x40+a);
@@ -923,9 +930,9 @@ static void dma_checks() {
     std::puts("PASS Z180 DMA0 independently banked unchained VGA latch copy and map mask");
 }
 static void revision_e_checks() {
-    // Second Sight reference, docs/06-video.md, "Which Oak chip", and
+    // Values from Oak's revision E (docs/06-video.md, "Which Oak chip";
     // docs/reference/oti087-registers.md, "Identification, configuration and
-    // bus fields": revision E IDs, writable size, AT straps, no connector.
+    // bus fields").
     OTI087 v; enable(v);
     EQ(read(v,0x3de,0),1); EQ(read(v,0x3de,1),0x20); EQ(read(v,0x3de,2),0);
     for(unsigned value=0;value<256;++value) {
@@ -937,11 +944,9 @@ static void revision_e_checks() {
         oak(v,8,value); EQ(read(v,0x3de,8),1);
     }
     v.reset(); enable(v); EQ(read(v,0x3de,2),0);
-    // Oak's true-color driver 8ETRU640.DRV stores R,G,B at rising addresses
-    // and sets Bt481 $F0 (second-sight-reference docs/06-video.md,
-    // "24-bit (true-color) pixels").
-    // Exercise vector groups and the scalar tail, with primary colors and
-    // unequal components. Expected RGB comes from those bytes, not the DAC.
+    // Oak's true-color driver 8ETRU640.DRV stores red, green, blue in this
+    // order and sets Command A to $F0 (docs/06-video.md, "24-bit (true-color)
+    // pixels"). This line also has pixels that don't fill a complete vector.
     mode(v,true); oak(v,0x21,6); v.dac().command_w(0xf0);
     const unsigned rgb[][3]={{255,0,0},{0,255,0},{0,0,255},{0x12,0x67,0xab}};
     for(unsigned x=0;x<64;++x) for(unsigned c=0;c<3;++c) v.mem_linear_w(x*3+c,rgb[x%4][c]);
@@ -954,9 +959,9 @@ static void revision_e_checks() {
 }
 
 static void wide_function_checks() {
-    // Second Sight reference, docs/15-oak-drawing.md, "The standard VGA graphics
-    // controller": IBM function/mask/set-reset on each wide-latch byte
-    // and four-pixel mode-0 fills. The oracle above evaluates individual bits.
+    // Each byte of a write from the wide latch follows the rules of a VGA
+    // write, and mode 0 writes four pixels. No document states this
+    // (docs/15-oak-drawing.md, "The standard VGA graphics controller").
     OTI087 v; enable(v); oak(v,0x21,4); seq(v,4,14); seq(v,2,0);
     const unsigned saved[]={0x12,0x34,0x56,0x78,0x87,0x65,0x43,0x21};
     for(unsigned wm=0;wm<4;++wm) for(unsigned fn=0;fn<4;++fn)
@@ -976,7 +981,8 @@ static void wide_function_checks() {
             }
         }
     }
-    // The probable mode-0 half fill does not require the wide-latch enable.
+    // Four pixels are also written with the wide latch off, which is the
+    // model's choice too.
     gc(v,0,0); gc(v,1,0); gc(v,3,0); gc(v,5,0); gc(v,8,255);
     for(unsigned wide : {0U,16U}) for(unsigned address=0;address<8;++address) {
         oak(v,0x22,wide); oak(v,0x30,8); oak(v,0x34,255);
@@ -984,7 +990,7 @@ static void wide_function_checks() {
         v.memory_w(0xa0100+address,0x5a);
         for(unsigned p=0;p<8;++p) EQ(v.mem_linear_r(0x100+p),p/4==(address&1) ? 0x5a : 0xee);
     }
-    // Without pixel masking, the same function writes one addressed pixel.
+    // Without the pixel mask, the same rules write one byte.
     oak(v,0x30,0); seq(v,2,15); gc(v,3,0x18); gc(v,8,0x3c);
     oak(v,0x22,0x30); oak(v,0x35,0); v.io_w(0x3de,0x36);
     for(unsigned value:saved) v.io_w(0x3df,value);
@@ -996,8 +1002,9 @@ static void wide_function_checks() {
 }
 
 static void memory_end_and_pan_checks() {
-    // Second Sight reference, docs/15-oak-drawing.md, "Hardware scrolling":
-    // RASHn is open; fixed FF is this model's undriven-memory value.
+    // Addresses past 1 MiB select DRAM that the card doesn't have
+    // (docs/15-oak-drawing.md, "Hardware scrolling"). $FF is the model's
+    // choice.
     OTI087 v; mode(v,true); seq(v,4,14);
     v.mem_linear_w(0,0x12); v.mem_linear_w(0xfffff,0x34);
     for(unsigned address : {0x100000U,0x1fffffU,0x200000U}) {
@@ -1008,15 +1015,17 @@ static void memory_end_and_pan_checks() {
     oak(v,0x24,0); oak(v,0x30,8); oak(v,0x34,255); gc(v,5,1);
     v.memory_w(0xa0100,0); for(unsigned p=0;p<4;++p) EQ(v.mem_linear_r(0x100+p),255);
     gc(v,5,0); oak(v,0x30,0); oak(v,0x24,16); v.memory_w(0xa0000,0x87); EQ(v.mem_linear_r(0),0x12);
-    oak(v,5,0x2d); // 2MB linear aperture at 2MB; its upper half is unpopulated.
+    // A linear window of 2 MiB at $200000. For its upper half the card has no
+    // memory.
+    oak(v,5,0x2d);
     v.memory_w(0x200000,0x56); v.memory_w(0x300000,0x78);
     EQ(v.memory_r(0x200000),0x56); EQ(v.memory_r(0x300000),255);
-    // Each unchained segment selects 256KB; segment four selects RASHn.
+    // In a planar mode, bank 4 is the first one past the 1 MiB.
     oak(v,5,0); oak(v,0x21,0); seq(v,4,6); oak(v,0x25,4);
     EQ(v.memory_r(0xa0000),255); v.memory_w(0xa0000,0x91); EQ(v.mem_linear_r(0),0x56);
-    // Second Sight reference, docs/15-oak-drawing.md, "Horizontal pixel
-    // panning": packed pixels use IBM's eight-dot rule, zero for no pan.
-    // Cached, general and repeated frames must retain the same pixel origin.
+    // Packed modes pan by one pixel for each step (docs/15-oak-drawing.md,
+    // "Horizontal pixel panning"). All of these must agree: the fast renderer,
+    // its second picture and the general renderer.
     for(unsigned x=0;x<16;++x) {
         mode(v,true); for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,a&255);
         cr(v,0xd,x/8); attr(v,0x13,x%8); beam(v,12); beam(v,0);
@@ -1035,8 +1044,8 @@ static void memory_end_and_pan_checks() {
     for(unsigned x=0;x<64;++x) EQ(pixels[64+x],color(255));
     oak(v,0x17,2); cr(v,0xc,0); cr(v,0xd,0); beam(v,12); beam(v,0);
     pixels=frame(v); for(uint32_t pixel:pixels) EQ(pixel,color(255));
-    // All pan alignments crossing a four-plane storage block, including
-    // short clipped spans, must keep the same logical pixel order.
+    // A row that crosses from one 256 KiB block of the storage to the next,
+    // with each panning value and short parts of the row.
     for(unsigned pan=0;pan<8;++pan) {
         mode(v,true);
         for(unsigned a=0x3fff8;a<0x40050;++a) v.mem_linear_w(a,a&255);
@@ -1052,18 +1061,19 @@ static void memory_end_and_pan_checks() {
     std::puts("PASS unpopulated DRAM without mirroring, latch reads, linear/planar banks and fine packed scrolling");
 }
 
-// Second Sight reference, docs/15-oak-drawing.md, "Hardware scrolling" to
-// "Bands that start anywhere"; IBM pp2-67, 2-77, 2-95 and 2-103.
+// docs/15-oak-drawing.md, "Hardware scrolling" to "Bands that start anywhere";
+// IBM pp. 2-67, 2-77, 2-95 and 2-103.
 static void display_address_and_pan_checks() {
-    // A 16-color byte-mode mode with 1280 pixels and CRTC $13 = $50, as Oak
-    // mode 58h: 160 addresses per row, so row 409 starts at 65,440.
+    // Oak mode $58: 1280 pixels in 16 colors with 160 addresses in a row. Row
+    // 409 goes past address 65,535.
     OTI087 v; mode(v,false,false);
     cr(v,0,195); cr(v,1,159); cr(v,2,160); cr(v,3,0x80); cr(v,4,170); cr(v,5,15);
     cr(v,6,0xae); cr(v,7,0x1f); cr(v,9,0x40); cr(v,0x10,0xa4); cr(v,0x12,0x9f);
     cr(v,0x13,0x50); cr(v,0x15,0xa0); cr(v,0x16,0xaa);
     EQ(v.display_timing().width,1280); EQ(v.display_timing().height,416);
-    // Each address shows its own value: pixel k of the cell is nibble k,
-    // high nibble first. Undriven planes give $FFFFFFFF.
+    // Store at each address its own number, as eight pixels of four bits, so
+    // that the picture shows which address it came from. Memory that the card
+    // doesn't have shows $FFFFFFFF.
     auto put=[&](uint32_t a) {
         for(unsigned p=0;p<4;++p) {
             uint8_t byte=0;
@@ -1082,15 +1092,15 @@ static void display_address_and_pan_checks() {
     auto pixels=frame(v);
     for(unsigned y=408;y<=410;++y) for(unsigned cell=0;cell<160;++cell) EQ(shown(pixels,y,cell),y*160+cell);
     EQ(shown(pixels,409,95),65535); EQ(shown(pixels,409,96),65536);
-    // The 1 MB end: address $40000 is linear $100000. It shows undriven
-    // DRAM, never address 0.
+    // End of the memory: past the last address, the picture must not show
+    // address zero.
     cr(v,0xc,0xff); cr(v,0xd,0xf0); oak(v,0x17,3); beam(v,420); beam(v,0);
     pixels=frame(v);
     for(unsigned cell=0;cell<160;++cell) EQ(shown(pixels,0,cell),cell<16?0x3fff0+cell:0xffffffff);
     for(unsigned cell=0;cell<160;++cell) EQ(shown(pixels,1,cell),0xffffffff);
 
-    // The start address, ext $17 included, latches once at the start of
-    // vertical retrace (CRTC $10 = 12 here).
+    // A new start address applies only at the start of the vertical retrace,
+    // here at line 12.
     mode(v,true); for(unsigned a=0;a<4096;++a) v.mem_linear_w(a,a&255);
     v.mem_linear_w(0x80010,0x5a);
     beam(v,2); cr(v,0xd,1); beam(v,11); pixels=frame(v);
@@ -1101,15 +1111,15 @@ static void display_address_and_pan_checks() {
     beam(v,3); oak(v,0x17,1); beam(v,11); pixels=frame(v); EQ(pixels[0],color(16));
     beam(v,12); beam(v,0); pixels=frame(v); EQ(pixels[0],color(0x5a));
 
-    // Attribute $13 has no retrace latch. A start written during display and
-    // a pan written just after vertical sync starts show on the same frame.
+    // A new panning value doesn't wait for the retrace. A start address from
+    // the picture and a panning value from the retrace show in the same frame.
     mode(v,true); for(unsigned a=0;a<4096;++a) v.mem_linear_w(a,a&255);
     beam(v,2); cr(v,0xd,1); beam(v,12); attr(v,0x13,3);
     pixels=frame(v); EQ(pixels[0],color(0));
     beam(v,0); pixels=frame(v);
     for(unsigned y=0;y<8;++y) EQ(pixels[y*64],color((8+3+y*64)&255));
-    // A pan write mid-line shows from the next line, in packed and in
-    // unchained 256-color modes (pan 4 = 2 pixels there).
+    // A panning value that is written in the middle of a line shows from the
+    // next line.
     mode(v,true); for(unsigned a=0;a<4096;++a) v.mem_linear_w(a,a&255);
     beam(v,3,8); attr(v,0x13,2); beam(v,8); pixels=frame(v);
     for(unsigned y=0;y<8;++y) for(unsigned x:{0U,8U,63U})
@@ -1119,8 +1129,8 @@ static void display_address_and_pan_checks() {
     for(unsigned y=0;y<8;++y) for(unsigned x:{0U,8U,31U})
         EQ(pixels[y*32+x],color((y*32+x+(y>3?2:0))&255));
 
-    // Rows below line compare restart at address 0 and add the offset per
-    // row. Attribute $10 bit 5 forces pan 0 there until vertical sync.
+    // Below the split, the rows start again at address zero. With attribute
+    // mode bit 5 set, they don't pan.
     for(unsigned compat:{0U,1U}) {
         mode(v,true); for(unsigned a=0;a<4096;++a) v.mem_linear_w(a,a&255);
         cr(v,0xd,1); attr(v,0x13,3); attr(v,0x10,compat?0x21:1);
@@ -1133,7 +1143,7 @@ static void display_address_and_pan_checks() {
         }
     }
 
-    // CRTC $13 written mid-frame moves the start of every following row.
+    // A new pitch during the frame moves all rows after it.
     mode(v,true); for(unsigned a=0;a<4096;++a) v.mem_linear_w(a,a&255);
     beam(v,2,3); cr(v,0x13,1); beam(v,8); pixels=frame(v);
     const unsigned rows[]={0,64,128,144,160,176,192,208};
@@ -1142,8 +1152,8 @@ static void display_address_and_pan_checks() {
 }
 
 static void cursor_087x_checks() {
-    // Second Sight reference, docs/06-video.md, "Hardware cursor": WHATVGA's
-    // 256-color restriction includes VGA chained/unchained and Oak packed.
+    // A cursor shows only in 256-color modes, as the program WHATVGA found
+    // (docs/06-video.md, "Hardware cursor").
     OTI087 v;
     for(unsigned kind=0;kind<10;++kind) {
         mode(v,kind>=4 && kind<=8,kind>=2 && kind<=8);
@@ -1158,8 +1168,8 @@ static void cursor_087x_checks() {
         if(kind>=2 && kind<=4) EQ(with[v.display_timing().width],color(2));
         else EQ(with==without,true);
     }
-    // Y+1 holds for every preset; probable field-line comparison doubles
-    // the pattern height, with each source row in both neighboring frame lines.
+    // Y position with each value of the crop register. In interlace, the cursor
+    // is two times as high, which is probable but not documented.
     for(unsigned interlace : {0U,128U}) for(unsigned preset=0;preset<64;++preset)
     for(int y : {-2,-1,0,1}) {
         mode(v,true); cr(v,6,148); cr(v,0x12,127); cr(v,0x15,128); cr(v,0x16,145);
@@ -1180,10 +1190,9 @@ static void cursor_087x_checks() {
 }
 
 static void test_register_checks() {
-    // Extended register $03 is readable and writable (Oak p. 33). CRTC $10/$11
-    // return their programmed values even when CRTC $03 bit 7 is clear; the
-    // card has no known current-line register (second-sight-reference
-    // docs/14-custom-code.md, "The current line").
+    // Extended register $03 reads back as written (Oak p. 33). CRTC $10 and $11
+    // never read as a light pen position (docs/14-custom-code.md, "The current
+    // line").
     OTI087 v;
     mode(v, true);
     EQ(read(v, 0x3de, 3), 0);
@@ -1193,8 +1202,8 @@ static void test_register_checks() {
     }
     v.reset(); enable(v); EQ(read(v, 0x3de, 3), 0);
 
-    // Bit4 flush is independent of bit7. Each CPU write is already visible
-    // to the following read, with the Oak write-cache bit both off and on.
+    // A byte can be read back at once, with the write cache and its flush on or
+    // off.
     for (unsigned cache : {0U, 8U}) for (unsigned control : {0U, 0x10U, 0x80U, 0x90U}) {
         mode(v, true); oak(v, 0x22, cache); oak(v, 3, control);
         for (unsigned a = 0; a < 32; ++a) {
@@ -1203,8 +1212,8 @@ static void test_register_checks() {
             EQ(v.mem_linear_r(a), a ^ 0x93);
         }
     }
-    // Reserved/global tests other than 101 preserve normal output. Bit6
-    // alone changes neither pixels nor transaction-level memory behavior.
+    // Test modes without a defined output show the normal picture, which is the
+    // model's choice.
     for (unsigned kind = 0; kind < 5; ++kind) {
         mode(v, kind == 4, kind == 2 || kind == 4);
         if (kind == 0) { gc(v, 6, 4); attr(v, 0x10, 0); }
@@ -1217,11 +1226,11 @@ static void test_register_checks() {
         }
     }
 
-    // Count blanking pulses and observe retrace at every position of this
-    // 160-dot, 16-line raster. Bit5 toggles only the electrical output;
-    // repeated writes do not toggle it again. There is no light-pen alias.
+    // Bit 5 toggles only the VSYNC pin. Status register, interrupt and beam
+    // must stay the same, at each position of the raster.
     mode(v, true);
-    v.io_w(0x3c2, 0xc3); // Negative sync polarity at both connector pins.
+    // Both sync pulses are low.
+    v.io_w(0x3c2, 0xc3);
     for (unsigned cr03 : {20U, 148U}) {
         cr(v, 3, cr03);
         unsigned blank_edges = 0;
@@ -1255,22 +1264,23 @@ static void test_register_checks() {
         EQ(blank_edges, 8);
     }
 
-    // $FF system pixel data still passes through mode/plane enables and the
-    // Bt481. Exercise packed 8/15/16/24/32-bit, VGA256, planar and CGA.
+    // In the scan test, the pixels come from the data pins, which are all ones
+    // here. They still go through the plane enable and the Bt481.
     for (unsigned kind = 0; kind < 8; ++kind) {
         mode(v, kind >= 3, kind == 0 || kind >= 3);
         if (kind == 2) gc(v, 5, 0x20);
         if (kind >= 4) {
             v.dac().command_w(kind == 4 ? 0xa0 : kind == 5 ? 0xe0 : kind == 6 ? 0xf0 : 0xd0);
-            oak(v, 0x21, 4); // Commit the new DAC pixel width to raster timing.
+            // A register write makes the Oak use the new pixel width.
+            oak(v, 0x21, 4);
             beam(v, 0);
         }
         attr(v, 0x12, 5); v.io_w(0x3c6, 0x7f);
         for (unsigned a = 0; a < 4096; ++a) v.mem_linear_w(a, 0);
         oak(v, 3, 0x85);
         auto pixels = frame(v);
-        // L481A_C pp7-8: the fourth $FF byte in 32-bit mode selects the
-        // masked palette entry; 15/16-bit formats leave unused DAC bits zero.
+        // In a 32-bit pixel the fourth byte is $FF too, so it selects a palette
+        // color (L481A_C pp. 7-8).
         uint32_t expected = kind == 0 ? color(0x55) : kind < 3 ? color(5) : kind == 3 || kind == 7 ? color(0x7f)
                           : kind == 4 ? 0xfff8f8f8 : kind == 5 ? 0xfff8fcf8 : kind == 6 ? 0xffffffff
                           : 0;
@@ -1283,14 +1293,14 @@ static void test_register_checks() {
         oak(v, 3, 0x85 | (flags << 3));
         EQ(frame(v)[0], color(255));
     }
-    // The compatibility alias must also update packed-row eligibility.
+    // Register $0D also changes the format bits of $21.
     mode(v, false, false); gc(v, 6, 4); attr(v, 0x10, 0);
     v.mem_linear_w(0, 1); v.mem_linear_w(1, 2); v.mem_linear_w(32 * 4 + 2, 0x80);
     EQ(frame(v)[0], color(2)); oak(v, 0x0d, 8); EQ(frame(v)[0], color(1));
     oak(v, 0x0d, 0); EQ(frame(v)[0], color(2));
 
-    // Text takes attributes from the board's retained bus byte and glyphs
-    // from open SD15:8, while character codes and ninth-dot rules still apply.
+    // In text, the scan test gets the attribute from the last byte on the
+    // card's data bus, and the font from pins that are open.
     std::array<uint8_t, SSCard::ROM_SIZE> rom{};
     rom[0] = 0x76; rom[1] = 0x2b;
     SSCard card(rom.data(), 18'000'000);
@@ -1300,7 +1310,8 @@ static void test_register_checks() {
     text.mem_linear_w(32 * 4 + 2, 0);
     card.io_write(0x3de, 3); card.io_write(0x3df, 0x85);
     for (unsigned data : {0x17U, 0x2aU, 0xf3U}) {
-        card.memory_write(0x60000, data); // ROM discards the store, bus retains it.
+        // Writing to ROM stores nothing, but the byte stays on the data bus.
+        card.memory_write(0x60000, data);
         auto pixels = frame(text);
         for (unsigned x = 0; x < 8; ++x) EQ(pixels[x], color(data & 15));
         EQ(text.mem_linear_r(1), 0x14);
@@ -1314,21 +1325,20 @@ static void test_register_checks() {
     text.mem_linear_w(0, 0xc0); attr(text, 0x10, 4);
     EQ(frame(text)[8], color(10));
     card.catch_up(100);
-    EQ(card.interrupt_bus_byte(), 0x2b); // Direct ROM fetches retain the byte after HALT.
+    // A halted Z180 reads the byte after HALT again and again.
+    EQ(card.interrupt_bus_byte(), 0x2b);
     EQ(frame(text)[0], color(11));
-    // The U12 RGB timing logic combines the post-test VSYNC pin, not the
-    // CRTC retrace status.
-    // Register history retains normal pixels before scan-test enable.
+    // Pixels from before the scan test must stay.
     mode(v, true); for (unsigned a = 0; a < 4096; ++a) v.mem_linear_w(a, 3);
     beam(v, 2, 16); oak(v, 3, 0x85);
     auto split = frame(v);
     EQ(split[2 * 64 + 15], color(3)); EQ(split[2 * 64 + 16], color(255));
-    // Attribute scan testing does not remove the independently fetched cursor.
+    // A scan test doesn't hide the cursor.
     mode(v, true); oak(v, 3, 0x85);
     for (unsigned a = 0; a < 1024; ++a) v.mem_linear_w(0x10000 + a, 255);
     oak(v, 0x48, 0x20); oak(v, 0x4c, 1);
     auto cursor = frame(v); EQ(cursor[0], color(255)); EQ(cursor[64], color(0));
-    // Direct clipped rendering uses the same bus sample as frame rendering.
+    // A direct call of render() shows the same byte.
     card.memory_write(0x60000, 0x29);
     pixels.assign(text.display_timing().width * text.display_timing().height, 0);
     oak(text, 0x21, 0); gc(text, 6, 4); attr(text, 0x10, 0); oak(text, 3, 0x85);

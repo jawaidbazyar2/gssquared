@@ -1,27 +1,25 @@
 /*
- *   Second Sight's U7 Lattice ispLSI1016 chip watches the Apple bus. This
- *   model decodes each access into a video-memory copy or a firmware event.
- *   Capture means retaining the access's address/data; an event means firmware
- *   must interpret a soft-switch change or host command. A soft switch is an
- *   Apple address whose read or write changes a hardware setting.
+ *   Second Sight's U7 Lattice ispLSI1016 chip, which watches the Apple bus. A
+ *   write to video memory becomes a copy (CATCH). An access to a display soft
+ *   switch or to a command register of the card becomes an event for the
+ *   firmware. All other accesses are ignored.
  *
- *   SSCard calls transfer() to decode an access, then phase() at Apple bus
- *   clock and acknowledgement edges. These load the U2 Apple data-in latch
- *   and retain a pending event across any wait. A latch holds a
- *   byte until another load. The U17 copy controller writes captured bytes
- *   to card RAM; the firmware reads event addresses through Z180 ports.
+ *   SSCard calls transfer() to decode an Apple access, and phase() at each edge
+ *   of PH0 and of the Z180's acknowledgement (ACK). A write's byte goes into
+ *   the U2 Apple data-in latch. From there the U17 copy controller writes it to
+ *   the card's SRAM, or the firmware reads it as the byte of an event. U7 also
+ *   keeps the low address byte of an event for the firmware (ports $A6 and
+ *   $A7).
  *
- *   Mega II supplies the IIgs slow Apple II bus. /M2SEL is its active-low
- *   select signal; M2B0 is the CPU bank's low bit during the address phase.
- *   RDY (Ready) holds the Apple CPU until the previous event is acknowledged.
+ *   This model has no delays inside the chip, because the equations don't give
+ *   them.
+ *
  *   Sources: Apple IIgs Technical Note 68, Mega II Select/Bank 0 sections;
  *   Second Sight manual and Jawaid Bazyar's ROM_BEEF.asm Reset and event
- *   handlers at https://github.com/jawaidbazyar2/secondsight . The selectable
- *   BE8C/BBB1 capture equations model card logic; the manuals describe the
- *   signals and firmware interface, not every equation or internal delay.
- *   Capture equations and analysis: https://github.com/Webifi/second-sight-reference,
- *   data/lattice/Lattice_original-BE8C.ldf, data/lattice/Lattice_v2.0.ldf
- *   and docs/04-capture-logic.md.
+ *   handlers, https://github.com/jawaidbazyar2/secondsight . Capture equations
+ *   and analysis: https://github.com/Webifi/second-sight-reference,
+ *   data/lattice/Lattice_original-BE8C.ldf, data/lattice/Lattice_v2.0.ldf and
+ *   docs/04-capture-logic.md.
  */
 
 #pragma once
@@ -29,76 +27,77 @@
 #include <cstdint>
 #include "mmus/slot_bus.hpp"
 
-// One decode result, returned by value to SSCard.
 struct ss_capture_result_t {
-    bool copy = false;  // Copy this write into the card's Apple video-memory image.
-    bool bank = false;  // Destination: false = main 64 KiB, true = auxiliary 64 KiB.
-    bool event = false; // Save the low address byte for firmware to interpret.
-    bool drive = false; // The U3 Apple data-out latch supplies this Apple read.
+    bool copy = false;  // Copy this write's byte to the card's SRAM.
+    bool bank = false;  // SRAM bank of the copy: false main, true auxiliary.
+    bool event = false; // Tell the firmware about this access.
+    bool drive = false; // Answer this Apple read from the U3 Apple data-out latch.
 };
 
-// Owned by SSCard. No Apple RAM pointer is retained here.
 class SSCapture {
 public:
-    // BE8C selects the shipped equations; V2 selects the BBB1 revised equations.
+    // Versions of the chip's equations. BE8C is the original. V2 is version 2.0
+    // (BBB1), which corrects the bank of some copies and adds an event for the
+    // IIgs border color ($C034).
     enum class LatticeMap { BE8C, V2 };
     LatticeMap lattice_map;
-    // State of the Lattice capture equations, independent of CPU scheduling.
-    // SSCard owns event acknowledgement and the subsequent SRAM copy.
     explicit SSCapture(LatticeMap map = LatticeMap::BE8C) : lattice_map(map) {}
 
-    // Port $A1 D3 enables IIgs bank/select handling; D2 inhibits video copies.
-    // bank_held retains M2B0 through the later data phase. HIRES selects Apple
-    // high-resolution graphics; PAGE2 selects the second display page; RAMWRT
-    // directs ordinary writes to auxiliary RAM; 80STORE changes how PAGE2
-    // selects the text/graphics bank (Apple IIgs Hardware Reference, memory map).
+    // Set by the firmware at port $A1. mode_d3 (bit 3): the Apple is a IIgs, so
+    // use its bank signal M2B0, its soft switches and the complete Super Hi-Res
+    // screen. copy_inhibit (bit 2): copy no writes.
     bool mode_d3 = false;
     bool copy_inhibit = false;
+    // M2B0 of the current access. Because the Apple drives M2B0 only at the
+    // start of a cycle, the chip keeps it until the end.
     bool bank_held = false;
+    // Apple soft switches HIRES, PAGE2, RAMWRT and 80STORE, as the chip last
+    // saw them.
     bool hires = false;
     bool page2 = false;
     bool ramwrt = false;
     bool store80 = false;
+    // IRQ_PENDING: an event waits for the firmware.
     bool pending = false;
-    // Bits 0-7 track writes to $2000-$9FFF in 4 KiB bands, including
-    // super-high-resolution (SHR) control/palette bytes.
+    // One bit for each 4 KiB of $2000-$9FFF: the Apple has written there since
+    // the firmware last read the bit (ports $A4 and $A5). Only these parts of
+    // the Super Hi-Res screen are drawn again by the firmware.
     uint8_t bands = 0;
-    // The band of a copy whose PH0-high window is open. The chip sets a band
-    // flag as a level while CAPTURE and PH0 are high, so a $A4/$A5 read in
-    // that window returns 1 and leaves it set. See the chip equation listing
-    // in data/lattice/Lattice_v2.0.ldf, lines 576-582 and 634-640.
+    // Bit in bands for the write that is on the bus now. It is set for as long
+    // as PH0 is high, so a read of $A4 or $A5 in that time can't clear it
+    // (data/lattice/Lattice_v2.0.ldf, lines 576-582 and 634-640).
     uint8_t window_bands = 0;
+    // Low address byte of the last event, and the byte in the U2 Apple data-in
+    // latch.
     uint8_t event_address = 0;
     uint8_t host_input = 0;
 
-    // These are feedback latches, not a pending-event shortcut for RDY.
-    // Both capture designs use the same feedback equations: see the chip
-    // equation listings in data/lattice/Lattice_original-BE8C.ldf, lines
-    // 424-445, and data/lattice/Lattice_v2.0.ldf, lines 479-500.
-    // PH0 is the Apple bus clock; ACK is the Z180 host acknowledgement.
-    // IRQ_PENDING holds a firmware event, RUN allows another capture, and
-    // STALL holds Apple RDY low. ACK clears IRQ_PENDING, RUN recovers in
-    // PH0 low, and STALL releases on the next PH0 high. The host accepts only
-    // the subsequent eligible fall.
+    // How the chip holds the Apple while an event waits for the firmware.
+    // Another copy or event ends run, and that sets stall: RDY is low. After
+    // the firmware's ACK, run comes back while PH0 is low and stall ends while
+    // PH0 is high. At the next PH0 fall the Apple's access ends. event_latch is
+    // set from the event to the ACK. Both versions have the same equations
+    // here: data/lattice/Lattice_original-BE8C.ldf, lines 424-445, and
+    // data/lattice/Lattice_v2.0.ldf, lines 479-500.
     bool run = true, stall = false, event_latch = false;
+    // True while ADIN or CATCH, the two latch signals of phase(), is active.
     bool data_in_active = false, catch_active = false;
 
-    // Changes returned by value to SSCard. copy starts
-    // a U17 copy controller grant; event counts a newly latched request;
-    // interrupt tells SSCard to update the Z180 INT1 and DREQ1 input levels.
+    // What changed at an edge. copy: CATCH ended, so the U17 copy controller
+    // must write a byte. event: a new event. interrupt: pending changed, and
+    // with it the Z180's INT1 and DREQ1 inputs.
     struct Edge {
         bool copy = false;
         bool event = false;
         bool interrupt = false;
     };
 
-    // Apply a PH0 or ACK edge with the retained address/data and decoded
-    // inputs. Parallel feedback evaluation preserves the recovered equations;
-    // it is Boolean settling, not a host wait or a gate propagation model.
+    // Calculate the chip's outputs after an edge of PH0 or ACK. t: access on
+    // the slot. decode: result of transfer() for it.
     Edge phase(const slot_bus_transfer_t &t, const ss_capture_result_t &decode, bool ph0, bool ack) {
         const bool old_event = event_latch, old_pending = pending;
-        // Evaluate all feedback terms from the same previous state. Stop
-        // only when another pass would change none of the retained levels.
+        // Each equation can use the results of others, so calculate all of them
+        // from the same state, again and again, until none changes.
         for (;;) {
             const bool next_run = (!pending && !ack && !ph0) || (!pending && run) ||
                                   (!decode.event && run && !decode.copy) || (run && !decode.copy && !ph0);
@@ -113,16 +112,17 @@ public:
             stall = next_stall;
             event_latch = next_event;
         }
-        // Falling ADIN_ACTIVE loads the U2 Apple data-in latch. Falling
-        // CATCH_ACTIVE requests a U17 copy controller transfer, even with RUN
-        // low. A held copy reuses the latch byte only until ADIN_ACTIVE falls
-        // again (both output pins invert). The original chip's equation listing,
-        // data/lattice/Lattice_original-BE8C.ldf, blocks A7/A2, shows both.
-        // The bank was retained in the address phase. M2B0 is undriven in
-        // the data phase (Apple IIgs Technical Note 68, Fig. 1) and must read
-        // low for a copy to occur. The drawing has no pull-down; what holds it
-        // low on a production card is not known (second-sight-reference
-        // docs/04-capture-logic.md, "Copying video writes").
+        // When ADIN (data_in) ends, the U2 Apple data-in latch loads. When
+        // CATCH (copy) ends, a copy starts. CATCH also comes while run is
+        // false, but ADIN doesn't: a write that RDY holds can thus copy the
+        // byte that is still in the latch. In the equations both pins are
+        // active low (data/lattice/Lattice_original-BE8C.ldf, blocks A7/A2).
+        //
+        // CATCH also needs M2B0 low while PH0 is high. At that time the Apple
+        // doesn't drive M2B0 (Apple IIgs Technical Note 68, Fig. 1), and it is
+        // not known what pulls it low on the card (second-sight-reference
+        // docs/04-capture-logic.md, "Copying video writes"). This model takes
+        // it as low.
         const bool data_in = ph0 && ((decode.copy && run) || (!t.read && event_latch));
         const bool copy = ph0 && decode.copy;
         if (data_in_active && !data_in) host_input = t.data;
@@ -135,9 +135,8 @@ public:
         return edge;
     }
 
-    // Clear volatile latches at power-on while retaining the selected equations.
     void power_on() { *this = SSCapture(lattice_map); }
-    // Latch capture inhibit and IIgs bank-selection mode from Z180 port $A1.
+    // Called when the firmware writes data to port $A1.
     void configure(uint8_t data) {
         copy_inhibit = data & 4;
         mode_d3 = data & 8;
@@ -145,9 +144,9 @@ public:
             bank_held = false;
     }
 
-    // Whether transfer() can act on this access in any mode: a copy, an event, a
-    // read of the U3 Apple data-out latch or a remembered soft switch. Each
-    // other access changes only bank_held, which the next one sets again.
+    // True if transfer() can do anything with an access, in any mode. SSCard
+    // skips all other accesses: they would only change bank_held, and the next
+    // access sets that again.
     static bool uses(const slot_bus_transfer_t &t) {
         const uint16_t a = t.address;
         if ((a & 0xff00) != 0xc000)
@@ -166,35 +165,28 @@ public:
         }
     }
 
-    // Decode t's address, read/write direction and bank pins. Return actions
-    // for SSCard without consuming the pending event. This also updates the
-    // chip's remembered soft switches; phase() sets the band bits. BE8C
-    // preserves its bank-selection behavior and does not capture border-color
-    // writes.
+    // Decode an Apple access and update the soft switches that the chip
+    // follows. Its copy or event comes later, with the PH0 edges in phase().
     ss_capture_result_t transfer(const slot_bus_transfer_t &t) {
-        // The chip retains the address-phase bank signal while /M2SEL is low,
-        // which it is in each access that the bus observer gets. The transfer
-        // record supplies the value sampled before the data phase.
-        // M2B0 later stops driving, so sampling it in the data phase would
-        // lose auxiliary-bank writes (Apple IIgs Technical Note 68, Fig. 1).
+        // Value from the start of the cycle, because the Apple doesn't drive
+        // M2B0 while PH0 is high (Apple IIgs Technical Note 68, Fig. 1).
         bank_held = mode_d3 && t.m2b0;
         const uint16_t a = t.address;
         const bool c0 = (a & 0xff00) == 0xc000;
         ss_capture_result_t result;
-        // Text pages occupy $0400-$0BFF; high-resolution pages occupy
-        // $2000-$5FFF. IIgs super-high-resolution (SHR) pixels, scan-line
-        // controls and palettes extend the auxiliary-bank range to $9FFF.
-        // These are bus address tests, not reads of the emulator's RAM.
+        // Text pages and hires pages. On a IIgs also $6000-$9FFF of bank $E1,
+        // the rest of the Super Hi-Res screen. BE8C doesn't copy that part
+        // while RAMWRT is on.
         result.copy = !t.read && !copy_inhibit &&
                       ((a >= 0x0400 && a < 0x0c00) || (a >= 0x2000 && a < 0x6000) ||
                        (a >= 0x2000 && a < 0xa000 && mode_d3 &&
                         (lattice_map == LatticeMap::V2 ? (bank_held || ramwrt) : (bank_held != ramwrt))));
-        // $C050-$C057 select graphics/text, mixed mode, page and resolution;
-        // $C05E/$C05F select double resolution. $C00C-$C00F control 80-column
-        // text/font selection, $C07E/$C07F the IOUDIS switch (I/O-unit disable), and
-        // $C0B0-$C0B7 send card commands. IIgs writes $C022/$C029/$C02B
-        // change text colors, video mode and monochrome control. V2 also
-        // observes $C034 border color. Reads of write-only switches do not act.
+        // $C00C-$C00F 80-column text and font, $C050-$C057 graphics, mixed,
+        // page and resolution, $C05E/$C05F double resolution, $C07E/$C07F
+        // IOUDIS, $C0B0-$C0B7 card commands. On a IIgs also $C022 text color,
+        // $C029 video mode, $C02B monochrome and, only in V2, $C034 border
+        // color. With 80STORE on, $C054/$C055 select memory and not the page on
+        // the screen.
         result.event =
             c0 && ((a >= 0xc050 && a <= 0xc053) || (a >= 0xc054 && a <= 0xc055 && !store80) ||
                    (a >= 0xc056 && a <= 0xc057) || (a >= 0xc05e && a <= 0xc05f) || (a >= 0xc0b0 && a <= 0xc0b7) ||
@@ -202,9 +194,8 @@ public:
                     ((a >= 0xc00c && a <= 0xc00f) || a == 0xc07e || a == 0xc07f ||
                      (mode_d3 && (a == 0xc022 || a == 0xc029 || a == 0xc02b || (lattice_map == LatticeMap::V2 && a == 0xc034))))));
         result.drive = c0 && t.read && (a & 0xf0) == 0xb0;
-        // Track switch values from the bus before choosing the destination
-        // bank. $C068 is STATEREG, a byte containing several switch states.
-        // It can change PAGE2 and RAMWRT together (Apple IIgs Tech Note 68).
+        // $C068, the IIgs State Register, sets PAGE2 and RAMWRT together (Apple
+        // IIgs Technical Note 68).
         if (c0) {
             if (a == 0xc056 || a == 0xc057)
                 hires = a & 1;
@@ -220,22 +211,25 @@ public:
             }
         }
         if (lattice_map == LatticeMap::V2) {
-            // 80STORE selects PAGE2 only for text page 1
-            // and (with HIRES on) hires page 1. All other copies use RAMWRT.
+            // Same rule as in the Apple. With 80STORE on, PAGE2 selects the
+            // bank of text page 1 and, with HIRES on, of hires page 1. RAMWRT
+            // selects the bank of all other addresses.
             const bool page1 = (a >= 0x0400 && a < 0x0800) || (hires && a >= 0x2000 && a < 0x4000);
             result.bank = bank_held || (store80 && page1 ? page2 : ramwrt);
         } else {
+            // BE8C doesn't look at the address, so some copies go to the wrong
+            // bank (second-sight-reference docs/04-capture-logic.md, "Bank
+            // tracking").
             result.bank = (bank_held && mode_d3 && !ramwrt) || (!bank_held && page2 && store80) ||
                           (!bank_held && ramwrt && !store80) || (!bank_held && mode_d3 && ramwrt && !hires);
         }
         return result;
     }
 
-    // Read status at port $A4-$A7 (only its low three bits are used).
-    // A nibble is four bits. $A4/$A5 return and clear low/high dirty-band
-    // nibbles; $A6/$A7 return low/high event-address nibbles. The selector
-    // drives only four pins, so keep the previous bus byte's upper nibble.
-    // See ROM_BEEF.asm event dispatch reads of ports $A4-$A7.
+    // What the firmware reads at ports $A4-$A7. $A4 and $A5 give the low and
+    // high four bits of bands and clear them. $A6 and $A7 give the low and high
+    // four bits of event_address. Only data bits 0-3 are driven by the chip;
+    // the others keep the last byte on the bus.
     uint8_t status(unsigned port, uint8_t bus) {
         uint8_t nibble = 0;
         switch (port & 7) {
@@ -258,8 +252,7 @@ public:
     }
 
 private:
-    // The 4 KiB dirty-band bit of a copied write from $2000 through $9FFF;
-    // SHR palette and scan-line bytes are tracked with their containing band.
+    // Bit in bands for a write to address; 0 outside $2000-$9FFF.
     static uint8_t band_bit(uint16_t address) {
         return address >= 0x2000 && address < 0xa000 ? uint8_t(1 << ((address - 0x2000) >> 12)) : 0;
     }

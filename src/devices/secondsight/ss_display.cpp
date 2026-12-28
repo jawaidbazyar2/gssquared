@@ -15,13 +15,15 @@ SecondSightDisplay::~SecondSightDisplay() {
     computer->video_system->unregister_card_picture(card_picture);
 }
 
-// Only card pixels go in this monitor, even before its firmware sets a mode.
+// Always return true. After false, the video system draws the Apple's display
+// in this window, but a monitor that gets no picture from the card must stay
+// black.
 bool SecondSightDisplay::render(bool force_full_frame) {
     card.catch_up(computer->clock->get_c14m());
     CardMonitor::Frame frame;
     frame.number = video.frame_number();
-    // The dimensions come from the programmed raster. An incomplete or
-    // excessive mode gives no picture.
+    // If a picture is larger than the monitor can draw, frame.pixels stays null
+    // and the monitor is black.
     const auto &timing = video.display_timing();
     if (timing.width >= 1 && timing.height >= 1 && timing.width <= CardMonitor::MAX_DIMENSION &&
         timing.height <= CardMonitor::MAX_DIMENSION) {
@@ -42,8 +44,8 @@ bool SecondSightDisplay::render(bool force_full_frame) {
         type = lcd ? CardMonitor::VGA_LCD : CardMonitor::VGA_CRT;
     }
     if (monitor.draw(type, frame)) video.frame_taken();
-    // In the main window the Apple's own picture is not drawn, so nothing else
-    // empties its scan.
+    // While the main window shows the card's picture, the Apple's display is
+    // not drawn and nothing reads its scan buffer, so empty the buffer here.
     if (computer->video_system->active_compose_output()->primary && !force_full_frame)
         computer->clock->get_video_scanner()->get_frame_scan()->clear();
     return true;

@@ -3,27 +3,10 @@
  *   Copyright holders: Nathan Woods, Peter Trauner, Angelo Salese.
  *   See secondsight-video.LICENSE for the BSD-3-Clause terms.
  *
- *   The Oak OTI-087X is Second Sight's VGA (Video Graphics Array) controller.
- *   It owns one MiB of video RAM (VRAM), decodes Z180 memory/I/O accesses and
- *   produces a raster: pixels scanned left to right, then top to bottom.
- *   The CRTC (cathode-ray-tube controller) counts pixels/lines and generates
- *   blanking intervals, when the monitor must not display video. The RAMDAC
- *   is the Brooktree Bt481 palette memory and digital-to-analog converter;
- *   the model returns RGB (red, green, blue) colors rather than voltages.
- *
- *   SSCard owns OTI087: it changes registers and advances time.
- *   A latch retains a value for later use; register writes can prepare a new
- *   screen address before the display latches it. An event is a scheduled
- *   change such as the start of vertical blanking. Time is in emulated seconds;
- *   an attosecond is 10^-18 seconds, used to round clock periods consistently.
- *
- *   Sources: Oak OTI-087 February 1993 databook pp. 29-46 and OTI-087X addendum
- *   (https://bitsavers.org/components/oakTechnology/OTI-087_Feb1993.pdf);
- *   IBM VGA/XGA Technical Reference May 1992, VGA registers; Brooktree Bt481A
- *   L481A_C pp. 6-8, 14-20 for palette and color formats.
- *   OTI-087X revision and software-derived details: Second Sight reference,
- *   https://github.com/Webifi/second-sight-reference, docs/06-video.md and
- *   docs/reference/oti087-registers.md.
+ *   Ports, extended registers and raster timing of the Oak OTI-087X. oti087.hpp
+ *   explains the model and lists the sources. OTI-087X revision and
+ *   software-derived details: https://github.com/Webifi/second-sight-reference,
+ *   docs/06-video.md and docs/reference/oti087-registers.md.
  */
 
 #include "oti087.hpp"
@@ -33,21 +16,18 @@
 #include <limits>
 
 namespace {
-// Extract bit n as zero or one when decoding a documented register field.
 constexpr unsigned bit(uint32_t value, unsigned n) {
     return (value >> n) & 1;
 }
 } // namespace
 
-// The board retains its data-bus byte until an enabled device drives a read.
-// Decode active mono/color VGA ports and Oak extension ports before the
-// board decides whether the data bus is driven.
-// port is a Z180 I/O address. VGA ports: $3C0/$3C1 attribute index/data,
-// $3C2 input status/miscellaneous output, $3C4/$3C5 sequencer index/data,
-// $3C6-$3C9 color-converter ports, $3CA feature status, $3CC miscellaneous
-// readback, $3CE/$3CF graphics index/data. $3B4/$3B5 or $3D4/$3D5 select
-// CRTC index/data; $3BA/$3DA report beam status. Oak adds $3DE/$3DF index/data
-// and $0102 enable under $46E8 setup control (Oak databook pp. 29-31).
+// True if the Oak answers a read of port. VGA ports: $3C0/$3C1 attribute
+// index/data, $3C2 input status, $3C4/$3C5 sequencer index/data, $3C6-$3C9
+// color converter, $3CA feature control, $3CC miscellaneous output, $3CE/$3CF
+// graphics index/data, $3B4/$3B5 or $3D4/$3D5 CRTC index/data, $3BA/$3DA beam
+// status. Oak ports: $3DE/$3DF extended register index/data, and $0102, which
+// enables the chip and answers only in the setup state ($46E8 bit 4) (Oak
+// databook pp. 29-31).
 bool OTI087::io_read_selected(uint16_t port) const {
     if (port == 0x102)
         return setup & 0x10;
@@ -72,8 +52,6 @@ bool OTI087::io_read_selected(uint16_t port) const {
     return (port & 0xfff0) == get_crtc_port() && ((port & 15) == 4 || (port & 15) == 5 || (port & 15) == 10);
 }
 
-// Read indexed VGA/Oak registers and forward DAC ports to the Bt481;
-// status reads also control the attribute-controller index/data flip-flop.
 uint8_t OTI087::io_r(uint32_t port) {
     port &= 0xffff;
     if (port == 0x102)
@@ -86,9 +64,10 @@ uint8_t OTI087::io_r(uint32_t port) {
         return extended_r();
     if (port >= 0x3c6 && port <= 0x3c9)
         return ramdac.vga_r(port & 3);
-    // OTI p41: this range is in addition to the standard palette addresses.
+    // Extended register $19 gives the color converter's ports a second address
+    // (Oak p. 41).
     if (ext[0x19] != 15 && (port & 0xfff0) == (0x300 | (ext[0x19] << 4)))
-        return ramdac.vga_r(port & 3); // Second Sight grounds the RAMDAC RS2 input.
+        return ramdac.vga_r(port & 3);
     switch (port) {
         case 0x3c0:
             return attribute.index;
@@ -116,17 +95,18 @@ uint8_t OTI087::io_r(uint32_t port) {
             case 5:
                 return crtc_read(crtc.index);
             case 10: {
+                // Reading this port also makes the next write to $3C0 an index.
                 attribute.state = 0;
                 int const vt = crtc.vert_total + 2;
                 int const field_y = (vpos() % field_total()) / vertical_divisor();
                 unsigned const char_width = char_dots() * horizontal_multiplier();
                 int const hchar = hpos() * pixel_divisor() / char_width;
-                // Blank-end registers store only low counter bits. Subtract
-                // modulo that width, treating zero as a full wrap, then test
-                // distance from blank start. This handles blank intervals
-                // that cross the end of a line or frame. Status follows the
-                // horizontal register count (IBM VGA/XGA TRM p. 2-57); only
-                // the output blanking comes one character later.
+                // Blank end registers have only the low bits of the end
+                // position, so the length is correct modulo 64 or 256, and zero
+                // means the full 64 or 256. This status bit follows the
+                // character count (IBM VGA/XGA TRM p. 2-57). At the output,
+                // blanking comes one character later
+                // (horizontal_blank_first()).
                 int const hb_len = (crtc.horz_blank_end - crtc.horz_blank_start) & 63;
                 int const ht = crtc.horz_total + 5;
                 bool const hb = (hchar + ht - crtc.horz_blank_start % ht) % ht <
@@ -141,10 +121,10 @@ uint8_t OTI087::io_r(uint32_t port) {
     return 0xff;
 }
 
-// Route VGA index/data pairs and RAMDAC writes through the chip decoders.
 void OTI087::io_w(uint32_t port, uint8_t data) {
     port &= 0xffff;
-    // OTI pp29-30: only setup state exposes 0102; 46e8 is write-only.
+    // $0102 answers only in the setup state, and $46E8 is write-only (Oak pp.
+    // 29-30).
     if (port == 0x46e8) {
         record_display_change();
         setup = data & 0x18;
@@ -180,8 +160,8 @@ void OTI087::io_w(uint32_t port, uint8_t data) {
         case 0x3c0: {
             unsigned const addr = attribute.index & 31;
             bool const mode = attribute.state && addr == 0x10;
-            // Index bit 5, Palette Address Source (PAS), enables display output.
-            // Other index bits only select a register.
+            // Bit 5 of the index (Palette Address Source) switches the picture
+            // on. All other index bits only select a register.
             if ((!attribute.state && ((data ^ attribute.index) & 0x20)) ||
                 (attribute.state && addr <= 0x14 && data != attribute_read(attribute.index)))
                 record_display_change();
@@ -231,9 +211,8 @@ void OTI087::io_w(uint32_t port, uint8_t data) {
                 crtc.index = data;
                 break;
             case 5:
-                // Start writes prepare the next retrace latch; they do not
-                // split the current picture. CPU-only/unchanged writes also
-                // need no copied display state.
+                // A new start address ($0C and $0D) waits for the next retrace,
+                // so the current picture stays the same.
                 if (crtc.index <= 0x18 && crtc.index != 0x0c && crtc.index != 0x0d &&
                     crtc.data[crtc.index] != data)
                     record_display_change();
@@ -249,26 +228,24 @@ void OTI087::io_w(uint32_t port, uint8_t data) {
     }
 }
 
-// Read Oak extended registers, including muxed clock/EEPROM status and
-// auto-incremented latch data (OTI-087X databook, extended register map).
-// Oak register index guide (hex; databook pp. 31-46):
-// 00 identification; 02 memory size; 03 test/VSYNC control; 04 local-bus
-// control; 05 linear window; 06 clock select; 07/08 configuration straps;
-// 09-0B scratch bytes; 0D compatibility aliases; 10 status; 11 bank aliases;
-// 13 bus waits; 14 vertical overflow/interlace; 15 odd-field sync phase;
-// 17 display-start high bits; 18 EEPROM pins; 19 alternate DAC-port base;
-// 20 FIFO threshold; 21 display format; 22 memory/latch mode; 23 read bank;
-// 24 write bank; 25 both banks; 30 color expansion/pixel-mask control;
-// 31 foreground; 32 background; 33 expansion pattern; 34 pixel mask;
-// 35 latch-byte index; 36 latch data with increment; 40/41 cursor X;
-// 42/43 cursor Y; 44/45 cursor crop X/Y; 47-49 cursor address;
-// 4A/4B cursor colors; 4C cursor enable/order/blink. Others read as $FF.
-// FIFO is the chip's first-in-first-out pixel queue; this model stores its
-// control fields but does not simulate individual queue entries.
+// Oak extended registers (hex; databook pp. 31-46): 00 and 01 identification;
+// 02 memory size; 03 test and VSYNC control; 04 local bus; 05 linear window; 06
+// clock select; 07/08 configuration straps; 09-0B scratch bytes; 0D bits of 20,
+// 21 and 06; 10 status; 11 low bits of both banks; 13 bus waits; 14 vertical
+// overflow and interlace; 15 sync position of the odd field; 17 high bits of
+// the start address; 18 EEPROM pins; 19 second address of the color converter;
+// 20 FIFO threshold; 21 display format; 22 memory and latch mode; 23 read bank;
+// 24 write bank; 25 both banks; 30 color expansion and pixel mask control; 31
+// foreground; 32 background; 33 expansion pattern; 34 pixel mask; 35 latch byte
+// index; 36 latch data, which moves the index on; 40/41 cursor X; 42/43 cursor
+// Y; 44/45 cursor crop X/Y; 47-49 cursor address; 4A/4B cursor colors; 4C
+// cursor enable, order and blink. Other registers read as $FF. This model has
+// no FIFO (pixel queue), so its threshold has no effect.
 uint8_t OTI087::extended_r() {
-    // Only the OTI-087X (revision E) is fitted (second-sight-reference
-    // docs/06-video.md, "Which Oak chip"). Oak INSTALL.EXE identifies it by 00=1,
-    // 01 high nibble=2. The low nibble uses zero as a model convention.
+    // This card has an OTI-087X, revision E (second-sight-reference
+    // docs/06-video.md, "Which Oak chip"). Oak's INSTALL.EXE knows it by 1 in
+    // register 00 and 2 in the high four bits of register 01. What revision E
+    // gives in the low four bits of 01 is not known; this model has zero there.
     switch (index) {
         case 0:
         case 1:
@@ -282,7 +259,9 @@ uint8_t OTI087::extended_r() {
         case 0x14:
             return (ext[0x14] & 0x87) | ((ext[0x17] & 1) << 3);
         case 0x18:
-            recompute_params(); // READY/BUSY can change between clocks
+            // Data output of the EEPROM is a clock select pin, and it changes
+            // when a write ends.
+            recompute_params();
             return (ext[0x18] & 14) | bit(csel_pins(), 0);
         case 0x25:
             return ext[0x24];
@@ -341,23 +320,21 @@ uint8_t OTI087::extended_r() {
     }
 }
 
-// Mask reserved Oak register bits and apply bank, clock, cursor and EEPROM
-// pin changes (OTI-087X databook, extended register descriptions).
 void OTI087::extended_w(uint8_t data) {
     if (index == 3) {
-        // OTI-087 p. 33; second-sight-reference
-        // docs/reference/oti087-registers.md, extended register $03.
-        // Preserve all bits, including bit3/reserved modes, by convention.
-        // Bit4 applies even with bit7 clear: writes already complete at each
-        // access. Bit6 has no further effect at this transaction granularity.
+        // Bits 7 and 2:0 select a test mode, and bit 5 toggles VSYNC (Oak p.
+        // 33; second-sight-reference docs/reference/oti087-registers.md,
+        // extended register $03). Bit 4 (flush the write cache at once) and bit
+        // 6 (I/O write test) need no action here, because each write is
+        // complete at once. All bits read back as written.
         if ((data & 0x87) != (ext[3] & 0x87))
             record_display_change();
         if ((data & 0x80) && (data & 7) != 5)
             std::fprintf(stderr, "Second Sight OTI-087X test register $03 = $%02X: mode %u has no defined output; retaining normal operation\n",
                          unsigned(data), unsigned(data & 7));
-        // Normal operation for undefined test modes is the convention in
-        // second-sight-reference docs/reference/oti087-registers.md,
-        // extended register $03; it is not a silicon claim.
+        // It is not known what the chip shows in a test mode without a defined
+        // output. This model shows the normal picture, as the reference
+        // suggests.
         ext[3] = data;
         packed_scanout = packed() && !scan_test();
         return;
@@ -365,26 +342,30 @@ void OTI087::extended_w(uint8_t data) {
     if ((index == 0x0d || index == 6 || index == 0x14 || index == 0x15 ||
          index == 0x21 || (index >= 0x40 && index <= 0x4c)) && data != extended_r())
         record_display_change();
+    // Bits of each register that can be written. Page numbers are those of the
+    // Oak databook.
     uint8_t mask = 0;
     switch (index) {
         case 2:
             mask = 6;
-            break; // Keep the memory-size field; bit 0 is not writable in this model.
+            break; // Memory size. This model doesn't let a program write bit 0.
         case 4:
+            // p. 34; revision E has bit 4 too. These settings are for a local
+            // bus, and this card uses the AT bus.
             mask = 0x1f;
-            break; // p34: revision E permits bit4; local bus only on this AT card.
+            break;
         case 5:
             mask = 0xff;
-            break; // pp34-35
+            break; // pp. 34-35
         case 6:
             mask = 15;
-            break; // p35
+            break; // p. 35
         case 9:
         case 10:
         case 11:
             mask = 0xff;
-            break; // p37, scratch
-        case 0x0d: // p38, aliases share storage
+            break; // p. 37
+        case 0x0d: // p. 38: other places for bits of $20, $21 and $06
             ext[0x20] = (ext[0x20] & 8) | (data & 7);
             ext[0x21] = (ext[0x21] & ~12) | ((data >> 1) & 12);
             packed_scanout = packed() && !scan_test();
@@ -399,14 +380,14 @@ void OTI087::extended_w(uint8_t data) {
             return;
         case 0x13:
             mask = 0xf8;
-            break; // p39
+            break; // p. 39
         case 0x14:
             ext[0x17] = (ext[0x17] & 6) | bit(data, 3);
             mask = 0x87;
-            break; // pp39-40; bit3 lives in index17
+            break; // pp. 39-40. Bit 3 is another place for $17 bit 0.
         case 0x15:
             mask = 0xff;
-            break; // p40 (odd-field sync phase)
+            break; // p. 40
         case 0x17:
             mask = 7;
             break;
@@ -416,13 +397,13 @@ void OTI087::extended_w(uint8_t data) {
         case 0x19:
         case 0x20:
             mask = 15;
-            break; // p41
+            break; // p. 41
         case 0x21:
             mask = 0x8f;
             break;
         case 0x22:
             mask = 0x3d;
-            break; // p42
+            break; // p. 42
         case 0x23:
         case 0x24:
             mask = 31;
@@ -433,7 +414,7 @@ void OTI087::extended_w(uint8_t data) {
             return;
         case 0x30:
             mask = 31;
-            break; // p43
+            break; // p. 43
         case 0x31:
         case 0x32:
         case 0x33:
@@ -442,7 +423,7 @@ void OTI087::extended_w(uint8_t data) {
             break;
         case 0x35:
             mask = 7;
-            break; // p44
+            break; // p. 44
         case 0x36:
             latch[ext[0x35]] = data;
             ext[0x35] = (ext[0x35] + 1) & 7;
@@ -462,9 +443,9 @@ void OTI087::extended_w(uint8_t data) {
             break;
         case 0x4c:
             mask = 0x3f;
-            break; // pp44-46
+            break; // pp. 44-46
         default:
-            return; // read-only straps, unused and undocumented registers
+            return; // Straps are read-only; the others are unused or not documented.
     }
     ext[index] = data & mask;
     if (index == 0x21)
@@ -479,45 +460,46 @@ void OTI087::extended_w(uint8_t data) {
         recompute_params();
 }
 
-// Combine VGA Miscellaneous Output and Oak extension bits into clock-select pins.
 uint8_t OTI087::csel_pins() const {
-    // p40: ext18 redirects the physical CSEL pins, not the ext06 storage.
-    // The OTI-068 sees those same pins, including DO from the EEPROM.
+    // Pins that select the clock at the OTI-068 clock generator. With $18 bit 2
+    // set, three of them come from $18 and not from $06, and go to the EEPROM
+    // too: CSEL2 is its clock, CSEL1 its data input and CSEL0 its data output
+    // (Oak p. 40).
     return bit(ext[0x18], 2) ? (ext[6] & 8) | (bit(ext[0x18], 3) << 2) | (bit(ext[0x18], 0) << 1) | eeprom.output(now)
                              : ext[6] & 15;
 }
 
-// Account for Oak extended horizontal addressing when deriving raster width.
 unsigned OTI087::horizontal_multiplier() const {
-    // p41. Setting both bits is not documented.
+    // Both bits together are not defined in the databook (Oak p. 41).
     return bit(ext[0x21], 1) ? 3 : bit(ext[0x21], 0) ? 2 : 1;
 }
 
-// Include the Bt481 input packing ratio in the VGA dot-to-pixel conversion.
+// Two things can make a pixel longer than one clock: the color format of the
+// Bt481, and 256-color pixels in the attribute controller (mode bit 6).
 unsigned OTI087::pixel_divisor() const {
     unsigned const dac = ramdac.pixels_per_clock_divisor();
     return dac * (bit(attribute.data[0x10], 6) ? 2 : 1);
 }
 
-// Combine the CRTC start-address latch with Oak address-extension bits.
 uint32_t OTI087::latch_start_addr() {
     return (crtc.start_addr_latch & 0xffff) | ((ext[0x17] & 7) << 16);
 }
 
-// Oak p40: the programmed odd-field retrace position, in raster pixels.
+// Where the odd field's vertical retrace starts in its line, in output pixels
+// (Oak p. 40).
 unsigned OTI087::odd_field_sync_phase() const {
     return (ext[0x15] & 0x7f) * char_dots() * horizontal_multiplier() / pixel_divisor();
 }
 
-// Evaluate the wrapped CRTC vertical retrace interval at the current beam line.
 bool OTI087::vertical_retrace() {
     if (!crtc.sync_en)
         return false;
     int const ht = timing.total_width, vt = field_total();
     int const field_y = vpos() % vt;
     bool const odd = get_interlace_mode() && vpos() >= vt;
-    // OTI p40: odd-field vertical retrace starts at the character
-    // position in index15, rather than invariably half a scan line.
+    // In the odd field, vertical retrace starts at the character position in
+    // $15, which a program can set to another place than half a line (Oak p.
+    // 40).
     int const phase = odd ? odd_field_sync_phase() : 0;
     int const lines = crtc.vert_total + 2;
     if (int(crtc.vert_retrace_start) >= lines)
@@ -529,7 +511,8 @@ bool OTI087::vertical_retrace() {
            length * int(vertical_divisor()) * ht;
 }
 
-// IBM VGA/XGA p2-60: horizontal retrace delay shifts both pulse edges.
+// Retrace delay moves the start and the end of the pulse (IBM VGA/XGA TRM p.
+// 2-60).
 int OTI087::hsync_r() const {
     int const h = hpos() * pixel_divisor() / (char_dots() * horizontal_multiplier());
     int const total = crtc.horz_total + 5;
@@ -540,21 +523,16 @@ int OTI087::hsync_r() const {
     return active ^ hsync_negative();
 }
 
-// Apply Oak VSYNC polarity/toggle controls to the beam retrace state
-// (OTI-087X databook p. 33).
 int OTI087::vsync_r() {
-    // OTI-087X data book p. 33: either transition of ext03 bit5 toggles VSYNC.
-    // Bit7 qualifies only the global modes in bits2:0. The saved register
-    // bit supplies the test phase; repeated writes leave the pin unchanged.
-    // Convention: counters, Input Status 1 and CINT remain unchanged;
-    // only the VGA pin and downstream composite sync see the toggle.
-    // Second-sight-reference docs/reference/oti087-registers.md,
-    // extended register $03.
+    // Each change of extended $03 bit 5 toggles the VSYNC pin; bit 7 of $03 is
+    // only for the test modes (Oak p. 33). Whether the chip's other uses of the
+    // retrace toggle too is not in the databook. In this model only the pin
+    // does, and not the counters, Input Status 1 or CINT
+    // (second-sight-reference docs/reference/oti087-registers.md, extended
+    // register $03).
     return vertical_retrace() ^ vsync_negative();
 }
 
-// Test the output blank intervals (horizontal_blank_first) with their
-// counter wraparound.
 bool OTI087::blanked(int x, int y) const {
     int const ht = crtc.horz_total + 5, vt = crtc.vert_total + 2;
     int const hx = x * pixel_divisor() / (char_dots() * horizontal_multiplier());
@@ -563,7 +541,6 @@ bool OTI087::blanked(int x, int y) const {
            (vy + vt - int(vertical_blank_first()) % vt) % vt < int(vertical_blank_length());
 }
 
-// Allocate board VRAM and establish chip state before any firmware access.
 OTI087::OTI087() : memory(VRAM_SIZE) {
     next_blank = timing.frame_period();
     next_frame = std::numeric_limits<double>::infinity();
@@ -571,7 +548,6 @@ OTI087::OTI087() : memory(VRAM_SIZE) {
     reset();
 }
 
-// Reset control and raster scheduling while preserving nonvolatile EEPROM contents.
 void OTI087::reset() {
     sequencer = {};
     sequencer.address_mask = ~0xc000U;
@@ -586,10 +562,12 @@ void OTI087::reset() {
     ext[0] = 1;
     ext[1] = 0x20;
     ext[4] = 15;
+    // Registers $07, $08 and $10 give the levels of the strap lines at reset.
+    // On this card the straps select the AT bus. Lines without a strap float,
+    // and nothing reads them; ones are this model's choice for $10
+    // (second-sight-reference docs/reference/oti087-registers.md).
     ext[7] = 0x56;
     ext[8] = 1;
-    // OTI-087X addendum: bit7 is reserved; there is no feature connector.
-    // The read-only AT-bus straps above do not enable an external video path.
     ext[0x10] = 0xff;
     ext[0x19] = 4;
     ext[0x20] = 1;
@@ -614,7 +592,6 @@ void OTI087::reset() {
     eeprom_update();
 }
 
-// Read palette/control state selected by the VGA attribute index.
 uint8_t OTI087::attribute_read(unsigned offset) const {
     unsigned addr = offset & 0x3f;
     if (addr < 16)
@@ -624,7 +601,8 @@ uint8_t OTI087::attribute_read(unsigned offset) const {
     return 0xff;
 }
 
-// Store VGA attribute controls. Pixel panning has no retrace latch (IBM p2-95).
+// A new pixel panning value ($13) shows from the next line, without a wait for
+// the retrace (IBM VGA/XGA TRM p. 2-95).
 void OTI087::attribute_write(uint8_t data) {
     if (!attribute.state)
         attribute.index = data;
@@ -634,7 +612,8 @@ void OTI087::attribute_write(uint8_t data) {
             attribute.data[addr] = data & 0x3f;
         else {
             addr &= 31;
-            // IBM VGA/XGA TRM p2-94: overscan uses all eight DAC index bits.
+            // An overscan color has eight bits, unlike the palette registers
+            // (IBM VGA/XGA TRM p. 2-94).
             if (addr == 0x10 || addr == 0x11)
                 attribute.data[addr] = data;
             if (addr == 0x12)
@@ -648,13 +627,13 @@ void OTI087::attribute_write(uint8_t data) {
     attribute.state = !attribute.state;
 }
 
-// Decode VGA plane enables and font selection for the memory and text paths.
 void OTI087::sequencer_write(uint8_t data) {
     sequencer.data[sequencer.index] = data;
-    // IBM p2-54 specifies 64KB with EM clear, but neither IBM nor Oak
-    // gives the dropped address bits. Convention: four 16KB VGA maps;
-    // retain Oak segment bits above the legacy 16-bit plane offset.
-    // Oak packed addressing stays separate.
+    // With the extended memory bit (bit 1) clear, the VGA has 64 KiB of memory
+    // (IBM p. 2-54). Neither IBM nor Oak says which address bits then have no
+    // effect. This model leaves 16 KiB in each of the four planes: it clears
+    // bits 14 and 15 of the address in a plane and keeps the higher bits of the
+    // Oak's bank. Packed modes don't use this mask.
     if (sequencer.index == 4)
         sequencer.address_mask = bit(data, 1) ? ~0U : ~0xc000U;
     if (sequencer.index == 2)
@@ -665,12 +644,10 @@ void OTI087::sequencer_write(uint8_t data) {
     }
 }
 
-// Drive 93C46 DI/CS/SK from Oak control bits; pin multiplexing selects the
-// clock/data source before the EEPROM sees an edge.
 void OTI087::eeprom_update() {
-    // DI=data input, CS=chip select, SK=serial clock. $18 bit 2 chooses
-    // explicit EEPROM pins; otherwise clock-select outputs supply DI/SK
-    // (Oak databook p. 41 and EEPROM interface p. 23).
+    // DI is the EEPROM's data input, CS its chip select and SK its clock. DI
+    // and SK are on the clock select pins: with $18 bit 2 set, bits of $18
+    // drive them, otherwise bits of $06 (Oak databook pp. 23, 41).
     bool enabled = ext[0x18] & 4;
     bool cs = ext[0x18] & 2;
     bool di = enabled ? bit(ext[0x18], 0) : bit(ext[6], 1);
@@ -678,36 +655,31 @@ void OTI087::eeprom_update() {
     eeprom.drive(di, cs, sk, now);
 }
 
-// Select the board pixel-clock frequency from the four Oak CSEL outputs.
 uint32_t OTI087::vclk_hz() const {
-    // Hz for each CSEL[3:0] combination on the card clock generator.
-    // OTI-068 clock-generator frequency table, printed p. 7. CSEL means
-    // clock select; the four pins choose one entry without interpolation.
+    // Frequency in Hz for each value of the CSEL3-0 pins (frequency table of
+    // the OTI-068 clock generator, printed p. 7).
     static constexpr uint32_t clocks[] = {25175000, 28322000, 65000000, 44900000, 28322000, 36000000,
                                           40000000, 36000000, 25175000, 28322000, 78000000, 65000000,
                                           63000000, 72000000, 40000000, 50000000};
     return clocks[csel_pins()];
 }
 
-// Translate VGA counts and Oak extensions into raster totals, then reschedule
-// blanking/latch events without resetting an unexpired frame epoch.
 void OTI087::recompute_params() {
     crtc.vert_total = (crtc.vert_total & 0x3ff) | (bit(ext[0x14], 0) << 10);
     crtc.vert_blank_start = (crtc.vert_blank_start & 0x3ff) | (bit(ext[0x14], 1) << 10);
     crtc.vert_retrace_start = (crtc.vert_retrace_start & 0x3ff) | (bit(ext[0x14], 2) << 10);
     if (cint_callback)
         cint_callback(cint_r());
-    // Firmware writes several registers to install a mode. Keep the previous
-    // usable geometry until the totals describe a nonempty visible rectangle.
+    // For a new mode, the firmware writes one register after the other. Keep
+    // the last raster until the registers give a picture again.
     if (!crtc.horz_total || !crtc.horz_disp_end || !crtc.vert_disp_end)
         return;
     unsigned dots = char_dots();
     unsigned mult = horizontal_multiplier(), div = pixel_divisor();
     unsigned interlace = get_interlace_mode() ? 2 : 1;
-    // VGA stores horizontal total minus five character clocks, display end
-    // minus one, and vertical total minus two. Character clocks contain eight
-    // or nine dots. Interlace adds a second field (IBM VGA/XGA CRTC registers;
-    // Oak databook pp. 39-40). Convert all of them to output pixels/rows.
+    // Registers hold the horizontal total minus five characters, the display
+    // ends minus one and the vertical total minus two. Interlace adds a second
+    // field (IBM VGA/XGA CRTC registers; Oak databook pp. 39-40).
     int ht = (crtc.horz_total + 5) * dots * mult / div;
     int hd = (crtc.horz_disp_end + 1) * dots * mult / div;
     int vt = field_total() * interlace;
@@ -720,9 +692,10 @@ void OTI087::recompute_params() {
     timing = {hd, vd, ht, vt, clock, div, unsigned(crtc.horz_total + 5), vclk_hz(), interlace == 2, output_divider};
     line_time = timing.line_period();
     pixel_time = timing.pixel_period();
-    // Keep the last blank-start time when firmware retimes the raster.
-    // Only a shortened period that has already elapsed starts a new blank.
-    // This is the model's phase convention during partial mode programming.
+    // When the firmware changes the timing, the time of the last blank start
+    // stays, so the beam goes on from there. If the new frame is so short that
+    // it has already ended, a new blank starts now. This is the model's choice
+    // for a mode that is programmed only in part.
     if (now - blank_origin >= timing.frame_period()) {
         blank_origin = now;
         next_frame = now + timing.line_period() * (vt - active_end_line());
@@ -740,33 +713,31 @@ void OTI087::recompute_params() {
     update_raster_deadline();
 }
 
-// Locate the raster line relative to the retained vertical-blank epoch.
 int OTI087::vpos() const {
     int line = int((now - blank_origin + pixel_time / 2) / line_time);
     return (active_end_line() + line) % timing.total_height;
 }
 
-// Locate the pixel within that raster line using the same rounded clock periods.
 int OTI087::hpos() const {
     double delta = now - blank_origin + pixel_time / 2;
     int line = int(delta / line_time);
     return int((delta - line * line_time) / pixel_time);
 }
 
-// Find the next occurrence of a beam position, wrapping into the next frame.
 double OTI087::time_until_pos(int y, int x) const {
     int line = (y + timing.total_height - active_end_line()) % timing.total_height;
     double at = blank_origin + line_time * line + x * pixel_time;
-    // A position at the current rounded pixel is already reached. Advance
-    // by whole frames until it is strictly ahead, avoiding a zero-time event loop.
+    // If the beam is at this position now, give the time of the next frame. An
+    // event after zero seconds would repeat for ever.
     while (at <= now + pixel_time / 2)
         at += timing.frame_period();
     return at - now;
 }
 
-// IBM VGA/XGA p2-67: start address latches at retrace, independently of
-// blanking and the interrupt. Applying Oak p40's odd VSYNC phase to that
-// field's latch is a model inference, not a specified Oak latch rule.
+// A new start address applies when the vertical retrace starts, not at the
+// blanking or the interrupt (IBM VGA/XGA TRM p. 2-67). For the odd field this
+// model uses the start of that field's own retrace (Oak p. 40), which no
+// document states.
 void OTI087::schedule_display_latch() {
     unsigned total = field_total();
     unsigned retrace = (crtc.vert_retrace_start * vertical_divisor()) % total;
@@ -777,11 +748,8 @@ void OTI087::schedule_display_latch() {
     next_latch = now + delay;
 }
 
-// Latch the scanout address; record a boundary only when it changes.
 void OTI087::display_latch() {
     uint32_t address = latch_start_addr();
-    // Keep only addressing changes, not one entry per scan line. The renderer
-    // later replays these row boundaries without executing the chip again.
     if (address != crtc.start_addr) {
         record_display_change();
         starts.push_back({vpos(), address});
@@ -790,8 +758,9 @@ void OTI087::display_latch() {
     schedule_display_latch();
 }
 
-// IBM p2-70 sets the pending latch at display end even while IRQ is disabled.
-// The enable bit gates the pin; clear holds the flip-flop reset.
+// This latch is set at the end of the picture, also while the interrupt is
+// disabled: the enable bit controls only the pin. An active clear bit holds the
+// latch at zero (IBM VGA/XGA TRM p. 2-70).
 void OTI087::vertical_interrupt() {
     if (!crtc.irq_latch && crtc.irq_clear) {
         crtc.irq_latch = 1;
@@ -801,24 +770,20 @@ void OTI087::vertical_interrupt() {
     next_interrupt = now + timing.line_period() * field_total();
 }
 
-// Recompute only when one of the raster deadlines changes.
 void OTI087::update_raster_deadline() {
     next_raster = std::min({next_frame, next_blank, next_line_zero, next_latch, next_interrupt});
 }
 
-// Return the earliest raster or EEPROM deadline to the card scheduler.
 double OTI087::next_event() const {
     return std::min(next_raster, eeprom.deadline(now));
 }
 
-// Dispatch all chip events through the requested emulated time, preserving
-// simultaneous raster and EEPROM transitions.
 void OTI087::advance(double seconds) {
     if (seconds < now)
         return;
-    // Several signals can change at the same timestamp. Use independent ifs
-    // below so none is lost; each handler must move its deadline forward or
-    // disable it before the next loop iteration.
+    // More than one event can be due at the same time, so test for each one.
+    // Each event must set its next time or switch itself off, or this loop
+    // never ends.
     while (next_event() <= seconds) {
         double event = next_event();
         bool ee = event == eeprom.deadline(now);

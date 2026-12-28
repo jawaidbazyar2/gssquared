@@ -9,7 +9,7 @@ SSSettings::SSSettings(computer_t *computer, SlotType_t slot) : computer(compute
     monitor = CardMonitor::Type(choice("monitor"));
 }
 
-// The index of the property's value, or of its default when the entry does not
+// Index of a property's value, or of its default if the card's entry doesn't
 // have the property.
 int SSSettings::choice(const char *key) const {
     const auto &properties = computer->get_system()->card_properties[slot];
