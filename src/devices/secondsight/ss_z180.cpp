@@ -40,18 +40,12 @@ struct secondsight_z180_state_t {
     std::unique_ptr<SecondSightDisplay> display;
     // The user's choices, and what the running card has of them: the cable
     // it senses, and the hardware it took at its last power-on.
-    SSSettings settings;
-    bool rgb_monitor = false;
-    int firmware = SSSettings::FW_14;
-    bool lattice_v2 = false;
-    bool int0_pullup = false;
+    SSSettings settings, installed;
     // The EEPROM words that the system config has.
     std::array<uint16_t, 64> eeprom_saved;
-    // Card for the clock's cycle hook; cleared before the card goes.
-    std::shared_ptr<SSCard *> time_target;
 
     secondsight_z180_state_t(computer_t *computer, SlotType_t slot)
-        : computer(computer), slot(slot), settings(computer, slot) {}
+        : computer(computer), slot(slot), settings(computer, slot), installed(settings) {}
 };
 
 // The eeprom property holds the chip's 64 words, four hexadecimal digits each.
@@ -103,6 +97,10 @@ static std::unique_ptr<uint8_t[]> secondsight_load_rom(const char *filename) {
     if (rom.size() != SSCard::ROM_SIZE)
         throw std::runtime_error("Second Sight: " + path + " must be 131072 bytes");
     return image;
+}
+
+static SSCapture::LatticeMap secondsight_lattice_map(const SSSettings &settings) {
+    return settings.lattice_v2 ? SSCapture::LatticeMap::V2 : SSCapture::LatticeMap::BE8C;
 }
 
 // Add the card's choices to the application menus (computer_t::
@@ -168,14 +166,9 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     auto *st = new secondsight_z180_state_t(computer, slot);
     const SSSettings &settings = st->settings;
     auto image = secondsight_load_rom(settings.rom_filename());
-    st->firmware = settings.firmware;
-    st->lattice_v2 = settings.lattice_v2;
-    st->int0_pullup = settings.int0_pullup;
     st->card = std::make_unique<SSCard>(image.get(), computer->clock->get_c14m_per_second(),
-                                      st->lattice_v2 ? SSCapture::LatticeMap::V2 : SSCapture::LatticeMap::BE8C,
-                                      st->int0_pullup);
-    st->rgb_monitor = settings.monitor == CardMonitor::APPLECOLOR_RGB;
-    st->card->video().monitor_type_w(st->rgb_monitor);
+                                      secondsight_lattice_map(settings), settings.int0_pullup);
+    st->card->video().monitor_type_w(settings.rgb_monitor());
     secondsight_load_eeprom(st);
     st->card->irq_handler = [computer, slot](bool asserted) {
         computer->irq_control->set_irq((device_irq_id)slot, asserted);
@@ -184,10 +177,8 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     // This is not a C14M timer, because timer events cut the CPU's batches
     // short. With a 14 MHz CPU in the web build, that costs at least four
     // times as much as this handler.
-    st->time_target = std::make_shared<SSCard *>(st->card.get());
-    computer->clock->set_cycle_handler([target = st->time_target, clock = computer->clock] {
-        if (SSCard *card = *target) card->advance(clock->get_c14m());
-    });
+    computer->clock->set_cycle_handler(
+        [card = st->card.get(), clock = computer->clock] { card->advance(clock->get_c14m()); });
 
     // The MMU gives M2B0, the original Apple bank bit, as this slot gets it
     // (the slots: Second Sight manual p. 30). A slot without it leaves pin 35
@@ -205,12 +196,11 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     // samples it when setting a mode, so it cannot rescale an active mode
     // immediately (ROM_BEEF.asm monitor/mode initialization).
     computer->device_frame_dispatcher->registerHandler([st, computer]() {
-        const bool rgb = st->settings.monitor == CardMonitor::APPLECOLOR_RGB;
-        if (st->rgb_monitor != rgb) {
+        if (st->installed.rgb_monitor() != st->settings.rgb_monitor()) {
             // A changed cable sense is an input at this host time.
             st->card->catch_up(computer->clock->get_c14m());
-            st->rgb_monitor = rgb;
-            st->card->video().monitor_type_w(rgb);
+            st->installed.monitor = st->settings.monitor;
+            st->card->video().monitor_type_w(st->settings.rgb_monitor());
             if (st->display)
                 st->display->show_notice("Second Sight monitor changed; if blank, change mode or Restart");
         }
@@ -224,30 +214,23 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     // and captured RAM.
     computer->register_reset_handler([st, computer](bool cold_start) {
         const SSSettings &settings = st->settings;
-        if (cold_start && (st->firmware != settings.firmware || st->lattice_v2 != settings.lattice_v2 ||
-                           st->int0_pullup != settings.int0_pullup)) {
+        if (cold_start && !st->installed.same_hardware(settings)) {
             auto image = secondsight_load_rom(settings.rom_filename());
-            st->card->change_hardware(computer->clock->get_c14m(), image.get(),
-                                     settings.lattice_v2 ? SSCapture::LatticeMap::V2 : SSCapture::LatticeMap::BE8C,
+            st->card->change_hardware(computer->clock->get_c14m(), image.get(), secondsight_lattice_map(settings),
                                      settings.int0_pullup);
-            st->firmware = settings.firmware;
-            st->lattice_v2 = settings.lattice_v2;
-            st->int0_pullup = settings.int0_pullup;
+            st->installed = settings;
         } else {
             // With unchanged hardware, Apple restart does not power off U7 Lattice chip.
             st->card->reset(computer->clock->get_c14m());
         }
-        st->rgb_monitor = settings.monitor == CardMonitor::APPLECOLOR_RGB;
-        st->card->video().monitor_type_w(st->rgb_monitor);
+        st->installed.monitor = settings.monitor;
+        st->card->video().monitor_type_w(settings.rgb_monitor());
         return true;
     });
     // Stop new bus accesses first, detach the display, then save EEPROM while
     // the chip still exists.
     computer->register_shutdown_handler([st, computer, mmu, slot]() {
-        // Detach both host inputs before destroying the card. The clock
-        // retains its callback, so its shared target must become null.
         mmu->remove_bus_observer(slot);
-        *st->time_target = nullptr;
         st->card->catch_up(computer->clock->get_c14m());
         st->display.reset();
         secondsight_save_eeprom(st);
@@ -257,7 +240,7 @@ void init_secondsight_z180(computer_t *computer, SlotType_t slot) {
     computer->register_debug_display_handler("ss-z180", DH_SECOND_SIGHT_Z180, [st]() {
         // In the order of SSSettings::Firmware.
         static const char *const firmware[] = {"1.4-BEEF", "1.5-CBFC", "2.0-3277"};
-        return secondsight_debug_board(secondsight_card_now(st), firmware[st->firmware], st->int0_pullup);
+        return secondsight_debug_board(secondsight_card_now(st), firmware[st->installed.firmware], st->installed.int0_pullup);
     });
     computer->register_debug_display_handler("z180", DH_SECOND_SIGHT_CPU,
                                              [st]() { return secondsight_debug_z180(secondsight_card_now(st)); });

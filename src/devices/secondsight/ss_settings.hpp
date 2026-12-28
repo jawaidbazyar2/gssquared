@@ -31,6 +31,11 @@ struct SSSettings {
     void set_monitor(CardMonitor::Type value);
     // The EPROM image of the selected firmware.
     const char *rom_filename() const;
+    // What the card senses of the monitor's cable.
+    bool rgb_monitor() const { return monitor == CardMonitor::APPLECOLOR_RGB; }
+    bool same_hardware(const SSSettings &other) const {
+        return firmware == other.firmware && lattice_v2 == other.lattice_v2 && int0_pullup == other.int0_pullup;
+    }
 
 private:
     computer_t *computer;

@@ -225,7 +225,7 @@ void SSCard::reset(uint64_t ticks, bool power_on) {
     update_periods();
     vga.reset();
     vga.output_divider_w(rgb);
-    vga.advance(double(cpu_time()));
+    vga.advance(cpu_time());
     drive_event();
     if (irq_handler)
         irq_handler(apple_irq);
@@ -499,7 +499,7 @@ void SSCard::strobe(unsigned port, uint8_t data) {
         case 8:
         case 9:
             rgb = port & 1;
-            vga.advance(double(cpu_time()));
+            vga.advance(cpu_time());
             vga.output_divider_w(rgb);
             cpu->request_yield();
             break;
@@ -532,7 +532,7 @@ uint8_t SSCard::io_read(uint16_t port) {
         if (reg == 0 || (reg >= 4 && reg <= 7))
             bus_valid = true;
     } else if (vga.io_read_selected(port)) {
-        vga.advance(double(cpu_time()));
+        vga.advance(cpu_time());
         bus_data = vga.io_r(port);
         bus_valid = true;
     }
@@ -556,7 +556,7 @@ void SSCard::io_write(uint16_t port, uint8_t data) {
         else if (reg != 0 || !ack_selected)
             strobe(reg, data);
     } else {
-        vga.advance(double(cpu_time()));
+        vga.advance(cpu_time());
         double const event = vga.next_event();
         vga.io_w(port, data);
         // The present grant ends no later than the event of before.
