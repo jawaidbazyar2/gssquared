@@ -138,31 +138,8 @@ void Z180CSIO::internal_clock() {
         clock_edge(cks_out);
 
         if (cntr & (Z180_CNTR_RE | Z180_CNTR_TE)) {
-            int div;
-            switch (cntr & Z180_CNTR_SS) {
-            default:
-            case 0:
-                div = 20;
-                break;
-            case 1:
-                div = 40;
-                break;
-            case 2:
-                div = 80;
-                break;
-            case 3:
-                div = 160;
-                break;
-            case 4:
-                div = 320;
-                break;
-            case 5:
-                div = 640;
-                break;
-            case 6:
-                div = 1280;
-                break;
-            }
+            // UM0050 Table 22: PHI divided by 20 to 1280.
+            int const div = 20 << (cntr & Z180_CNTR_SS);
             timer.adjust(Z180Time::from_hz(clock_rate / div));
         }
     }
