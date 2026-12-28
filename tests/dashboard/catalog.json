@@ -67,6 +67,7 @@
     "iwmtest": ["Disk controllers", "IWMTest", "external", "Ian Brumby"],
     "cputest": ["CPU functionality", "6502 and 65C02", "external", "Klaus Dormann and Bruce Clark"],
     "cpu816test": ["CPU functionality", "65816 instructions", "external", "gilyon · snes-tests"],
+    "z80test": ["CPU functionality", "Z80 instructions", "internal"],
     "cycletest": ["CPU timing", "Instruction cycles", "internal"],
     "iiemmu2test": ["Memory management", "IIe memory map", "internal"],
     "iigsmmutest": ["Memory management", "IIgs memory map", "internal"],
