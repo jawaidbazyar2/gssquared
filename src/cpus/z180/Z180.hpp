@@ -234,6 +234,22 @@ public:
     }
     // Return a debugger register snapshot; it excludes peripherals and partial-cycle state.
     State get_state() const;
+    // The registers and the on-chip devices for the debugger. A read of the
+    // internal ports instead can clear a timer or serial interrupt request.
+    // Register names: UM0050 pp. 55-115.
+    struct DebugState {
+        State registers;
+        uint8_t cbar, cbr, bbr;                  // MMU: areas, common base, bank base
+        uint32_t sar0, dar0, mar1, iar1;         // DMA source, destination, memory and I/O addresses
+        uint16_t bcr0, bcr1;                     // DMA byte counts; 0 means 65536
+        uint8_t dstat, dmode, dcntl, dreq;       // DMA controls and the DREQ0-1 inputs
+        uint8_t il, itc;                         // interrupt vector low byte and control
+        std::array<uint8_t, 3> irq;              // INT0-2 inputs
+        uint8_t nmi, nmi_pending, after_ei;
+        uint8_t tcr, iocr;                       // timer and I/O control
+        std::array<bool, 3> serial_irq;          // requests of CSI/O, ASCI0 and ASCI1
+    };
+    DebugState debug_state() const;
     // Apply debugger registers. The tstates member is informational and does
     // not rewind the scheduler.
     void set_state(const State &state);

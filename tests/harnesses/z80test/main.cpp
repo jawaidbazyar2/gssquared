@@ -1,21 +1,25 @@
 /*
  *   The Z80 option of the Z180 core: the clocks of each kind of instruction,
- *   the clocks at which it uses the bus, interrupts, HALT, and the
- *   instructions that Zilog does not document.
+ *   the clocks at which it uses the bus, interrupts, HALT, the instructions
+ *   that Zilog does not document, and the text of each instruction. Also the
+ *   text of Z180 instructions.
  *
  *   Sources: Zilog UM008011 (UM0080), the instruction descriptions and pp. 8-18;
- *   Sean Young, "The Undocumented Z80 Documented".
+ *   Sean Young, "The Undocumented Z80 Documented"; for the Z180, the opcode
+ *   tables of Zilog UM0050 pp. 251-280.
  *
  *   With an argument it runs a CP/M program, for example ZEXALL.COM, and
  *   prints its text.
  */
 
 #include "cpus/z180/Z180.hpp"
+#include "cpus/z180/Z180Disassembler.hpp"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <sstream>
 #include <utility>
 #include <vector>
 
@@ -198,6 +202,82 @@ static void check_undocumented() {
     CHECK(m.state().pc == 0x39);
 }
 
+// The length of each instruction is the distance that the CPU's PC moves.
+static void check_disassembly() {
+    const auto text = [](std::array<uint8_t, 4> bytes) {
+        std::ostringstream out;
+        Z180Disassembler::disassemble(out, 0, bytes, true);
+        return out.str();
+    };
+    CHECK(text({0xed, 0x4c}) == "neg" && text({0xed, 0x64}) == "neg" && text({0xed, 0x5d}) == "retn");
+    CHECK(text({0xed, 0x4d}) == "reti" && text({0xed, 0x76}) == "im    1" && text({0xed, 0x70}) == "in    f,(c)");
+    CHECK(text({0xed, 0x00}) == "db    $ed,$00" && text({0xed, 0x83}) == "db    $ed,$83");
+    CHECK(text({0xdd, 0x26, 0x33}) == "ld    ixh,$33" && text({0xdd, 0x41}) == "db    $dd");
+    CHECK(text({0xdd, 0xcb, 1, 0x00}) == "rlc   b=(ix+$01)" && text({0xfd, 0xcb, 1, 0x40}) == "bit   0,(iy+$01)");
+    CHECK(text({0xcb, 0x37}) == "sll   a");
+    const auto check = [](std::array<uint8_t, 4> bytes) {
+        Machine m({bytes.begin(), bytes.end()});
+        // The conditions NZ, NC, PO and P are false, and BC or B is at the last
+        // repeat of DJNZ and the block instructions, so that no jump is taken.
+        const uint16_t bc = bytes[0] == 0xed && (bytes[1] & 6) == 0 ? 0x0001 : 0x0101;
+        m.change([bc](Z80::State &s) { s.af = 0x00ff; s.bc = bc; s.hl = s.de = 0x4000; s.sp = 0x6000; });
+        m.run();
+        uint16_t pc = 0;
+        Z180Disassembler::list(pc, 1, [&](uint16_t a) { return bytes[a & 3]; }, true);
+        // A prefix without effect is one line, and the CPU runs it with the next opcode.
+        if ((bytes[0] == 0xdd || bytes[0] == 0xfd) && pc == 1)
+            Z180Disassembler::list(pc, 1, [&](uint16_t a) { return bytes[a & 3]; }, true);
+        if (m.state().pc != pc) std::printf("%02X %02X %02X %02X: %d, not %d\n", bytes[0], bytes[1], bytes[2], bytes[3], pc, m.state().pc);
+        CHECK(m.state().pc == pc);
+    };
+    const auto jumps = [](unsigned op) { // JP, JR, CALL, RET, RST, HALT, JP (HL)
+        return op == 0x76 || op == 0x18 || op == 0x28 || op == 0x38 || op == 0xc3 || op == 0xc9 || op == 0xcd ||
+               op == 0xe9 || (op & 0xc7) == 0xc7 || ((op & 0xc8) == 0xc8 && ((op & 7) == 0 || (op & 7) == 2 || (op & 7) == 4));
+    };
+    for (unsigned op = 0; op < 256; ++op) {
+        const uint8_t b = uint8_t(op);
+        if (op != 0xcb && op != 0xdd && op != 0xed && op != 0xfd && !jumps(op)) check({b, 0, 0x40, 0});
+        check({0xcb, b, 0, 0});
+        if ((op & 0xc7) != 0x45) check({0xed, b, 0, 0x40}); // RETN and RETI jump
+        for (const uint8_t prefix : {0xdd, 0xfd}) {
+            if (op != 0xcb && op != 0xdd && op != 0xed && op != 0xfd && !jumps(op)) check({prefix, b, 0, 0x40});
+            check({prefix, 0xcb, 0, b});
+        }
+    }
+}
+
+static void check_z180_disassembly() {
+    struct Case { uint16_t pc; std::array<uint8_t, 4> bytes; unsigned length; const char *text; };
+    const Case cases[] = {
+        {0, {0x00}, 1, "nop"},
+        {0, {0x21, 0x34, 0x12}, 3, "ld    hl,$1234"},
+        {0, {0xcb, 0x7e}, 2, "bit   7,(hl)"},
+        {0, {0xed, 0x4c}, 2, "mlt   bc"},
+        {0, {0xed, 0x00, 0x38}, 3, "in0   b,($38)"},
+        {0, {0xdd, 0x21, 0x34, 0x12}, 4, "ld    ix,$1234"},
+        {0, {0xfd, 0x36, 0x80, 0xa5}, 4, "ld    (iy-$80),$A5"},
+        {0, {0xdd, 0xcb, 0xfe, 0x46}, 4, "bit   0,(ix-$02)"},
+        {0, {0xfd, 0xcb, 0x02, 0x86}, 4, "res   0,(iy+$02)"},
+        {0xffff, {0x18, 0xfe}, 2, "jr    $FFFF"}, // the address wraps at 16 bits
+        {0xffff, {0xc3, 0x34, 0x12}, 3, "jp    $1234"},
+    };
+    for (const auto &c : cases) {
+        std::ostringstream out;
+        CHECK(Z180Disassembler::disassemble(out, c.pc, c.bytes) == c.length);
+        CHECK(out.str() == c.text);
+    }
+    // No opcode may read more than the four bytes.
+    for (unsigned prefix : {0u, 0xcbu, 0xedu, 0xddu, 0xfdu}) {
+        for (unsigned op = 0; op < 256; ++op) {
+            std::array<uint8_t, 4> bytes{uint8_t(op), 0, 0, 0};
+            if (prefix) bytes = {uint8_t(prefix), uint8_t(op), 0x80, 0xff};
+            std::ostringstream out;
+            const unsigned length = Z180Disassembler::disassemble(out, 0xffff, bytes);
+            CHECK(length >= 1 && length <= 4 && !out.str().empty());
+        }
+    }
+}
+
 static int run_cpm(const char *path) {
     Machine m({});
     std::FILE *file = std::fopen(path, "rb");
@@ -245,6 +325,8 @@ int main(int argc, char **argv) {
     check_bus();
     check_interrupts();
     check_undocumented();
+    check_disassembly();
+    check_z180_disassembly();
     std::printf("Z80 OK\n");
     return 0;
 }

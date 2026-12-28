@@ -2375,6 +2375,16 @@ typename Z180Core<CPUTraits>::State Z180Core<CPUTraits>::get_state() const {
             HALT,
             cycles()};
 }
+
+template <typename CPUTraits>
+typename Z180Core<CPUTraits>::DebugState Z180Core<CPUTraits>::debug_state() const {
+    return {get_state(), mmu_cbar, mmu_cbr, mmu_bbr,
+            dma_sar0.d, dma_dar0.d, dma_mar1.d, dma_iar1.d, dma_bcr[0].w, dma_bcr[1].w,
+            dstat, dmode, dcntl, dreq, il, itc,
+            {irq_state[0], irq_state[1], irq_state[2]}, nmi_state, nmi_pending, after_EI, tcr, iocr,
+            {csio.check_interrupt(), asci[0].check_interrupt() != 0, asci[1].check_interrupt() != 0}};
+}
+
 // Import debugger registers and invalidate execution assumptions tied to the
 // previous PC, interrupt state or address mapping.
 template <typename CPUTraits>
