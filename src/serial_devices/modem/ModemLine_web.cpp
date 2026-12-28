@@ -1,10 +1,11 @@
 #include "serial_devices/modem/ModemLine.hpp"
 
-#include <SDL3/SDL.h>
 #include <emscripten/proxying.h>
 #include <emscripten/threading.h>
 #include <emscripten/websocket.h>
 
+#include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <deque>
 #include <functional>
@@ -14,8 +15,8 @@
 /*
  * The browser delivers WebSocket events only to a thread that returns to its
  * event loop. The modem worker never does, so each socket lives on the main
- * browser thread: the worker posts work there and never waits for it, and the
- * main thread's callbacks fill a buffer that the worker reads.
+ * browser thread: the worker posts work there, and the main thread's callbacks
+ * end a dial and fill a buffer that the worker reads.
  */
 
 namespace {
@@ -25,6 +26,7 @@ struct Socket {
 
     std::mutex lock;
     State state = CONNECTING;
+    std::condition_variable dialed; // state is no longer CONNECTING
     std::deque<uint8_t> received;
     std::vector<uint8_t> unsent;
     bool send_posted = false;
@@ -55,6 +57,7 @@ void release(Socket *s) {
     {
         std::lock_guard<std::mutex> g(s->lock);
         s->state = Socket::CLOSED;
+        s->dialed.notify_all();
     }
     std::shared_ptr<Socket> last = std::move(s->self);
 }
@@ -63,6 +66,7 @@ bool on_open(int, const EmscriptenWebSocketOpenEvent *, void *user) {
     auto *s = static_cast<Socket *>(user);
     std::lock_guard<std::mutex> g(s->lock);
     s->state = Socket::OPEN;
+    s->dialed.notify_all();
     return true;
 }
 
@@ -171,19 +175,13 @@ std::unique_ptr<ModemLine> modem_dial_websocket(const std::string &url) {
 
     auto line = std::make_unique<WebSocketLine>(socket, url);
     // Wait for the connection (30 second timeout, as for TCP).
-    for (int waited = 0; waited < 30000; waited += 10) {
-        Socket::State state;
-        {
-            std::lock_guard<std::mutex> g(socket->lock);
-            state = socket->state;
-        }
-        if (state == Socket::OPEN) {
+    {
+        std::unique_lock<std::mutex> g(socket->lock);
+        socket->dialed.wait_for(g, std::chrono::seconds(30),
+                                [&] { return socket->state != Socket::CONNECTING; });
+        if (socket->state == Socket::OPEN) {
             return line;
         }
-        if (state == Socket::CLOSED) {
-            break;
-        }
-        SDL_Delay(10);
     }
     printf("ModemDevice: Failed to connect to %s\n", url.c_str());
     return nullptr;

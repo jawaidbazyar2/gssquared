@@ -263,7 +263,7 @@ WOZ-focused floppy emulation speeds with host CPU throttle (disk “runs faster�
 | `conn.clipboard` | Serial/parallel → clipboard | Complete | macOS, win, linux | Port | Text on host clipboard | manual | Strip bit 7; CR→LF |
 | `conn.printer` | Serial → Printer (file + gs2print ticket) | Complete | macOS, win, linux | SSC or IIgs SCC | Dump file; sidecar if installed | manual | Parallel has no Printer; no in-app ImageWriter |
 | `conn.netprinter` | Serial → raw TCP printer | Complete | macOS, win, linux | SSC or IIgs SCC | Host:port under button | manual | [SerialConnections.md](SerialConnections.md); not on web |
-| `conn.modem` | Hayes modem (SCC / SSC) | Complete | macOS, win, linux | Not web | TCP via SDL_net | manual | [Documentation.md](Documentation.md); web: `web.no-modem` |
+| `conn.modem` | Hayes modem (SCC / SSC) | Complete | all | — | TCP via SDL_net | manual | [Documentation.md](Documentation.md); web: `web.modem-websocket` |
 | `conn.host-serial` | Attach host UART | Complete | macOS, win, linux | `device=serial` | Data to real port | manual | [SerialPortSpec.md](SerialPortSpec.md) |
 | `conn.gs-scc-ab` | IIgs built-in SCC ports A/B | Complete | all | IIgs | OSD buttons slot 1/2 | manual | |
 | `net.uthernet2-slirp` | Uthernet II via SLIRP | Complete | macOS, win, linux | Card + driver | TCP/IP in guest | manual | [Cards_UthernetII.md](Cards_UthernetII.md) |
@@ -326,7 +326,7 @@ Use `c.quit()` / protocol `QUIT` in harnesses — avoid SIGKILL without `--no-qu
 | `web.play-in-browser` | Run emulator in browser | Complete | web | COOP/COEP | Canvas runs | manual | [Web.md](Web.md), [Emscripten.md](Emscripten.md) |
 | `web.mount-picker` | File picker instead of native dialog | Complete | web | — | Mount from picker | manual | |
 | `web.no-persist-mounts` | Mounts lost on reload | Complete | web | — | Refresh clears | manual | MEMFS |
-| `web.no-modem` | No SCC modem / SDL_net | Complete | web | — | Modem option absent | manual | Compiled out |
+| `web.modem-websocket` | Modem dials WebSocket addresses only | Complete | web | — | `ATDTwss://` address connects | manual | [Serial_Modem.md](Serial_Modem.md); no TCP, no inbound calls |
 | `web.no-netprinter` | No Net Printer / gs2print | Complete | web | — | Attachments absent | manual | File capture still works |
 | `web.no-host-fst-picker` | No Host Folder card | Complete | web | — | Control absent | manual | |
 | `web.audio-gesture` | Audio after user gesture | Complete | web | — | Click to start overlay | manual | Browser policy |
@@ -541,7 +541,7 @@ Main versus auxiliary mapping for the IIe family lives on `MMU_IIe2`. It is not 
 |------|---------|--------|-------|---------------|--------|------------|-------|
 | `device.scc.printer-port` | GS printer on serial | Partial | all | IIgs | `device = "printer"` | manual | Capture + gs2print ticket; not ImageWriter |
 | `device.scc.net-printer` | Raw TCP printer client | Complete | macOS, win, linux | IIgs | `device = "netprinter"` | Host:port under button; bytes on TCP | manual | [NetPrinter.md](NetPrinter.md); absent on web |
-| `device.scc.modem-b` | Modem on port B | Complete | macOS, win, linux | IIgs | Hayes TCP | manual | Absent on web |
+| `device.scc.modem-b` | Modem on port B | Complete | all | IIgs | Hayes TCP | manual | Web: `web.modem-websocket` |
 
 ### Motherboard: RTC / PRAM (`rtc_pram`)
 
