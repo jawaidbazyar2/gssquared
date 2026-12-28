@@ -149,6 +149,29 @@ static void speech() {
     clock_ticks(chip, 8192);
     check(!chip.request() && !chip.ready(), "power down releases request and stops timer");
 
+    // AE Phasor Rev E capture, PAL-01: PA at tick 840 followed by
+    // a new R0 at tick 850. D7 was already high at tick 853/854.
+    // RATE=8, DUR=0, with phoneme timing retained while IRQs are off.
+    start(chip, 2);
+    chip.write(3, 0x80);
+    chip.write(2, 0x80);
+    chip.write(0, 0);
+    chip.write(3, 0);
+    constexpr int interval = 4096 * 8 * 4;
+    constexpr int tenth_second = 102048;
+    clock_ticks(chip, tenth_second);
+    check(!chip.ready(), "first response still pending");
+    chip.write(0, 0x05);
+    check(chip.reg(0) == 0x05, "new phoneme loads immediately");
+    clock_ticks(chip, interval - tenth_second - 1);
+    check(!chip.ready(), "no early response on an in-flight R0 write");
+    chip.clockXck();
+    check(chip.ready() && !chip.request(), "in-flight R0 preserves the D7 deadline");
+    chip.write(0, 0xc0);
+    check(!chip.ready(), "R0 acknowledges a completed response");
+    clock_ticks(chip, 4096 * 8);
+    check(chip.ready(), "R0 after completion starts the new interval");
+
     Ssi263 ordinary(1020484, OUTPUT_SAMPLE_RATE_INT);
     start(ordinary, 3);
     ordinary.run(512, samples);

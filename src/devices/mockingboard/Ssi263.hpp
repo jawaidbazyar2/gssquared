@@ -156,13 +156,16 @@ public:
         if (start) ssi263_write(chip_, 0, durphon);
         if (timing_ == Timing::External) {
             if (reg == 3 && (val & 0x80)) divider_ = 0;
-            if (start || (reg == 0 && !(prev_ctl & 0x80))) {
+            // A new R0 loads the voice immediately, but when D7 is
+            // still low the pending response divider keeps its phase.
+            // After D7 rises the next R0 starts a fresh interval.
+            if (start || (reg == 0 && !(prev_ctl & 0x80) && (!divider_ || ready_))) {
                 slots_ = 16;
                 divider_ = slotLength();
             }
         }
-        // 6522 CA2 is not wired to the SSI-263. Writes to R0, R1, R2 (and
-        // R3 CTL=1) ACK A/R only — they do not restart the phoneme.
+        // The SSI acknowledges writes to R0/R1/R2 and R3 CTL=1.
+        // Changing R1 or R2 leaves the current phoneme playing.
         if (reg <= 2 || (reg == 3 && (val & 0x80))) {
             ready_ = false;
         }
