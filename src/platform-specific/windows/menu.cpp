@@ -29,7 +29,7 @@
 #define IDM_HELP_DONATE           901
 #define IDM_HELP_CHECK_UPDATES    902
 #define IDM_HELP_FIND_SOFTWARE    903
-// Device menu choices: IDs [IDM_DEVICE_MENU_FIRST, IDM_DEVICE_MENU_FIRST + N)
+// ID of g_deviceChoices[0]; other device menu choices follow.
 #define IDM_DEVICE_MENU_FIRST     1000
 
 // DEPRECATED: see commented-out WM_ENTERMENULOOP/WM_EXITMENULOOP/WM_TIMER block below.
@@ -55,11 +55,12 @@ static HMENU g_cardMonitorMenu = NULL;
 static HMENU g_displayPopup   = NULL;
 static HMENU g_helpPopup      = NULL;
 static std::vector<storage_key_t> g_driveKeys;
-// Item counts of the Settings and Display popups before any device menu.
+// Item counts of the Settings and Display popups without device menus.
 static int g_settingsOwnItems = 0;
 static int g_displayOwnItems  = 0;
 static std::vector<const device_menu_entry_t *> g_deviceChoices;
-// Submenus of the device menus. They keep the state they are built with.
+// Submenus in device menus. appendDeviceMenuEntries() sets the state of their
+// items, so updatePopupState() must not change it.
 static std::vector<HMENU> g_deviceSubmenus;
 
 // DEPRECATED: only consumed by the commented-out timer block below.
@@ -115,8 +116,8 @@ static void rebuildDrivesMenu()
 }
 
 // ── Device menus (rebuilt dynamically on each open) ───────────────────────────
-// Menus that the machine's devices add (computer_t::register_device_menu).
-// They go after the popup's own items.
+// Menus added by devices with computer_t::register_device_menu(). They come
+// after the popup's own items.
 
 static void appendDeviceMenuEntries(HMENU menu, const std::vector<device_menu_entry_t> &entries)
 {
@@ -138,8 +139,8 @@ static void appendDeviceMenuEntries(HMENU menu, const std::vector<device_menu_en
     }
 }
 
-// own_items is the popup's item count before any device menu. Only one popup
-// is open at a time, so its choices can take all the device menu IDs.
+// own_items is the popup's item count without device menus. Only one popup is
+// open at a time, so Settings and Display can share choice IDs.
 static void rebuildDeviceMenus(HMENU popup, int own_items, device_menu_place place)
 {
     while (GetMenuItemCount(popup) > own_items)
@@ -402,7 +403,7 @@ static void updatePopupState(HMENU popup)
         rebuildDeviceMenus(g_settingsPopup, g_settingsOwnItems, DEVICE_MENU_SETTINGS);
         bool sleeping   = mi->getSleepMode();
         bool rmb_accel  = mi->getRightMouseAccel();
-        // The device menu entries after the popup's own items keep their state.
+        // Device menus follow; their state is already set.
         int n = g_settingsOwnItems;
         for (int i = 0; i < n; ++i) {
             UINT id = getItemId(g_settingsPopup, i);
@@ -433,7 +434,7 @@ static void updatePopupState(HMENU popup)
         rebuildDeviceMenus(g_displayPopup, g_displayOwnItems, DEVICE_MENU_DISPLAY);
         bool has_ss = mi->hasSecondSight();
         bool ss_text_on = mi->getSsTextMode();
-        // The device menu entries after the popup's own items keep their state.
+        // Device menus follow; their state is already set.
         int n = g_displayOwnItems;
         for (int i = 0; i < n; ++i) {
             MENUITEMINFOW mii = {};
@@ -471,7 +472,8 @@ static void updatePopupState(HMENU popup)
         return;
     }
 
-    // A device submenu keeps its state too: a note stays grayed.
+    // Device submenus already have their state. Code below would enable every
+    // item, including plain text.
     if (std::find(g_deviceSubmenus.begin(), g_deviceSubmenus.end(), popup) != g_deviceSubmenus.end())
         return;
 

@@ -240,7 +240,8 @@ struct computer_t {
     void register_reset_handler(ResetHandler handler);
     void register_shutdown_handler(ShutdownHandler handler);
     void register_debug_display_handler(std::string name, uint64_t id, DebugDisplayHandler handler);
-    // Add a device's menu to an application menu until the machine closes.
+    // Add a device menu to the end of the Settings or Display menu, for as long
+    // as this machine exists.
     void register_device_menu(device_menu_place place, device_menu_entry_t menu);
     DebugFormatter *call_debug_display_handler(std::string name);
 
