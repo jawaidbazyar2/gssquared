@@ -372,7 +372,9 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)editCopyScreen:(id)sender    { getMenuInterface()->editCopyScreen(); (void)sender; }
 - (void)editPasteText:(id)sender     { getMenuInterface()->editPasteText(); (void)sender; }
 
-// The item holds its device menu entry; the menu was built when it opened.
+// representedObject points to the item's device_menu_entry_t. This pointer
+// stays valid because updateDeviceMenus() rebuilds the items each time the menu
+// opens.
 - (void)deviceMenuSelect:(id)sender {
 	NSValue *value = (NSValue *)[(NSMenuItem *)sender representedObject];
 	const device_menu_entry_t *entry = static_cast<const device_menu_entry_t *>([value pointerValue]);
@@ -517,8 +519,9 @@ static CardMonitorMenuDelegate *sCardMonitorMenuDelegate = nil;
 static ControllerMenuDelegate *sControllerMenuDelegate = nil;
 static DisplayMenuDelegate *sDisplayMenuDelegate = nil;
 
-// Menus that the machine's devices add (computer_t::register_device_menu).
-// They go at the end of an application menu and are rebuilt on each pull-down.
+// Menus added by devices with computer_t::register_device_menu(), at the end of
+// the Settings or Display menu. updateDeviceMenus() replaces all items with
+// this tag each time the menu opens.
 static const NSInteger kDeviceMenuTag = 9000;
 
 static void addDeviceMenuEntries(NSMenu *menu, const std::vector<device_menu_entry_t> &entries) {

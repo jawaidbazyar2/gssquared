@@ -38,7 +38,7 @@ static void end_menu()
     ImGui::PopStyleVar();
 }
 
-// Menus that the machine's devices add (computer_t::register_device_menu).
+// Menus added by devices with computer_t::register_device_menu().
 static void device_menu_entries(const std::vector<device_menu_entry_t> &entries)
 {
     for (const device_menu_entry_t &entry : entries) {

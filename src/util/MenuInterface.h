@@ -118,7 +118,8 @@ public:
 	bool canToggleDeleteAsBackspace() const;
 	bool getDeleteAsBackspace();
 	std::vector<MenuDriveInfo> getDriveList();
-	// Menus that the machine's devices add to an application menu.
+	// Menus that devices added to this application menu. Empty if no machine is
+	// running.
 	const std::vector<device_menu_entry_t> &getDeviceMenus(device_menu_place place);
 };
 
