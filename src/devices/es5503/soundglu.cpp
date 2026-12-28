@@ -102,8 +102,8 @@ static void ensoniq_flush_sdl_staging(ensoniq_state_t *st) {
     // Once the host is already holding ~100ms, drop this frame. Oscillator
     // state was already advanced in catch-up. Same idea as the speaker
     // MAX_QUEUE skip.
-    // SDL's Emscripten callback can be 64 ms at 16 kHz, so keep the cap at
-    // least three callback buffers.
+    // On the web one callback can take 43 ms or more. A cap of at least three
+    // callback buffers leaves room for the normal queue.
     const int callback_bytes = (int)(st->sdl_callback_frames * ch * sizeof(int16_t));
     const int cap_bytes = std::max((int)((uint64_t)dst_rate * (uint32_t)ch * sizeof(int16_t) * 100 / 1000),
                                    3 * callback_bytes);
@@ -116,9 +116,10 @@ static void ensoniq_flush_sdl_staging(ensoniq_state_t *st) {
     // Keep ~60ms queued. The device callback pulls a whole buffer at once (e.g.
     // 1024 frames); if the queue dips below that, the callback pads with silence,
     // which is an audible dropout. Prefill on (re)start, then trim the resample
-    // ratio ±0.5% to hold the target depth. In the browser the callback and the
-    // video frames share one thread, so a long frame delays both. One callback
-    // buffer and one video frame are enough there.
+    // ratio ±0.5% to hold the target depth.
+    // On the web the callback runs on the video frame thread, so it can't drain
+    // the queue during a long frame. One callback buffer plus one video frame is
+    // enough there.
     const uint32_t web_frames = st->sdl_callback_frames ? st->sdl_callback_frames + dst_rate / 60 : 0;
     const int target_bytes = (int)((web_frames ? web_frames : dst_rate * 60 / 1000) * ch * sizeof(int16_t));
     if (queued_now == 0) {
@@ -376,9 +377,10 @@ void ensoniq_write_C0xx(void *context, uint32_t address, uint8_t data) {
                 st->doc_ram[full_address] = data;
             } else {
                 // Register mode - use only low byte
-                // Another number of oscillators is another output rate. Deliver the
-                // staged samples at the rate they were made for: those of 1
-                // oscillator last 11 times as long at the rate of 32.
+                // Output rate depends on the number of enabled oscillators.
+                // Flush staged samples before the rate changes: samples made
+                // with 1 oscillator would play 11 times too long at the rate
+                // for 32.
                 if (st->soundadrl == 0xE1 && ((data >> 1) & 0x1f) + 1 != st->chip->get_oscsenabled()) {
                     ensoniq_flush_sdl_staging(st);
                 }
