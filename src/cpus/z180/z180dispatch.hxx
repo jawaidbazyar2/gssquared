@@ -1,23 +1,10 @@
 /*
- *   Opcode lists and direct dispatch for the Zilog Z8S180 instruction core.
- *   The lists declare one handler for each opcode (z180_instructions.hpp).
- *   The dispatch macro defines the six decoder entry points (z180tbl.hpp):
- *   it selects the named family and calls its byte-specific handler;
- *   handlers mutate the owning Z180 registers and submit timed bus accesses.
- *
- *   An opcode is the byte selecting an instruction. A prefix byte selects a
- *   second opcode family: CB bit operations, ED extensions, DD/FD IX/IY index
- *   operations, or DD/FD-CB indexed bit operations. The decoder checks Z180
- *   validity before this switch, so each family lists only the encodings that
- *   the Z180 accepts; the others enter the undefined-instruction trap.
- *
- *   Source for opcode assignment: Zilog UM005004-0918 pp. 247-250.
- *   The explicit switch is a compiler dispatch choice; it adds no hardware
- *   timing. z180tbl.hpp supplies the PHI (processor-clock) counts.
+ *   Opcodes that the Z180 accepts (UM005004-0918 pp. 247-250), and the switch
+ *   that calls their handlers. All others are trapped earlier, by the decoder
+ *   in z180tbl.hpp.
  */
 
-// Valid final bytes for each opcode family: X(prefix, opcode) for every
-// encoding that z180tbl.hpp's validity rule accepts (UM0050 pp. 247-250).
+// X(prefix, opcode) for each valid opcode of a family.
 #define Z180_VALID_op(X) \
     X(op, 00) X(op, 01) X(op, 02) X(op, 03) X(op, 04) X(op, 05) X(op, 06) X(op, 07) \
     X(op, 08) X(op, 09) X(op, 0a) X(op, 0b) X(op, 0c) X(op, 0d) X(op, 0e) X(op, 0f) \
@@ -115,8 +102,6 @@
     X(xycb, 8e) X(xycb, 96) X(xycb, 9e) X(xycb, a6) X(xycb, ae) X(xycb, b6) X(xycb, be) X(xycb, c6) \
     X(xycb, ce) X(xycb, d6) X(xycb, de) X(xycb, e6) X(xycb, ee) X(xycb, f6) X(xycb, fe)
 
-// Call the handler for one accepted final byte. Each case returns through the
-// enclosing decoder, which supplies timing; no case performs a second fetch.
 #define Z180_DISPATCH_CASE(prefix, opcode) \
     case 0x##opcode:                       \
         prefix##_##opcode();               \

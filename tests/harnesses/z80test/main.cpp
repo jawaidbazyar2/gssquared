@@ -1,15 +1,12 @@
 /*
- *   The Z80 option of the Z180 core: the clocks of each kind of instruction,
- *   the clocks at which it uses the bus, interrupts, HALT, the instructions
- *   that Zilog does not document, and the text of each instruction. Also the
- *   text of Z180 instructions.
+ *   Z80 that shares its code with the Z180: clocks and bus timing per instruction, interrupts,
+ *   HALT, undocumented instructions and disassembly. Also covers disassembly of some Z180
+ *   instructions.
  *
- *   Sources: Zilog UM008011 (UM0080), the instruction descriptions and pp. 8-18;
- *   Sean Young, "The Undocumented Z80 Documented"; for the Z180, the opcode
- *   tables of Zilog UM0050 pp. 251-280.
+ *   Sources: Zilog UM008011 (UM0080), the instruction descriptions and pp. 8-18; Sean Young, "The
+ *   Undocumented Z80 Documented"; for the Z180, the opcode tables of Zilog UM0050 pp. 251-280.
  *
- *   With an argument it runs a CP/M program, for example ZEXALL.COM, and
- *   prints its text.
+ *   With an argument it runs a CP/M program, for example ZEXALL.COM, and prints its text.
  */
 
 #include "cpus/z180/Z180.hpp"
@@ -28,7 +25,7 @@
 
 struct Access {
     char kind;       // r, w, i (IN), o (OUT)
-    unsigned clock;  // The clock of its T1, from the start of the program.
+    unsigned clock;  // clock of its T1, from the start of the program
     uint16_t address;
     bool operator==(const Access &o) const { return kind == o.kind && clock == o.clock && address == o.address; }
 };
@@ -36,7 +33,7 @@ struct Access {
 struct Machine {
     uint8_t memory[0x10000] = {};
     std::vector<Access> accesses;
-    std::vector<std::pair<unsigned, uint16_t>> refreshes; // Clock and address
+    std::vector<std::pair<unsigned, uint16_t>> refreshes; // clock and address
     uint8_t in = 0x5a;
     std::unique_ptr<Z80> cpu;
     unsigned instructions = 0;
@@ -57,11 +54,11 @@ struct Machine {
         cpu->trace = [this](const Z80::State &) {
             if (--instructions == 0) cpu->stop_after_instruction();
         };
-        // An observer stops the core at each clock edge.
+        // An observer turns the fast paths off, so the tests run with and without them.
         if (each_edge) cpu->set_cycle_observer([](uint64_t, uint8_t, uint8_t, uint32_t, uint8_t) {});
     }
 
-    // Run some instructions. Returns their clocks.
+    // Run this many instructions and return their clocks.
     unsigned run(unsigned count = 1) {
         const uint64_t start = cpu->cycles();
         instructions = count;
@@ -76,8 +73,8 @@ struct Machine {
     }
 };
 
-// Each kind of instruction, with its clocks. F is $FF: the conditions C, Z, PE
-// and M are true. BC is $0201, HL $4000, IX $5000, SP $6000.
+// Clocks of each kind of instruction. F is $FF: conditions C, Z, PE and M are true. BC is $0201, HL
+// $4000, IX $5000, SP $6000.
 static void check_clocks() {
     static const struct { std::vector<uint8_t> program; unsigned clocks; } tests[] = {
         {{0x00}, 4}, {{0x01, 1, 2}, 10}, {{0x02}, 7}, {{0x03}, 6}, {{0x04}, 4}, {{0x06, 1}, 7}, {{0x08}, 4},
@@ -96,7 +93,7 @@ static void check_clocks() {
         {{0xdd, 0x34, 1}, 23}, {{0xdd, 0x36, 1, 2}, 19}, {{0xdd, 0x46, 1}, 19}, {{0xdd, 0x70, 1}, 19},
         {{0xdd, 0x86, 1}, 19}, {{0xdd, 0xe1}, 14}, {{0xdd, 0xe3}, 23}, {{0xdd, 0xe5}, 15}, {{0xdd, 0xe9}, 8},
         {{0xdd, 0xf9}, 10}, {{0xdd, 0xcb, 1, 0x06}, 23}, {{0xdd, 0xcb, 1, 0x46}, 20}, {{0xdd, 0xcb, 1, 0xc6}, 23},
-        // A prefix without a function takes 4 clocks. An undefined ED opcode takes 8.
+        // A prefix that does nothing takes 4 clocks, an undefined ED opcode 8.
         {{0xdd, 0x00}, 8}, {{0xed, 0x00}, 8}, {{0xed, 0xff}, 8},
     };
     for (const auto &test : tests)
@@ -112,7 +109,7 @@ static void check_clocks() {
         }
 }
 
-// The clocks at which an instruction uses the bus.
+// When each instruction uses the bus, in clocks.
 static void check_bus() {
     for (const bool each_edge : {false, true}) {
         const auto uses = [each_edge](std::vector<uint8_t> program, std::vector<Access> expected) {
@@ -128,7 +125,7 @@ static void check_bus() {
         CHECK(uses({0xdd, 0x36, 1, 2}, {{'r', 0, 0}, {'r', 4, 1}, {'r', 8, 2}, {'r', 11, 3}, {'w', 16, 0x5001}}));
         CHECK(uses({0xdd, 0xcb, 1, 6}, {{'r', 0, 0}, {'r', 4, 1}, {'r', 8, 2}, {'r', 11, 3}, {'r', 16, 0x5001}, {'w', 20, 0x5001}}));
 
-        // A refresh at T3 of each opcode fetch. R counts in its low 7 bits.
+        // Refresh at T3 of each opcode fetch. R counts in its low 7 bits.
         Machine m({0xdd, 0x36, 1, 2}, each_edge);
         m.change([](Z80::State &s) { s.i = 0x37; s.r = 0xff; });
         m.run();
@@ -136,10 +133,10 @@ static void check_bus() {
     }
 }
 
-// The core samples the pins in the last clock of an instruction. A run that
-// starts with an interrupt also does the first instruction of the service.
+// Inputs are sampled in the last clock of an instruction. After that, the next run enters the
+// interrupt and also runs the first instruction of its routine.
 static void check_interrupts() {
-    {   // Mode 1. EI permits the interrupt after the next instruction.
+    {   // Mode 1. EI allows the interrupt after the next instruction.
         Machine m({0xed, 0x56, 0xfb, 0x00, 0x00});
         m.cpu->set_input(Z80::Input::INT0, true);
         m.run(3);
@@ -148,14 +145,14 @@ static void check_interrupts() {
         CHECK(m.run() == 13 + 4 && m.state().pc == 0x39 && m.state().iff1 == 0 && m.state().iff2 == 0);
         CHECK(m.state().r == r + 2);
     }
-    {   // Mode 0: the instruction on the data bus, here RST 28H.
+    {   // Mode 0: instruction on the data bus, here RST 28H.
         Machine m({0xfb, 0x00});
         m.in = 0xef;
         m.cpu->set_input(Z80::Input::INT0, true);
         m.run(2);
         CHECK(m.run() == 13 + 4 && m.state().pc == 0x29);
     }
-    {   // Mode 2: a table of addresses.
+    {   // Mode 2: table of addresses.
         Machine m({0xed, 0x5e, 0xfb, 0x00});
         m.memory[0x3710] = 0x34;
         m.memory[0x3711] = 0x12;
@@ -191,7 +188,7 @@ static void check_undocumented() {
     CHECK(after({0xdd, 0xcb, 1, 0x00}).bc >> 8 == 0x82);    // RLC (IX+1),B
     CHECK(after({0xed, 0x7c}).af >> 8 == 0x7f);             // NEG at ED 7C
     CHECK(after({0xed, 0x00}).pc == 2);                     // No operation
-    // The last of some prefixes counts, and no interrupt comes between them.
+    // With several prefixes, the last one counts, and no interrupt comes between them.
     Machine m({0xed, 0x56, 0xfb, 0x00, 0xdd, 0xfd, 0xdd, 0x23});
     m.run(3);
     CHECK(m.run() == 8);
@@ -202,7 +199,7 @@ static void check_undocumented() {
     CHECK(m.state().pc == 0x39);
 }
 
-// The length of each instruction is the distance that the CPU's PC moves.
+// Disassembled length must match how far the CPU moves PC.
 static void check_disassembly() {
     const auto text = [](std::array<uint8_t, 4> bytes) {
         std::ostringstream out;
@@ -217,14 +214,14 @@ static void check_disassembly() {
     CHECK(text({0xcb, 0x37}) == "sll   a");
     const auto check = [](std::array<uint8_t, 4> bytes) {
         Machine m({bytes.begin(), bytes.end()});
-        // The conditions NZ, NC, PO and P are false, and BC or B is at the last
-        // repeat of DJNZ and the block instructions, so that no jump is taken.
+        // Take no jumps: conditions NZ, NC, PO and P are false, and BC or B is at the last repeat
+        // of DJNZ and the block instructions.
         const uint16_t bc = bytes[0] == 0xed && (bytes[1] & 6) == 0 ? 0x0001 : 0x0101;
         m.change([bc](Z80::State &s) { s.af = 0x00ff; s.bc = bc; s.hl = s.de = 0x4000; s.sp = 0x6000; });
         m.run();
         uint16_t pc = 0;
         Z180Disassembler::list(pc, 1, [&](uint16_t a) { return bytes[a & 3]; }, true);
-        // A prefix without effect is one line, and the CPU runs it with the next opcode.
+        // A prefix without effect is one line, but the CPU runs it with the next opcode.
         if ((bytes[0] == 0xdd || bytes[0] == 0xfd) && pc == 1)
             Z180Disassembler::list(pc, 1, [&](uint16_t a) { return bytes[a & 3]; }, true);
         if (m.state().pc != pc) std::printf("%02X %02X %02X %02X: %d, not %d\n", bytes[0], bytes[1], bytes[2], bytes[3], pc, m.state().pc);
@@ -287,7 +284,8 @@ static int run_cpm(const char *path) {
     }
     std::fread(m.memory + 0x100, 1, 0xe000, file);
     std::fclose(file);
-    // The program calls address 5 to print, and address 0 ends it.
+    // Programs call address 5 to print and jump to address 0 to exit. Code there writes to port 1
+    // or port 0, which io_write below handles.
     const uint8_t at_0[] = {0xd3, 0x00, 0, 0, 0, 0xc3, 0x00, 0xf0};
     std::copy(std::begin(at_0), std::end(at_0), m.memory);
     m.memory[0xf000] = 0xd3;

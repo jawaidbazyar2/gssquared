@@ -1,24 +1,23 @@
 /*
- *   What a Z80 does in a different way from the Z180 (Z80Traits).
- *   Z180.cpp includes this file before the opcode files. The clocks inside an
- *   instruction are in z80_prelude_rule (z180cycles_inline.hxx).
+ *   Where a Z80 differs from the Z180 (Z80Traits). Z180.cpp includes this file
+ *   before the opcode files. Clocks inside an instruction are in
+ *   z80_prelude_rule (z180cycles_inline.hxx).
  *
- *   The Z80 gives a function to each opcode that the Z180 traps. DD and FD do
- *   not change an instruction that does not name HL; before one that names H
- *   or L they select a half of IX or IY. DD CB and FD CB put a result also in
- *   the register that the low three bits name.
+ *   A Z80 runs the opcodes that a Z180 traps. DD and FD do nothing before an
+ *   instruction that doesn't use HL, H or L; if it uses H or L, they select a
+ *   half of IX or IY. DD CB and FD CB also put a result in the register given
+ *   by the low three bits.
  *
  *   Not emulated: flag bits 3 and 5 after BIT n,(HL) and after SCF or CCF,
- *   where a Z80 uses internal registers, and the changes of the flags between
- *   two repeats of a block instruction.
+ *   where a Z80 uses internal registers, and flag changes between two repeats
+ *   of a block instruction.
  *
- *   Sources: Zilog UM008011-0816 (UM0080), the clock counts of each
- *   instruction and pp. 7-20 for the bus cycles. Undocumented opcodes and
- *   flags: Sean Young, "The Undocumented Z80 Documented" v0.91, which
- *   describes tests of real chips.
+ *   Sources: Zilog UM008011-0816 (UM0080), clock counts of each instruction and
+ *   pp. 7-20 for bus cycles. Undocumented opcodes and flags: Sean Young, "The
+ *   Undocumented Z80 Documented" v0.91, based on tests of real chips.
  */
 
-// Clocks of each instruction. A prefix has the count zero, as in cc_op.
+// Clocks per instruction. Zero marks a prefix, as in cc_op.
 static constexpr uint8_t z80_cc_op[0x100] = {
     /*-0 -1 -2 -3 -4 -5 -6 -7 -8 -9 -a -b -c -d -e -f */
     4, 10, 7,  6,  4,  4,  7,  4,  4, 11, 7,  6,  4,  4,  7, 4,  8, 10, 7,  6,  4,  4,  7,  4,  12, 11, 7,  6,  4,  4, 7, 4,
@@ -30,8 +29,8 @@ static constexpr uint8_t z80_cc_op[0x100] = {
     5, 10, 10, 10, 10, 11, 7,  11, 5, 10, 10, 0,  10, 17, 7, 11, 5, 10, 10, 11, 10, 11, 7,  11, 5,  4,  10, 11, 10, 0, 7, 11,
     5, 10, 10, 19, 10, 11, 7,  11, 5, 4,  10, 4,  10, 0,  7, 11, 5, 10, 10, 4,  10, 11, 7,  11, 5,  6,  10, 4,  10, 0, 7, 11};
 
-// Extra clocks of a jump, call or return that is taken, and of a block
-// instruction that repeats.
+// Extra clocks for a taken jump, call or return, and for a block instruction
+// that repeats.
 static constexpr uint8_t z80_cc_ex[0x100] = {
     /*-0 -1 -2 -3 -4 -5 -6 -7 -8 -9 -a -b -c -d -e -f */
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, /* DJNZ */
@@ -43,8 +42,8 @@ static constexpr uint8_t z80_cc_ex[0x100] = {
     6, 0, 0, 0, 7, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, /* RET cc, CALL cc */
     6, 0, 0, 0, 7, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0};
 
-// The counts of the other opcode tables follow from a few rules. The index
-// table has only the instructions that use IX+d, IY+d, IX or IY as a pair.
+// Other clock tables, built from a few rules. xy covers only instructions that
+// use IX+d, IY+d, or IX or IY as a pair.
 struct z80_clock_tables {
     uint8_t cb[0x100]{}, ed[0x100]{}, xy[0x100]{}, xycb[0x100]{};
 };
@@ -65,10 +64,10 @@ static constexpr z80_clock_tables z80_make_clock_tables() {
             case 7: ed = op < 0x60 ? 9 : (op & 0x10) ? 8 : 18; break; // LD A,I and the like; RRD; RLD
             }
         } else if ((op & 0xe4) == 0xa0)
-            ed = 16;                                  // The block instructions
+            ed = 16;                                  // block instructions
         t.ed[op] = ed;
 
-        uint8_t xy = 19;                              // The instructions with IX+d
+        uint8_t xy = 19;                              // instructions with IX+d
         if (op == 0xcb) xy = 0;
         else if ((op & 0xcf) == 0x09) xy = 15;        // ADD IX,rr
         else if (op == 0x21 || op == 0xe1) xy = 14;   // LD IX,nn; POP IX
@@ -84,8 +83,8 @@ static constexpr z80_clock_tables z80_make_clock_tables() {
 static constexpr z80_clock_tables z80_clocks = z80_make_clock_tables();
 static constexpr const uint8_t *z80_cc[6] = {z80_cc_op, z80_clocks.cb, z80_clocks.ed, z80_clocks.xy, z80_clocks.xycb, z80_cc_ex};
 
-// The most clocks that each instruction can take, by family and opcode. A
-// prefix has the longest instruction of the family that it selects.
+// Longest possible clock count per instruction, by family and opcode. For a
+// prefix, that of the longest instruction it can start.
 static constexpr auto z180_longest_table(const uint8_t *const *counts) {
     std::array<std::array<uint8_t, 256>, 5> table{};
     unsigned most[5]{};
@@ -122,7 +121,7 @@ inline unsigned Z180Core<CPUTraits>::longest_clock_count(unsigned family_arg, un
     return (CPUTraits::z80 ? z80_longest : z180_longest)[family_arg][opcode_arg];
 }
 
-// The register that the low three bits of an opcode name; 6 is not a register.
+// Register given by the low three bits of an opcode; 6 is not a register.
 template <typename CPUTraits>
 uint8_t &Z180Core<CPUTraits>::z80_register(unsigned number) {
     uint8_t *const registers[8] = {&b8, &c8, &d8, &e8, &h8, &l8, nullptr, &a8};
@@ -135,7 +134,7 @@ inline void Z180Core<CPUTraits>::z80_xy(uint8_t value) {
         f8 = (f8 & ~(YF | XF)) | (value & (YF | XF));
 }
 
-// SLL shifts left and puts a one in bit 0.
+// SLL shifts left and sets bit 0.
 template <typename CPUTraits>
 uint8_t Z180Core<CPUTraits>::SLL(uint8_t value) {
     uint8_t const result = (value << 1) | 1;
@@ -179,7 +178,7 @@ template <typename CPUTraits>
 int Z180Core<CPUTraits>::z80_ed(uint8_t opcode_arg) {
     if (opcode_arg >= 0x40 && opcode_arg < 0x80) {
         switch (opcode_arg & 7) {
-        case 1: OUT(bc16, 0); break; // OUT (C),0 of a chip in NMOS
+        case 1: OUT(bc16, 0); break; // an NMOS Z80 sends 0
         case 4: NEG; break;
         case 5: RETN; break;
         case 6: IM = (opcode_arg & 0x10) ? ((opcode_arg & 8) ? 2 : 1) : 0; break;
@@ -188,9 +187,9 @@ int Z180Core<CPUTraits>::z80_ed(uint8_t opcode_arg) {
     return clock_count(Z180_TABLE_ed, opcode_arg);
 }
 
-// DD and FD have no function before most opcodes. Then the prefix is an
-// instruction of one opcode fetch. A second prefix starts a new instruction,
-// and no interrupt comes between a prefix and the next opcode.
+// Before most opcodes, DD and FD do nothing: the prefix takes one opcode fetch
+// and the next opcode runs normally. If that is DD or FD too, a new instruction
+// starts there. No interrupt occurs between a prefix and the next opcode.
 template <typename CPUTraits>
 int Z180Core<CPUTraits>::z80_index(uint8_t prefix, uint8_t opcode_arg) {
     if (opcode_arg == 0xdd || opcode_arg == 0xfd) {
@@ -200,8 +199,8 @@ int Z180Core<CPUTraits>::z80_index(uint8_t prefix, uint8_t opcode_arg) {
     }
     cycle_leave_whole();
     --bus_number;
-    // H and L name the halves of the index register, but not in EX DE,HL, EXX
-    // or an instruction with a pair. None of these opcodes uses (HL).
+    // H and L mean the halves of the index register, except in EX DE,HL, EXX
+    // and instructions with a pair. None of these opcodes uses (HL).
     bool const halves = (opcode_arg >= 0x40 && opcode_arg < 0xc0) || (opcode_arg & 0xf4) == 0x24;
     Z180Word &index = prefix == 0xdd ? IX : IY;
     if (halves) std::swap(HL, index);
@@ -210,8 +209,8 @@ int Z180Core<CPUTraits>::z80_index(uint8_t prefix, uint8_t opcode_arg) {
     return clocks + 4;
 }
 
-// The flags of a block input or output. The byte plus C+1, C-1 or, after an
-// output, L gives the carry and a part of the parity.
+// Flags of block input or output. addend is C + 1 or C - 1 for input, L for
+// output. Adding it to the byte gives H, C and part of P/V.
 template <typename CPUTraits>
 uint8_t Z180Core<CPUTraits>::z80_block_io_flags(uint8_t data, uint8_t addend) const {
     unsigned const sum = data + addend;
