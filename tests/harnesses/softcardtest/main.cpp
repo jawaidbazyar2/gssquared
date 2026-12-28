@@ -36,8 +36,8 @@ struct Machine {
     std::unique_ptr<SoftCard> card;
     std::vector<Cycle> cycles;
     std::vector<uint64_t> times;
-    // The time that another card holds the CPU's next cycle.
-    uint64_t hold = 0;
+    // The cycles for which another card holds the CPU's next access.
+    unsigned hold = 0;
 
     // The 65C02 program is at $0300. The Z80 program is at its address 0.
     Machine(const std::vector<uint8_t> &apple, const std::vector<uint8_t> &z80, clock_mode_t mode = CLOCK_1_024MHZ)
@@ -53,11 +53,11 @@ struct Machine {
         load(0x0300, apple);
         load(0x1000, z80);
         cpu.pc = 0x0300;
-        mmu.add_bus_observer(SLOT_5, [this](slot_bus_transfer_t &t) -> uint64_t {
-            if (t.inspect) return 0;
+        mmu.add_bus_observer(SLOT_5, [this](slot_bus_transfer_t &t) {
+            if (t.inspect) return false;
             cycles.push_back({t.dma ? t.read ? 'r' : 'w' : 'c', t.address});
             times.push_back(clock.get_cycles());
-            return t.dma ? 0 : std::exchange(hold, 0);
+            return !t.dma && hold && hold--;
         });
     }
     void load(uint16_t address, const std::vector<uint8_t> &bytes) {
@@ -231,7 +231,7 @@ static void check_wait() {
 static void check_batch() {
     Machine m(START, std::vector<uint8_t>(512)); // NOP
     m.run_until(true);
-    for (const uint64_t hold : {0, 40 * 14}) {
+    for (const unsigned hold : {0, 40}) {
         m.cycles.clear();
         m.hold = hold;
         const uint64_t start = m.clock.get_cycles();
