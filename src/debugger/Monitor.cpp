@@ -506,7 +506,8 @@ bool Monitor::device_range(std::string &space, uint32_t &start, uint32_t &end) {
     return true;
 }
 
-// Show a card's memory in the rows of dump_range, or list the cards' memories.
+// Dump card memory in the dump_range() layout. Without arguments, list all card
+// memories.
 void Monitor::cmd_dump() {
     if (nodes_.size() == 1) {
         addOutput("Device memory spaces:");
@@ -784,7 +785,6 @@ void Monitor::cmd_mx(bool is_m) {
     addFormattedOutput("%s = %d", name, flag ? 8 : 16);
 }
 
-// Show the instructions of a card's processor.
 void Monitor::list_device() {
     const auto *space = device_memory_ ? device_memory_->find(nodes_[1].val_string) : nullptr;
     if (!space || !space->list) {

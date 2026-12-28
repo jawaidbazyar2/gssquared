@@ -1,7 +1,7 @@
 /*
- *   The Monitor's dump, watch and list commands on the memories of a card
- *   (DebugMemory). The card here has 128 KB of data and a processor that sees
- *   64 KB, whose instructions are all two bytes long.
+ *   Monitor commands dump, watch and list on card memory (DebugMemory). Test
+ *   card has 128 KB of data and a processor with 64 KB and two-byte
+ *   instructions.
  */
 
 #include "debugger/Monitor.hpp"
@@ -16,7 +16,7 @@
 #define CHECK(condition) \
     do { if (!(condition)) { std::printf("line %d: %s\n", __LINE__, #condition); std::exit(1); } } while (0)
 
-// The debugger library refers to these globals of the application.
+// Application globals needed by the debugger library.
 gs2_app_t gs2_app_values;
 uint64_t debug_level = 0;
 
@@ -39,7 +39,7 @@ int main() {
         return lines;
     }});
 
-    // A read gives the bytes of a range that is inside the memory, and no other.
+    // read() fails if any part of the range is outside the memory.
     std::vector<uint8_t> bytes;
     CHECK(memory.read("data", 0x1fffe, 2, bytes) && bytes == (std::vector<uint8_t>{0xff, 0xfe}));
     CHECK(!memory.read("data", 0x1fffe, 3, bytes) && !memory.read("data", 0x20000, 1, bytes));
@@ -69,7 +69,7 @@ int main() {
     monitor.execute("nowatch 1");
     CHECK(watches.size() == 1 && watches.begin()->id == 2);
 
-    // The list goes on where it stopped.
+    // list without an address continues after the last instruction shown.
     const Lines first = monitor.execute("list \"cpu\" 0100"), next = monitor.execute("list \"cpu\"");
     CHECK(first.size() == 31 && first[0] == "cpu" && first[1] == "at 256" && next[1] == "at 316");
     CHECK(is_error(monitor.execute("list \"data\" 0100")) && is_error(monitor.execute("list \"other\"")));
