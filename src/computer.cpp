@@ -374,6 +374,18 @@ bool computer_t::copy_live_bram(uint8_t out[256]) const {
     return bram_copy(out);
 }
 
+void computer_t::set_card_property_persist_handler(
+    std::function<void(int slot, const std::string& key, const std::string& value)> handler) {
+    card_property_persist = std::move(handler);
+}
+
+void computer_t::persist_card_property(int slot, const std::string& key,
+                                       const std::string& value) const {
+    if (card_property_persist) {
+        card_property_persist(slot, key, value);
+    }
+}
+
 void computer_t::register_reset_handler(ResetHandler handler) {
     reset_handlers.push_back(handler);
 }

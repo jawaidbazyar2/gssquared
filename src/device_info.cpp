@@ -69,3 +69,27 @@ const DeviceInfo_t *get_device_info(device_id id) {
     }
     return &DeviceInfos[id - 1];
 }
+
+int CardProperty_t::index_of(const std::string& value) const {
+    int index = 0;
+    for (const char *choice : values) {
+        if (choice != nullptr && value == choice) {
+            return index;
+        }
+        ++index;
+    }
+    return -1;
+}
+
+const CardProperty_t *get_card_property(device_id id, const std::string& key) {
+    const DeviceInfo_t *info = get_device_info(id);
+    if (info == nullptr || info->properties == nullptr) {
+        return nullptr;
+    }
+    for (const CardProperty_t *property = info->properties; property->key != nullptr; ++property) {
+        if (key == property->key) {
+            return property;
+        }
+    }
+    return nullptr;
+}

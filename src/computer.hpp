@@ -135,6 +135,7 @@ struct computer_t {
     std::function<void(const uint8_t *data, size_t len)> bram_persist;
     std::function<void()> bram_flush;
     std::function<bool(uint8_t *out)> bram_copy;
+    std::function<void(int slot, const std::string& key, const std::string& value)> card_property_persist;
 
     std::vector<ResetHandler> reset_handlers;
     std::vector<ShutdownHandler> shutdown_handlers;
@@ -223,6 +224,10 @@ struct computer_t {
     /** Copy live IIgs battery RAM. False when this machine has no RTC. */
     void set_bram_copy_handler(std::function<bool(uint8_t *out)> handler);
     bool copy_live_bram(uint8_t out[256]) const;
+    void set_card_property_persist_handler(
+        std::function<void(int slot, const std::string& key, const std::string& value)> handler);
+    /** Save a property of the card in slot into the config file. */
+    void persist_card_property(int slot, const std::string& key, const std::string& value) const;
     inline SystemConfig_t *get_system() {
         return system_config_override
             ? const_cast<SystemConfig_t *>(system_config_override)
