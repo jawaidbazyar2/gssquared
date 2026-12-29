@@ -30,7 +30,7 @@ struct Machine {
 
     bool tick() {
         const bool end = chip.clock_slot(frame, 6);
-        bus.clock_slot(chip, ram.data(), next);
+        if (bus.needs_clock()) bus.clock_slot(chip, ram.data(), next);
         next += 16;
         return end;
     }
@@ -99,6 +99,28 @@ void deferred_clock() {
     check(!n.chip.can_defer(), "newly scanned IRQ source needs clock");
     n.chip.reset();
     check(n.chip.can_defer(), "reset returns to deferred operation");
+}
+
+void bus_idle() {
+    Machine m;
+    check(!m.bus.needs_clock(), "idle GLU needs no slots");
+    m.write(1, 0, 0x60);
+    m.write(9, 1, 0x55); // Too late for slot 15, data edge at 31.
+    m.tick();
+    check(!m.bus.busy(26) && m.bus.needs_clock(), "busy clears before transfer");
+    m.tick();
+    check(m.ram[0] == 0x55 && m.bus.address == 0 && m.bus.needs_clock(),
+          "increment needs service after data edge");
+    m.tick();
+    check(m.bus.address == 1 && !m.bus.needs_clock(), "increment retires once");
+
+    m.read(50, 1);
+    m.tick();
+    check(m.read(66, 2) == 2 && !m.bus.needs_clock(), "CPU settles increment between slots");
+    m.write(70, 0, 0x40);
+    m.write(71, 1, 0x77);
+    m.tick();
+    check(m.ram[2] == 0x77 && !m.bus.needs_clock(), "plain write retires at data edge");
 }
 
 void registers() {
@@ -364,6 +386,7 @@ void bus_phases(bool rom03) {
 
 int main() {
     deferred_clock();
+    bus_idle();
     registers();
     oscillator();
     pairs_and_interrupts();

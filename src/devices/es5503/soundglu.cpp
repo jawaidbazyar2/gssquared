@@ -193,10 +193,10 @@ static void ensoniq_catch_up(ensoniq_state_t *st, uint64_t now_c14m) {
         const uint8_t sysvol = st->audio_system ? st->audio_system->get_volume() : 6;
         const bool output = st->stream && st->computer->execution_mode == EXEC_NORMAL;
         uint32_t n = 0;
-        do {
+        auto advance_slot = [&](bool clock_bus) {
             auto *frame = st->audio_buffer + n * ch;
             const bool complete = st->chip->clock_slot(frame, sysvol);
-            st->bus.clock_slot(*st->chip, st->doc_ram, st->next_slot_c14m);
+            if (clock_bus) st->bus.clock_slot(*st->chip, st->doc_ram, st->next_slot_c14m);
             // Voices may start or stop inside a batch. Use the channel state
             // at this sample's slot, not the state at the end of the batch.
             if (complete) {
@@ -204,7 +204,13 @@ static void ensoniq_catch_up(ensoniq_state_t *st, uint64_t now_c14m) {
                 ++n;
             }
             st->next_slot_c14m += 16;
-        } while (n < 256 && now_c14m >= st->next_slot_c14m);
+        };
+        // Drain the one in-flight transfer and any delayed increment. The CPU
+        // cannot queue another transaction during the rest of this catch-up.
+        while (st->bus.needs_clock() && now_c14m >= st->next_slot_c14m && n < 256)
+            advance_slot(true);
+        while (now_c14m >= st->next_slot_c14m && n < 256)
+            advance_slot(false);
         if (!n || !output) continue;
 
         // Queue DOC frames only — SDL is fed once per frame in generate_ensoniq_frame.

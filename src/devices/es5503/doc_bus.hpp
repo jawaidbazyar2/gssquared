@@ -64,6 +64,10 @@ public:
 
     bool busy(uint64_t now) const { return pending && now + 6 < edge; }
 
+    // The address increment can outlive the transfer by three 14M ticks.
+    // Once both have settled, only another CPU access can start work.
+    bool needs_clock() const { return pending || increment_at != 0; }
+
     // Called after the DOC fetch for this slot, before the next oscillator.
     void clock_slot(ES5503 &chip, uint8_t *ram, uint64_t now) {
         settle(now);
