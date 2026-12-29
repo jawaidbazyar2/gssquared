@@ -55,6 +55,10 @@ public:
 	void toggleCrtShader();
 	void toggleMonoPersistence();
 	void setScaling(bool sharp);
+	static const std::vector<int>& windowWidths();
+	bool canSetWindowWidth(int width) const;
+	int windowWidth() const;
+	void setWindowWidth(int width);
 	void setMonitorControls(const MonitorControls &c);
 	MonitorControls getMonitorControls() const;
 	void persistMonitorControls();

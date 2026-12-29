@@ -1,5 +1,6 @@
 #pragma once
 
+#include "display/Supersample.hpp"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -80,6 +81,7 @@ struct video_output_t {
     int window_width = 0;
     int window_height = 0;
 
+    Supersample supersample;
     SDL_Texture *scene_target = nullptr;
     int scene_target_w = 0;
     int scene_target_h = 0;
@@ -160,6 +162,7 @@ struct video_system_t {
     // Set by the display for IIgs platforms; F2 skips GS Composite otherwise.
     bool gscomposite_allowed = false;
     display_mono_color_t display_mono_color = DM_MONO_GREEN;
+    bool supersampling = false;
     display_pixel_mode_t display_pixel_mode = DM_PIXEL_FUZZ;
     bool mono_persistence_enabled = true;
 
@@ -250,6 +253,10 @@ public:
     // (not window points), so the emulator image is sized for the high-DPI backbuffer.
     void update_target_from_output(video_output_t &out);
     void update_target_from_output();
+    // Widths in window points for 1.5x through 3x nominal SHR (736 dots).
+    static constexpr int preset_widths[] = {1104, 1288, 1472, 1656, 1840, 2208};
+    bool fits_window_width(int width) const;
+    void set_window_width(int width);
     void toggle_fullscreen();
     void set_window_fullscreen(display_fullscreen_mode_t mode);
     display_fullscreen_mode_t get_window_fullscreen();

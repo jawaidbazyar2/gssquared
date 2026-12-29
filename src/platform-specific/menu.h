@@ -76,6 +76,9 @@ enum MenuEventCode {
 typedef SDL_AppResult (*MenuIterateCallback)(void *appstate);
 
 void initMenu(SDL_Window* window);
+#if defined(__APPLE__)
+int macWindowTitleHeight(SDL_Window *window);
+#endif
 void setMenuTrackingCallback(MenuIterateCallback callback, void *appstate);
 
 // Called from SDL_AppEvent; returns true if the event was consumed by the menu.

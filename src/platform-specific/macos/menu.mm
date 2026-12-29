@@ -142,6 +142,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)togglePersistence:(id)sender;
 - (void)scalingSmooth:(id)sender;
 - (void)scalingSharp:(id)sender;
+- (void)windowWidth:(id)sender;
 - (void)toggleHudStats:(id)sender;
 - (void)toggleHudDrives:(id)sender;
 - (void)cardMonitorPrimary:(id)sender;
@@ -282,6 +283,11 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 		[menuItem setState:getMenuInterface()->getMonoPersistence() ? NSControlStateValueOn : NSControlStateValueOff];
 		return getMenuInterface()->isEmulationRunning() && getMenuInterface()->getMonoPersistenceAvailable();
 	}
+	if (menuItem.action == @selector(windowWidth:)) {
+		int width = (int)menuItem.tag;
+		[menuItem setState:getMenuInterface()->windowWidth() == width ? NSControlStateValueOn : NSControlStateValueOff];
+		return getMenuInterface()->isEmulationRunning() && getMenuInterface()->canSetWindowWidth(width);
+	}
 	if (menuItem.action == @selector(scalingSmooth:) || menuItem.action == @selector(scalingSharp:)) {
 		bool sharp = getMenuInterface()->getScalingSharp();
 		bool is_sharp_item = menuItem.action == @selector(scalingSharp:);
@@ -370,6 +376,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)adjustPicture:(id)sender     { getMenuInterface()->toggleAdjustPicture(); (void)sender; }
 - (void)toggleCrtShader:(id)sender   { getMenuInterface()->toggleCrtShader(); (void)sender; }
 - (void)togglePersistence:(id)sender { getMenuInterface()->toggleMonoPersistence(); (void)sender; }
+- (void)windowWidth:(id)sender       { getMenuInterface()->setWindowWidth((int)[sender tag]); }
 - (void)scalingSmooth:(id)sender     { getMenuInterface()->setScaling(false); (void)sender; }
 - (void)scalingSharp:(id)sender      { getMenuInterface()->setScaling(true); (void)sender; }
 - (void)toggleHudStats:(id)sender    { getMenuInterface()->toggleHudStats(); (void)sender; }
@@ -1020,6 +1027,17 @@ static void setupMenus(void) {
 	[scalingMenuItem setSubmenu:scalingMenu];
 	[displayMenu addItem:scalingMenuItem];
 
+	NSString *sizeTitle = NSLocalizedString(@"Window Size", nil);
+	NSMenu *sizeMenu = [[[NSMenu alloc] initWithTitle:sizeTitle] autorelease];
+	for (int width : MenuInterface::windowWidths()) {
+		NSString *label = [NSString stringWithFormat:@"%d pt wide", width];
+		NSMenuItem *item = [sizeMenu addItemWithTitle:label action:@selector(windowWidth:) keyEquivalent:@""];
+		[item setTag:width];
+		[item setTarget:sMenuHandler];
+	}
+	NSMenuItem *sizeItem = [displayMenu addItemWithTitle:sizeTitle action:nil keyEquivalent:@""];
+	[sizeItem setSubmenu:sizeMenu];
+
 	sHudMenuDelegate = [[HudMenuDelegate alloc] init];
 	NSMenu *hudMenu = [[[NSMenu alloc] initWithTitle:NSLocalizedString(@"HUD", nil)] autorelease];
 	[hudMenu setDelegate:sHudMenuDelegate];
@@ -1135,6 +1153,14 @@ static void setupMenus(void) {
 		keyEquivalent:@""] autorelease];
 	[donateItem setTarget:sMenuHandler];
 	[helpMenu addItem:donateItem];
+}
+
+// SDL's Cocoa backend does not implement SDL_GetWindowBordersSize.
+int macWindowTitleHeight(SDL_Window *window) {
+	NSWindow *native = (NSWindow *)SDL_GetPointerProperty(
+		SDL_GetWindowProperties(window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+	NSRect frame = [native frame];
+	return (int)ceil(frame.size.height - [native contentRectForFrameRect:frame].size.height);
 }
 
 void initMenu(SDL_Window *window) {

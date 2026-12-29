@@ -3,6 +3,7 @@
 #include "SDL3/SDL_mouse.h"
 #include "computer.hpp"
 #include "videosystem.hpp"
+#include "platform-specific/menu.h"
 #include "display/display.hpp"
 #include "ui/Clipboard.hpp"
 #include "ui/ScreenshotWriter.hpp"
@@ -105,6 +106,7 @@ bool video_system_t::init_output(video_output_t &out, const char *title, int nom
 // Tear down one output. GPU fragment passes must die before the renderer/device
 // they are bound to; scene_target likewise before the renderer that created it.
 void video_system_t::destroy_output(video_output_t &out) {
+    out.supersample.destroy(out.gpu_device);
     if (out.scene_target) {
         SDL_DestroyTexture(out.scene_target);
         out.scene_target = nullptr;
@@ -366,7 +368,6 @@ video_system_t::video_system_t(computer_t *computer) {
     computer->sys_event->registerHandler(SDL_EVENT_KEY_UP, [this, computer](const SDL_Event &event) {
         int key = event.key.key;
         if (key == SDLK_F3) {
-            toggle_fullscreen();
             return true;
         }
         if (key == SDLK_F1) { // release or capture mouse
@@ -374,7 +375,6 @@ video_system_t::video_system_t(computer_t *computer) {
             return true;
         }
         if (key == SDLK_F5) {
-            flip_display_scale_mode();
             return true;
         }
         if (key == SDLK_F2) {
@@ -382,7 +382,6 @@ video_system_t::video_system_t(computer_t *computer) {
             return true;
         }
         if (key == SDLK_F7) {
-            toggle_crt_shader();
             return true;
         }
         if (key == SDLK_PRINTSCREEN) {
@@ -397,12 +396,56 @@ video_system_t::video_system_t(computer_t *computer) {
     computer->sys_event->registerHandler(SDL_EVENT_KEY_DOWN, [this, computer](const SDL_Event &event) {
         int key = event.key.key;
         switch (key) {
-            case SDLK_F3:
-            case SDLK_F1:
             case SDLK_F5:
+            case SDLK_F7: {
+                if (event.key.repeat) return true;
+                if (!(event.key.mod & SDL_KMOD_SHIFT)) {
+                    if (key == SDLK_F5) flip_display_scale_mode();
+                    else toggle_crt_shader();
+                    return true;
+                }
+                auto &sample = outputs[0]->supersample;
+                if (key == SDLK_F7) {
+                    if (!sample.prepare(renderer, gpu_device)) {
+                        event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0,
+                            "Filter shader unavailable (Box only)"));
+                        return true;
+                    }
+                    sample.next();
+                    supersampling = true;
+                } else {
+                    supersampling = !supersampling;
+                    if (!supersampling) sample.reset();
+                }
+                const char *message = !supersampling ? "Display filter off" :
+                    display_pixel_mode == DM_PIXEL_FUZZ ? "Select Sharp (F5) for filters" :
+                    Supersample::names[sample.filter];
+                SDL_Log("%s", message);
+                event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, message));
+                return true;
+            }
+            case SDLK_F3: {
+                if (event.key.repeat) return true;
+                if (!(event.key.mod & SDL_KMOD_SHIFT)) {
+                    toggle_fullscreen();
+                    return true;
+                }
+                int current = 0, next = 0;
+                SDL_GetWindowSize(window, &current, nullptr);
+                for (int width : preset_widths) {
+                    if (!fits_window_width(width)) continue;
+                    if (!next) next = width;
+                    if (width > current) {
+                        next = width;
+                        break;
+                    }
+                }
+                if (next) set_window_width(next);
+                return true;
+            }
+            case SDLK_F1:
             case SDLK_F2:
             case SDLK_F6:
-            case SDLK_F7:
                 return true; // eat the keydown
             case SDLK_PRINTSCREEN:
                 if (event.key.mod & SDL_KMOD_SHIFT) {
@@ -652,7 +695,11 @@ void video_system_t::render_frame(video_output_t &out, SDL_Texture *texture, SDL
         return;
     }
 
-    SDL_RenderTexture(out.renderer, texture, srcrect, &adj_target);
+    const bool sample = supersampling && out.primary && !blending_overlay &&
+                        double_scanlines && respect_mode && display_pixel_mode == DM_PIXEL_SQUARE;
+    if (!sample || !out.supersample.draw(out.renderer, texture, *srcrect, adj_target)) {
+        SDL_RenderTexture(out.renderer, texture, srcrect, &adj_target);
+    }
     out.last_texture = texture;
     out.last_srcrect = *srcrect;
     out.last_dstrect = adj_target;
@@ -944,6 +991,49 @@ void video_system_t::window_resize(const SDL_Event &event) {
     update_target_from_output(*out);
 }
 
+static bool usable_content_bounds(SDL_Window *window, SDL_Rect &bounds) {
+    if (!SDL_GetDisplayUsableBounds(SDL_GetDisplayForWindow(window), &bounds)) return false;
+    int top = 0, left = 0, bottom = 0, right = 0;
+#if defined(__APPLE__)
+    top = macWindowTitleHeight(window);
+#else
+    SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right);
+#endif
+    bounds.x += left;
+    bounds.y += top;
+    bounds.w -= left + right;
+    bounds.h -= top + bottom;
+    return true;
+}
+
+bool video_system_t::fits_window_width(int width) const {
+    SDL_Rect bounds;
+    return window && aspect_ratio > 0 && !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) &&
+           usable_content_bounds(window, bounds) && width <= bounds.w &&
+           std::ceil(width / aspect_ratio) <= bounds.h;
+}
+
+void video_system_t::set_window_width(int width) {
+    SDL_Rect bounds;
+    if (!fits_window_width(width) || !usable_content_bounds(window, bounds)) return;
+    // Request the ceiling height so SDL rounds height instead of changing width.
+    const int height = int(std::ceil(width / aspect_ratio));
+    int x, y;
+    if (SDL_GetWindowPosition(window, &x, &y)) {
+        const int nx = std::clamp(x, bounds.x, bounds.x + bounds.w - width);
+        const int ny = std::clamp(y, bounds.y, bounds.y + bounds.h - height);
+        if (nx != x || ny != y) SDL_SetWindowPosition(window, nx, ny);
+    }
+    if (!SDL_SetWindowSize(window, width, height)) {
+        SDL_Log("Window size preset failed: %s", SDL_GetError());
+        return;
+    }
+    sync_window();
+    int w, h;
+    SDL_GetWindowSize(window, &w, &h);
+    SDL_Log("Window size preset: %dx%d points", w, h);
+}
+
 // Primary windowed vs borderless-desktop-fullscreen state (F3).
 display_fullscreen_mode_t video_system_t::get_window_fullscreen() {
     return display_fullscreen_mode;
@@ -1062,6 +1152,7 @@ void video_system_t::flip_display_scale_mode() {
 // Sharp (nearest/pixel-art) vs fuzzy (linear) blit; persisted in SystemSettings.
 void video_system_t::set_display_pixel_mode(display_pixel_mode_t mode) {
     display_pixel_mode = mode;
+    if (mode == DM_PIXEL_FUZZ && !outputs.empty()) outputs[0]->supersample.reset();
     SystemSettings::instance().set_scaling_sharp(mode == DM_PIXEL_SQUARE);
 }
 

@@ -120,6 +120,27 @@ void MenuInterface::toggleMonoPersistence() {
 	}
 }
 
+const std::vector<int>& MenuInterface::windowWidths() {
+	static const std::vector<int> widths(std::begin(video_system_t::preset_widths),
+	                                     std::end(video_system_t::preset_widths));
+	return widths;
+}
+
+bool MenuInterface::canSetWindowWidth(int width) const {
+	return computer_ && computer_->video_system && computer_->video_system->fits_window_width(width);
+}
+
+int MenuInterface::windowWidth() const {
+	int width = 0;
+	if (computer_ && computer_->video_system)
+		SDL_GetWindowSize(computer_->video_system->window, &width, nullptr);
+	return width;
+}
+
+void MenuInterface::setWindowWidth(int width) {
+	if (computer_ && computer_->video_system) computer_->video_system->set_window_width(width);
+}
+
 void MenuInterface::setScaling(bool sharp) {
 	if (computer_ && computer_->video_system)
 		computer_->video_system->set_display_pixel_mode(sharp ? DM_PIXEL_SQUARE : DM_PIXEL_FUZZ);
