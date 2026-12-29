@@ -33,6 +33,7 @@ public:
 
     // Advance one 7M/8 slot. Only the second refresh slot produces a frame.
     bool clock_slot(int16_t *frame, uint8_t sys_volume);
+    bool can_defer() const;
     uint8_t bus_fetch() const { return m_bus_fetch; }
 
     // Register read/write

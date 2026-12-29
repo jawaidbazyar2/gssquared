@@ -169,6 +169,20 @@ void ES5503::visit(unsigned index, bool last) {
     }
 }
 
+// With a stable scan, only these rows can present an IRQ before the next
+// register write. Even a halted oscillator can request one on a zero fetch.
+bool ES5503::can_defer() const {
+    if (!(m_rege0 & 0x80) || m_ack_source >= 0 || m_count_delay || m_slot >= m_scan_count)
+        return false;
+    for (int i = 0; i < m_scan_count; ++i) {
+        const auto &o = m_oscillators[i];
+        // Newly included rows may have decayed (including the IRQ enable bit).
+        // Wait for their first refresh before trusting the stored control.
+        if ((o.control & 8) || o.irqpend || m_ticks - o.last_refresh > 34) return false;
+    }
+    return true;
+}
+
 bool ES5503::clock_slot(int16_t *frame, uint8_t sys_volume) {
     ++m_ticks;
     ++m_frame_slots;

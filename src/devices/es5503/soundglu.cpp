@@ -31,11 +31,8 @@
 // running. A real stereo card never mirrors.
 static constexpr uint32_t STEREO_HOLD_SECONDS = 5;
 
-static void ensoniq_mirror_mono_to_stereo(ensoniq_state_t *st, uint32_t n_frames) {
-    constexpr int ch = ensoniq_state_t::CHANNELS;
-    if (ch != 2 || !st->chip || !st->audio_buffer || n_frames == 0) {
-        return;
-    }
+static void ensoniq_mirror_mono_to_stereo(ensoniq_state_t *st, int16_t *frame) {
+    static_assert(ensoniq_state_t::CHANNELS == 2);
 
     const int oscs = st->chip->get_oscsenabled();
     int seen = 0;
@@ -51,12 +48,12 @@ static void ensoniq_mirror_mono_to_stereo(ensoniq_state_t *st, uint32_t n_frames
             seen = 1;
         } else if (osc_ca0 != ca0) {
             // true stereo — leave L/R alone, now and for a while
-            st->stereo_hold_until_c14m = st->clock->get_c14m()
+            st->stereo_hold_until_c14m = st->next_slot_c14m
                 + STEREO_HOLD_SECONDS * st->clock->get_c14m_per_second();
             return;
         }
     }
-    if (st->clock->get_c14m() < st->stereo_hold_until_c14m) {
+    if (st->next_slot_c14m < st->stereo_hold_until_c14m) {
         return; // stereo software between notes on one side
     }
     if (seen == 0) {
@@ -65,11 +62,7 @@ static void ensoniq_mirror_mono_to_stereo(ensoniq_state_t *st, uint32_t n_frames
 
     // Same flip as ES5503::generate_samples: odd→L(0), even→R(1).
     const int live = ca0 ^ 1;
-    for (uint32_t i = 0; i < n_frames; i++) {
-        const int16_t s = st->audio_buffer[i * ch + live];
-        st->audio_buffer[i * ch + 0] = s;
-        st->audio_buffer[i * ch + 1] = s;
-    }
+    frame[0] = frame[1] = frame[live];
 }
 
 // Resample staged DOC stereo frames to the host device rate and hand them to SDL
@@ -198,14 +191,21 @@ static void ensoniq_catch_up(ensoniq_state_t *st, uint64_t now_c14m) {
     constexpr int ch = ensoniq_state_t::CHANNELS;
     while (now_c14m >= st->next_slot_c14m) {
         const uint8_t sysvol = st->audio_system ? st->audio_system->get_volume() : 6;
+        const bool output = st->stream && st->computer->execution_mode == EXEC_NORMAL;
         uint32_t n = 0;
         do {
-            if (st->chip->clock_slot(st->audio_buffer + n * ch, sysvol)) ++n;
+            auto *frame = st->audio_buffer + n * ch;
+            const bool complete = st->chip->clock_slot(frame, sysvol);
             st->bus.clock_slot(*st->chip, st->doc_ram, st->next_slot_c14m);
+            // Voices may start or stop inside a batch. Use the channel state
+            // at this sample's slot, not the state at the end of the batch.
+            if (complete) {
+                if (output) ensoniq_mirror_mono_to_stereo(st, frame);
+                ++n;
+            }
             st->next_slot_c14m += 16;
         } while (n < 256 && now_c14m >= st->next_slot_c14m);
-        if (!n || !st->stream || st->computer->execution_mode != EXEC_NORMAL) continue;
-        ensoniq_mirror_mono_to_stereo(st, n);
+        if (!n || !output) continue;
 
         // Queue DOC frames only — SDL is fed once per frame in generate_ensoniq_frame.
         if (st->sdl_staging) {
@@ -232,6 +232,24 @@ static void ensoniq_catch_up(ensoniq_state_t *st, uint64_t now_c14m) {
     }
 }
 
+void sync_ensoniq(ensoniq_state_t *st) {
+    ensoniq_catch_up(st, st->clock->get_c14m());
+}
+
+// Only change registrations outside clock dispatch. A queued register write
+// can enable interrupts on its transfer slot, before the CPU next touches DOC.
+static void update_cycle_handler(ensoniq_state_t *st) {
+    const bool needed = st->irq_due_c14m || st->bus.can_arm_irq()
+                     || !st->chip->can_defer();
+    if (needed == st->cycle_handler_active) return;
+    if (needed) {
+        st->clock->set_cycle_handler([st]() { sync_ensoniq(st); }, st);
+    } else {
+        st->clock->remove_cycle_handler(st);
+    }
+    st->cycle_handler_active = needed;
+}
+
 //==============================================================================
 // Apple IIgs Interface (C03C-C03F)
 //==============================================================================
@@ -249,23 +267,18 @@ static void ensoniq_write_C0xx(void *context, uint32_t address, uint8_t data) {
     ensoniq_catch_up(st, now);
     st->bus.write(address & 3, data, now, st->next_slot_c14m);
     if (address == 0xc03c) st->audio_system->set_volume(data & 15);
+    update_cycle_handler(st);
 }
 
 void generate_ensoniq_frame(ensoniq_state_t *st) {
-    if (!st->chip || !st->stream) {
-        return;
-    }
-    // Samples are now generated incrementally via ensoniq_catch_up() on every
-    // register/RAM access and from the per-video-cycle clock handler. Here we just
-    // perform a final catch-up to the current 14M time so the SDL stream stays fed
-    // through the end of the frame (it will normally render ~0 samples, since the
-    // cycle handler has already advanced to frame end).
-    ensoniq_catch_up(st, st->clock->get_c14m());
-    // Deliver ~1 frame of DOC audio to SDL in one Put.
+    // IRQ-free scans can run a whole video frame between CPU observations.
+    sync_ensoniq(st);
+    update_cycle_handler(st);
     ensoniq_flush_sdl_staging(st);
 }
 
 DebugFormatter * debug_ensoniq(ensoniq_state_t *st) {
+    sync_ensoniq(st);
     DebugFormatter *df = new DebugFormatter();
     ES5503 *chip = st->chip;
 
@@ -299,6 +312,7 @@ bool pack_ensoniq_state(ensoniq_state_t *st, std::vector<uint8_t> &out, std::str
         err = "no ensoniq";
         return false;
     }
+    sync_ensoniq(st);
     constexpr uint32_t kVersion = 1;
     constexpr size_t kHeaderSize = 16;
     constexpr size_t kOscSize = 24;
@@ -399,11 +413,6 @@ void init_ensoniq_slot(computer_t *computer, SlotType_t slot) {
     // W1 inverts 7M on ROM 00/01. Half a 7M cycle is one 14M tick.
     st->next_slot_c14m = (st->clock->get_c14m() | 15u) + (st->rom03 ? 1 : 0);
 
-    // Keep oscillator visits and IRQs running between CPU accesses.
-    computer->clock->set_cycle_handler([st]() {
-        ensoniq_catch_up(st, st->clock->get_c14m());
-    });
-
     computer->device_frame_dispatcher->registerHandler([st]() {
         generate_ensoniq_frame(st);
         return true;
@@ -431,12 +440,14 @@ void init_ensoniq_slot(computer_t *computer, SlotType_t slot) {
         st->chip->reset();
         st->clock->c14m.cancel(DOC_IRQ_EVENT);
         st->irq_due_c14m = 0;
+        st->irq_level = false;
         st->irq_control->set_irq(IRQ_ID_SOUNDGLU, false);
         st->stereo_hold_until_c14m = 0;
         st->sdl_staging_count = 0;
         st->resample_pos = 0; // reset clears the stereo hold
         // Re-base the catch-up time so we don't render a backlog after reset.
         st->bus = {};
+        update_cycle_handler(st);
         st->next_slot_c14m = (st->clock->get_c14m() | 15u) + (st->rom03 ? 1 : 0);
         return true;
     });

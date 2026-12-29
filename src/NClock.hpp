@@ -132,8 +132,11 @@ protected:
     uint32_t cpu_per_14m = 1;
 
     VideoScannerII *video_scanner = nullptr;
-    // have a predefined vector of max 8 cycle handlers.
-    std::vector<std::function<void()>> cycle_handlers;
+    struct CycleHandler {
+        std::function<void()> callback;
+        const void *owner;
+    };
+    std::vector<CycleHandler> cycle_handlers;
 
     inline void add_cpu(uint64_t n = 1) { cpu.add(n); }
     inline void add_c14m(uint64_t n) { c14m.add(n); }
@@ -192,12 +195,23 @@ public:
         if (scanline_14M_count >= 910) scanline_14M_count -= 910;
         vid.tick();
         cpu.tick();
-        for (auto &handler : cycle_handlers) handler();
+        for (auto &handler : cycle_handlers) handler.callback();
         process_due();
     }
 
-    void set_cycle_handler(std::function<void()> cycle_handler) {
-        cycle_handlers.push_back(cycle_handler);
+    // Change registrations only outside cycle dispatch (e.g. I/O or frame boundaries).
+    void set_cycle_handler(std::function<void()> cycle_handler, const void *owner = nullptr) {
+        cycle_handlers.push_back({std::move(cycle_handler), owner});
+    }
+
+    void remove_cycle_handler(const void *owner) {
+        if (!owner) return;
+        for (auto it = cycle_handlers.begin(); it != cycle_handlers.end(); ++it) {
+            if (it->owner == owner) {
+                cycle_handlers.erase(it);
+                return;
+            }
+        }
     }
     inline uint64_t get_cycles() { return cpu.now().v; } // this should make accessing cycles fast still.
     inline uint64_t get_c14m() { return c14m.now().v; }
@@ -455,7 +469,7 @@ public:
                 vid.tick();
                 
                 for (auto &cycle_handler : cycle_handlers) {
-                    cycle_handler();
+                    cycle_handler.callback();
                 }
             }
             if (scanline_14M_count >= 910) {  // end of scanline
@@ -603,7 +617,7 @@ protected:
                 vid.tick();
                 
                 for (auto &cycle_handler : cycle_handlers) {
-                    cycle_handler();
+                    cycle_handler.callback();
                 }
                 
                 vidlinecycles++;

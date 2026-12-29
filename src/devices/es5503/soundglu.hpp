@@ -39,10 +39,12 @@ struct ensoniq_state_t {
     NClockII *clock = nullptr;
     uint64_t next_slot_c14m = 0;
     uint64_t irq_due_c14m = 0;
+    bool cycle_handler_active = false;
     bool irq_level = false;
     bool rom03 = false;
 };
 
+void sync_ensoniq(ensoniq_state_t *st);
 void init_ensoniq_slot(computer_t *computer, SlotType_t slot);
 
 /** Pack Ensoniq STATE_GET v1 blob (784 bytes). Returns false on error. */

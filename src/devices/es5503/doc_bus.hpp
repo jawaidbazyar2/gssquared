@@ -54,6 +54,14 @@ public:
         }
     }
 
+    // Recheck after each CPU write: a mode change can redirect an in-flight
+    // RAM write to the register file, including oscillator control or E1.
+    bool can_arm_irq() const {
+        if (!pending || !writing || (mode & 0x40) || lost) return false;
+        const uint8_t reg = register_at(edge);
+        return reg == 0xe1 || ((reg & 0xe0) == 0xa0 && (payload & 8));
+    }
+
     bool busy(uint64_t now) const { return pending && now + 6 < edge; }
 
     // Called after the DOC fetch for this slot, before the next oscillator.
@@ -66,8 +74,7 @@ public:
             return;
         }
         const uint16_t addr = (address & 0xff00) | low;
-        const bool held = last_register_write && now - last_register_write == 16;
-        const uint8_t reg = held ? last_register : low;
+        const uint8_t reg = register_at(now);
         if (writing) {
             if (capture_fetch) data = chip.bus_fetch();
             if (mode & 0x40) {
@@ -83,7 +90,7 @@ public:
             data = chip.read(reg);
             // In the very next slot both the held register and the
             // oscillator fetch drive the bus. A zero on either wins.
-            if (held) data &= chip.bus_fetch();
+            if (register_held(now)) data &= chip.bus_fetch();
         }
     }
 
@@ -95,6 +102,14 @@ private:
     uint8_t low = 0, mode = 0, payload = 0, cpu_data = 0;
     bool pending = false, writing = false;
     bool capture_fetch = false, lost = false;
+
+    bool register_held(uint64_t now) const {
+        return last_register_write && now - last_register_write == 16;
+    }
+
+    uint8_t register_at(uint64_t now) const {
+        return register_held(now) ? last_register : low;
+    }
 
     void settle(uint64_t now) {
         if (increment_at && now >= increment_at) {

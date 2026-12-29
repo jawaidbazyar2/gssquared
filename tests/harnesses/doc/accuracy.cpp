@@ -50,6 +50,57 @@ struct Machine {
     }
 };
 
+void deferred_clock() {
+    Machine m;
+    auto &d = m.chip;
+    check(d.can_defer(), "idle DOC can defer");
+    d.write(0xa0, 0);
+    check(d.can_defer(), "playing without interrupts can defer");
+    m.write(1, 2, 0x40);
+    m.write(2, 1, 9);
+    check(!m.bus.can_arm_irq(), "volume transfer can defer");
+    m.write(3, 2, 0xa0);
+    check(m.bus.can_arm_irq(), "pending control write redirected by address");
+    m.write(4, 0, 0x40);
+    check(!m.bus.can_arm_irq(), "pending write redirected to RAM");
+    m.write(5, 0, 0);
+    check(m.bus.can_arm_irq(), "RAM transfer redirected back to control");
+    m.tick();
+    check(!m.bus.can_arm_irq() && !d.can_defer(), "halted IRQ source needs clock");
+    m.ram[0] = 0;
+    m.until(63);
+    check(m.irq, "halted source fires without CPU access");
+    d.write(0xa0, 1);
+    check(!d.can_defer(), "presented interrupt still needs clock");
+    m.tick();
+    d.read(0xe0);
+    check(!d.can_defer(), "acknowledgement awaits scanner");
+    m.until(111);
+    check(d.can_defer(), "scanner completed acknowledgement");
+
+    Machine held;
+    held.write(1, 2, 0xa0);
+    held.write(2, 1, 1);
+    held.write(18, 2, 0x40);
+    held.write(19, 1, 9);
+    check(held.bus.can_arm_irq(), "previous control address held into volume write");
+    held.tick();
+    check(!held.chip.can_defer(), "held address enabled interrupts");
+
+    Machine n;
+    n.chip.write(0xa1, 9);
+    check(n.chip.can_defer(), "unscanned IRQ source can defer");
+    n.write(1, 2, 0xe1);
+    n.write(2, 1, 2);
+    check(n.bus.can_arm_irq(), "pending scan expansion needs clock");
+    n.tick();
+    check(!n.chip.can_defer(), "count change still in flight");
+    n.until(160);
+    check(!n.chip.can_defer(), "newly scanned IRQ source needs clock");
+    n.chip.reset();
+    check(n.chip.can_defer(), "reset returns to deferred operation");
+}
+
 void registers() {
     Machine m;
     auto &d = m.chip;
@@ -169,6 +220,7 @@ void scan_count() {
     d.write(0xe1, 2); // already past the new terminal row
     for (int i = 4; i < 32; ++i) {
         check(!m.tick() && d.read(0x60 + i) == 0x37, "late cut continues through row 31");
+        if (i < 31) check(!d.can_defer(), "overrun can still visit unselected IRQ sources");
     }
     check(!m.tick() && m.tick(), "refresh after scan overrun");
     m.tick();
@@ -311,6 +363,7 @@ void bus_phases(bool rom03) {
 }
 
 int main() {
+    deferred_clock();
     registers();
     oscillator();
     pairs_and_interrupts();
