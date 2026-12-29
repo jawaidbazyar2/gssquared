@@ -2379,8 +2379,10 @@ GS2_FORCE_INLINE void move_memory(Regs &r, const BusCtx *bus) {
     r.set_db(DBA);
     bus_write(r, bus, (r.db_24 | get_Y(r)), N); // cycle 5
 
-    phantom_read_ign(r, bus, (r.db_24 | get_Y(r))); // cycle 6
-    phantom_read_ign(r, bus, (r.db_24 | get_Y(r))); // cycle 7
+    // MVN/MVP hold the destination on the bus. Both trailing reads are
+    // visible to I/O (including the IIgs Sound GLU read pipeline).
+    phantom_read(r, bus, (r.db_24 | get_Y(r))); // cycle 6
+    phantom_read(r, bus, (r.db_24 | get_Y(r))); // cycle 7
     if (r.c--) { // uses full accumulator
         r.pc = r.pc - 3;
     };

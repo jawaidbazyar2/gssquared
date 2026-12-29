@@ -1,0 +1,325 @@
+// Standalone digital DOC and Sound GLU tests. No disk, firmware or audio device required.
+#include "devices/es5503/doc_bus.hpp"
+#include <array>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+void check(bool ok, const char *what) {
+    if (!ok) {
+        std::fprintf(stderr, "DOC: %s\n", what);
+        std::exit(1);
+    }
+}
+
+struct Machine {
+    ES5503 chip;
+    DocBus bus;
+    std::array<uint8_t, 65536> ram{};
+    int16_t frame[2]{};
+    uint64_t next = 15;
+    bool irq = false;
+
+    explicit Machine(bool rom03 = false) {
+        if (rom03) ++next; // opposite 7M edge
+        ram.fill(0x80);
+        chip.init(7159090, 2);
+        chip.set_wave_memory(ram.data());
+        chip.set_irq_callback([this](bool value) { irq = value; });
+    }
+
+    bool tick() {
+        const bool end = chip.clock_slot(frame, 6);
+        bus.clock_slot(chip, ram.data(), next);
+        next += 16;
+        return end;
+    }
+
+    void until(uint64_t time) {
+        while (next <= time) tick();
+    }
+
+    void write(uint64_t time, unsigned port, uint8_t value) {
+        until(time);
+        bus.write(port, value, time, next);
+    }
+
+    uint8_t read(uint64_t time, unsigned port) {
+        until(time);
+        return bus.read(port, time, next);
+    }
+};
+
+void registers() {
+    Machine m;
+    auto &d = m.chip;
+    d.write(0xe1, 0x3e);
+    check(d.read(0xe1) == 0xff && d.get_oscsenabled() == 32, "E1 pull-ups");
+    d.write(0xc5, 0x40);
+    d.write(0x85, 0x13);
+    check(d.read(0xc5) == 0xc0 && d.read(0x85) == 0x13, "bank survives pointer write");
+    m.write(10, 0, 0x40);
+    check(m.read(20, 0) == 0x5f, "volume bits read high");
+    m.ram[0] = 0x21;
+    m.read(60, 1);
+    m.write(110, 1, 0x43);
+    check(m.read(160, 1) == 0x21 && m.read(210, 1) == 0x43, "write preserves read latch");
+    m.write(270, 0, 0x60);
+    m.write(330, 2, 0xff);
+    m.write(390, 3, 0xff);
+    m.write(450, 1, 0x27);
+    m.until(500);
+    check(m.ram[0xffff] == 0x27 && m.bus.address == 0, "16-bit increment wraps");
+}
+
+void oscillator() {
+    Machine m;
+    auto &d = m.chip;
+    m.ram[0] = 0x23;
+    m.ram[1] = 0;
+    m.ram[2] = 0x45;
+    d.write(0x20, 2);
+    d.write(0xa0, 2);
+    check(!m.tick() && d.read(0x60) == 0x23, "first visit");
+    check(!m.tick() && m.tick(), "two refresh slots per round");
+    m.tick();
+    check(d.read(0xa0) == 3 && d.read(0x60) == 0x23, "zero halts without entering DATA");
+    m.until(111);
+    check(d.read(0x60) == 0x45, "first halted visit fetches past zero");
+    m.until(159);
+    check(d.read(0x60) == 0x23, "halted one-shot returns to base");
+    d.write(0x80, 1);
+    m.ram[256] = 0x76;
+    m.until(207);
+    check(d.read(0x60) == 0x76, "halted DATA follows pointer");
+    d.write(0x00, 1);
+    d.write(0xa0, 0);
+    d.get_oscillator(0)->accumulator = (1u << 17) - 10;
+    m.until(255);
+    check(d.get_oscillator(0)->accumulator == 503, "wrap preserves fractional phase");
+    d.write(0xa0, 5);
+    m.until(303);
+    d.write(0xa0, 4);
+    check(d.get_oscillator(0)->accumulator == 503, "sync restart preserves phase");
+}
+
+void pairs_and_interrupts() {
+    Machine m;
+    auto &d = m.chip;
+    d.write(0xe1, 2);
+    m.until(63);
+    d.write(0xa0, 3);
+    d.write(0xa1, 7);
+    m.until(175);
+    check(d.read(0xa0) == 2, "halted odd swap starts even");
+    d.write(0xa1, 1);
+    d.write(0xa0, 0x0a);
+    d.write(0xa0, 0x0b);
+    check(!m.irq, "CPU halt does not request IRQ");
+
+    Machine q;
+    q.ram[0] = 0;
+    q.chip.write(0xa0, 8);
+    q.tick();
+    check(q.irq && q.chip.read(0xe0) == 0x41 && q.irq, "presenting slot read repeats");
+    q.tick();
+    check(q.chip.read(0xe0) == 0x41 && !q.irq, "read answers presented IRQ");
+    q.until(63);
+    check(!q.irq && q.chip.read(0xe0) == 0xc1, "answer inhibits the next visit");
+    q.until(111);
+    check(q.irq, "halted zero requests on second visit");
+
+    Machine s;
+    s.chip.write(0xe1, 6);
+    s.until(63); // oscillator 0 of a new scan, with four rows enabled
+    s.ram[0] = 0;
+    s.chip.write(0xa0, 9);
+    s.chip.write(0xa2, 9);
+    s.until(159);
+    check(s.chip.read(0xe0) == 0x45 && !s.irq, "higher row visited first wins IRQ");
+    s.until(239);
+    check(!s.irq, "answer releases priority only at the answered row");
+    s.until(255);
+    check(s.irq && s.chip.read(0xe0) == 0x41, "waiting request presented next round");
+    s.chip.reset();
+    check(!s.irq, "reset clears IRQ line");
+}
+
+void retention() {
+    Machine m;
+    // Scale the input clock down to exercise seconds of retention cheaply.
+    m.chip.init(8000, 2);
+    m.chip.write(0, 0x12);
+    m.chip.write(1, 0x34);
+    m.chip.write(0xa2, 0xf1);
+    for (unsigned n = 0; n < 2000; ++n) m.tick();
+    check(m.chip.read(0) == 0x12 && m.chip.read(1) == 0xff, "unscanned registers decay");
+    m.chip.write(0xe1, 6);
+    for (unsigned n = 0; n < 18; ++n) m.tick();
+    check(m.chip.read(0xa2) == 0xf3 && m.chip.get_oscillator(2)->accumulator == 0 && !m.irq,
+          "partial control decay must not start a swap pair or assert IRQ");
+}
+
+void scan_count() {
+    Machine m;
+    auto &d = m.chip;
+    d.write(0xe1, 30); // sixteen oscillators
+    m.until(111); // rows 0 through 3
+    m.ram[0] = 0x37;
+    d.write(0xe1, 2); // already past the new terminal row
+    for (int i = 4; i < 32; ++i) {
+        check(!m.tick() && d.read(0x60 + i) == 0x37, "late cut continues through row 31");
+    }
+    check(!m.tick() && m.tick(), "refresh after scan overrun");
+    m.tick();
+    m.ram[0] = 0x56;
+    d.write(0xe1, 62); // change immediately before row 1
+    m.tick();
+    check(d.read(0x75) == 0x37 && d.read(0x76) == 0x56, "late count change reaches row 22");
+}
+
+void transfer_collisions() {
+    // G8. The write replaces the read after its address strobe. The
+    // oscillator fetch is visible instead of the byte at the GLU pointer.
+    Machine m;
+    m.ram[0] = 0xf2;
+    m.bus.address = 0x40;
+    m.bus.control = 0x60;
+    m.bus.data = 0xd7;
+    const auto value = m.read(44, 1);
+    m.write(58, 1, value);
+    m.write(72, 1, value + 1);
+    check(m.read(134, 1) == 0xf2 && m.ram[0x40] == 0xd7 && m.ram[0x41] == 0xd8,
+          "INC replacement captures DOC fetch");
+
+    // G9. Slot 0 writes register $12, slot 1 reads the held register
+    // while oscillator 1 fetches $F2. The pointer advances independently.
+    Machine r;
+    r.chip.write(0xe1, 6);
+    r.chip.write(0x81, 1);
+    r.ram[0x100] = 0xf2;
+    r.bus.address = 0x12;
+    r.bus.control = 0x20;
+    r.write(52, 1, 0x5b);
+    r.read(66, 1);
+    check(r.read(125, 1) == 0x52 && r.bus.address == 0x14 && r.chip.read(0x13) == 0,
+          "held register and oscillator both drive read");
+}
+
+void output() {
+    Machine m;
+    auto &d = m.chip;
+    d.write(0xe1, 4);
+    d.generate_samples(m.frame, 1, 15); // allow the count change to settle
+    m.ram[0] = 0x81;
+    m.ram[0x100] = 0x20;
+    m.ram[0x200] = 0x7f;
+    d.write(0x81, 1);
+    d.write(0x82, 2);
+    d.write(0x40, 40);
+    d.write(0x42, 60);
+    d.write(0xa0, 0x10); // odd channel, left
+    d.write(0xa1, 0x15); // halted modulator
+    d.write(0xa2, 0x00); // carrier, right
+    d.generate_samples(m.frame, 1, 15);
+    check(!m.frame[0] && !m.frame[1], "DAC plays previous visit");
+    d.generate_samples(m.frame, 1, 15);
+    check(m.frame[0] == 512 && m.frame[1] == -1228, "stereo, AM and three terminal slots");
+    d.write(0xa1, 0x14);
+    d.generate_samples(m.frame, 1, 15);
+    check(m.frame[0] == 1024 && m.frame[1] == -1228, "modulator holds preceding output");
+    d.write(0xa1, 1);
+    d.write(0xa2, 1);
+    d.generate_samples(m.frame, 1, 15);
+    check(d.read(0x42) == 60 && !m.frame[1], "AM leaves programmed volume intact");
+}
+
+void swap_output() {
+    Machine m;
+    auto &d = m.chip;
+    m.ram.fill(0x81);
+    d.write(0xe1, 2);
+    d.generate_samples(m.frame, 1, 15);
+    for (int i = 0; i < 2; ++i) {
+        d.write(0x20 + i, 0x80); // Four visits per wave.
+        d.write(0x40 + i, 40);
+    }
+    d.write(0xa0, 6);
+    d.write(0xa1, 7);
+    // IIgs Technical Note #11. The even-to-odd handover is continuous.
+    // Only the handover back to the even voice has a silent sample.
+    for (int i = 0; i < 18; ++i) {
+        d.generate_samples(m.frame, 1, 15);
+        const int phase = i % 9;
+        check(m.frame[1] == (phase < 4 ? 640 : phase < 8 ? 1920 : 0),
+              "alternating swap waves and one odd-to-even gap");
+        check((d.read(0xa0) & 1) || (d.read(0xa1) & 1), "swap pair never starts both voices");
+    }
+}
+
+void bus_phases(bool rom03) {
+    unsigned high = 0, low = 0, busy = 0, lost = 0;
+    unsigned patterns[4]{};
+    for (unsigned phase = 0; phase < 16; phase += 2) {
+        const uint64_t t = 32 + phase;
+        for (unsigned port : {2u, 3u}) {
+            Machine m(rom03);
+            m.write(0, 0, 0x40);
+            m.ram[0] = 0x12;
+            m.ram[1] = m.ram[256] = 0x34;
+            m.read(t, 1);
+            m.write(t + 14, port, 1);
+            const uint8_t v = m.read(t + 90, 1);
+            check(v == 0x12 || v == 0x34, "adjacent pointer write");
+            if (v == 0x34) ++(port == 2 ? low : high);
+        }
+        Machine m(rom03);
+        m.write(0, 0, 0x60);
+        m.read(t, 1);
+        if (m.read(t + 14, 0) & 0x80) ++busy;
+        Machine w(rom03);
+        w.write(0, 0, 0x40);
+        w.write(t, 1, 0x42);
+        w.write(t + 14, 0, 0);
+        w.until(t + 50);
+        if (w.ram[0] != 0x42 && w.chip.read(0) != 0x42) ++lost;
+
+        // G6, MVN with X=Y=$C03D. The two trailing reads are significant.
+        Machine v(rom03);
+        v.bus.control = 0x60;
+        v.bus.data = 0xd7;
+        v.ram[0] = 0x11;
+        v.ram[1] = 0x22;
+        v.ram[2] = 0x33;
+        const auto value = v.read(t, 1);
+        v.write(t + 14, 1, value);
+        v.read(t + 28, 1);
+        v.read(t + 42, 1);
+        const auto result = v.read(t + 100, 1);
+        check((v.bus.address == 2 && result == 0x22 && v.ram[1] == 0x22) ||
+              (v.bus.address == 3 && result == 0x33 && (v.ram[0] == 0xd7 || v.ram[1] == 0xd7)),
+              "MVN read latch and address");
+        ++patterns[2 * (v.bus.address == 3) + (v.ram[0] == 0xd7)];
+    }
+    check(high == low + 1 && low > 0, "high address redirects one phase earlier");
+    check(busy == 1 || busy == 2, "busy visible on next cycle");
+    check(lost == (rom03 ? 2 : 1), "RAM write colliding with mode change");
+    for (unsigned count : patterns) {
+        check(rom03 ? count > 0 : count == 2, "MVN accepted transfer patterns");
+    }
+}
+}
+
+int main() {
+    registers();
+    oscillator();
+    pairs_and_interrupts();
+    retention();
+    scan_count();
+    transfer_collisions();
+    output();
+    swap_output();
+    bus_phases(false);
+    bus_phases(true);
+    return 0;
+}
