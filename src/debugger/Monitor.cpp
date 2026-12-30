@@ -10,7 +10,7 @@
 
 void Monitor::bind(MMU *mmu, MemoryWatch *watches, BreakpointTable *breakpoints, Disassembler *disasm,
                    std::vector<std::string> *debug_displays, system_trace_buffer *trace_buffer,
-                   DebugVideoViews *video_views) {
+                   DebugVideoViews *video_views, DebugMemory *device_memory) {
     mmu_ = mmu;
     watches_ = watches;
     breakpoints_ = breakpoints;
@@ -18,6 +18,7 @@ void Monitor::bind(MMU *mmu, MemoryWatch *watches, BreakpointTable *breakpoints,
     debug_displays_ = debug_displays;
     trace_ = trace_buffer;
     video_views_ = video_views;
+    device_memory_ = device_memory;
 }
 
 const std::vector<std::string> &Monitor::execute(const std::string &line) {
@@ -45,6 +46,7 @@ mon_cmd_type_t Monitor::lookup_cmd(const std::string &cmd) {
     if (cmd == "verify") return MON_CMD_VERIFY;
     if (cmd == "watch") return MON_CMD_WATCH;
     if (cmd == "nowatch") return MON_CMD_NOWATCH;
+    if (cmd == "dump") return MON_CMD_DUMP;
     if (cmd == "help") return MON_CMD_HELP;
     if (cmd == "bp") return MON_CMD_BP;
     if (cmd == "bpd") return MON_CMD_BPD;
@@ -338,6 +340,9 @@ void Monitor::dispatch() {
     }
 
     switch (node0.val_cmd) {
+        case MON_CMD_DUMP:
+            cmd_dump();
+            break;
         case MON_CMD_WATCH:
             cmd_watch();
             break;
@@ -474,6 +479,65 @@ void Monitor::dump_range() {
     addOutput("");
 }
 
+bool Monitor::device_range(std::string &space, uint32_t &start, uint32_t &end) {
+    if (!device_memory_ || nodes_.size() != 3 || nodes_[1].type != MON_NODE_TYPE_STRING) {
+        addOutput("Usage: dump/watch \"space\" BB/AAAA.BBBB");
+        return false;
+    }
+    space = nodes_[1].val_string;
+    const auto *entry = device_memory_->find(space);
+    if (!entry) {
+        addOutput("Error: no such device memory");
+        return false;
+    }
+    if (nodes_[2].type == MON_NODE_TYPE_RANGE) {
+        start = nodes_[2].val_range.lo;
+        end = nodes_[2].val_range.hi;
+    } else if (nodes_[2].type == MON_NODE_TYPE_NUMBER) {
+        start = end = as_address(nodes_[2].val_number);
+    } else {
+        addOutput("Error: expected device address or range");
+        return false;
+    }
+    if (end < start || end >= entry->size) {
+        addOutput("Error: range is outside device memory");
+        return false;
+    }
+    return true;
+}
+
+// Dump card memory in the dump_range() layout. Without arguments, list all card
+// memories.
+void Monitor::cmd_dump() {
+    if (nodes_.size() == 1) {
+        addOutput("Device memory spaces:");
+        if (device_memory_)
+            for (const auto &space : device_memory_->entries())
+                addFormattedOutput("\"%s\" %s", space.name.c_str(), format_range(0, space.size - 1).c_str());
+        return;
+    }
+    std::string space;
+    uint32_t start, end;
+    if (!device_range(space, start, end)) return;
+    std::vector<uint8_t> bytes;
+    if (!device_memory_->read(space, start, end - start + 1, bytes)) return;
+    addOutput(space);
+    for (size_t offset = 0; offset < bytes.size(); offset += 16) {
+        std::ostringstream line;
+        line << format_addr(start + offset) << ": " << std::hex << std::uppercase << std::setfill('0');
+        for (size_t i = 0; i < 16; ++i) {
+            if (offset + i < bytes.size()) line << std::setw(2) << int(bytes[offset + i]) << ' ';
+            else line << "   ";
+        }
+        line << ' ';
+        for (size_t i = offset; i < std::min(offset + 16, bytes.size()); ++i) {
+            const auto c = bytes[i] & 0x7f;
+            line << char(c < 32 || c > 126 ? '.' : c);
+        }
+        addOutput(line.str());
+    }
+}
+
 void Monitor::cmd_watch() {
     if (!watches_) {
         return;
@@ -483,6 +547,7 @@ void Monitor::cmd_watch() {
         for (const auto &watch : *watches_) {
             std::ostringstream line;
             line << "[" << watch.id << "] ";
+            if (!watch.space.empty()) line << '"' << watch.space << "\" ";
             if (watch.end != watch.start) {
                 line << format_range(watch.start, watch.end);
             } else {
@@ -493,6 +558,13 @@ void Monitor::cmd_watch() {
         return;
     }
     const auto &node1 = nodes_[1];
+    if (node1.type == MON_NODE_TYPE_STRING) {
+        std::string space;
+        uint32_t start, end;
+        if (device_range(space, start, end))
+            addFormattedOutput("Watch id=%u set", watches_->add(start, end, space));
+        return;
+    }
     uint32_t id = 0;
     if (node1.type == MON_NODE_TYPE_RANGE) {
         id = watches_->add(node1.val_range.lo, node1.val_range.hi);
@@ -713,7 +785,29 @@ void Monitor::cmd_mx(bool is_m) {
     addFormattedOutput("%s = %d", name, flag ? 8 : 16);
 }
 
+void Monitor::list_device() {
+    const auto *space = device_memory_ ? device_memory_->find(nodes_[1].val_string) : nullptr;
+    if (!space || !space->list) {
+        addOutput("Error: no such processor memory");
+        return;
+    }
+    uint16_t &address = list_address_[space->name];
+    if (nodes_.size() > 2) {
+        if (nodes_[2].type != MON_NODE_TYPE_NUMBER || nodes_[2].val_number >= space->size) {
+            addOutput("Usage: list \"space\" AAAA");
+            return;
+        }
+        address = uint16_t(nodes_[2].val_number);
+    }
+    addOutput(space->name);
+    addOutput(space->list(address, 30));
+}
+
 void Monitor::cmd_list() {
+    if (nodes_.size() > 1 && nodes_[1].type == MON_NODE_TYPE_STRING) {
+        list_device();
+        return;
+    }
     if (!disasm_) {
         return;
     }
@@ -747,6 +841,9 @@ void Monitor::cmd_help() {
     addOutput("Addresses: BB/AAAA or BB/AAAA.ZZZZ (bank sticky across commands)");
     addOutput("  Incomplete AAAA / AAAA.ZZZZ reuse last BB; 5+ hex digits = absolute");
     addOutput("watch range_lo.range_hi      - watch memory range");
+    addOutput("dump                         - list device memories");
+    addOutput("dump \"space\" BB/AAAA.BBBB    - dump device memory");
+    addOutput("watch \"space\" BB/AAAA.BBBB   - watch device memory");
     addOutput("watch                        - list watches");
     addOutput("nowatch id                   - remove watch");
     addOutput("bp range_lo.range_hi         - set exec breakpoint");
@@ -759,6 +856,7 @@ void Monitor::cmd_help() {
     addOutput("address:value [value...]     - set memory values");
     addOutput("list (l) address             - disassemble instructions from address");
     addOutput("list (l)                     - continue disassembly");
+    addOutput("list \"space\" [AAAA]          - disassemble a card processor's memory");
     addOutput("m 8|16                       - set assumed M width for list (default 8)");
     addOutput("x 8|16                       - set assumed X width for list (default 8)");
     addOutput("m / x                        - show assumed M / X width");

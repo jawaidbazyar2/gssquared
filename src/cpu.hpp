@@ -19,7 +19,9 @@
 
 #include <cstdint>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <vector>
 
 #include <SDL3/SDL.h>
 
@@ -193,6 +195,7 @@ struct cpu_state : public cpu_regs {
 
     uint8_t halt = 0; /* == 1 is HLT instruction halt; == 2 is user halt */
 
+    bool dma_asserted = false; /* live /DMA line */
     bool irq_asserted = false; /* live IRQ line */
     bool irq_active = false; /* a stamp may still disagree with the live level at the penultimate */
     uint64_t irq_change_cycle = 0; /* architectural cycle of the last real IRQ-line edge */
@@ -200,6 +203,7 @@ struct cpu_state : public cpu_regs {
     uint64_t i_change_cycle = 0; /* architectural cycle of the last I-bit edge */
     uint64_t reset_asserted = 0; /** bits 0-10 correspond to various RESET sources. */
     bool _reset_pending = false; /* if set, the CPU is in the process of resetting */
+    BatchExit *batch_exit = nullptr; /* exit reason of the running batch; null between batches */
 
     //uint64_t irq_sample1 = 0; /* IRQ level at the start of the last cycle */
     //uint64_t irq_sample0 = 0; /* IRQ level at the start of the current cycle */
@@ -250,12 +254,28 @@ struct cpu_state : public cpu_regs {
 
     void set_processor(processor_type new_cpu_type);
     void reset();
+    // End the running batch after the current instruction. Does nothing between
+    // batches.
+    void end_batch() { if (batch_exit) *batch_exit = BatchExit::EventChanged; }
     
     void set_mmu(MMU *mmu) {
         this->mmu = mmu;
+        mmu->set_cpu_handlers([this] { end_batch(); }, [this](bool level) {
+            dma_asserted = level;
+            if (level) end_batch();
+        });
         invalidate_read_caches();
     }
+    // Run the slot card that has the bus (/DMA) instead of one instruction.
+    void dma_turn();
     void set_wdm_handler(uint8_t operand, wdm_handler_t handler);
+
+    // Run action now, or, if a batch is running, end it and run action after
+    // it. A batch works on a copy of the registers and writes it back at the
+    // end, so changes to registers have to wait.
+    void after_batch(std::function<void()> action);
+    void run_batch_end_actions();
+    std::vector<std::function<void()>> batch_end_actions;
 };
 
 #define HLT_INSTRUCTION 1

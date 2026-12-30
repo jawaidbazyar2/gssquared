@@ -41,6 +41,7 @@ struct SystemConfig_t {
     device_id slot_devices[NUM_SLOTS];  // slots 0–7, derived from [[cards]]
     clock_mode_t clock_mode;           // optional host speed; INVALID if omitted
     int display_monitor;               // optional monitor; DISPLAY_MONITOR_UNSET if omitted
+    std::map<std::string, std::string> card_properties[NUM_SLOTS];  // extra keys on each [[cards]] entry
 };
 
 typedef struct {
@@ -208,6 +209,7 @@ The TOML key **`device`** is reserved for `[[connections]]` — the virtual peri
 | `"bazfast3"` | `DEVICE_ID_PD_BLOCK3` | BazFast 3 (DMA Storage) | Multiple instances allowed |
 | `"second_sight"` | `DEVICE_ID_SECOND_SIGHT` | Second Sight | IIgs only, slot 3 only |
 | `"voc"` | `DEVICE_ID_VOC` | Video Overlay Card | IIgs only, slot 3 only; see [Cards_VOC.md](Cards_VOC.md) |
+| `"softcard"` | `DEVICE_ID_SOFTCARD` | Z-80 SoftCard | Slots 1–7; see [Cards_SoftCard.md](Cards_SoftCard.md) |
 | `"uthernet2"` | `DEVICE_ID_UTHERNET2` | Uthernet II | IIe + IIgs; slots 1–7; multiple instances allowed; see `Docs/Networking.md` |
 
 Aliases (optional, loader MAY accept):
@@ -317,9 +319,19 @@ The loader builds `slot_devices[NUM_SLOTS]` from `[[cards]]`: unlisted slots are
 
 Each card type defines which additional keys are valid on its `[[cards]]` entry. Unknown keys for a card type SHOULD produce a warning; loaders MAY reject them.
 
+`DeviceInfos[]` lists the keys and values of a card type (`properties`), and `SystemConfig_t::card_properties` keeps the ones in the file. A value that is not in the list is an error. While the machine runs, the card can save a property. In the config editor, properties stay until you choose a card for the slot again.
+
 Storage card types (`disk_ii`, `prodos_block`, `prodos_block2`, `bazfast3`) have **no** card-level storage properties. Mount disks via `[[storage]]` after the card is installed.
 
 Serial-capable slot cards (e.g. Super Serial Card) have **no** connection properties on the card entry. Attach virtual devices via `[[connections]]`.
+
+### `softcard`
+
+[Z-80 SoftCard](Cards_SoftCard.md). While the machine runs, the Settings menu sets this.
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `speed` | string | `"2mhz"` | Clock of the Z80: `"2mhz"`, `"4mhz"` or `"7mhz"` |
 
 ### `parallel`
 

@@ -17,6 +17,9 @@
 
 #pragma once
 
+#include <map>
+#include <string>
+
 #include "PlatformIDs.hpp"
 #include "Device_ID.hpp"
 #include "NClock.hpp"
@@ -50,6 +53,8 @@ struct SystemConfig_t {
     clock_mode_t clock_mode = INVALID_CLOCK_MODE; // host speed; unset → platform default
     int display_monitor = DISPLAY_MONITOR_UNSET;  // unset → NTSC, or RGB on IIgs
     PhasorConfig phasor[NUM_SLOTS]{};
+    // extra [[cards]] keys and values for each slot (DeviceInfo_t::properties)
+    std::map<std::string, std::string> card_properties[NUM_SLOTS];
 };
 
 extern SystemConfig_t BuiltinSystemConfigs[];
