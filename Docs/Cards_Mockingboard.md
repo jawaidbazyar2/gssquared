@@ -1,6 +1,6 @@
 # Mockingboard
 
-The Mockingboard is a slot sound card (AY-3-8910 / 6522) used by many Apple II games and demos. GSSquared emulates two AY chips per card (six music channels). The implementation passes the **mb-audit** test suite.
+The Mockingboard is a slot sound card (AY-3-8913 / 6522) used by many Apple II games and demos. GSSquared emulates two AY chips per card (six music channels). The implementation passes the **mb-audit** test suite.
 
 ## How to enable it
 

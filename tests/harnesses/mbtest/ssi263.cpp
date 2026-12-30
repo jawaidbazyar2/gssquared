@@ -428,6 +428,37 @@ int main() {
         }
     }
 
+    // Phasor Rev E PAL-01: change the phone about 100 ms into a masked
+    // mode-2 response. The first D7 still arrives at the original boundary.
+    SSI263 overlap;
+    configureSpeech(overlap, 0x80, 0x40, 0x80, 0x0F);
+    configureSpeech(overlap, 0, 0x40, 0x80, 0x0F);
+    constexpr unsigned frame = 4096 * 8;
+    constexpr unsigned elapsed = 102048;
+    overlap.clockXck(elapsed);
+    overlap.write(0, 0x05);
+    if (overlap.reg(0) != 5 || overlap.clocksUntilRequest() != 4 * frame - elapsed) {
+        std::fprintf(stderr, "SSI-263 overlapping R0 restarted the response divider\n");
+        return 1;
+    }
+    overlap.clockXck(4 * frame - elapsed - 1);
+    if (overlap.ready()) {
+        std::fprintf(stderr, "SSI-263 overlapping R0 raised D7 early\n");
+        return 1;
+    }
+    overlap.clockXck();
+    if (!overlap.ready() || overlap.interruptsEnabled()) {
+        std::fprintf(stderr, "SSI-263 overlapping R0 missed masked D7 boundary\n");
+        return 1;
+    }
+    // Once D7 is high, a delayed R0 ACK starts a full new interval.
+    overlap.clockXck(1234);
+    overlap.write(0, 0xc0);
+    if (overlap.ready() || overlap.clocksUntilRequest() != frame) {
+        std::fprintf(stderr, "SSI-263 R0 after completion did not restart timing\n");
+        return 1;
+    }
+
     // A pending D7 is level state. Repeated boundaries do not manufacture
     // another completion edge, and an ACK coincident with a boundary wins.
     SSI263 edge_speech;

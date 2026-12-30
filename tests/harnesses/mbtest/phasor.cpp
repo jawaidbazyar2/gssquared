@@ -253,8 +253,8 @@ void testAyReset() {
         for (uint8_t reg = 0; reg < 16; ++reg) {
             chip.busCycle(reg, 7);
             const auto after = chip.busCycle(0, 5);
-            expect(after.drove_data && after.data == 0,
-                   reg == 7 ? "AY mixer resets to $00" : "AY register resets to zero");
+            expect(after.drove_data && after.data == (reg < 14 ? 0 : reg),
+                   reg == 7 ? "AY mixer resets to $00" : "AY reset readback including absent ports");
         }
         for (float level : chip.sample(ay::Waveform::Square))
             expect(level == 0, "all AY channels silent after reset");
@@ -290,8 +290,12 @@ void testMockingboardSpeechIrq() {
             const auto hz = clock.get_vid_cycles_per_second();
             expect(boundary * rate / hz == (boundary - 1) * rate / hz,
                    "CA1 test boundary does not produce a host sample");
-            // No frame dispatch or bus polling to force catchUp().
-            for (unsigned i = 1; i < period; ++i) tick();
+            // Change phonemes during the second interval. With no polling
+            // or frame dispatch, CA1 must still fall on the original edge.
+            for (unsigned i = 1; i < period; ++i) {
+                tick();
+                if (request == 1 && i == 1234) board.write(0x40, 0xc5);
+            }
             expect(board.ca1High() && !irq.any_irq_asserted(), "Mockingboard CA1 not early");
             tick();
             expect(!board.ca1High() && irq.get_irq(IRQ_SLOT_4), "Mockingboard CA1 on exact XCK edge");
@@ -303,14 +307,75 @@ void testMockingboardSpeechIrq() {
     }
 }
 
+void testAyReadback() {
+    NClock clock;
+    InterruptController irq;
+    unsigned rate = 48000;
+    MockingboardCard<SilentAudio> mb(clock, irq, 4, rate);
+    mb.reset(true);
+    NClock phasorClock;
+    InterruptController phasorIrq;
+    Phasor phasor(&phasorClock, phasorIrq, 4, rate, {});
+    phasor.accessModeSwitch(0xc0cd);
+    auto check = [](auto &board, auto read, uint8_t port, uint8_t select) {
+        constexpr uint8_t expected[] = {
+            255, 15, 255, 15, 255, 15, 31, 63, 31, 31, 31, 255, 255, 15, 14, 15
+        };
+        board.write(port + 2, 0x1f);
+        for (uint8_t reg = 0; reg < 16; ++reg) {
+            board.write(port + 3, 0xff);
+            board.write(port + 1, reg);
+            board.write(port, select | 7);
+            board.write(port, select | 4);
+            board.write(port + 1, 0xff);
+            board.write(port, select | 6);
+            board.write(port, select | 4);
+            board.write(port + 3, 0);
+            board.write(port, select | 5);
+            expect(read(port + 1) == expected[reg], "AY-3-8913 register readback through VIA");
+            board.write(port, select | 4);
+        }
+    };
+    check(mb, [&](uint8_t addr) { return mb.read(addr); }, 0, 0);
+    check(phasor, [&](uint8_t addr) { return phasor.read(addr, 0); }, 0x10, 8);
+}
+
 void testSharedAy() {
     AY8910 chip;
-    chip.setClockRate(768000, 48000);
     auto write = [&](uint8_t r, uint8_t v) {
         chip.busCycle(r, 7);
         chip.busCycle(v, 6);
         expect(chip.busCycle(0, 5).data == v, "immediate AY readback");
     };
+    // With eight master clocks per sample, periods zero and one both
+    // toggle every sample. The raw divider values remain readable.
+    chip.setClockRate(384000, 48000);
+    write(0, 0);
+    write(2, 1);
+    write(7, 0x3c);
+    write(8, 15);
+    write(9, 15);
+    for (int i = 0; i < 8; ++i) {
+        const auto sample = chip.sample(ay::Waveform::Square);
+        expect(sample[0] == sample[1] && sample[0] == (i % 2 ? 0.f : .25f),
+               "AY tone period zero counts as one");
+    }
+
+    // At 16 clocks/sample, a zero-period ramp advances two steps per
+    // sample. Doubling the Phasor clock doubles the step count again.
+    for (unsigned scale : {1u, 2u}) {
+        for (unsigned period : {0u, 1u, 2u, 16u}) {
+            ay::EnvelopeGenerator env;
+            env.setClockRate(768000 * scale, 48000);
+            env.setEnvelopePeriod(period);
+            unsigned steps = 0;
+            for (int i = 0; i < 256; ++i) steps += env.step();
+            expect(steps == scale * (period ? 256 / period : 512),
+                   "AY envelope divider including period zero");
+        }
+    }
+
+    chip.setClockRate(768000, 48000);
     write(7, 0x3f);
     write(8, 16);
     write(11, 1);
@@ -918,6 +983,7 @@ int main(int argc, char **argv) {
     testAyReset();
     testMockingboardSpeechIrq();
     testCardAudioBuffer();
+    testAyReadback();
     testSharedAy();
     testBoard();
     testCompatibleMix();

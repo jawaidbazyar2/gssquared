@@ -47,7 +47,11 @@ public:
         switch (pb & 3) {
             case 3: address = pa; break;
             case 2: if (address < regs.size()) write(pa); break;
-            case 1: if (address < regs.size()) return {true, regs[address]}; break;
+            case 1:
+                if (address < regs.size()) return {true, regs[address]};
+                // The 8913 has no I/O ports. R14/R15 read back the latched address.
+                if (address == 14 || address == 15) return {true, address};
+                break;
         }
         return {};
     }
@@ -61,7 +65,6 @@ public:
             const float tone = tones[i].step(waveform);
             const bool toneOff = regs[7] & (1 << i);
             const bool noiseOff = regs[7] & (8 << i);
-            if (!toneOff && !tones[i].getPeriod()) continue;
             if (noiseHigh || noiseOff) {
                 const uint8_t volume = regs[8 + i];
                 out[i] = (toneOff ? 1.0f : tone) * levels[(volume & 16) ? level : (volume & 15)];
@@ -72,6 +75,7 @@ public:
 
 private:
     void write(uint8_t value) {
+        value &= registerMasks[address];
         regs[address] = value;
         if (address < 6) {
             const unsigned i = address / 2;
@@ -108,7 +112,11 @@ private:
         }
     }
 
-    std::array<uint8_t, 16> regs{};
+    static constexpr std::array<uint8_t, 14> registerMasks{
+        0xff, 0x0f, 0xff, 0x0f, 0xff, 0x0f, 0x1f, 0x3f,
+        0x1f, 0x1f, 0x1f, 0xff, 0xff, 0x0f
+    };
+    std::array<uint8_t, registerMasks.size()> regs{};
     uint8_t address = 0xff;
     bool held = false;
     ay::ToneOscillator tones[3];

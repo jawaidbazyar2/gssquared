@@ -622,7 +622,7 @@ static const char* card_display_name(device_id id) {
         case DEVICE_ID_PD_BLOCK2: return "ProDOS Block 2";
         case DEVICE_ID_PARALLEL: return "Parallel Interface";
         case DEVICE_ID_VIDEX: return "Videx VideoTerm";
-        case DEVICE_ID_MOCKINGBOARD: return "Mockingboard";
+        case DEVICE_ID_MOCKINGBOARD: return "Mockingboard C";
         case DEVICE_ID_PHASOR: return "Phasor";
         case DEVICE_ID_MOUSE: return "Apple Mouse II";
         case DEVICE_ID_VIDHD: return "VIDHD";

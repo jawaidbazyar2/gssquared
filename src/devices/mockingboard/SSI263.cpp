@@ -326,6 +326,9 @@ void SSI263::write(uint8_t reg, uint8_t value) {
     impl_->inputsChanged = true;
     reg = std::min<uint8_t>(reg, 4);
     const uint8_t old_control = impl_->control.registers()[3];
+    // Sample D7 before the write acknowledges it. An overlapping R0 loads
+    // the new voice immediately but leaves the running response slots intact.
+    const bool responseInFlight = impl_->active && !impl_->ready;
     impl_->control.write(reg, value);
 
     // Writes to DURPHON, INFLECT or RATEINF acknowledge A/!R.
@@ -337,7 +340,7 @@ void SSI263::write(uint8_t reg, uint8_t value) {
 
     switch (reg) {
         case 0:
-            if ((impl_->control.registers()[3] & 0x80) == 0) {
+            if (!(old_control & 0x80) && !responseInFlight) {
                 impl_->startPhoneme();
             }
             break;
