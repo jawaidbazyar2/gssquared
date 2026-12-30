@@ -432,7 +432,7 @@ public:
     // Clock mode can change between batches. Specialize the entire opcode
     // loop so even inlined cache hits need no per-access mode check.
     int execute_batch_core(cpu_state *cpu, int max_insns, BatchExit *reason) override {
-        if (cpu->mmu->dma_asserted()) {
+        if (cpu->dma_asserted) {
             cpu->dma_turn();
             return 1;
         }

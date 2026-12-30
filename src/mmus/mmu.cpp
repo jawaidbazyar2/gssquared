@@ -81,9 +81,23 @@ bool MMU::observe_bus_access(uint32_t address, uint8_t &value, bool read) {
     return driven;
 }
 
+void MMU::set_cpu_handlers(std::function<void()> end_batch, std::function<void(bool)> dma) {
+    end_batch_handler = std::move(end_batch);
+    dma_receiver = std::move(dma);
+    if (dma_receiver) dma_receiver(dma_asserted());
+}
+
 void MMU::assert_dma(SlotType_t slot) {
+    const bool was_asserted = dma_asserted();
     dma_slots |= 1 << slot;
-    if (end_batch_handler) end_batch_handler();
+    if (!was_asserted && dma_receiver) dma_receiver(true);
+}
+
+void MMU::deassert_dma(SlotType_t slot) {
+    if (!dma_asserted(slot)) return;
+    dma_slots &= ~(1 << slot);
+    dma_owner &= ~(1 << slot);
+    if (!dma_asserted() && dma_receiver) dma_receiver(false);
 }
 
 uint8_t MMU::read_bus_cycle(accessor_t who, uint32_t address) {

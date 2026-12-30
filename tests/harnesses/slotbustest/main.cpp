@@ -262,7 +262,7 @@ static void check_batch(MMU_IIgs &mmu, NClockIIgs &clock) {
             CHECK(card.seen.size() == 1 + hold);
         }
     }
-    mmu.set_end_batch_handler(nullptr);
+    mmu.set_cpu_handlers(nullptr, nullptr);
 }
 
 // Card that copies 16 bytes with DMA, one byte per handler call.
@@ -303,7 +303,16 @@ static void check_dma(MMU &mmu, NClock &clock, processor_type type) {
     cpu_state cpu(type);
     cpu.cpun = createCPU(type, &clock);
     cpu.core = cpu.cpun.get();
+    // Connect with a request already pending. A second requester must
+    // keep /DMA asserted until the last slot releases the bus.
+    mmu.assert_dma(SLOT_5);
     cpu.set_mmu(&mmu);
+    CHECK(cpu.dma_asserted);
+    mmu.assert_dma(SLOT_2);
+    mmu.deassert_dma(SLOT_5);
+    CHECK(cpu.dma_asserted);
+    mmu.deassert_dma(SLOT_2);
+    CHECK(!cpu.dma_asserted);
     cpu.trace = false;
     CopyCard low(mmu, SLOT_2), high(mmu, SLOT_5);
     copy_cards = {&high, &low};
@@ -343,13 +352,16 @@ static void check_dma(MMU &mmu, NClock &clock, processor_type type) {
     prepare(0xd0);
     CHECK(cpu.cpun->execute_batch(&cpu, 128) == 1 && turns.empty() && cpu.pc == 0x0303);
     const uint64_t start = clock.get_cycles(), ticks = clock.get_c14m();
-    for (int i = 0; i < 16; ++i) CHECK(mmu.dma_asserted(SLOT_5) && cpu.cpun->execute_batch(&cpu, 128) == 1);
+    for (int i = 0; i < 16; ++i) {
+        CHECK(cpu.dma_asserted && mmu.dma_asserted(SLOT_5));
+        CHECK(cpu.cpun->execute_batch(&cpu, 128) == 1);
+    }
     CHECK(turns == high_turns && copied());
     CHECK(clock.get_cycles() == start + 32 && cpu.pc == 0x0303 && mmu.read(0x0600) == 0);
     // All 32 cycles of the card are 1 MHz bus cycles, at every IIgs speed.
     if (type == PROCESSOR_65816) CHECK(slot_bus_cycle_end(ticks) + 31 * 14 <= clock.get_c14m() + 14
                                        && clock.get_c14m() <= ticks + 33 * 14 + 2);
-    CHECK(!mmu.dma_asserted());
+    CHECK(!cpu.dma_asserted && !mmu.dma_asserted());
     run();
     CHECK(cpu.pc == 0x0308 && mmu.read(0x0600) == 1);
 
@@ -397,20 +409,37 @@ static void check_dma(MMU &mmu, NClock &clock, processor_type type) {
             mmu.deassert_dma(SLOT_5);
         });
         cpu.after_batch([&] {
-            CHECK(!mmu.dma_asserted());
+            CHECK(!cpu.dma_asserted && !mmu.dma_asserted());
             reset = true;
         });
-        CHECK(!reset && mmu.dma_asserted());
+        CHECK(!reset && cpu.dma_asserted && mmu.dma_asserted());
     };
-    run();
-    CHECK(reset && turns.size() == 8 && !mmu.dma_asserted());
-    mmu.set_end_batch_handler(nullptr);
+    // Stop at the reset boundary. The blank ROM vectors to randomized RAM.
+    CHECK(cpu.cpun->execute_batch(&cpu, 128) == 1 && cpu.dma_asserted);
+    for (int i = 0; i < 8; ++i) {
+        clock.process_due();
+        CHECK(cpu.dma_asserted && cpu.cpun->execute_batch(&cpu, 128) == 1);
+    }
+    CHECK(reset && turns.size() == 8 && !cpu.dma_asserted && !mmu.dma_asserted());
+    mmu.set_cpu_handlers(nullptr, nullptr);
 }
 
 int main() {
     {
         std::vector<uint8_t> rom(16 * 1024);
         MMU_IIe2 mmu(256, 128 * 1024, rom.data());
+        // Only changes to the combined line should reach the CPU.
+        std::vector<bool> levels;
+        mmu.set_cpu_handlers(nullptr, [&](bool level) { levels.push_back(level); });
+        mmu.assert_dma(SLOT_2);
+        mmu.assert_dma(SLOT_2);
+        mmu.assert_dma(SLOT_5);
+        mmu.deassert_dma(SLOT_2);
+        mmu.deassert_dma(SLOT_5);
+        mmu.deassert_dma(SLOT_5);
+        CHECK(levels == std::vector<bool>({false, true, false}));
+        mmu.set_cpu_handlers(nullptr, nullptr);
+
         add_switch(mmu);
         add_copy_registers(mmu);
         for (const auto mode : {CLOCK_1_024MHZ, CLOCK_2_8MHZ}) {
