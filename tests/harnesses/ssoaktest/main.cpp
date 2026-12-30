@@ -446,6 +446,12 @@ static void deadline_checks() {
     EQ(v.cint_r(),true); EQ(v.display_state().start,0);
     EQ(std::abs(v.next_event()-v.time()-v.time_until_pos(12))<1e-12,true);
     v.advance(v.next_event()); EQ(v.display_state().start,0x100);
+    // A write to a timing register just before the retrace must not delay the new
+    // start address.
+    beam(v,10); cr(v,0x0d,0x40);
+    edge = v.time() + v.time_until_pos(12);
+    v.advance(edge-1e-9); cr(v,0x17,0xc3);
+    v.advance(edge+1e-9); EQ(v.display_state().start,0x200);
     v.reset(); EQ(v.next_event()>v.time(),true);
     v.advance(v.next_event()); EQ(v.next_event()>v.time(),true);
     std::puts("PASS raster deadline retiming, retrace latch and reset");

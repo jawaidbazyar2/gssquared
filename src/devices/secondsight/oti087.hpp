@@ -430,6 +430,8 @@ private:
     // Calculate the raster and the times of its events from the registers (Oak
     // pp. 39-40; IBM VGA/XGA TRM, CRTC registers).
     void recompute_params();
+    // Set an event's next time, delay seconds from now.
+    void reschedule(double &event, double delay) const;
     // Set the time at which the chip takes a new start address (Oak pp. 39-40).
     void schedule_display_latch();
     void display_latch();

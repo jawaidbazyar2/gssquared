@@ -700,8 +700,8 @@ void OTI087::recompute_params() {
         blank_origin = now;
         next_frame = now + timing.line_period() * (vt - active_end_line());
     }
-    next_blank = now + time_until_pos(active_end_line());
-    next_line_zero = now + time_until_pos(0);
+    reschedule(next_blank, time_until_pos(active_end_line()));
+    reschedule(next_line_zero, time_until_pos(0));
     if (vpos() == 0)
         starts = {{0, crtc.start_addr}};
 
@@ -709,7 +709,7 @@ void OTI087::recompute_params() {
     double irq_delay = time_until_pos((crtc.vert_disp_end + 1) * vertical_divisor());
     if (get_interlace_mode())
         irq_delay = std::min(irq_delay, time_until_pos((crtc.vert_disp_end + 1) * vertical_divisor() + field_total()));
-    next_interrupt = now + irq_delay;
+    reschedule(next_interrupt, irq_delay);
     update_raster_deadline();
 }
 
@@ -734,6 +734,14 @@ double OTI087::time_until_pos(int y, int x) const {
     return at - now;
 }
 
+// time_until_pos() gives the next frame for a position less than half a pixel
+// ahead. An event less than one pixel ahead therefore keeps its time, or a
+// register write just before it would delay it by a frame.
+void OTI087::reschedule(double &event, double delay) const {
+    if (event <= now || event > now + pixel_time)
+        event = now + delay;
+}
+
 // A new start address applies when the vertical retrace starts, not at the
 // blanking or the interrupt (IBM VGA/XGA TRM p. 2-67). For the odd field this
 // model uses the start of that field's own retrace (Oak p. 40), which no
@@ -745,7 +753,7 @@ void OTI087::schedule_display_latch() {
     if (get_interlace_mode()) {
         delay = std::min(delay, time_until_pos(retrace + total, odd_field_sync_phase()));
     }
-    next_latch = now + delay;
+    reschedule(next_latch, delay);
 }
 
 void OTI087::display_latch() {
