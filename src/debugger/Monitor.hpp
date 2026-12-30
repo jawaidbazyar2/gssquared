@@ -2,12 +2,14 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include "debugger/BreakpointTable.hpp"
 #include "debugger/MemoryWatch.hpp"
+#include "debugger/DebugMemory.hpp"
 #include "debugger/disasm.hpp"
 #include "debugger/trace.hpp"
 #include "mmus/mmu.hpp"
@@ -54,6 +56,7 @@ enum mon_cmd_type_t {
     MON_CMD_X, // set/show assumed X width for list disasm (8 or 16)
     MON_CMD_VIDEO,
     MON_CMD_NOVIDEO,
+    MON_CMD_DUMP, // dump card memory (DebugMemory)
 };
 
 struct mon_node_entry_t {
@@ -71,7 +74,7 @@ public:
 
     void bind(MMU *mmu, MemoryWatch *watches, BreakpointTable *breakpoints, Disassembler *disasm,
               std::vector<std::string> *debug_displays, system_trace_buffer *trace_buffer,
-              DebugVideoViews *video_views = nullptr);
+              DebugVideoViews *video_views = nullptr, DebugMemory *device_memory = nullptr);
 
     /** Parse + run one line; returns output valid until the next execute(). */
     const std::vector<std::string> &execute(const std::string &line);
@@ -84,6 +87,8 @@ private:
     std::vector<std::string> *debug_displays_ = nullptr;
     system_trace_buffer *trace_ = nullptr;
     DebugVideoViews *video_views_ = nullptr;
+    DebugMemory *device_memory_ = nullptr;
+    std::map<std::string, uint16_t> list_address_; // where list continues, per card memory
     bool m_8bit_ = true; // assumed M for list disasm (default 8-bit)
     bool x_8bit_ = true; // assumed X for list disasm (default 8-bit)
 
@@ -128,12 +133,17 @@ private:
     void dump_range();
 
     void cmd_watch();
+    // Parse the arguments of dump and watch: "space" and addr or addr.addr.
+    // Returns false after adding an error message to the output.
+    bool device_range(std::string &space, uint32_t &start, uint32_t &end);
+    void cmd_dump();
     void cmd_nowatch();
     void cmd_bp();
     void cmd_bpr();
     void cmd_bpd_bpi(uint8_t kind);
     void cmd_nobp();
     void cmd_list();
+    void list_device();
     void cmd_mx(bool is_m);
     void cmd_help();
     void cmd_set();

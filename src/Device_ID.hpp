@@ -36,5 +36,6 @@ typedef enum device_id {
     DEVICE_ID_VOC = 29,
     DEVICE_ID_RAMWORKS = 30,
     DEVICE_ID_PHASOR = 31,
+    DEVICE_ID_SOFTCARD = 32,
     NUM_DEVICE_IDS
 } device_id;

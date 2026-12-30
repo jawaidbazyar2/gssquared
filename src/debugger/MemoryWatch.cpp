@@ -1,6 +1,6 @@
 #include "debugger/MemoryWatch.hpp"
 
-uint32_t MemoryWatch::add(uint32_t start, uint32_t end) {
+uint32_t MemoryWatch::add(uint32_t start, uint32_t end, const std::string &space) {
     watch_entry_t entry{};
     entry.id = next_id_++;
     if (next_id_ == 0) {
@@ -8,6 +8,7 @@ uint32_t MemoryWatch::add(uint32_t start, uint32_t end) {
     }
     entry.start = start;
     entry.end = end;
+    entry.space = space;
     watches.push_back(entry);
     return entry.id;
 }

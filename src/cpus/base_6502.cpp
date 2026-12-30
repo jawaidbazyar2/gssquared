@@ -432,6 +432,10 @@ public:
     // Clock mode can change between batches. Specialize the entire opcode
     // loop so even inlined cache hits need no per-access mode check.
     int execute_batch_core(cpu_state *cpu, int max_insns, BatchExit *reason) override {
+        if (cpu->mmu->dma_asserted()) {
+            cpu->dma_turn();
+            return 1;
+        }
         if (clock->uses_phase0())
             return Batch<true>{}.run(cpu, clock, max_insns, reason);
         return Batch<false>{}.run(cpu, clock, max_insns, reason);
@@ -2412,6 +2416,7 @@ GS2_FORCE_INLINE void invalid_nop(Regs &r, const BusCtx *bus, int bytes, int cyc
 public:
 int run(cpu_state *ext_cpu, NClock *clock, int max_insns, BatchExit *exit_reason) {
     BatchExit reason = BatchExit::Limit;
+    ext_cpu->batch_exit = &reason;
     Regs r(ext_cpu, clock);
     const BusCtx bus_ctx(ext_cpu, clock, &reason);
     const BusCtx *bus = &bus_ctx;
@@ -5093,9 +5098,11 @@ int run(cpu_state *ext_cpu, NClock *clock, int max_insns, BatchExit *exit_reason
 
     bus->clk->commit_fast_cycles(r.fast_cycles_rem);
     r.store_back(ext_cpu);
+    ext_cpu->batch_exit = nullptr;
     if (exit_reason) {
         *exit_reason = reason;
     }
+    if (!ext_cpu->batch_end_actions.empty()) ext_cpu->run_batch_end_actions();
     return max_insns - rem;
 }
 
