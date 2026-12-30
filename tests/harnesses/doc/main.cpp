@@ -8,8 +8,7 @@
 
 DebugFormatter * debug_ensoniq2(ensoniq_state_t *st) {
     DebugFormatter *df = new DebugFormatter();
-    df->addLine("Control: %02X Address: %04X", st->soundctl, (st->soundadrh << 8) | st->soundadrl);
-    //df->addLine("  Sound Data: %02X", st->sounddata);
+    df->addLine("Control: %02X Address: %04X", st->bus.control, st->bus.address);
     ES5503 *chip = st->chip;
     df->addLine("E0: %02X   E1: %02X   E2: %02X", chip->get_rege0(), chip->get_rege1(), 0  /* , chip->get_adc_callback() */ );
 
@@ -54,7 +53,8 @@ int main(int argc, char **argv) {
     // Create and initialize ES5503 chip
     ES5503 *chip = new ES5503();
     st->chip = chip;
-    st->chip->init(7159090, 48000, 1);  // Apple IIgs clock rate, 48kHz stereo
+    chip->init(7159090, 1);
+    chip->write(0xE1, 31 << 1); // Select 32 oscillators before calculating the stream rate.
     st->chip->set_wave_memory(st->doc_ram);
     
     // TODO: Set up IRQ callback
@@ -91,16 +91,11 @@ int main(int argc, char **argv) {
     }
     st->stream = stream;
     
-    // Set the stream pointer in the chip so it can update the rate when oscillators change
-    st->chip->set_sdl_stream(stream);
-
     for (int i = 0; i < 256; i++) {
         uint8_t ssamp = 128.0f + (127.0f * sin((float)i/(float)(128/M_PI)));
         st->doc_ram[i] = ssamp;
     }
 
-    // set num oscs to 31
-    chip->write(0xE1, 0x1F<<1);
     // set freq to 3E8
     chip->write(0x00, 0xE8);
     chip->write(0x20, 0x03);

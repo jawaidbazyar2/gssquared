@@ -41,6 +41,7 @@ struct SystemConfig_t {
     device_id slot_devices[NUM_SLOTS];  // slots 0–7, derived from [[cards]]
     clock_mode_t clock_mode;           // optional host speed; INVALID if omitted
     int display_monitor;               // optional monitor; DISPLAY_MONITOR_UNSET if omitted
+    std::map<std::string, std::string> card_properties[NUM_SLOTS];  // extra keys on each [[cards]] entry
 };
 
 typedef struct {
@@ -202,12 +203,14 @@ The TOML key **`device`** is reserved for `[[connections]]` — the virtual peri
 | `"parallel"` | `DEVICE_ID_PARALLEL` | Apple II Parallel Interface | |
 | `"videx"` | `DEVICE_ID_VIDEX` | Videx VideoTerm | Slot 3 only; II / II+ only |
 | `"mockingboard"` | `DEVICE_ID_MOCKINGBOARD` | Mockingboard | Multiple instances allowed |
+| `"phasor"` | `DEVICE_ID_PHASOR` | [Phasor](Cards_Phasor.md) | Multiple instances allowed |
 | `"mouse"` | `DEVICE_ID_MOUSE` | Apple Mouse III (PIA+6805 / Apple ROM). Alias: `"applemouseiii"`. | |
 | `"vidhd"` | `DEVICE_ID_VIDHD` | VIDHD | 65816 //e only |
 | `"bazfast3"` | `DEVICE_ID_PD_BLOCK3` | BazFast 3 (DMA Storage) | Multiple instances allowed |
 | `"second_sight"` | `DEVICE_ID_SECOND_SIGHT` | Second Sight | IIgs only, slot 3 only |
 | `"second_sight_z180"` | `DEVICE_ID_SECOND_SIGHT_Z180` | Second Sight (with Z180) | IIgs, IIe Enhanced or IIe Enh+65816; slots 1–6; one Second Sight device per machine |
 | `"voc"` | `DEVICE_ID_VOC` | Video Overlay Card | IIgs only, slot 3 only; see [Cards_VOC.md](Cards_VOC.md) |
+| `"softcard"` | `DEVICE_ID_SOFTCARD` | Z-80 SoftCard | Slots 1–7; see [Cards_SoftCard.md](Cards_SoftCard.md) |
 | `"uthernet2"` | `DEVICE_ID_UTHERNET2` | Uthernet II | IIe + IIgs; slots 1–7; multiple instances allowed; see `Docs/Networking.md` |
 
 Aliases (optional, loader MAY accept):
@@ -216,6 +219,47 @@ Aliases (optional, loader MAY accept):
 |-------|-----------|
 | `"pdblock3"`, `"smartport"` | `"bazfast3"` |
 | `"pdblock2"` | `"prodos_block2"` |
+
+### Phasor mixer
+
+Each `[[cards]]` entry with `card = "phasor"` can set its own mix. All fields
+are optional. The example shows the neutral defaults.
+
+```toml
+[[cards]]
+slot = 4
+card = "phasor"
+ssi_volume_db = 0
+ssi_pan = [0, 15]
+ay_pan = [15, 15, 15, 0, 0, 0, 15, 15, 15, 0, 0, 0]
+bass = 0
+mid = 0
+treble = 0
+volume = 0
+warmth = 0
+soft_limiter = false
+```
+
+`ssi_volume_db` applies to both speech sockets and accepts integers from
+−5 to +5 dB. `ssi_pan` lists SSI0 (secondary socket) and SSI1 (primary socket).
+`ay_pan` lists channels A, B and C of AY0, then AY1, AY2 and AY3. Each pan
+is an integer from 0 (left) through 8 (full level on both sides) to 15 (right).
+`bass`, `mid`, `treble` and `volume` accept integer control steps from −8
+to +8. `warmth` accepts 0 through 8 and boosts the low midrange while
+reducing treble. `soft_limiter = true` compresses peaks above 0.625
+full scale. These controls affect the combined AY and speech output.
+At the defaults the mix bypasses the EQ and limiter. The AY path retains
+an 8 Hz DC blocker. The card sends floating-point samples to SDL.
+
+To try the Appletini pan pattern, warmth and limiting, set these fields
+in the Phasor card entry. The AY voices retain GSSquared's gain, so this
+can be louder than the earlier mix.
+
+```toml
+ay_pan = [11, 5, 11, 5, 11, 5, 11, 5, 11, 5, 11, 5]
+warmth = 8
+soft_limiter = true
+```
 
 ### Motherboard devices (not in `[[cards]]`)
 
@@ -276,9 +320,19 @@ The loader builds `slot_devices[NUM_SLOTS]` from `[[cards]]`: unlisted slots are
 
 Each card type defines which additional keys are valid on its `[[cards]]` entry. Unknown keys for a card type SHOULD produce a warning; loaders MAY reject them.
 
+`DeviceInfos[]` lists the keys and values of a card type (`properties`), and `SystemConfig_t::card_properties` keeps the ones in the file. A value that is not in the list is an error. While the machine runs, the card can save a property. In the config editor, properties stay until you choose a card for the slot again.
+
 Storage card types (`disk_ii`, `prodos_block`, `prodos_block2`, `bazfast3`) have **no** card-level storage properties. Mount disks via `[[storage]]` after the card is installed.
 
 Serial-capable slot cards (e.g. Super Serial Card) have **no** connection properties on the card entry. Attach virtual devices via `[[connections]]`.
+
+### `softcard`
+
+[Z-80 SoftCard](Cards_SoftCard.md). While the machine runs, the Settings menu sets this.
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `speed` | string | `"2mhz"` | Clock of the Z80: `"2mhz"`, `"4mhz"` or `"7mhz"` |
 
 ### `parallel`
 

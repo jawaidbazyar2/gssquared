@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "util/AudioSystem.hpp"
-#include "ensoniq.hpp"
+#include "doc_bus.hpp"
 #include "util/InterruptController.hpp"
 
 class NClockII;
@@ -14,10 +14,7 @@ class NClockII;
 struct ensoniq_state_t {
     ES5503 *chip = nullptr;
     uint8_t *doc_ram = nullptr;  // 64KB DOC RAM
-    uint8_t soundctl = 0;
-    uint8_t sounddata = 0;
-    uint8_t soundadrl = 0;  // DOC register address (only low byte used)
-    uint8_t soundadrh = 0;  // High byte (stored but not used for DOC addressing)
+    DocBus bus;
     int16_t *audio_buffer = nullptr;
     // Interleaved DOC frames (L,R,...) accumulate here; flushed to SDL once per
     // video frame after resampling to the device rate (avoids SDL chunk-
@@ -40,24 +37,14 @@ struct ensoniq_state_t {
     computer_t *computer = nullptr;  // For IRQ handling
     InterruptController *irq_control = nullptr;
     NClockII *clock = nullptr;
-    uint64_t doc_read_complete_time = 0;
-    // Address latched when a deferred DOC/RAM read is started. Completion must
-    // use this, not the live pointer — callers (e.g. NinjaTrackerPlus) change
-    // $C03E between the pipeline priming read and the data read.
-    uint16_t doc_read_latched_addr = 0;
-
-    // Set once $E0 has been fetched in the current DOC transaction. Reading $E0
-    // acks the lowest pending oscillator IRQ, so the ROM handler's two-read idiom
-    // would otherwise consume (and discard) a second oscillator's interrupt.
-    bool e0_fetched_this_txn = false;
-
-    // Fast-forward / catch-up state. Samples and oscillator IRQs are advanced to
-    // the current 14M-clock time on every register/RAM access and on the periodic
-    // cycle handler, rather than only once per video frame.
-    uint64_t last_catchup_c14m = 0;  // 14M timestamp of the last generated sample boundary
-    uint64_t c14m_accum = 0;         // fractional-c14m remainder carried between catch-ups
+    uint64_t next_slot_c14m = 0;
+    uint64_t irq_due_c14m = 0;
+    bool cycle_handler_active = false;
+    bool irq_level = false;
+    bool rom03 = false;
 };
 
+void sync_ensoniq(ensoniq_state_t *st);
 void init_ensoniq_slot(computer_t *computer, SlotType_t slot);
 
 /** Pack Ensoniq STATE_GET v1 blob (784 bytes). Returns false on error. */

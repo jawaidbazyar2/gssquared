@@ -123,6 +123,9 @@ public:
     const std::vector<disk_mount_t>& mounts() const { return mounts_; }
     void set_mounts(std::vector<disk_mount_t> mounts) { mounts_ = std::move(mounts); }
     const std::vector<connection_config_t>& connections() const { return connections_; }
+    void set_card_property(int slot, const std::string& key, const std::string& value) {
+        config_data_.card_properties[slot][key] = value;
+    }
     const std::vector<card_extra_t>& card_extras() const { return card_extras_; }
     const std::vector<std::string>& warnings() const { return warnings_; }
     const std::vector<std::pair<std::string, std::string>>& extensions() const { return extensions_; }

@@ -17,6 +17,10 @@
 
 #include "device_info.hpp"
 
+static const CardProperty_t SoftCardProperties[] = {
+    {"speed", {"2mhz", "4mhz", "7mhz"}},
+};
+
 // Options for Second Sight card. eeprom has no list: it is the content of the
 // card's configuration memory.
 static const CardProperty_t SecondSightProperties[] = {
@@ -51,7 +55,7 @@ static const DeviceInfo_t DeviceInfos[NUM_DEVICE_IDS - 1] = {
     {DEVICE_ID_PARALLEL, "Apple II Parallel Interface", true, 0b11111110, PLATFLAG_ALL},
     {DEVICE_ID_VIDEX, "Videx VideoTerm", false, 0b00001000,
         PLATFLAG_APPLE_II | PLATFLAG_APPLE_II_PLUS},
-    {DEVICE_ID_MOCKINGBOARD, "Mockingboard", true, 0b11111110, PLATFLAG_ALL},
+    {DEVICE_ID_MOCKINGBOARD, "Mockingboard C", true, 0b11111110, PLATFLAG_ALL},
     {DEVICE_ID_MOUSE, "Apple Mouse II", false, 0b11111110,
         PLATFLAG_APPLE_II | PLATFLAG_APPLE_II_PLUS | PLATFLAG_APPLE_IIE
             | PLATFLAG_APPLE_IIE_ENHANCED | PLATFLAG_APPLE_IIE_65816},
@@ -72,6 +76,8 @@ static const DeviceInfo_t DeviceInfos[NUM_DEVICE_IDS - 1] = {
     {DEVICE_ID_VOC, "Video Overlay Card", false, 0b00001000, PLATFLAG_ANY_IIGS},
     {DEVICE_ID_RAMWORKS, "RamWorks", false, 0b00000001,
         PLATFLAG_APPLE_IIE | PLATFLAG_APPLE_IIE_ENHANCED | PLATFLAG_APPLE_IIE_65816},
+    {DEVICE_ID_PHASOR, "Phasor", true, 0b11111110, PLATFLAG_ALL},
+    {DEVICE_ID_SOFTCARD, "Z-80 SoftCard", false, 0b11111110, PLATFLAG_ALL, DEVICE_ID_NONE, SoftCardProperties},
     // Second Sight works in slots 1 to 6 (manual p. 30): it reads M2B0 on pin
     // 35, where slot 7 has the color reference. Not offered for an unenhanced
     // IIe, because the 6502 of that machine doesn't stop in a write cycle while
@@ -86,4 +92,28 @@ const DeviceInfo_t *get_device_info(device_id id) {
         return nullptr;
     }
     return &DeviceInfos[id - 1];
+}
+
+int CardProperty_t::index_of(const std::string& value) const {
+    int index = 0;
+    for (const char *choice : values) {
+        if (choice != nullptr && value == choice) {
+            return index;
+        }
+        ++index;
+    }
+    return -1;
+}
+
+const CardProperty_t *get_card_property(device_id id, const std::string& key) {
+    const DeviceInfo_t *info = get_device_info(id);
+    if (info == nullptr || info->properties == nullptr) {
+        return nullptr;
+    }
+    for (const CardProperty_t *property = info->properties; property->key != nullptr; ++property) {
+        if (key == property->key) {
+            return property;
+        }
+    }
+    return nullptr;
 }

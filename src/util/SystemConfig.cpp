@@ -208,6 +208,7 @@ std::optional<device_id> parse_card_type(const std::string& value, std::string& 
         {"parallel", DEVICE_ID_PARALLEL},
         {"videx", DEVICE_ID_VIDEX},
         {"mockingboard", DEVICE_ID_MOCKINGBOARD},
+        {"phasor", DEVICE_ID_PHASOR},
         {"mouse", DEVICE_ID_MOUSE},
         {"vidhd", DEVICE_ID_VIDHD},
         {"bazfast3", DEVICE_ID_PD_BLOCK3},
@@ -217,6 +218,7 @@ std::optional<device_id> parse_card_type(const std::string& value, std::string& 
         {"super_serial", DEVICE_ID_SUPER_SERIAL},
         {"voc", DEVICE_ID_VOC},
         {"ramworks", DEVICE_ID_RAMWORKS},
+        {"softcard", DEVICE_ID_SOFTCARD},
     };
     const std::string canonical = canonical_card_name(value);
     const auto it = map.find(canonical);
@@ -238,10 +240,61 @@ bool slot_allows_device(int slot, const DeviceInfo_t* device) {
     return (device->slots_allowed & (1u << slot)) != 0;
 }
 
+struct PhasorLevel {
+    const char* key;
+    int PhasorConfig::*member;
+    int minimum, maximum;
+};
+
+constexpr PhasorLevel phasor_levels[] = {
+    {"ssi_volume_db", &PhasorConfig::ssi_volume_db, -5, 5},
+    {"bass", &PhasorConfig::bass, -8, 8},
+    {"mid", &PhasorConfig::mid, -8, 8},
+    {"treble", &PhasorConfig::treble, -8, 8},
+    {"volume", &PhasorConfig::volume, -8, 8},
+    {"warmth", &PhasorConfig::warmth, 0, 8},
+};
+
+template<size_t N>
+bool read_phasor_pan(const toml::node& value, const std::string& key,
+                     std::array<uint8_t, N>& pan, std::string& error) {
+    const auto* array = value.as_array();
+    if (!array || array->size() != N) {
+        error = "Phasor " + key + " requires " + std::to_string(N) + " pan values";
+        return false;
+    }
+    for (size_t i = 0; i < N; ++i) {
+        const auto* position = (*array)[i].as_integer();
+        if (!position || position->get() < 0 || position->get() > 15) {
+            error = "Phasor " + key + " pan values must be integers from 0 to 15";
+            return false;
+        }
+        pan[i] = static_cast<uint8_t>(position->get());
+    }
+    return true;
+}
+
+template<size_t N>
+void write_phasor_pan(std::ostream& out, const char* key, const std::array<uint8_t, N>& pan) {
+    out << key << " = [";
+    for (size_t i = 0; i < N; ++i) {
+        if (i) out << ", ";
+        out << static_cast<unsigned>(pan[i]);
+    }
+    out << "]\n";
+}
+
+// Same ID for all models of a card (DeviceInfo_t::model_of).
+device_id card_of(device_id id) {
+    const DeviceInfo_t* device = get_device_info(id);
+    return device != nullptr && device->model_of != DEVICE_ID_NONE ? device->model_of : id;
+}
+
 bool validate_cards(const SystemConfig_t& config, PlatformId_t platform,
                     const std::vector<card_extra_t>* card_extras,
                     std::vector<std::string>* warnings, std::string& error_out) {
-    std::unordered_map<device_id, int> instance_counts;
+    // First installed model of each card, keyed by card_of().
+    std::unordered_map<device_id, device_id> cards_used;
     const PlatformFlags_t flag = platform_flag(platform);
 
     for (int slot = 0; slot < NUM_SLOTS; ++slot) {
@@ -274,10 +327,12 @@ bool validate_cards(const SystemConfig_t& config, PlatformId_t platform,
             return false;
         }
 
-        instance_counts[id]++;
-        if (!device->multipleInstances && instance_counts[id] > 1) {
-            error_out = "Multiple instances of card " + std::string(card_type_name(id))
-                        + " are not allowed";
+        const auto [used, first] = cards_used.emplace(card_of(id), id);
+        if (!device->multipleInstances && !first) {
+            error_out = used->second == id
+                ? "Multiple instances of card " + std::string(card_type_name(id)) + " are not allowed"
+                : "Cards " + std::string(card_type_name(used->second)) + " and "
+                    + card_type_name(id) + " are models of one card; choose one";
             return false;
         }
     }
@@ -554,6 +609,7 @@ const char* card_type_name(device_id id) {
         case DEVICE_ID_PARALLEL: return "parallel";
         case DEVICE_ID_VIDEX: return "videx";
         case DEVICE_ID_MOCKINGBOARD: return "mockingboard";
+        case DEVICE_ID_PHASOR: return "phasor";
         case DEVICE_ID_MOUSE: return "mouse";
         case DEVICE_ID_VIDHD: return "vidhd";
         case DEVICE_ID_PD_BLOCK3: return "bazfast3";
@@ -563,6 +619,7 @@ const char* card_type_name(device_id id) {
         case DEVICE_ID_SUPER_SERIAL: return "super_serial";
         case DEVICE_ID_VOC: return "voc";
         case DEVICE_ID_RAMWORKS: return "ramworks";
+        case DEVICE_ID_SOFTCARD: return "softcard";
         default: return "none";
     }
 }
@@ -578,7 +635,8 @@ static const char* card_display_name(device_id id) {
         case DEVICE_ID_PD_BLOCK2: return "ProDOS Block 2";
         case DEVICE_ID_PARALLEL: return "Parallel Interface";
         case DEVICE_ID_VIDEX: return "Videx VideoTerm";
-        case DEVICE_ID_MOCKINGBOARD: return "Mockingboard";
+        case DEVICE_ID_MOCKINGBOARD: return "Mockingboard C";
+        case DEVICE_ID_PHASOR: return "Phasor";
         case DEVICE_ID_MOUSE: return "Apple Mouse II";
         case DEVICE_ID_VIDHD: return "VIDHD";
         case DEVICE_ID_PD_BLOCK3: return "BazFast 3";
@@ -588,6 +646,7 @@ static const char* card_display_name(device_id id) {
         case DEVICE_ID_SUPER_SERIAL: return "Super Serial Card";
         case DEVICE_ID_VOC: return "Video Overlay Card";
         case DEVICE_ID_RAMWORKS: return "RamWorks";
+        case DEVICE_ID_SOFTCARD: return "Z-80 SoftCard";
         default: return "None";
     }
 }
@@ -615,7 +674,7 @@ std::vector<slot_card_choice_t> cards_allowed_for_slot(
         if (occupied_slots != nullptr && !device->multipleInstances) {
             bool used_elsewhere = false;
             for (int s = 0; s < NUM_SLOTS; ++s) {
-                if (s != slot && occupied_slots[s] == id) {
+                if (s != slot && card_of(occupied_slots[s]) == card_of(id)) {
                     used_elsewhere = true;
                     break;
                 }
@@ -749,6 +808,20 @@ bool SystemConfig::save(const std::string& path, std::string& error_out) {
         out << "\n[[cards]]\n";
         out << "slot = " << slot << "\n";
         out << "card = \"" << card_type_name(id) << "\"\n";
+        if (id == DEVICE_ID_PHASOR) {
+            const PhasorConfig& mixer = config_data_.phasor[slot];
+            constexpr PhasorConfig defaults{};
+            for (const auto& level : phasor_levels) {
+                if (mixer.*level.member != defaults.*level.member)
+                    out << level.key << " = " << mixer.*level.member << "\n";
+            }
+            if (mixer.soft_limiter) out << "soft_limiter = true\n";
+            if (mixer.ssi_pan != defaults.ssi_pan) write_phasor_pan(out, "ssi_pan", mixer.ssi_pan);
+            if (mixer.ay_pan != defaults.ay_pan) write_phasor_pan(out, "ay_pan", mixer.ay_pan);
+        }
+        for (const auto& [key, value] : config_data_.card_properties[slot]) {
+            out << key << " = \"" << toml_escape(value) << "\"\n";
+        }
     }
 
     const std::string base_dir = Paths::get_directory(path);
@@ -1049,6 +1122,37 @@ bool SystemConfig::load_gs2(const std::string& path, std::string& error_out) {
                 if (common_keys.count(key_str)) {
                     continue;
                 }
+                if (*card_id == DEVICE_ID_PHASOR) {
+                    PhasorConfig& mixer = config_data_.phasor[slot];
+                    if (key_str == "ssi_pan") {
+                        if (!read_phasor_pan(value, key_str, mixer.ssi_pan, error_out)) return false;
+                        continue;
+                    }
+                    if (key_str == "ay_pan") {
+                        if (!read_phasor_pan(value, key_str, mixer.ay_pan, error_out)) return false;
+                        continue;
+                    }
+                    if (key_str == "soft_limiter") {
+                        if (!value.is_boolean()) {
+                            error_out = "Phasor soft_limiter must be a boolean";
+                            return false;
+                        }
+                        mixer.soft_limiter = value.as_boolean()->get();
+                        continue;
+                    }
+                    const auto level = std::find_if(std::begin(phasor_levels), std::end(phasor_levels),
+                        [&](const PhasorLevel& candidate) { return key_str == candidate.key; });
+                    if (level != std::end(phasor_levels)) {
+                        const auto* number = value.as_integer();
+                        if (!number || number->get() < level->minimum || number->get() > level->maximum) {
+                            error_out = "Phasor " + key_str + " must be an integer from "
+                                + std::to_string(level->minimum) + " to " + std::to_string(level->maximum);
+                            return false;
+                        }
+                        mixer.*level->member = static_cast<int>(number->get());
+                        continue;
+                    }
+                }
                 if (*card_id == DEVICE_ID_PARALLEL && key_str == "output") {
                     if (!value.is_string()) {
                         error_out = "parallel output must be a string";
@@ -1058,6 +1162,15 @@ bool SystemConfig::load_gs2(const std::string& path, std::string& error_out) {
                     extra.slot = slot;
                     extra.parallel_output = std::string(*value.value<std::string>());
                     card_extras_.push_back(extra);
+                    continue;
+                }
+                if (const CardProperty_t* property = get_card_property(*card_id, key_str)) {
+                    const auto text = value.value<std::string>();
+                    if (!text || (property->values[0] != nullptr && property->index_of(*text) < 0)) {
+                        error_out = "Invalid " + key_str + " on card " + card_type_name(*card_id);
+                        return false;
+                    }
+                    set_card_property(slot, key_str, *text);
                     continue;
                 }
                 warnings_.push_back("Unknown key on [[cards]] entry: " + key_str);
@@ -1197,6 +1310,9 @@ void SystemConfig::dump(std::ostream& out) const {
         const device_id id = config_data_.slot_devices[slot];
         out << "    slot " << slot << ": " << card_type_name(id)
             << " (" << static_cast<int>(id) << ")\n";
+        for (const auto& [key, value] : config_data_.card_properties[slot]) {
+            out << "      " << key << ": " << value << "\n";
+        }
     }
 
     out << "  storage (" << mounts_.size() << "):\n";
