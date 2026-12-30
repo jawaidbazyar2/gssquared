@@ -43,3 +43,37 @@ The private disk's MBA is 17,493 bytes, SHA-256
 The sibling source identifies itself as v1.58A and its local build is 17,541
 bytes. The runner uses the v1.58 disk's own messages without assuming binary
 offsets from that later listing.
+
+## Ian Brumby's DOCGRADE
+
+Run `python3 tests/compatibility/run.py docgrade` with the clean v1.1 disk at
+`../AppleIIDisks/DOCGRADE.po`. To use a downloaded image without moving it,
+place a copy under its SHA-256 name in a private media directory.
+
+```sh
+mkdir -p build/docgrade/media
+disk="$HOME/Downloads/DOCGRADE.po"
+cp "$disk" "build/docgrade/media/$(shasum -a 256 "$disk" | cut -d' ' -f1)"
+python3 tests/compatibility/run.py docgrade --media-dir build/docgrade/media --results build/docgrade/compat
+```
+
+Each boot uses a disposable writable copy in slot 7. The collector stops at
+the guest's post-save loop, checks its seven group totals against the text
+verdict and records its results. ROM 01 (`--platform 5`) expects 59 passes.
+ROM 03 (`--platform 6`) is informational because some ROM 01 predicates also
+fail on real ROM 03 hardware. Both archive the original text and binary
+readings in the `docgrade` event.
+
+To inspect a saved failure offline, extract the original program once with
+CiderPress II. The decoder reads the grading tables from that program and
+prints the failing IDs, bytes and statistics. It accepts run JSON files or
+individual `RESULTSn.BIN` files and leaves all inputs untouched.
+
+```sh
+(cd build/docgrade && "$HOME/src/cp2_1.0.5_osx-x64_sc/cp2" extract "$HOME/Downloads/DOCGRADE.po" DOCGRADE.SYSTEM)
+python3 tests/compatibility/devices/docgrade_results.py build/docgrade/DOCGRADE.SYSTEM \
+    build/docgrade/compat/runs/*.json --details
+```
+
+See the [disassembly and baseline](../../../Docs/DOCGRADE.md) for the
+meaning of each offset and the guest's acceptance criteria.

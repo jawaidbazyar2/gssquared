@@ -205,6 +205,7 @@ std::optional<device_id> parse_card_type(const std::string& value, std::string& 
         {"parallel", DEVICE_ID_PARALLEL},
         {"videx", DEVICE_ID_VIDEX},
         {"mockingboard", DEVICE_ID_MOCKINGBOARD},
+        {"phasor", DEVICE_ID_PHASOR},
         {"mouse", DEVICE_ID_MOUSE},
         {"vidhd", DEVICE_ID_VIDHD},
         {"bazfast3", DEVICE_ID_PD_BLOCK3},
@@ -213,6 +214,7 @@ std::optional<device_id> parse_card_type(const std::string& value, std::string& 
         {"super_serial", DEVICE_ID_SUPER_SERIAL},
         {"voc", DEVICE_ID_VOC},
         {"ramworks", DEVICE_ID_RAMWORKS},
+        {"softcard", DEVICE_ID_SOFTCARD},
     };
     const std::string canonical = canonical_card_name(value);
     const auto it = map.find(canonical);

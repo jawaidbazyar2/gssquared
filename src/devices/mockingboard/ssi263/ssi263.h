@@ -128,6 +128,9 @@ SSI263_API int ssi263_get_snap_pitch(const ssi263 *c);
    chip.py port. */
 SSI263_API void ssi263_set_xck(ssi263 *c, real xck);
 
+/* Change only host output filtering, preserving phoneme and request state. */
+SSI263_API void ssi263_set_output_rate(ssi263 *c, real rate);
+
 /* Exactly n host-rate samples into out (room for n + 1).  Returns the count. */
 SSI263_API long ssi263_run(ssi263 *c, long n, real *out);
 /* Up to n host samples, stopping when A/R is asserted.  out needs room for n + 1. */

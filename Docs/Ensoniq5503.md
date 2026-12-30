@@ -1,5 +1,7 @@
 # Ensoniq DOC 5503
 
+See [DOCGRADE measurements and disassembly](DOCGRADE.md) for the current implementation and test results. The notes below describe the original design.
+
 This is the "S" in the Apple IIgs
 
 Brief summary:

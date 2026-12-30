@@ -140,7 +140,7 @@ Rules that bite people:
 
 - **One card per slot.** Do not list the same slot twice.
 - **Some cards only fit certain slots or machines.** Example: Videx 80-column card is slot 3 only, and only on Apple II / II+. Second Sight and the Video Overlay Card are IIgs-only and slot 3 only. [RamWorks](Cards_RamWorks.md) is //e-family **slot 0** only (the Aux slot).
-- **Most cards allow only one instance.** Mockingboard and Disk II are exceptions — you can have two Mockingboards in different slots.
+- **Most cards allow only one instance.** Phasor, Mockingboard, and Disk II are exceptions — you can have two Phasors or two Mockingboards in different slots.
 
 ### Card types
 
@@ -152,10 +152,12 @@ Rules that bite people:
 | `"thunder_clock"` | [Thunderclock Plus](Cards_Clock.md) |
 | `"parallel"` | [Parallel Interface](Cards_Parallel.md) |
 | `"mockingboard"` | [Mockingboard](Cards_Mockingboard.md) |
+| `"phasor"` | [Phasor](Cards_Phasor.md) with four AY sound generators and two SSI-263 speech chips |
 | `"mouse"` | [Apple Mouse III](Cards_AppleMouse.md); `"applemouseiii"` is an alias |
 | `"videx"` | [Videx VideoTerm](Cards_Videx.md) 80-column (II / II+ only, slot 3) |
 | `"mem_expansion"` | Slinky-style RAM expansion (up to 1 MB) |
 | `"ramworks"` | [RamWorks](Cards_RamWorks.md) 8MB auxiliary RAM (IIe family only, slot 0 / Aux) |
+| `"softcard"` | [Z-80 SoftCard](Cards_SoftCard.md) for CP/M (slots 1–7); optional `speed`: `"2mhz"`, `"4mhz"` or `"7mhz"` |
 | `"prodos_block"` | Deprecated - do not use; prefer `"bazfast3"` |
 | `"prodos_block2"` | Deprecated - do not use; prefer `"bazfast3"` |
 | `"bazfast3"` | SmartPort / hard-disk controller (also accepts `"smartport"` or `"pdblock3"`) |

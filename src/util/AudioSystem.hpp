@@ -28,7 +28,7 @@ private:
     SDL_AudioDeviceID device_id;
     uint16_t volume_setting = 6;
     float gain = 1.0f;
-    bool decorrelation_enabled = true;
+    bool decorrelation_enabled = false;
     ay::Waveform ay_waveform = ay::Waveform::Square;
     void printSpec(SDL_AudioSpec spec);
 

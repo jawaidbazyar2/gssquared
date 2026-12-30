@@ -770,6 +770,12 @@ void init_mb_device_display_common(computer_t *computer, SlotType_t slot, bool c
     ds->vsgr = new VideoScanGenerator_RGB(charrom, true, ds->frame_vsg.get());
     ds->vsgc = new VideoScanGenerator_Comp(charrom, false, ds->frame_vsg.get());
     ds->vsgc->set_render(&ds->mon_ntsc);
+    // Normally the scan buffer is emptied once per frame, but a frame can't end
+    // while a slot card holds an access. Empty it here before a long hold fills
+    // it.
+    computer->cpu->mmu->set_held_cycle_handler([ds] {
+        if (ds->video_scanner->get_frame_scan()->nearly_full()) drain_apple_video(ds);
+    });
 
     if (computer->platform->id == PLATFORM_APPLE_IIE_65816
         || platform_is_iigs(computer->platform->id)) {
