@@ -101,6 +101,113 @@ void deferred_clock() {
     check(n.chip.can_defer(), "reset returns to deferred operation");
 }
 
+void halted_frames() {
+    for (int count = 1; count <= 32; ++count) {
+        Machine m;
+        auto &d = m.chip;
+        d.write(0xe1, (count - 1) << 1);
+        int16_t initial[6];
+        d.generate_samples(initial, 3, 1);
+        for (int i = 0; i < count; ++i) {
+            d.write(0x80 + i, i);
+            d.write(0xa0 + i, 1 + 2 * (i % 3)); // free, one-shot, sync/AM
+            d.get_oscillator(i)->accumulator = 512;
+            d.get_oscillator(i)->sync_pending = i % 5 == 0;
+            m.ram[i * 256] = i % 2 ? 0 : 0x92;
+            m.ram[i * 256 + 1] = 0x91;
+        }
+        auto reference = d;
+        std::array<int16_t, 512> fast, slow;
+        fast.fill(-1);
+        check(d.advance_halted_frames(fast.data(), 256, 12), "halted scan accepted");
+        reference.generate_samples(slow.data(), 256, 12);
+        check(fast == slow && d.bus_fetch() == reference.bus_fetch(), "silence and last fetch");
+        for (int i = 0; i < 32; ++i) {
+            const auto &a = *d.get_oscillator(i);
+            const auto &b = *reference.get_oscillator(i);
+            check(a.data == b.data && a.last_refresh == b.last_refresh &&
+                  a.accumulator == b.accumulator && a.sync_pending == b.sync_pending,
+                  "halted DATA, refresh and phase agree with individual slots");
+        }
+        // Restart after the gain ramp. Exercise the next scan and partial slots.
+        for (auto *chip : {&d, &reference}) {
+            chip->write(0x40, 31);
+            chip->write(0xa0, 0);
+            chip->write(0, 87);
+        }
+        d.generate_samples(fast.data(), 256, 12);
+        reference.generate_samples(slow.data(), 256, 12);
+        check(fast == slow && fast[1] != 0, "gain and audio after silent scans");
+        for (int i = 0; i < count + 2; ++i) {
+            check(d.clock_slot(fast.data(), 6) == reference.clock_slot(slow.data(), 6) &&
+                  d.bus_fetch() == reference.bus_fetch(), "scan position after silence");
+        }
+        check(d.get_oscillator(0)->last_refresh == reference.get_oscillator(0)->last_refresh,
+              "tick count after silence");
+    }
+
+    Machine m;
+    auto &d = m.chip;
+    int16_t buffer[16]{};
+    for (int control : {0, 7, 9}) {
+        d.write(0xa0, control);
+        check(!d.advance_halted_frames(buffer, 8, 6), "active, swap or IRQ voice cannot skip");
+    }
+    d.write(0xa0, 1);
+    d.get_oscillator(0)->start_pending = true;
+    check(!d.advance_halted_frames(buffer, 8, 6), "pending start cannot skip");
+    d.get_oscillator(0)->start_pending = false;
+    m.tick();
+    check(!d.advance_halted_frames(buffer, 8, 6), "partial scan cannot skip");
+}
+
+void active_scans() {
+    for (int count = 1; count <= 32; ++count) {
+        Machine m;
+        auto &d = m.chip;
+        d.write(0xe1, (count - 1) << 1);
+        check(!d.can_batch_scans(), "pending count change prevents batching");
+        int16_t initial[6];
+        d.generate_samples(initial, 3, 6);
+        for (int i = 0; i < count; ++i) {
+            for (int j = 0; j < 256; ++j)
+                m.ram[256 * i + j] = 1 + (j * 17 + i * 31) % 255;
+            if (i % 5 == 4) m.ram[256 * i + 17] = 0;
+            d.write(0x80 + i, i);
+            d.write(i, 39 + i);
+            d.write(0x20 + i, 2 + i);
+            d.write(0x40 + i, 8 + i);
+            // Pairs in free, one-shot, sync/AM and swap modes, alternating L/R.
+            const int mode = (i / 2) % 4;
+            d.write(0xa0 + i, ((i & 1) << 4) | (mode << 1) | (mode == 3 && (i & 1)));
+        }
+        auto reference = d;
+        check(d.can_batch_scans(), "stable active scan can batch");
+        for (int f = 0; f < 300; ++f) {
+            int16_t fast[2], slow[2];
+            const uint8_t volume = (f / 20) & 15;
+            d.clock_scan(fast, volume);
+            reference.generate_samples(slow, 1, volume);
+            check(fast[0] == slow[0] && fast[1] == slow[1], "active stereo samples match");
+            check(d.bus_fetch() == reference.bus_fetch() &&
+                  d.get_channel_strobe() == reference.get_channel_strobe(), "active fetch and channel");
+            for (int i = 0; i < 32; ++i) {
+                const auto &a = *d.get_oscillator(i);
+                const auto &b = *reference.get_oscillator(i);
+                check(a.data == b.data && a.control == b.control && a.accumulator == b.accumulator &&
+                      a.last_refresh == b.last_refresh && a.sync_pending == b.sync_pending &&
+                      a.start_pending == b.start_pending && a.irqpend == b.irqpend,
+                      "active scan agrees with individual slots");
+            }
+        }
+        d.clock_slot(m.frame, 6);
+        check(!d.can_batch_scans(), "partial active scan cannot batch");
+    }
+    Machine m;
+    m.chip.write(0xa0, 8);
+    check(!m.chip.can_batch_scans(), "IRQ-enabled active voice needs individual slots");
+}
+
 void bus_idle() {
     Machine m;
     check(!m.bus.needs_clock(), "idle GLU needs no slots");
@@ -386,6 +493,8 @@ void bus_phases(bool rom03) {
 
 int main() {
     deferred_clock();
+    halted_frames();
+    active_scans();
     bus_idle();
     registers();
     oscillator();

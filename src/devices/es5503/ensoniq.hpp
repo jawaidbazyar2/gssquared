@@ -34,6 +34,11 @@ public:
     // Advance one 7M/8 slot. Only the second refresh slot produces a frame.
     bool clock_slot(int16_t *frame, uint8_t sys_volume);
     bool can_defer() const;
+    // At a scan boundary, render complete silent frames or leave state untouched.
+    bool advance_halted_frames(int16_t *buffer, uint32_t frames, uint8_t sys_volume);
+    // Check once before a run of whole scans with no intervening bus accesses.
+    bool can_batch_scans() const;
+    void clock_scan(int16_t *frame, uint8_t sys_volume);
     uint8_t bus_fetch() const { return m_bus_fetch; }
 
     // Register read/write
@@ -103,8 +108,10 @@ private:
     std::function<uint8_t()> m_adc_callback;
 
     // Helper methods
+    template<bool batched>
     void visit(unsigned index, bool last);
     void age_row(unsigned index, bool refresh);
+    void advance_volume(uint8_t sys_volume);
     void finish_frame(int16_t *frame, uint8_t sys_volume);
     uint8_t read_wave_byte(uint32_t address) const;
     void update_slew();

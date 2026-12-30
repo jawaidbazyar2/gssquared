@@ -97,8 +97,13 @@ void ES5503::age_row(unsigned index, bool refresh) {
     if (age >= second * 5 / 2) o.control = 0xff;
 }
 
+template<bool batched>
 void ES5503::visit(unsigned index, bool last) {
-    age_row(index, true);
+    if constexpr (batched) {
+        m_oscillators[index].last_refresh = m_ticks + index + 1;
+    } else {
+        age_row(index, true);
+    }
     auto &o = m_oscillators[index];
     auto &partner = m_oscillators[index ^ 1];
     const int mode = (o.control >> 1) & 3;
@@ -153,6 +158,8 @@ void ES5503::visit(unsigned index, bool last) {
         partner.start_pending = true;
     }
 
+    if constexpr (batched) return; // can_batch_scans excludes IRQ sources.
+
     // An answered source must pass the scanner before the next request
     // can be presented. The answering visit itself cannot request again.
     if (m_ack_source == int(index)) {
@@ -196,7 +203,7 @@ bool ES5503::clock_slot(int16_t *frame, uint8_t sys_volume) {
     // The end comparator is equality based. A count cut that misses
     // its new terminal oscillator runs to the physical end of the scan.
     const bool last = m_slot + 1 == m_scan_count || m_slot == 31;
-    visit(m_slot, last);
+    visit<false>(m_slot, last);
     if (last) {
         m_slot = 0;
         m_refresh = 2;
@@ -206,11 +213,61 @@ bool ES5503::clock_slot(int16_t *frame, uint8_t sys_volume) {
     return false;
 }
 
-void ES5503::finish_frame(int16_t *frame, uint8_t sys_volume) {
+bool ES5503::can_batch_scans() const {
+    // can_defer bounds the age of each selected row to one maximum scan.
+    // Even the last row must survive until its first refresh in this batch.
+    return !m_frame_slots && m_clock_rate / 8 > 2 * 34 && can_defer();
+}
+
+void ES5503::clock_scan(int16_t *frame, uint8_t sys_volume) {
+    // No count changes or IRQ edges until the next bus access. Visit rows
+    // in hardware order so sync, swap and AM still see their partner's state.
+    const unsigned count = m_scan_count;
+    for (unsigned i = 0; i < count; ++i) {
+        visit<true>(i, i + 1 == count);
+    }
+    m_frame_slots = count + 2;
+    m_ticks += m_frame_slots;
+    finish_frame(frame, sys_volume);
+    m_frame_slots = 0;
+}
+
+bool ES5503::advance_halted_frames(int16_t *buffer, uint32_t frames, uint8_t sys_volume) {
+    if (frames <= 2 || !can_batch_scans()) return false;
+    for (int i = 0; i < m_scan_count; ++i) {
+        const auto &o = m_oscillators[i];
+        // A halted swap oscillator can start its partner on every visit.
+        if (!(o.control & 1) || o.start_pending || ((o.control >> 1) & 3) == MODE_SWAP)
+            return false;
+    }
+
+    // Run two scans normally. The first can reset a one-shot or synced phase
+    // after fetching DATA. The second fetches at that final phase. With no
+    // bus traffic, further scans repeat the same DATA and last bus fetch.
+    generate_samples(buffer, 2, sys_volume);
+    const uint64_t slots = uint64_t(frames - 2) * (m_scan_count + 2);
+    m_ticks += slots;
+    for (int i = 0; i < m_scan_count; ++i) m_oscillators[i].last_refresh += slots;
+
+    // Keep the exact per-sample rounding of the attenuator for the next note.
+    for (uint32_t i = 2; i < frames; ++i) {
+        const float previous = m_vol_gain;
+        advance_volume(sys_volume);
+        if (m_vol_gain == previous) break;
+    }
+    std::fill(buffer + 2 * m_output_channels, buffer + frames * m_output_channels, 0);
+    return true;
+}
+
+void ES5503::advance_volume(uint8_t sys_volume) {
     const int32_t atten = k_sys_atten_q8[sys_volume & 15];
     const float target = atten ? 256.0f / atten : 0.0f;
     if (m_vol_gain < 0.0f) m_vol_gain = target;
     m_vol_gain += m_slew * (target - m_vol_gain);
+}
+
+void ES5503::finish_frame(int16_t *frame, uint8_t sys_volume) {
+    advance_volume(sys_volume);
     const int32_t gain = int32_t(m_vol_gain * 65536.0f);
     const int64_t denom = int64_t(m_frame_slots) << 16;
     for (int c = 0; c < m_output_channels; ++c) {

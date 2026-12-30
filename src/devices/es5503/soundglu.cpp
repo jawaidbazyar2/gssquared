@@ -209,6 +209,31 @@ static void ensoniq_catch_up(ensoniq_state_t *st, uint64_t now_c14m) {
         // cannot queue another transaction during the rest of this catch-up.
         while (st->bus.needs_clock() && now_c14m >= st->next_slot_c14m && n < 256)
             advance_slot(true);
+        // A partial scan may still contain audio from before a halt. Finish
+        // it normally, then batch complete scans. Leave short runs
+        // (including the IRQ-driven one-slot path) in the ordinary loop.
+        constexpr uint64_t max_scan_ticks = 34 * 16;
+        if (now_c14m >= st->next_slot_c14m + 4 * max_scan_ticks && n < 256) {
+            const uint32_t before = n;
+            while (n == before) advance_slot(false);
+            const uint64_t scan_ticks = (st->chip->get_oscsenabled() + 2) * 16;
+            const uint64_t available = now_c14m + 16 - st->next_slot_c14m;
+            const uint32_t frames = std::min<uint64_t>(256 - n, available / scan_ticks);
+            if (st->chip->advance_halted_frames(st->audio_buffer + n * ch, frames, sysvol)) {
+                st->next_slot_c14m += frames * scan_ticks;
+                n += frames;
+            } else if (st->chip->can_batch_scans()) {
+                for (uint32_t i = 0; i < frames; ++i) {
+                    auto *frame = st->audio_buffer + n * ch;
+                    st->chip->clock_scan(frame, sysvol);
+                    // Channel mirroring observes the final refresh slot.
+                    st->next_slot_c14m += scan_ticks - 16;
+                    if (output) ensoniq_mirror_mono_to_stereo(st, frame);
+                    st->next_slot_c14m += 16;
+                    ++n;
+                }
+            }
+        }
         while (now_c14m >= st->next_slot_c14m && n < 256)
             advance_slot(false);
         if (!n || !output) continue;
