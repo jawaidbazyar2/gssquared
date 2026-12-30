@@ -15,3 +15,9 @@ target_link_libraries(w6522 PRIVATE
     gs2_trace
     gs2_util
 )
+
+foreach(test IN ITEMS ssi263 phasor)
+    add_executable(${test} ${test}.cpp)
+    target_link_libraries(${test} PRIVATE gs2_devices_mockingboard gs2_util)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()

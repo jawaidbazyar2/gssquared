@@ -69,6 +69,7 @@
     "cpu816test": ["CPU functionality", "65816 instructions", "external", "gilyon · snes-tests"],
     "z80test": ["CPU functionality", "Z80 instructions", "internal"],
     "cycletest": ["CPU timing", "Instruction cycles", "internal"],
+    "softcardtest": ["CPU functionality", "Z-80 SoftCard", "internal"],
     "iiemmu2test": ["Memory management", "IIe memory map", "internal"],
     "iigsmmutest": ["Memory management", "IIgs memory map", "internal"],
     "mmutest": ["Memory management", "Apple II RAM", "internal"],

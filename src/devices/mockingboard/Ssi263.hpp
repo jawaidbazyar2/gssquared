@@ -33,7 +33,7 @@ static const double SSI263_GLOTTAL[] = {
 static constexpr int SSI263_GLOTTAL_N =
     (int)(sizeof(SSI263_GLOTTAL) / sizeof(SSI263_GLOTTAL[0]));
 
-class Ssi263 {
+class [[deprecated("Use SSI263 from PhasorSSI263.hpp")]] Ssi263 {
 private:
     ssi263 *chip_ = nullptr;
     ssi263_params params_{};
@@ -101,6 +101,10 @@ public:
 
     void reset(double xck_hz, double out_rate) {
         build(xck_hz, out_rate);
+    }
+
+    void setOutputRate(uint32_t rate) {
+        if (chip_) ssi263_set_output_rate(chip_, (real)rate);
     }
 
     void set_xck(double xck_hz) {

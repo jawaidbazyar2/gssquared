@@ -391,6 +391,7 @@ bool read_domain_bytes(computer_t *computer, uint32_t domain, uint32_t address, 
             error = kEBadLength;
             return false;
         }
+        sync_ensoniq(st);
         out.assign(st->doc_ram + address, st->doc_ram + address + length);
         return true;
     }
@@ -509,6 +510,7 @@ bool write_domain_bytes(computer_t *computer, uint32_t domain, uint32_t address,
             return false;
         }
         if (length > 0) {
+            sync_ensoniq(st);
             std::memcpy(st->doc_ram + address, data.data(), length);
         }
         return true;

@@ -1,0 +1,14 @@
+{
+  "id": "docgrade-rom01", "suite": "docgrade", "version": "1.1", "scoring": "1",
+  "tags": ["ensoniq", "compatibility"], "platforms": [5], "timeout": 120,
+  "collector": "docgrade.py",
+  "inputs": {
+    "boot": {"path": "AppleIIDisks/DOCGRADE.po", "writable": true,
+             "sha256": "6952863b181c26cb0d28cdaa838de5eed01f8fc6f97db0528a1724b5cccdf32c"}
+  },
+  "completion": "DOCGRADE saves its binary readings and text verdict and reaches its stop loop",
+  "checks": {
+    "passed": {"description": "Tests passed on ROM 01", "expected": 59,
+               "source": "Ian Brumby's Ensoniq Test Suite v1.1, guest verdict"}
+  }
+}

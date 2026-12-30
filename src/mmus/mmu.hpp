@@ -126,11 +126,9 @@ class MMU {
         // Called in every cycle that a hold adds. Needed because the frame loop
         // doesn't run during a hold, which can last longer than a frame.
         inline void set_held_cycle_handler(std::function<void()> handler) { held_cycle_handler = std::move(handler); }
-        // Called when the CPU must end its batch after the current instruction,
-        // because a card takes the bus or a hold made the instruction longer.
-        // NClock::max_safe_batch_insns() keeps a batch from passing the next
-        // clock event, but doesn't account for holds.
-        inline void set_end_batch_handler(std::function<void()> handler) { end_batch_handler = std::move(handler); }
+        // A RDY hold invalidates the CPU's batch time limit. /DMA is a
+        // separate, shared line. Deliver its initial level on connection.
+        void set_cpu_handlers(std::function<void()> end_batch, std::function<void(bool)> dma);
         inline void set_clock(NClock *clock) { this->clock = clock; }
 
         // DMA (Direct Memory Access): a card asserts /DMA to take the bus from
@@ -144,7 +142,7 @@ class MMU {
         // IN of the next (Apple IIgs 256K schematic, part 7).
         void set_dma_handler(SlotType_t slot, std::function<void()> handler) { dma_handlers[slot] = std::move(handler); }
         void assert_dma(SlotType_t slot);
-        void deassert_dma(SlotType_t slot) { dma_slots &= ~(1 << slot); dma_owner &= ~(1 << slot); }
+        void deassert_dma(SlotType_t slot);
         bool dma_asserted(SlotType_t slot) const { return dma_slots >> slot & 1; }
         inline bool dma_asserted() const { return dma_slots != 0; }
 
@@ -185,6 +183,7 @@ class MMU {
         bool observing = false;
         std::function<void()> held_cycle_handler;
         std::function<void()> end_batch_handler;
+        std::function<void(bool)> dma_receiver;
 
         // One bit per slot: slots that assert /DMA, and the slot that has the
         // bus.

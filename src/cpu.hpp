@@ -195,6 +195,7 @@ struct cpu_state : public cpu_regs {
 
     uint8_t halt = 0; /* == 1 is HLT instruction halt; == 2 is user halt */
 
+    bool dma_asserted = false; /* live /DMA line */
     bool irq_asserted = false; /* live IRQ line */
     bool irq_active = false; /* a stamp may still disagree with the live level at the penultimate */
     uint64_t irq_change_cycle = 0; /* architectural cycle of the last real IRQ-line edge */
@@ -259,7 +260,10 @@ struct cpu_state : public cpu_regs {
     
     void set_mmu(MMU *mmu) {
         this->mmu = mmu;
-        mmu->set_end_batch_handler([this] { end_batch(); });
+        mmu->set_cpu_handlers([this] { end_batch(); }, [this](bool level) {
+            dma_asserted = level;
+            if (level) end_batch();
+        });
         invalidate_read_caches();
     }
     // Run the slot card that has the bus (/DMA) instead of one instruction.

@@ -1,0 +1,21 @@
+gs2_version = 1
+id = "4c6d737f-c02b-42e1-8180-72f511295fb1"
+name = "IIe Enh Dual Phasor"
+description = "128K RAM; Disk II; Clock; DUAL Phasor"
+platform = "apple2e_enhanced"
+
+[[cards]]
+slot = 4
+card = "phasor"
+
+[[cards]]
+slot = 5
+card = "bazfast3"
+
+[[cards]]
+slot = 6
+card = "disk_ii"
+
+[[cards]]
+slot = 7
+card = "phasor"
