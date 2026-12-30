@@ -406,10 +406,10 @@ void output() {
     d.generate_samples(m.frame, 1, 15);
     check(!m.frame[0] && !m.frame[1], "DAC plays previous visit");
     d.generate_samples(m.frame, 1, 15);
-    check(m.frame[0] == 16284 && m.frame[1] == -19201, "stereo, AM and a louder last voice");
+    check(m.frame[0] == 9043 && m.frame[1] == -10662, "stereo, AM and a louder last voice");
     d.write(0xa1, 0x14);
     d.generate_samples(m.frame, 1, 15);
-    check(m.frame[0] == 26226 && m.frame[1] == -19201, "modulator holds preceding output");
+    check(m.frame[0] == 14564 && m.frame[1] == -10662, "modulator holds preceding output");
     d.write(0xa1, 1);
     d.write(0xa2, 1);
     d.generate_samples(m.frame, 1, 15);
@@ -433,7 +433,7 @@ void swap_output() {
     for (int i = 0; i < 18; ++i) {
         d.generate_samples(m.frame, 1, 15);
         const int phase = i % 9;
-        check(m.frame[1] == (phase < 4 ? 346 : phase < 8 ? 1110 : 0),
+        check(m.frame[1] == (phase < 4 ? 192 : phase < 8 ? 616 : 0),
               "alternating swap waves and one odd-to-even gap");
         check((d.read(0xa0) & 1) || (d.read(0xa1) & 1), "swap pair never starts both voices");
     }
@@ -540,6 +540,10 @@ void levels() {
     expect(level(255, 127, 255, 2), 0.2, 0.1, "loud voice after a loud one");
     expect(level(128, 127, -1, 31, false) - level(128), 10.1, 0.1, "last voice in mono");
     expect(level(128, 127, -1, 31, true) - level(128), 0, 0.1, "last voice on a stereo card");
+    static constexpr double steps[16] = {-51.4, -43.3, -35.4, -28.8, -22.3, -17.4, -12.9, -9.6,
+                                         -6.8, -4.9, -3.2, -2.2, -1.3, -0.7, -0.3, 0};
+    for (int i = 0; i < 16; ++i)
+        expect(level(192, 127, -1, 1, true, i) - level(192, 127, -1, 1, true, 15), steps[i], 0.1, "system volume");
 }
 }
 

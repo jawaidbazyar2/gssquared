@@ -8,13 +8,14 @@ static constexpr uint32_t wavemasks[8] = { 0x1ff00, 0x1fe00, 0x1fc00, 0x1f800, 0
 static constexpr uint32_t accmasks[8]  = { 0xff, 0x1ff, 0x3ff, 0x7ff, 0xfff, 0x1fff, 0x3fff, 0x7fff };
 static constexpr int      resshifts[8] = { 9, 10, 11, 12, 13, 14, 15, 16 };
 
-// $C03C attenuator, Q8 divisors. Same ~2 dB steps as SpeakerFX::volume_table.
-// The mix is divided by (entry/256). Step 15 is 256, so the mix is unchanged.
-// Step 0 is mute. Every other step is a cut. There is no /8 and no boost.
+// $C03C attenuator, Q8 divisors: steps measured at the headphone socket of a
+// ROM 01 (SoundAccuracy.md, linked below). SpeakerFX::volume_table has the same
+// steps, because one attenuator follows the DOC and the speaker. Both tables are
+// scaled to step 6, the speaker level of machines without $C03C.
+// Step 0 is very quiet, not silent.
 static constexpr int32_t k_sys_atten_q8[16] = {
-    0,
-    6434, 5108, 4058, 3222, 2560, 2034, 1615,
-    1283, 1019, 809, 643, 511, 406, 322, 256
+    171140, 67352, 27124, 12687, 6003, 3415, 2034, 1391,
+    1008, 810, 666, 593, 535, 499, 477, 461
 };
 
 // Analog gain after the DOC attenuator. One averaged slot at system volume 6
@@ -339,8 +340,7 @@ bool ES5503::advance_halted_frames(int16_t *buffer, uint32_t frames, uint8_t sys
 }
 
 void ES5503::advance_volume(uint8_t sys_volume) {
-    const int32_t atten = k_sys_atten_q8[sys_volume & 15];
-    const float target = atten ? 256.0f / atten : 0.0f;
+    const float target = 256.0f / k_sys_atten_q8[sys_volume & 15];
     if (m_vol_gain < 0.0f) m_vol_gain = target;
     m_vol_gain += m_slew * (target - m_vol_gain);
 }
