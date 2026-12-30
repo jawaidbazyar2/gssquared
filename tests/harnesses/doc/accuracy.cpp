@@ -1,6 +1,7 @@
 // Standalone digital DOC and Sound GLU tests. No disk, firmware or audio device required.
 #include "devices/es5503/doc_bus.hpp"
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -392,9 +393,9 @@ void output() {
     auto &d = m.chip;
     d.write(0xe1, 4);
     d.generate_samples(m.frame, 1, 15); // allow the count change to settle
-    m.ram[0] = 0x81;
+    m.ram[0] = 0xc0;
     m.ram[0x100] = 0x20;
-    m.ram[0x200] = 0x7f;
+    m.ram[0x200] = 0x40;
     d.write(0x81, 1);
     d.write(0x82, 2);
     d.write(0x40, 40);
@@ -405,10 +406,10 @@ void output() {
     d.generate_samples(m.frame, 1, 15);
     check(!m.frame[0] && !m.frame[1], "DAC plays previous visit");
     d.generate_samples(m.frame, 1, 15);
-    check(m.frame[0] == 512 && m.frame[1] == -1228, "stereo, AM and three terminal slots");
+    check(m.frame[0] == 16284 && m.frame[1] == -19201, "stereo, AM and a louder last voice");
     d.write(0xa1, 0x14);
     d.generate_samples(m.frame, 1, 15);
-    check(m.frame[0] == 1024 && m.frame[1] == -1228, "modulator holds preceding output");
+    check(m.frame[0] == 26226 && m.frame[1] == -19201, "modulator holds preceding output");
     d.write(0xa1, 1);
     d.write(0xa2, 1);
     d.generate_samples(m.frame, 1, 15);
@@ -432,7 +433,7 @@ void swap_output() {
     for (int i = 0; i < 18; ++i) {
         d.generate_samples(m.frame, 1, 15);
         const int phase = i % 9;
-        check(m.frame[1] == (phase < 4 ? 640 : phase < 8 ? 1920 : 0),
+        check(m.frame[1] == (phase < 4 ? 346 : phase < 8 ? 1110 : 0),
               "alternating swap waves and one odd-to-even gap");
         check((d.read(0xa0) & 1) || (d.read(0xa1) & 1), "swap pair never starts both voices");
     }
@@ -489,9 +490,61 @@ void bus_phases(bool rom03) {
         check(rom03 ? count > 0 : count == 2, "MVN accepted transfer patterns");
     }
 }
+
+// Level of one voice in dB below full volume, for a sine of the given size.
+double level(int volume, int size = 127, int previous = -1, int voice = 1, bool stereo = true, int system = 6) {
+    static constexpr int count = 256;
+    static double full = 0;
+    if (!full) {
+        full = 1;
+        full = std::pow(10, level(255) / 20);
+    }
+    Machine m;
+    auto &d = m.chip;
+    for (int i = 0; i < 256; ++i)
+        m.ram[i] = 128 + std::lround(size * std::sin(i * 2 * 3.14159265358979 / 256));
+    d.write(0xe1, 62);
+    d.set_stereo_card(stereo);
+    std::array<int16_t, 2 * count> frames;
+    d.generate_samples(frames.data(), 2, system);
+    if (previous >= 0) { // silent wave, so only its volume can be heard
+        d.write(0x3f + voice, previous);
+        d.write(0x7f + voice, 1);
+        d.write(0x9f + voice, 0);
+    }
+    d.write(0x20 + voice, 2); // one wave byte per scan
+    d.write(0x40 + voice, volume);
+    d.write(0xa0 + voice, 0);
+    d.generate_samples(frames.data(), 2, system);
+    d.generate_samples(frames.data(), count, system);
+    double a = 0, b = 0;
+    for (int i = 0; i < count; ++i) {
+        a += frames[2 * i + 1] * std::sin(i * 2 * 3.14159265358979 / count);
+        b += frames[2 * i + 1] * std::cos(i * 2 * 3.14159265358979 / count);
+    }
+    return 20 * std::log10(std::hypot(a, b) / full);
+}
+
+void levels() {
+    auto expect = [](double measured, double expected, double range, const char *what) {
+        if (std::abs(measured - expected) > range) {
+            std::fprintf(stderr, "DOC: %s: %.2f dB, expected %.2f\n", what, measured, expected);
+            std::exit(1);
+        }
+    };
+    // Recorded from real machines, see k_levels in ensoniq.cpp.
+    static constexpr double volumes[][2] = {{192, -2.9}, {128, -7.3}, {64, -16.1}, {32, -30.6}};
+    for (auto &v : volumes) expect(level(v[0]), v[1], 0.3, "voice volume");
+    expect(level(64, 8) - level(64) - 20 * std::log10(8.0 / 127), -0.9, 0.3, "small wave at volume 64");
+    expect(level(23, 127, 255, 2) - level(23), 13, 1, "quiet voice after a loud one");
+    expect(level(255, 127, 255, 2), 0.2, 0.1, "loud voice after a loud one");
+    expect(level(128, 127, -1, 31, false) - level(128), 10.1, 0.1, "last voice in mono");
+    expect(level(128, 127, -1, 31, true) - level(128), 0, 0.1, "last voice on a stereo card");
+}
 }
 
 int main() {
+    levels();
     deferred_clock();
     halted_frames();
     active_scans();

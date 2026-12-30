@@ -48,6 +48,7 @@ static void ensoniq_mirror_mono_to_stereo(ensoniq_state_t *st, int16_t *frame) {
             seen = 1;
         } else if (osc_ca0 != ca0) {
             // true stereo — leave L/R alone, now and for a while
+            st->chip->set_stereo_card(true);
             st->stereo_hold_until_c14m = st->next_slot_c14m
                 + STEREO_HOLD_SECONDS * st->clock->get_c14m_per_second();
             return;
@@ -60,6 +61,7 @@ static void ensoniq_mirror_mono_to_stereo(ensoniq_state_t *st, int16_t *frame) {
         return; // silence
     }
 
+    st->chip->set_stereo_card(false);
     // Same flip as ES5503::generate_samples: odd→L(0), even→R(1).
     const int live = ca0 ^ 1;
     frame[0] = frame[1] = frame[live];
