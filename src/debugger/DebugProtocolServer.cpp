@@ -302,6 +302,7 @@ bool read_domain_bytes(computer_t *computer, uint32_t domain, uint32_t address, 
     error = 0;
     megaii_reject = false;
     error_text.clear();
+    MMUAccess debug_access(computer && computer->cpu ? computer->cpu->mmu : nullptr, MMU::accessor_t::DEBUGGER);
 
     if (domain == kMemMain) {
         if (!computer || !computer->cpu || !computer->cpu->mmu) {
@@ -390,6 +391,7 @@ bool read_domain_bytes(computer_t *computer, uint32_t domain, uint32_t address, 
             error = kEBadLength;
             return false;
         }
+        sync_ensoniq(st);
         out.assign(st->doc_ram + address, st->doc_ram + address + length);
         return true;
     }
@@ -404,6 +406,7 @@ bool write_domain_bytes(computer_t *computer, uint32_t domain, uint32_t address,
     error = 0;
     megaii_reject = false;
     error_text.clear();
+    MMUAccess debug_access(computer && computer->cpu ? computer->cpu->mmu : nullptr, MMU::accessor_t::DEBUGGER);
 
     const size_t length = data.size();
 
@@ -507,6 +510,7 @@ bool write_domain_bytes(computer_t *computer, uint32_t domain, uint32_t address,
             return false;
         }
         if (length > 0) {
+            sync_ensoniq(st);
             std::memcpy(st->doc_ram + address, data.data(), length);
         }
         return true;
@@ -1399,6 +1403,7 @@ void DebugProtocolServer::fill_live_trace(computer_t *computer, system_trace_ent
     out->p = cpu->p;
     out->unused = 0;
     if (cpu->mmu) {
+        MMUAccess debug_access(cpu->mmu, MMU::accessor_t::DEBUGGER);
         out->opcode = cpu->mmu->read(cpu->full_pc);
     }
 }

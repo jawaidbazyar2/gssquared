@@ -1,8 +1,150 @@
 #include <assert.h>
 #include <stdio.h>
 
+#include <algorithm>
+
 #include "mmu.hpp"
+#include "NClock.hpp"
 #include "util/DebugFormatter.hpp"
+
+void MMU::add_bus_observer(SlotType_t slot, bus_observer_t observer) {
+    bus_observers.push_back({slot, slot_has_m2b0(slot), std::move(observer)});
+    // CPU fetches from its caches don't go through MMU::read(), but an observer
+    // must see every read.
+    invalidate_fetch_cache();
+}
+
+void MMU::remove_bus_observer(SlotType_t slot) {
+    bus_observers.erase(std::remove_if(bus_observers.begin(), bus_observers.end(),
+        [slot](const bus_observer_entry_t &observer) { return observer.slot == slot; }), bus_observers.end());
+    invalidate_fetch_cache();
+}
+
+// Start of the current bus cycle, in slot_bus.hpp ticks. A clock with phases
+// (uses_phase0()) puts the access 7 ticks after the start. Its long cycle is
+// the first of a line, while slot_bus.hpp has it last, so all other cycles
+// start 2 ticks earlier there.
+uint64_t MMU::bus_cycle_start() const {
+    const uint64_t now = clock->get_c14m();
+    if (!clock->uses_phase0()) return now;
+    const bool after_long_period = clock->get_scanline_14M_count() >= 14 + 7;
+    return now - 7 - (after_long_period ? 2 : 0);
+}
+
+bool MMU::observe_bus_access(uint32_t address, uint8_t &value, bool read) {
+    // A read by an observer, or a repeat of a held access below, is not a new
+    // bus cycle.
+    if (observing) return false;
+    // Show bytes supplied by a card to the debugger, but without a bus cycle.
+    // Debugger writes don't go to the cards.
+    const bool inspect = accessor == accessor_t::DEBUGGER;
+    if (inspect && !read) return false;
+    observing = true;
+    uint64_t fall = slot_bus_cycle_end(bus_cycle_start());
+    bool driven;
+    for (;;) {
+        bool held = driven = false;
+        for (bus_observer_entry_t &observer : bus_observers) {
+            slot_bus_transfer_t cycle = {fall, uint16_t(address), value, read, observer.has_m2b0 && (address & 0x10000),
+                                         false, accessor == accessor_t::CARD, inspect};
+            // All cards share the RDY line. It stays low while any of them
+            // holds it.
+            held |= observer.observe(cycle);
+            if (!cycle.driven || (!read && (address & 0xF000) == 0xC000)) continue;
+            driven = true;
+            if (read) value = cycle.data;
+        }
+        // Without a hold, the access ends in this cycle and the caller adds the
+        // cycle's time afterwards. RDY stops only the CPU: accesses by a card
+        // or the debugger don't wait.
+        //
+        // This loop is here and not in the CPU core because disk devices also
+        // access memory through the MMU on behalf of the CPU.
+        if (!held || accessor != accessor_t::CPU) break;
+        fall = slot_bus_next_fall(fall);
+        do {
+            // During a hold, the CPU repeats the access every cycle. Memory and
+            // soft switches see all of them, including the first. For the IIgs:
+            // Apple IIgs Technical Note 68, pp. 3-4; Cortland Custom ICs, 14
+            // February 1986, pp. 22-24.
+            if (!driven) {
+                if (read) this->read(address);
+                else write(address, value);
+            }
+            end_bus_cycle();
+            begin_bus_cycle();
+            if (held_cycle_handler) held_cycle_handler();
+        } while (slot_bus_cycle_end(bus_cycle_start()) < fall);
+        if (end_batch_handler) end_batch_handler();
+    }
+    observing = false;
+    return driven;
+}
+
+void MMU::set_cpu_handlers(std::function<void()> end_batch, std::function<void(bool)> dma) {
+    end_batch_handler = std::move(end_batch);
+    dma_receiver = std::move(dma);
+    if (dma_receiver) dma_receiver(dma_asserted());
+}
+
+void MMU::assert_dma(SlotType_t slot) {
+    const bool was_asserted = dma_asserted();
+    dma_slots |= 1 << slot;
+    if (!was_asserted && dma_receiver) dma_receiver(true);
+}
+
+void MMU::deassert_dma(SlotType_t slot) {
+    if (!dma_asserted(slot)) return;
+    dma_slots &= ~(1 << slot);
+    dma_owner &= ~(1 << slot);
+    if (!dma_asserted() && dma_receiver) dma_receiver(false);
+}
+
+uint8_t MMU::read_bus_cycle(accessor_t who, uint32_t address) {
+    begin_bus_cycle();
+    uint8_t value;
+    {
+        MMUAccess access(this, who);
+        value = read(address);
+    }
+    end_bus_cycle();
+    return value;
+}
+
+uint8_t MMU::dma_read_memory(uint16_t address) {
+    return read_bus_cycle(accessor_t::CARD, card_address(address));
+}
+
+uint8_t MMU::dma_peek_memory(uint16_t address) {
+    MMUAccess access(this, accessor_t::DEBUGGER);
+    return read(card_address(address));
+}
+
+void MMU::dma_refresh_cpu() {
+    read_bus_cycle(accessor_t::HELD_CPU, cpu_address);
+}
+
+void MMU::dma_write_memory(uint16_t address, uint8_t value) {
+    begin_bus_cycle();
+    {
+        MMUAccess access(this, accessor_t::CARD);
+        write(card_address(address), value);
+    }
+    end_bus_cycle();
+}
+
+void MMU::begin_bus_cycle() {
+    if (clock->uses_phase0()) clock->phase0_low();
+}
+
+void MMU::end_bus_cycle() {
+    if (clock->uses_phase0()) {
+        clock->phase0_high();
+        return;
+    }
+    clock->incr_cycles();
+    clock->process_due();
+}
 
 #if 0
 /**

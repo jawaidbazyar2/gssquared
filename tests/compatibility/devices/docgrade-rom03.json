@@ -1,0 +1,11 @@
+{
+  "id": "docgrade-rom03", "suite": "docgrade", "version": "1.1", "scoring": "1",
+  "tags": ["ensoniq", "compatibility", "informational"], "platforms": [6], "timeout": 120,
+  "collector": "docgrade.py",
+  "inputs": {
+    "boot": {"path": "AppleIIDisks/DOCGRADE.po", "writable": true,
+             "sha256": "6952863b181c26cb0d28cdaa838de5eed01f8fc6f97db0528a1724b5cccdf32c"}
+  },
+  "completion": "Capture DOCGRADE's verdict on the opposite DOC clock edge for comparison with hardware",
+  "checks": {}, "capture_only": true
+}
