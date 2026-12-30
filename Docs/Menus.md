@@ -107,7 +107,7 @@ Capture Mouse - see [Using a Mouse](Mouse.md)
 
 **Disconnected When No Gamepad** — when checked, paddle/button lines float as if no joystick were plugged in. When unchecked (default), an absent gamepad still reports a centered stick so software like Total Replay keeps joystick titles visible. See [Joysticks](Joysticks.md).
 
-**Mockingboard** is available while a machine is running. **Mono Helper** decorrelates the right channel so certain Mockingboard sounds don't interfere with each other. **Timbre** chooses the "voice": **Square** is the default; the others (Soft Square, Warm Sine, Organ, Sawtooth) are "reimaginings" of Mockingboard sound. See [Mockingboard](Cards_Mockingboard.md).
+**Mockingboard** is available while a machine is running. Its controls apply to both Mockingboard and [Phasor](Cards_Phasor.md). **Mono Helper** is off by default. Enabling it delays the right channel by about 5.8 ms. **Timbre** chooses the "voice": **Square** is the default; the others (Soft Square, Warm Sine, Organ, Sawtooth) are "reimaginings" of Mockingboard sound. See [Mockingboard](Cards_Mockingboard.md).
 
 **Keyboard** lets you choose the host keys for Open Apple and Closed Apple. These layouts are available even when no machine is running. **Delete as Backspace** is available only while emulating an Apple IIe model. It makes Backspace act like Left Arrow. On a IIgs, **Show IIgs Keyboard** opens a clickable keyboard that follows the language selected in the IIgs Control Panel. See [Using a Keyboard](KeyboardShortcuts.md).
 

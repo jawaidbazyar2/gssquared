@@ -705,6 +705,8 @@ struct GS2AppState {
 
     /** Extracted .gs2pack. Rewritten when this session ends. */
     std::unique_ptr<gs2pack::Session> pack;
+    /** A card property was saved since the last pack rewrite. */
+    bool card_property_saved = false;
 
 #ifndef __EMSCRIPTEN__
     /** gssquared: confirm/download. Not the cloud upload. */
@@ -1102,8 +1104,9 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     computer->set_platform(platform);
     computer->set_video_scanner(system_config->scanner_type);
     state->persist_config.reset();
+    state->card_property_saved = false;
 
-    auto wire_bram_persist = [computer](SystemConfig *cfg) {
+    auto wire_bram_persist = [state, computer](SystemConfig *cfg) {
         if (!cfg || cfg->is_settings_source() || cfg->path().empty()) {
             return;
         }
@@ -1131,6 +1134,16 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
                 std::cout << "Saved " << cfg->path() << std::endl;
             }
         });
+        computer->set_card_property_persist_handler(
+            [state, cfg](int slot, const std::string& key, const std::string& value) {
+                cfg->set_card_property(slot, key, value);
+                state->card_property_saved = true;
+                std::string err;
+                if (!cfg->save(cfg->path(), err)) {
+                    std::cerr << "Failed to save " << key << " to '" << cfg->path()
+                              << "': " << err << std::endl;
+                }
+            });
     };
 
     if (state->loaded_config) {
@@ -1193,6 +1206,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     switch (platform->mmu_type) {
         case MMU_MMU_II:
             state->mmu_ii = new MMU_II(256, 48*1024, (uint8_t *) rd->main_rom_data);
+            state->mmu_ii->set_clock(nclock);
             computer->cpu->set_mmu(state->mmu_ii);
             computer->set_mmu(state->mmu_ii);
             computer->debug_window->set_mmu(state->mmu_ii);
@@ -1200,6 +1214,7 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
         case MMU_MMU_IIE: {
             auto *mmu = new MMU_IIe2(256, 128 * 1024, (uint8_t *)rd->main_rom_data);
             mmu->set_message_bus(computer->mbus);
+            mmu->set_clock(nclock);
             state->mmu_iie = mmu;
             computer->cpu->set_mmu(mmu);
             computer->set_mmu(mmu);
@@ -1584,6 +1599,7 @@ static void release_pack_session(GS2AppState *state, computer_t *computer) {
         computer->set_bram_persist_handler(nullptr);
         computer->set_bram_flush_handler(nullptr);
         computer->set_bram_copy_handler(nullptr);
+        computer->set_card_property_persist_handler(nullptr);
     }
     if (!state->pack) {
         return;
@@ -1619,6 +1635,7 @@ static void save_pack_session(GS2AppState *state, computer_t *computer, bool end
         }
         return;
     }
+    state->card_property_saved = false;
 #ifndef __EMSCRIPTEN__
     if (changed) {
         std::string put_error;
@@ -1646,6 +1663,7 @@ static void save_pack_session(GS2AppState *state, computer_t *computer, bool end
         computer->set_bram_persist_handler(nullptr);
         computer->set_bram_flush_handler(nullptr);
         computer->set_bram_copy_handler(nullptr);
+        computer->set_card_property_persist_handler(nullptr);
     }
     if (!end_session) {
         return;
@@ -1949,7 +1967,7 @@ int gs2_web_pack_needs_save(void) {
     if (g_web_put.in_flight || g_web_put.upload_owed) {
         return 1;
     }
-    if (web_disks_dirty(state->computer) || web_bram_dirty(state)) {
+    if (web_disks_dirty(state->computer) || web_bram_dirty(state) || state->card_property_saved) {
         return 1;
     }
     return 0;

@@ -169,6 +169,20 @@ Raster coordinates use **decimal** scanner positions including blanking. V range
 
 Watched regions refresh every frame in the Watch pane as hex + ASCII.
 
+### Card memory
+
+A card can have memory that the Apple does not see. These commands show it by name:
+
+| Command | Example | Description |
+| --- | --- | --- |
+| `dump` | `dump` | List the memories of the installed cards and their ranges |
+| `dump` | `dump "name" 00/0400.041F` | Display card memory as hex + ASCII |
+| `watch` | `watch "name" 00/0400.040F` | Watch card memory in the Watch pane |
+| `list` | `list "name" 0100` | Disassemble the program of a card's processor |
+| `list` | `list "name"` | Continue that disassembly |
+
+Addresses have the bank/offset notation of Apple memory. Give the bank, or the command uses the last one. A read does not change the card. `watch` lists both kinds of watch, and `nowatch id` removes either kind. Breakpoints and the Trace pane are for the Apple's CPU.
+
 ### Files and symbols
 
 | Command | Example | Description |
@@ -214,6 +228,8 @@ You can also toggle panels with the buttons at the top of the Watch pane. Availa
 | `keyboard` | All | Keyboard strobe / modifier state |
 | `diskii` | With Disk II | Drive phase, track, motor |
 | `mockingboard` | With Mockingboard | 6522 / AY register snapshot |
+| `phasor <slot>` | With Phasor | VIA registers and both speech sockets |
+| `softcard` | With Z-80 SoftCard | Z80 speed, registers and the next instructions |
 | `scc8530` | Apple IIgs | Serial chip registers |
 | `es5503` | Apple IIgs | Ensoniq DOC state |
 | `clock` | All | Emulator cycle counters / speed |

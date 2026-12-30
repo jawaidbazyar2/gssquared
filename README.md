@@ -259,9 +259,16 @@ Firmware image is the Thunderware 2716 (MAME CRC `1b99c4e3`).
 
 The Apple Mouse II Interface Card emulation (PIA + 6805 protocol) is adapted from the [A2Pico mouse-interface](https://github.com/oliverschmidt/mouse-interface) firmware by Thorsten Brehm and Oliver Schmidt (MIT License).
 
-## Mockingboard SSI-263 Speech
+## Phasor and Mockingboard speech
 
-These SSI-263 speech sources are vendored from the `ssi263-speech` project by
+Henri Asseily contributed the Appletini speech engine, SSI-263A parameter
+ROM transcription and Phasor mixer. [Phasor](Docs/Cards_Phasor.md) and
+[Mockingboard](Docs/Cards_Mockingboard.md) share the speech engine.
+See the [Appletini notice](Docs/Appletini-Phasor.LICENSE) for the source
+files and license terms.
+
+The deprecated C engine, retained outside the build, comes from
+`ssi263-speech` by
 Tamas Geczy (https://github.com/lprazdnik/ssi263-speech), **MIT License**.
 
 ## Mike Neil

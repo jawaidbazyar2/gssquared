@@ -1,0 +1,16 @@
+{
+  "id": "softcardtest",
+  "suite": "cpu",
+  "tags": [
+    "native",
+    "cpu",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "softcardtest": {"description": "Z-80 SoftCard bus use and address map", "source": "CTest softcardtest", "expected": true}
+  }
+}
