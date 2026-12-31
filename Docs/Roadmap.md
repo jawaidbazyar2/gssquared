@@ -100,13 +100,25 @@
 ## Release 1.1
 
 [X] Refactor MB to use new fixed-point synth  
-[ ] Full international keyboard support for GS
 
 ## Release 1.2
 
-[x] WOZ 2.1 flux track playback (read-only)
-[ ] AppleTalk-shaped Host folder / network file server support for ProDOS
+[X] WOZ 2.1 flux track playback (read-only)
+[X] Full international keyboard support for GS
+[X] AppleTalk-shaped Host folder / network file server support for ProDOS (Mac)
 
+## Release 1.3
+
+[ ] ProDOS 8 /host for windows and linux
+[ ] Internationalized keyboard/display for II+ and IIe
+[X] Phasor
+[ ] Ensoniq passes DOCGRADE
+[X] Softcard
+[X] Emulated ADB Microcontroller
+[ ] Video timing push - pass all Arekkusu VIDMODES / VIDSYNC tests
+[ ] Retina shaders
+[ ] Device Structure (See separate doc)
+[ ] Create plugin for source debugging in vscode
 
 ## Post-1.0
 
