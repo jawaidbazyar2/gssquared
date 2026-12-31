@@ -285,16 +285,23 @@ static void update_cycle_handler(ensoniq_state_t *st) {
 // Apple IIgs Interface (C03C-C03F)
 //==============================================================================
 
+// These handlers run before the clock adds the wait for a slow cycle. Without
+// that wait, two writes 28 ticks apart on the bus can seem 23 apart at 14.3 MHz.
+// That is too close for the GLU, so it drops the second one.
+static uint64_t access_c14m(ensoniq_state_t *st) {
+    return static_cast<NClockIIgs *>(st->clock)->get_slow_cycle_c14m();
+}
+
 static uint8_t ensoniq_read_C0xx(void *context, uint32_t address) {
     auto *st = static_cast<ensoniq_state_t *>(context);
-    const uint64_t now = st->clock->get_c14m();
+    const uint64_t now = access_c14m(st);
     ensoniq_catch_up(st, now);
     return st->bus.read(address & 3, now, st->next_slot_c14m);
 }
 
 static void ensoniq_write_C0xx(void *context, uint32_t address, uint8_t data) {
     auto *st = static_cast<ensoniq_state_t *>(context);
-    const uint64_t now = st->clock->get_c14m();
+    const uint64_t now = access_c14m(st);
     ensoniq_catch_up(st, now);
     st->bus.write(address & 3, data, now, st->next_slot_c14m);
     if (address == 0xc03c) st->audio_system->set_volume(data & 15);

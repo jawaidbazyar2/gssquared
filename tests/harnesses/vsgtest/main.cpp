@@ -823,6 +823,23 @@ void check_iigs_timing(Context &ctx) {
         finish_frame();
         check(accelerated.begin_fast_cycles() == 6, "resume calibrated speed after reset");
     }
+    // Slow accesses after 0 to 40 fast cycles, over several scanlines.
+    {
+        VideoScannerIIgs fast_scanner(ctx.mmu);
+        fast_scanner.initialize();
+        NClockIIgs fast(CLOCK_SET_US, CLOCK_14_3MHZ);
+        fast.set_video_scanner(&fast_scanner);
+        bool start_ok = true;
+        for (int i = 0; i < 2000; ++i) {
+            for (int n = 0; n < i % 41; ++n) fast.incr_cycles();
+            const uint64_t start = fast.get_slow_cycle_c14m();
+            fast.set_next_cycle_type(CYCLE_TYPE_SYNC);
+            fast.incr_cycles();
+            const uint64_t length = fast.get_c14m() - start;
+            start_ok &= length == 14 || length == 16; // 16 at the end of a scanline
+        }
+        check(start_ok, "slow cycle start at 14.3 MHz");
+    }
     auto select = [&](bool pal) {
         scanner.set_pal(pal);
         clock.sync_video_timing();
