@@ -1,5 +1,6 @@
 // Single-instruction timing vectors. --measure emits the opcode, expected
 // cycles, observed cycles and description for machine-readable output.
+#include "debugger/TraceFormatter.hpp"
 #include <SDL3/SDL.h>
 
 #include "clock.hpp"
@@ -1644,10 +1645,12 @@ int main(int argc, char **argv) {
         if (!verbose && result) {
             continue;
         }
-        char * trace_entry = cpu->trace_buffer->decode_trace_entry(&cpu->trace_entry);
+        const auto &trace = *cpu->trace_buffer;
+        const TraceFormatter formatter(trace.cpu_type, trace.decode_opts.show_opbytes, &trace.labels);
+        line_buffer row;
+        const char *trace_entry = formatter.format_row(cpu->trace_entry, RowKind::Completed, row);
         // trim the start (cycles always 0 is not informative)
-        trace_entry[90] = '\0';
-        printf("%-30s [%1llu] %s ", test_records[i].description.c_str(), u64_t(test_records[i].expected_cycles), trace_entry + 20);
+        printf("%-30s [%1llu] %.70s ", test_records[i].description.c_str(), u64_t(test_records[i].expected_cycles), trace_entry + 20);
 
         if (!result) {
             printf("FAILED [%llu, should be %llu]", u64_t(clock->get_cycles()-start_cycles), u64_t(test_records[i].expected_cycles));

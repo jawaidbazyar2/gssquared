@@ -550,11 +550,13 @@ void debug_window_t::render_pane_trace() {
     // when the idx gets to trace_head, then we need to switch to show forward disassembly.
     // do numlines minus 10, to leave room for 10 lines of prospective disassembly
 
-    const trace_column_layout &trace_layout = cpu->trace_buffer->get_layout();
     const bool show_opbytes = cpu->trace_buffer->decode_opts.show_opbytes;
+    const TraceFormatter formatter(cpu->cpu_type, show_opbytes, &cpu->trace_buffer->labels);
+    const auto &trace_layout = formatter.layout();
+    line_buffer row;
     for (int i = 0; i < trace_displayed; i++) {
         size_t idx = (start_idx + i) & trace_mask;
-        char *line = cpu->trace_buffer->decode_trace_entry(&cpu->trace_buffer->entries[idx]);
+        const char *line = formatter.format_row(cpu->trace_buffer->entries[idx], RowKind::Completed, row);
         draw_trace_line_colored(DEBUG_PANEL_TRACE, x, 8 + i, line, trace_layout, show_opbytes,
                                 false);
     }
@@ -570,8 +572,8 @@ void debug_window_t::render_pane_trace() {
         ui_ctx.fill_rect(hl_rect, 0x606060FF);
         text_renderer->set_color(0, 255, 255, 255);
         for (size_t i = 0; i < records.size(); ++i) {
-            const auto line = format_speculative(records[i], cpu->cpu_type, trace_layout, show_opbytes);
-            draw_text(DEBUG_PANEL_TRACE, x, 8 + trace_displayed + i, line.c_str());
+            const auto line = formatter.format_row(records[i], RowKind::Speculative, row);
+            draw_text(DEBUG_PANEL_TRACE, x, 8 + trace_displayed + i, line);
         }
     }
     text_renderer->set_color(255, 255, 255, 255);
@@ -618,8 +620,8 @@ void debug_window_t::render_pane_trace() {
     //draw_text(DEBUG_PANEL_TRACE, x, 6, buffer);
 
     separator_line(DEBUG_PANEL_TRACE, 7);
-    cpu->trace_buffer->format_column_header(buffer, sizeof(buffer));
-    draw_trace_line_colored(DEBUG_PANEL_TRACE, x, 7, buffer, trace_layout, show_opbytes, true);
+    draw_trace_line_colored(DEBUG_PANEL_TRACE, x, 7, formatter.format_header(row),
+                            trace_layout, show_opbytes, true);
     text_renderer->set_color(255, 255, 255, 255);
     
     separator_line(DEBUG_PANEL_TRACE, 8);

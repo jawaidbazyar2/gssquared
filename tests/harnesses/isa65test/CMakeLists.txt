@@ -23,3 +23,8 @@ target_link_libraries(isa65interrupt PRIVATE gs2_mmu gs2_debugger gs2_message_bu
 add_test(NAME cpu_65816_interrupt_listing COMMAND isa65interrupt)
 set_tests_properties(cpu_65816_interrupt_listing PROPERTIES
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" LABELS "cpu;accuracy")
+
+add_executable(isa65format format.cpp)
+target_link_libraries(isa65format PRIVATE gs2_trace)
+add_test(NAME cpu_65xx_trace_format COMMAND isa65format)
+set_tests_properties(cpu_65xx_trace_format PROPERTIES LABELS "cpu;accuracy")

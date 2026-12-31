@@ -1,3 +1,4 @@
+#include "debugger/TraceFormatter.hpp"
 #include "cpu.hpp"
 #include "cpus/cpu_implementations.hpp"
 #include "debugger/Monitor.hpp"
@@ -31,6 +32,8 @@ static bool check_rom(const char *path, bool rom03) {
     cpu.core->execute_next(&cpu); // reset vector
     auto &trace = *cpu.trace_buffer;
     trace.decode_opts.show_opbytes = true;
+    const TraceFormatter formatter(PROCESSOR_65816, true);
+    line_buffer row;
     const auto vector = mmu.vp_read(0xFFFE) | (mmu.vp_read(0xFFFF) << 8);
     CHECK(vector == 0xC074);
     cpu.full_pc = vector;
@@ -46,7 +49,7 @@ static bool check_rom(const char *path, bool rom03) {
         CHECK(rows.size() == 2 && rows[0].opcode == 0xB8 && rows[1].opcode == 0x5C);
         CHECK(rows[1].pb == bank && rows[1].pc == 0xC075 && rows[1].operand == 0xE10010);
         CHECK(cursor.address == base + 0xC079);
-        const auto line = format_speculative(rows[1], PROCESSOR_65816, trace.get_layout(), true);
+        const std::string line = formatter.format_row(rows[1], RowKind::Speculative, row);
         CHECK(line.find("5C 10 00 E1") != std::string::npos && line.find("JML  $E10010") != std::string::npos);
         CHECK(mmu.read_raw(base | 0xC072) == 0x40);
     }

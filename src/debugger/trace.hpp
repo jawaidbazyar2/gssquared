@@ -15,21 +15,6 @@ struct trace_decode_options {
     bool show_opbytes = false;
 };
 
-/** Fixed column origins for a decoded trace line (absolute positions in line_buffer). */
-struct trace_column_layout {
-    int cycle_w;
-    int a, x, y, sp, p;
-    int pc;        // PB/PC or PC
-    int opbytes;   // ignored when !show_opbytes
-    int opcode;
-    int operand;
-    int eaddr;
-    int dir;       // '>' read (Eff→M), '<' write (M→Eff)
-    int data;
-    int label;     // trailing truncated label zone
-    int label_w;
-};
-
 static constexpr size_t kDefaultTraceBufferCapacity = 128 * 1024; // 131,072 entries (power of 2)
 
 struct system_trace_buffer {
@@ -68,14 +53,6 @@ struct system_trace_buffer {
     bool save_to_file(const std::string &filename);
 
     void read_from_file(const std::string &filename);
-
-    char *decode_trace_entry(system_trace_entry_t *entry);
-
-    /** Column layout for the current cpu_type and decode_opts. */
-    const trace_column_layout &get_layout() const;
-
-    /** Header matching get_layout() columns (e.g. for the debug window). */
-    void format_column_header(char *buf, size_t buflen) const;
 
     bool load_labels_from_file(const std::string &filename);
 

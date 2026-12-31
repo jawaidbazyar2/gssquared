@@ -1,6 +1,6 @@
 # CPU follow-ups
 
-Open issues found during the [disassembly refactor](DisassemblyRefactor.md). Both originate in the [65xx core](../src/cpus/base_6502.cpp) and currently require workarounds in the [trace reader](../src/debugger/trace.cpp).
+Open issues found during the [disassembly refactor](DisassemblyRefactor.md). Both originate in the [65xx core](../src/cpus/base_6502.cpp) and currently require workarounds in the [trace reader](../src/debugger/TraceFormatter.cpp).
 
 The core should record instruction operands in **memory order**. The first byte after the opcode belongs in bits 0–7 of `operand`, the second in bits 8–15 and the third in bits 16–23. The disassembler owns assembly syntax.
 

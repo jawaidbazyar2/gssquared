@@ -6,7 +6,7 @@ This document describes the intended refactor. Class names and new record layout
 
 ## Why change this?
 
-The 65xx execution core, disassembler and trace formatter used to have separate sources for opcode names, sizes and validity. Phase 1 moves the [opcode constants](../src/cpus/mos65xx/opcodes.hpp) and [model-specific instruction metadata](../src/cpus/mos65xx/InstructionSet.cpp) into the CPU family. The [disassembler](../src/debugger/disasm.cpp) and [trace formatter](../src/debugger/trace.cpp) now use the same lookup.
+The 65xx execution core, disassembler and trace formatter used to have separate sources for opcode names, sizes and validity. Phase 1 moves the [opcode constants](../src/cpus/mos65xx/opcodes.hpp) and [model-specific instruction metadata](../src/cpus/mos65xx/InstructionSet.cpp) into the CPU family. The [disassembler](../src/cpus/mos65xx/Disassembler.cpp) and [trace formatter](../src/debugger/TraceFormatter.cpp) now use the same lookup.
 
 Opcode `$22` illustrates why model selection precedes length calculation. Our 6502 consumes one byte, the 65C02 consumes two bytes for an invalid NOP and the 65816 executes a four-byte `JSL`. The former shared table used the 65816 length for all three models and suppressed the mnemonic afterward, skipping bytes in 6502 and 65C02 listings.
 
@@ -40,7 +40,7 @@ Both paths supply the same family-specific trace record type to one row formatte
 | Completed instruction | Trace ring or saved file | The selected record and CPU model. No reads from live memory or earlier records. |
 | Speculative instruction | Temporary batch returned by the disassembler | The generated record and CPU model. The cursor has already resolved the assumed instruction width. |
 
-The caller requests as many records as it needs, for example ten for the trace pane or thirty for the monitor. Phase 3 implements the 65xx producer in [Speculation.cpp](../src/cpus/mos65xx/Speculation.cpp). The separate row formatter is planned for Phase 4.
+The caller requests as many records as it needs, for example ten for the trace pane or thirty for the monitor. Phase 3 implements the 65xx producer in [Speculation.cpp](../src/cpus/mos65xx/Speculation.cpp). Phase 4 moves row and header formatting out of the history ring into [TraceFormatter](../src/debugger/TraceFormatter.hpp). The trace pane, monitor and gstrace supply a model, byte visibility and optional labels. Each caller owns its output buffer. The monitor starts at the PC column of the formatted row.
 
 ```cpp
 enum class RowKind { Completed, Speculative };

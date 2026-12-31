@@ -1,9 +1,8 @@
 
+#include "debugger/TraceFormatter.hpp"
 #include "debugger/trace.hpp"
 
 int main(int argc, char **argv) {
-    char *tmsg;
-
     processor_type cputype = PROCESSOR_6502;
     const char *trace_filename = nullptr;
     const char *label_filename = nullptr;
@@ -53,9 +52,9 @@ int main(int argc, char **argv) {
     
     trace_buffer.read_from_file(trace_filename);
     
+    const TraceFormatter formatter(cputype, false, &trace_buffer.labels);
+    line_buffer row;
     for (size_t i = 0; i < trace_buffer.count(); i++) {
-        system_trace_entry_t *entry = trace_buffer.get_entry(i);
-        tmsg = trace_buffer.decode_trace_entry(entry);
-        printf("%s\n", tmsg);
+        puts(formatter.format_row(*trace_buffer.get_entry(i), RowKind::Completed, row));
     }
 }

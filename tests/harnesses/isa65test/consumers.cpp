@@ -1,3 +1,4 @@
+#include "debugger/TraceFormatter.hpp"
 #include <cstdio>
 #include <string>
 
@@ -7,11 +8,11 @@ gs2_app_t gs2_app_values;
 uint64_t debug_level = 0;
 
 static std::vector<std::string> listing(MMU &mmu, processor_type model, mos65xx::ListingCursor cursor) {
-    system_trace_buffer trace(8, model);
-    trace.decode_opts.show_opbytes = true;
+    const TraceFormatter formatter(model, true);
+    line_buffer row;
     std::vector<std::string> lines;
     for (const auto &record : speculate_memory(mmu, model, cursor, 2)) {
-        lines.push_back(format_speculative(record, model, trace.get_layout(), true));
+        lines.push_back(formatter.format_row(record, RowKind::Speculative, row));
     }
     return lines;
 }
@@ -26,13 +27,13 @@ static bool check(MMU &mmu, processor_type model, const char *next_pc) {
 
     // The execution core skips invalid NOP operands without saving them.
     // Only JSL has a recorded operand for this opcode.
-    system_trace_buffer trace(8, model);
-    trace.decode_opts.show_opbytes = true;
+    const TraceFormatter formatter(model, true);
+    line_buffer row;
     system_trace_entry_t entry{};
     entry.pc = 0x2000;
     entry.opcode = 0x22;
     entry.operand = 0xABCDEF;
-    const std::string line = trace.decode_trace_entry(&entry);
+    const std::string line = formatter.format_row(entry, RowKind::Completed, row);
     const bool correct = model == PROCESSOR_65816
         ? line.find("22 EF CD AB") != std::string::npos && line.find("JSL") != std::string::npos
         : line.find("???") != std::string::npos && line.find("EF") == std::string::npos;
@@ -41,8 +42,8 @@ static bool check(MMU &mmu, processor_type model, const char *next_pc) {
 }
 
 static bool check_65816(MMU &mmu, uint8_t *ram) {
-    system_trace_buffer trace(8, PROCESSOR_65816);
-    trace.decode_opts.show_opbytes = true;
+    const TraceFormatter formatter(PROCESSOR_65816, true);
+    line_buffer row;
     system_trace_entry_t entry{};
     for (uint8_t opcode : {0x44, 0x54}) {
         ram[0xFFFF] = opcode;
@@ -52,7 +53,7 @@ static bool check_65816(MMU &mmu, uint8_t *ram) {
         const auto lines = listing(mmu, PROCESSOR_65816, {0xFFFF});
         entry.opcode = opcode;
         entry.operand = 0x3412;  // The core stores source in the low byte.
-        const std::string completed = trace.decode_trace_entry(&entry);
+        const std::string completed = formatter.format_row(entry, RowKind::Completed, row);
         for (const auto *line : {&lines[0], &completed}) {
             if (line->find("34 12") == std::string::npos ||
                 line->find("$12,$34") == std::string::npos) {
@@ -76,7 +77,7 @@ static bool check_65816(MMU &mmu, uint8_t *ram) {
         entry.opcode = 0xA9;
         entry.operand = 0x1234;
         entry.f_op_sz = emulation ? 2 : 1;
-        const std::string line = trace.decode_trace_entry(&entry);
+        const std::string line = formatter.format_row(entry, RowKind::Completed, row);
         if (line.find(emulation ? "#$1234" : "#$34") == std::string::npos) return false;
     }
     return true;

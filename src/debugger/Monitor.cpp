@@ -1,3 +1,4 @@
+#include "debugger/TraceFormatter.hpp"
 #include "debugger/Monitor.hpp"
 #include "debugger/DebugVideoView.hpp"
 
@@ -818,14 +819,11 @@ void Monitor::cmd_list() {
     }
     addFormattedOutput("M=%d X=%d", cursor_.context.m_8bit ? 8 : 16,
                        cursor_.context.x_8bit ? 8 : 16);
-    auto layout = trace_->get_layout();
-    layout.opbytes -= layout.pc;
-    layout.opcode -= layout.pc;
-    layout.operand -= layout.pc;
-    layout.pc = 0;
+    const TraceFormatter formatter(trace_->cpu_type, trace_->decode_opts.show_opbytes, &trace_->labels);
+    line_buffer row;
     const auto records = speculate_memory(*mmu_, trace_->cpu_type, cursor_, 30);
     for (const auto &entry : records) {
-        addOutput(format_speculative(entry, trace_->cpu_type, layout, trace_->decode_opts.show_opbytes));
+        addOutput(formatter.format_row(entry, RowKind::Speculative, row) + formatter.layout().pc);
     }
 }
 
