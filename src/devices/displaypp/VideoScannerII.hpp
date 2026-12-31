@@ -70,6 +70,14 @@ constexpr const char *video_mode_names[] = {
 // Effective IIgs dot clock after the NEWVIDEO delay, including border and blanking.
 #define VS_FL_CLOCK16    0x20
 
+// IIe TEXT80 can load the auxiliary glyph before ALTCHAR changes.
+// Other scanners use the main selection for both halves.
+#define VS_FL_AUX_ALT_DIFF 0x40
+
+inline bool auxiliary_altchar(uint8_t flags) {
+    return bool(flags & VS_FL_ALTCHARSET) != bool(flags & VS_FL_AUX_ALT_DIFF);
+}
+
 #define SA_FLAG_HBL 0x01
 #define SA_FLAG_VBL 0x02
 #define SA_FLAG_BORDER 0x04
@@ -93,8 +101,8 @@ typedef struct mode_table_t {
 typedef scan_address_t scanner_lut_t[SCANNER_LUT_SIZE];
 
 // Softswitches whose display effect may be delayed by N video cycles.
-// Per-platform LUT latencies: 0 = patch prior ScanBuffer entry (same cycle),
-// 1 or 2 = take effect at scan_index + N on the next video_cycle drain(s).
+// Zero updates scanner state immediately. Positive latencies apply at
+// the start of the fetch at scan_index + N.
 enum class vs_mode_switch_t : uint8_t {
     TEXT_GRAF = 0, // C050/C051 (graf)
     MIXED,         // C052/C053
@@ -119,7 +127,8 @@ class VideoScannerII
 protected:
     static constexpr uint8_t MODE_Q_SIZE = 8;
     static constexpr uint8_t delay_lut_ii[static_cast<uint8_t>(vs_mode_switch_t::COUNT)] = {
-        1, 1, 0, 0, 1, 1, 1, 1, 1
+        // TEXT, MIXED, PAGE2, HIRES, STORE80, COL80, ALTCHAR, DBLRES, SHR
+        2, 2, 0, 0, 1, 1, 1, 1, 1
     };
 
     // LUTs for video addresses
@@ -206,6 +215,10 @@ protected:
     void drain_due_mode_changes();
     void clear_mode_change_queue();
 
+    // TODO(timing) Delete this hook once the last scanner drops lookback.
+    // Only PAL IIe and IIgs still modify an emitted sample's flags.
+    virtual bool patch_last_sample_flags() const { return false; }
+
     // Per-platform latency; override in IIe / IIgs / PAL.
     inline virtual uint8_t mode_change_delay(vs_mode_switch_t sw) const {
         return delay_lut_ii[static_cast<uint8_t>(sw)];
@@ -218,6 +231,12 @@ protected:
         }
     }
 
+    // 8-bit scanners hold the fetched slot until the next video cycle.
+    inline void begin_video_fetch() {
+        if (++scan_index == cycles_per_frame) scan_index = 0;
+        apply_due_mode_changes();
+    }
+
     // Mark an HBL sample when it falls in the color-burst window, and record
     // whether graphics (not TEXT40/TEXT80) is selected on that cycle. The burst
     // gate looks here, not at the first picture byte.
@@ -225,10 +244,14 @@ protected:
     // Horz cycle 0 is Sather clock 40, so the burst is horz cycles 13-16,
     // nine to twelve cycles before the first picture byte at horz 25.
     inline void tag_colorburst(Scan_t &scan) const {
+        tag_colorburst(scan, video_mode);
+    }
+
+    inline void tag_colorburst(Scan_t &scan, uint8_t mode) const {
         const uint16_t hc = static_cast<uint16_t>(scan_index % 65);
         if (hc < 13 || hc > 16) return;
         scan.flags = static_cast<uint8_t>(scan.flags | VS_FL_BURST_WIN);
-        if (video_mode != VM_TEXT40 && video_mode != VM_TEXT80)
+        if (mode != VM_TEXT40 && mode != VM_TEXT80)
             scan.flags = static_cast<uint8_t>(scan.flags | VS_FL_COLORBURST);
     }
 
@@ -246,7 +269,7 @@ public:
 
     virtual void reset() {
         frame_scan->clear();
-        scan_index = 0;
+        scan_index = cycles_per_frame - 1;
         clear_mode_change_queue();
     };
 
@@ -256,7 +279,9 @@ public:
     virtual void init_video_addresses();
 
     inline bool is_hbl()     { return (scan_index % 65) < 25;   }
-    inline bool is_vbl()     { return scan_index >= (192*65); }
+    inline bool is_vbl() const { return scan_index >= (192*65); }
+    // $C019 can sample a different counter phase from the fetched slot.
+    virtual bool vbl_at_cpu_access() const { return is_vbl(); }
     inline uint16_t get_vcount() { return scan_index / 65; }
     inline uint16_t get_hcount() { return scan_index % 65; }
 

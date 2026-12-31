@@ -1,0 +1,16 @@
+# Shared zero-page register names
+E0 P0_keyglu_data
+E1 P0_direction
+E2 P1
+E3 P1_direction
+E4 P2_keyglu_select_strobe_adb_in
+E5 P2_direction
+E8 P3_adb_out_bit3
+E9 P3_direction
+F9 timer12_prescaler
+FA timer1
+FB timer2
+FC timer_x_prescaler
+FD timer_x
+FE interrupt_control
+FF timer_control

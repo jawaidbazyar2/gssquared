@@ -11,7 +11,7 @@ public:
         uint64_t instanceID;
         void* userData;
     };
-    uint64_t next_event_cycle = 0;
+    uint64_t next_event_cycle = UINT64_MAX;
     EventTimer() = default;
     ~EventTimer();
 
@@ -19,7 +19,7 @@ public:
     void processEvents(uint64_t currentCycles);
     void cancelEvents(uint64_t instanceID);
     bool hasPendingEvents() const;
-    uint64_t getNextEventCycle() const;
+    uint64_t getNextEventCycle() const { return next_event_cycle; }
     inline bool isEventPassed(uint64_t currentCycles) { return currentCycles >= next_event_cycle; }
     
 private:

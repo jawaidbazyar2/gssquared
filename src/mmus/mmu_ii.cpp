@@ -176,6 +176,11 @@ uint8_t MMU_II::read(uint32_t address) {
         printf("MMU_II::read: address %06X is out of bounds\n", address);
     }
 
+    if (!bus_observers.empty()) {
+        uint8_t value = floating_bus_read();
+        if (observe_bus_access(eaddress, value, true)) return value;
+    }
+
     // TODO: we may have to check all the handlers to make sure they're returning correct values (i.e., just the bits they're responsible for)
     if (bank == 0xC) {
         if (page == 0xC0) {
@@ -228,6 +233,8 @@ void MMU_II::write(uint32_t address, uint8_t value) {
     if (eaddress != address) {
         printf("MMU_II::write: address %06X is out of bounds\n", address);
     }
+
+    if (!bus_observers.empty() && observe_bus_access(eaddress, value, false)) return;
 
     if (bank == 0xC) {
         if (page == 0xC0) {

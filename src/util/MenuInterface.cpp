@@ -62,6 +62,7 @@ void MenuInterface::openSystemConfig() { pushMenuEvent(MENU_OPEN_CONFIG); }
 
 void MenuInterface::displayFullScreen() { pushMenuEvent(MENU_DISPLAY_FULLSCREEN); }
 void MenuInterface::editCopyScreen()   { pushMenuEvent(MENU_EDIT_COPY_SCREEN); }
+void MenuInterface::editCopyTextScreen()   { pushMenuEvent(MENU_EDIT_COPY_TEXT_SCREEN); }
 void MenuInterface::editPasteText()    { pushMenuEvent(MENU_EDIT_PASTE_TEXT); }
 void MenuInterface::fileSaveScreenshot() { pushMenuEvent(MENU_FILE_SAVE_SCREENSHOT); }
 void MenuInterface::fileSaveCollection() { pushMenuEvent(MENU_FILE_SAVE_COLLECTION); }
@@ -365,6 +366,11 @@ std::vector<MenuDriveInfo> MenuInterface::getDriveList() {
 		result.push_back(mdi);
 	}
 	return result;
+}
+
+const std::vector<device_menu_entry_t> &MenuInterface::getDeviceMenus(device_menu_place place) {
+	static const std::vector<device_menu_entry_t> none;
+	return computer_ ? computer_->device_menus[place] : none;
 }
 
 static MenuInterface sInstance;

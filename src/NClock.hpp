@@ -115,6 +115,10 @@ protected:
     cycle_type_t *gs_cycle_type = nullptr;
     cycle_type_t *ludicrous_cached_read_type = nullptr;
 
+    // TODO(timing) Retire split_phase0 and uses_phase0() with the CPU batch selector.
+    // Only stock 8-bit clocks share one video slot with every CPU cycle.
+    bool split_phase0 = false;
+
     // tight integration aka cross-dependency here.
     uint64_t video_cycle_14M_count = 0;  // 14MHz cycles since last video cycle
     uint64_t scanline_14M_count = 0;  // 14MHz cycles since last scanline
@@ -128,8 +132,11 @@ protected:
     uint32_t cpu_per_14m = 1;
 
     VideoScannerII *video_scanner = nullptr;
-    // have a predefined vector of max 8 cycle handlers.
-    std::vector<std::function<void()>> cycle_handlers;
+    struct CycleHandler {
+        std::function<void()> callback;
+        const void *owner;
+    };
+    std::vector<CycleHandler> cycle_handlers;
 
     inline void add_cpu(uint64_t n = 1) { cpu.add(n); }
     inline void add_c14m(uint64_t n) { c14m.add(n); }
@@ -166,8 +173,45 @@ public:
         // preallocate max size of 8
         cycle_handlers.reserve(8);
     }
-    void set_cycle_handler(std::function<void()> cycle_handler) {
-        cycle_handlers.push_back(cycle_handler);
+    bool uses_phase0() const { return split_phase0; }
+
+    // Stock II/II+/IIe only. The CPU sees the fetched byte and the current
+    // slot throughout its access. Both cycle counters still count past cycles.
+    void phase0_low() {
+        if (video_scanner) video_scanner->video_cycle();
+        c14m.add(7);
+        video_cycle_14M_count += 7;
+        scanline_14M_count += 7;
+    }
+
+    void phase0_high() {
+        // HPE' is low in horizontal state $00. Only the high phase stretches.
+        // Test the slot at the start of phase0_low(). A speed change can
+        // leave any 0..13 tick offset, and the low phase already added 7.
+        const bool stretch = scanline_14M_count < 14 + 7;
+        c14m.add(7 + (stretch ? current.extra_per_scanline : 0));
+        video_cycle_14M_count -= 7;
+        scanline_14M_count += 7;
+        if (scanline_14M_count >= 910) scanline_14M_count -= 910;
+        vid.tick();
+        cpu.tick();
+        for (auto &handler : cycle_handlers) handler.callback();
+        process_due();
+    }
+
+    // Change registrations only outside cycle dispatch (e.g. I/O or frame boundaries).
+    void set_cycle_handler(std::function<void()> cycle_handler, const void *owner = nullptr) {
+        cycle_handlers.push_back({std::move(cycle_handler), owner});
+    }
+
+    void remove_cycle_handler(const void *owner) {
+        if (!owner) return;
+        for (auto it = cycle_handlers.begin(); it != cycle_handlers.end(); ++it) {
+            if (it->owner == owner) {
+                cycle_handlers.erase(it);
+                return;
+            }
+        }
     }
     inline uint64_t get_cycles() { return cpu.now().v; } // this should make accessing cycles fast still.
     inline uint64_t get_c14m() { return c14m.now().v; }
@@ -178,6 +222,16 @@ public:
         cpu.process_due();
     }
 
+    // In IIgs Ludicrous mode a single C14M tick can span many instructions.
+    // Check C14M events when the tick actually advances, including slow I/O
+    // cycles. The CPU finishes the current instruction before yielding.
+    inline bool checks_c14m_on_tick() const {
+        return gs_cycle_type && clock_mode == CLOCK_FREE_RUN;
+    }
+    inline bool batch_event_due() const {
+        return checks_c14m_on_tick() && c14m.due();
+    }
+
     // Maximum instructions safe to run in one execute_batch() without
     // overshooting any scheduled ClockRail event or frame_end_c14M.
     // Conservative worst-case per 8-cycle 65816 instruction:
@@ -185,8 +239,10 @@ public:
     //   c14m <= 128 (>> 7; actual max 127 incl. IIgs SYNC + scanline stretch).
     inline int max_safe_batch_insns(int cap) const {
         uint64_t c14m_limit = frame_end_c14M;
-        const uint64_t c14m_evt = c14m.next_event().v;
-        if (c14m_evt < c14m_limit) c14m_limit = c14m_evt;
+        if (!checks_c14m_on_tick()) {
+            const uint64_t c14m_evt = c14m.next_event().v;
+            if (c14m_evt < c14m_limit) c14m_limit = c14m_evt;
+        }
 
         const uint64_t c14m_now = c14m.now().v;
         if (c14m_now >= c14m_limit) return 1;
@@ -329,6 +385,12 @@ public:
     }
     
     inline void incr_cycles() {
+        // TODO(timing) Use the common phase path for standalone cycles too.
+        if (split_phase0) {
+            phase0_low();
+            phase0_high();
+            return;
+        }
         cpu.add(1);
         if (__builtin_expect(--fast_cycles_rem != 0, 1)) {
             return;
@@ -382,16 +444,17 @@ protected:
     bool slow_mode = false;
 
     void reload_fast_cycles() override {
+        // TODO(timing) Drop this mode test once accelerated clocks implement phases.
+        split_phase0 = clock_mode == CLOCK_1_024MHZ;
         fast_cycles_rem = cpu_per_14m;
     }
 
 public:
     NClockII(clock_set_t clock_set = CLOCK_SET_US, clock_mode_t clock_mode = CLOCK_1_024MHZ) : NClock(clock_set, clock_mode) {
-        clock_mode = CLOCK_1_024MHZ;
         NClockII::reload_fast_cycles();
     }
 
-    // II, II+, IIe
+    // Accelerated II, II+, IIe
     // Invoked on every 14M/video tick (once per cpu_per_14m cycles in Ludicrous mode).
     inline virtual void slow_incr_cycles() override {
         c14m.add(current.c_14M_per_cpu_cycle);
@@ -406,7 +469,7 @@ public:
                 vid.tick();
                 
                 for (auto &cycle_handler : cycle_handlers) {
-                    cycle_handler();
+                    cycle_handler.callback();
                 }
             }
             if (scanline_14M_count >= 910) {  // end of scanline
@@ -440,13 +503,24 @@ protected:
     uint64_t vidlinecycles = 0;
     uint64_t video_c14m = 0;
     clock_mode_info_t iigs_pal[NUM_CLOCK_MODES];
+    unsigned acceleration_hold_frames = 0;
 
     void reload_fast_cycles() override {
-        fast_cycles_rem = (slow_mode || current.hz_rate == 1020484 || cycle_type == CYCLE_TYPE_SYNC) ? 1 : cpu_per_14m;
+        fast_cycles_rem = (slow_mode || acceleration_hold_frames || current.hz_rate == 1020484 || cycle_type == CYCLE_TYPE_SYNC) ? 1 : cpu_per_14m;
     }
 
     public:
+    // Temporarily suppress the Ludicrous multiplier without changing the
+    // configured speed or the multiplier owned by the calibrator.
+    void limit_acceleration_for_frames(unsigned frames) {
+        acceleration_hold_frames = frames;
+        reload_fast_cycles();
+    }
+
     NClockIIgs(clock_set_t clock_set = CLOCK_SET_US, clock_mode_t clock_mode = CLOCK_2_8MHZ) : NClockII(clock_set, clock_mode) {
+        // Even at 1 MHz the IIgs MMU selects the cycle type during access.
+        // TODO(timing) Remove this exception once IIgs PH2 and Mega II timing are modeled.
+        split_phase0 = false;
         gs_cycle_type = &cycle_type;
         ludicrous_cached_read_type = (get_clock_mode() == CLOCK_FREE_RUN) ? &cycle_type : nullptr;
         NClockIIgs::reload_fast_cycles();
@@ -477,6 +551,7 @@ protected:
 
     void next_frame() override {
         NClock::next_frame();
+        if (acceleration_hold_frames && --acceleration_hold_frames == 0) reload_fast_cycles();
         // A LANGSEL write after the preset takes effect only in the next frame.
         sync_video_timing();
     }
@@ -542,7 +617,7 @@ protected:
                 vid.tick();
                 
                 for (auto &cycle_handler : cycle_handlers) {
-                    cycle_handler();
+                    cycle_handler.callback();
                 }
                 
                 vidlinecycles++;
@@ -555,7 +630,7 @@ protected:
             }
         }
         cycle_type = CYCLE_TYPE_FAST; // reset here so MMU doesn't have to set for all possible addresses
-        fast_cycles_rem = (slow_mode || current.hz_rate == 1020484) ? 1 : cpu_per_14m;
+        fast_cycles_rem = (slow_mode || acceleration_hold_frames || current.hz_rate == 1020484) ? 1 : cpu_per_14m;
     }
 
     virtual DebugFormatter *debug() override {

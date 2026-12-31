@@ -57,13 +57,8 @@ uint8_t kb_read_C00X(void *context, uint32_t address) {
 
     if ((kb_state->kb_key_strobe & 0x80) == 0) { // if keyboard does not already have a buffered character.. 
         if (kb_state->paste_buffer.length() > 0) { // if there is a paste buffer, use it.
-            uint8_t key = kb_state->paste_buffer[0];
-            if (key == '\n') {
-                key = '\r'; // apple 2's like \r :)
-            }
-            // TODO: do we need to handle Windows-style \r\n?
-            kb_key_pressed(kb_state, key);
-            kb_state->paste_buffer = kb_state->paste_buffer.substr(1);
+            kb_key_pressed(kb_state, kb_state->paste_buffer.front());
+            kb_state->paste_buffer.erase(0, 1);
         }
     }
     uint8_t key = kb_state->kb_key_strobe;
@@ -121,16 +116,6 @@ void decode_key_mod(SDL_Keycode key, SDL_Keymod mod) {
         fprintf(stdout, "RALT ");
     }
     fprintf(stdout, "\n");
-}
-
-void handle_paste(keyboard_state_t *kb_state, const SDL_Event &event) {
-    fprintf(stdout, "handle_paste\n");
-    char *clipboardText = SDL_GetClipboardText();
-    if (clipboardText) {
-        fprintf(stdout, "clipboardText: %s\n", clipboardText);
-        kb_state->paste_buffer = std::string(clipboardText);
-        SDL_free(clipboardText);
-    }
 }
 
 //void handle_keydown_iiplus(cpu_state *cpu, const SDL_Event &event) {
@@ -211,10 +196,6 @@ void init_mb_iiplus_keyboard(computer_t *computer, SlotType_t slot) {
     }
 
     computer->dispatch->registerHandler(SDL_EVENT_KEY_DOWN, [kb_state](const SDL_Event &event) {
-        if (event.key.key == SDLK_INSERT && event.key.mod & SDL_KMOD_SHIFT) {
-            handle_paste(kb_state,event);
-            return true;
-        }
         handle_keydown_iiplus(event, kb_state);
         return false;
     });
@@ -302,10 +283,6 @@ void init_mb_iie_keyboard(computer_t *computer, SlotType_t slot) {
     computer->mmu->set_C0XX_read_handler(0xC010, { kb_read_C010, kb_state });
 
     computer->dispatch->registerHandler(SDL_EVENT_KEY_DOWN, [kb_state](const SDL_Event &event) {
-        if (event.key.key == SDLK_INSERT && event.key.mod & SDL_KMOD_SHIFT) {
-            handle_paste(kb_state,event);
-            return true;
-        }
         handle_keydown_iie(event, kb_state);
         return false;
     });

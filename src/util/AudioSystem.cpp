@@ -101,6 +101,7 @@ SDL_AudioStream *AudioSystem::create_stream(int sample_rate, int channels, SDL_A
     }
     if (!SDL_BindAudioStream(device_id, stream)) {  /* once bound, it'll start playing when there is data available! */
         SDL_Log("Failed to bind speaker stream to device: %s", SDL_GetError());
+        SDL_DestroyAudioStream(stream);
         return nullptr;
     }
     audio_stream_t streamr = {

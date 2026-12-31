@@ -312,16 +312,17 @@ bool debug_window_t::needs_breakpoint_checks() const {
 void debug_window_t::set_mmu(MMU *mmu) {
     this->mmu = mmu;
     monitor_.bind(mmu, &memory_watches, computer->breakpoints, disasm, &debug_displays,
-                  cpu ? cpu->trace_buffer : nullptr, &video_views_);
+                  cpu ? cpu->trace_buffer : nullptr, &video_views_, &computer->debug_memory);
 }
 
 void debug_window_t::execute_command(const std::string& command) {
+    MMUAccess debug_access(mmu, MMU::accessor_t::DEBUGGER);
     int num_mem_watches = memory_watches.size();
     int num_debug_displays = debug_displays.size();
     int num_video_views = video_views_.size();
 
     monitor_.bind(mmu, &memory_watches, computer->breakpoints, disasm, &debug_displays,
-                  cpu->trace_buffer, &video_views_);
+                  cpu->trace_buffer, &video_views_, &computer->debug_memory);
     const auto &output = monitor_.execute(command);
 
     mon_history.push_back(command); // put into the scrollback
@@ -888,6 +889,7 @@ void debug_window_t::sync_video_view_controls() {
             snprintf(addrbuf, sizeof(addrbuf), "%02X/%04X", (view.address >> 16) & 0xFF, view.address & 0xFFFF);
             TextInput_t *addr = new TextInput_t(&ui_ctx, addrbuf, SS);
             addr->set_text_renderer(text_renderer);
+            addr->set_selection_enabled(false);
             addr->set_max_length(12);
             addr->size(100, 22);
             addr->set_padding(2);
@@ -1223,6 +1225,14 @@ void debug_window_t::render_pane_memory() {
     char *ptr = buffer;
 
     for (MemoryWatch::iterator watch = memory_watches.begin(); watch != memory_watches.end(); ++watch) {
+        // a card memory watch starts with a line for the memory name
+        std::vector<uint8_t> card_bytes;
+        if (!watch->space.empty()) {
+            draw_text(DEBUG_PANEL_MEMORY, x, base_line + line++, watch->space.c_str());
+            if (!computer->debug_memory.read(watch->space, watch->start, watch->end - watch->start + 1, card_bytes)) {
+                continue;
+            }
+        }
         SDL_SetRenderDrawColor(renderer, 255, 255, 255, 255);
         for (uint32_t i = watch->start; i <= watch->end; i++) {
             if (index == 0) {
@@ -1231,7 +1241,7 @@ void debug_window_t::render_pane_memory() {
                 *ptr++ = ':';
                 *ptr++ = ' ';
             }
-            uint8_t mem = mmu->read(i);
+            uint8_t mem = watch->space.empty() ? mmu->read(i) : card_bytes[i - watch->start];
             decode_hex_byte( ptr, mem);
             decode_ascii(buffer+56+index, mem);
             ptr+=2;
@@ -1282,6 +1292,7 @@ void debug_window_t::render() {
     if (!renderer || !window_open) {
         return;
     }
+    MMUAccess debug_access(mmu, MMU::accessor_t::DEBUGGER);
 
     // update - I feel like this should be in handle_event, or in a different method altogether.
     // Update button states based on current tab
@@ -1486,6 +1497,7 @@ void debug_window_t::trace_scroll(float y) {
     }
 }
 bool debug_window_t::handle_event(SDL_Event &event) {
+    MMUAccess debug_access(mmu, MMU::accessor_t::DEBUGGER);
 #if defined(__EMSCRIPTEN__)
     // Emscripten supports only one window, so the debugger has no separate OS
     // window of its own. Its window_id collides with the main window's events
@@ -1500,7 +1512,7 @@ bool debug_window_t::handle_event(SDL_Event &event) {
         return false;
     }
     if (event.window.windowID == window_id) {
-        if (handle_pane_event_monitor(event)) {
+        if (panel_visible[DEBUG_PANEL_MONITOR] && handle_pane_event_monitor(event)) {
             return true;
         }
         switch (event.type) {
@@ -1660,7 +1672,7 @@ void debug_window_t::set_open() {
     disasm = new Disassembler(mmu, cpu->cpu_type); // used in monitor pane
     step_disasm = new Disassembler(mmu, cpu->cpu_type); // used in trace pane
     monitor_.bind(mmu, &memory_watches, computer->breakpoints, disasm, &debug_displays, cpu->trace_buffer,
-                  &video_views_);
+                  &video_views_, &computer->debug_memory);
     window_open = true;
     computer->video_system->show(window);
     computer->video_system->raise(window);
@@ -1677,7 +1689,7 @@ void debug_window_t::set_closed() {
     delete step_disasm;
     step_disasm = nullptr;
     monitor_.bind(mmu, &memory_watches, computer->breakpoints, nullptr, &debug_displays, cpu->trace_buffer,
-                  &video_views_);
+                  &video_views_, &computer->debug_memory);
 }
 
 void debug_window_t::resize_window() {

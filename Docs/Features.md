@@ -111,7 +111,8 @@ Native menus: [Menus.md](Menus.md). Control Panel / hover strip / drives: [OSD.m
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
 |------|---------|--------|-------|---------------|--------|------------|-------|
 | `workflow.edit.copy-screen` | Copy Screen to clipboard | Complete | all | — | Paste image in host app | manual | PrintScreen |
-| `workflow.edit.paste-text` | Paste Text into guest | Complete | all | II / IIe / IIgs ADB | Characters appear; one/frame | both | Shift+Insert; `PASTE_TEXT` |
+| `workflow.edit.copy-text-screen` | Copy Text Screen to clipboard | Complete | desktop | Built-in Apple II text | Paste 40/80-column text in host app | both | Mixed mode copies four rows |
+| `workflow.edit.paste-text` | Paste Text into guest | Complete | all | II / IIe / IIgs ADB | Characters arrive in order | both | Shift+Insert; `PASTE_TEXT` |
 
 ### Machine
 
@@ -279,6 +280,7 @@ WOZ-focused floppy emulation speeds with host CPU throttle (disk “runs faster�
 | `audio.speaker.fx` | Drive/speaker sound effects | Complete | all | FX on | Seek clicks | manual | Filtered speaker path |
 | `audio.ensoniq` | IIgs Ensoniq DOC | Complete | all | IIgs | Sound in GS titles | manual | [Documentation.md](Documentation.md) |
 | `audio.mockingboard` | Mockingboard AY/6522 | Complete | all | Card(s) | mb-audit; games | manual | [Cards_Mockingboard.md](Cards_Mockingboard.md); SSI-263 speech on Mockingboard C |
+| `audio.phasor` | Applied Engineering Phasor | Complete | all | Card(s) | Compatibility, native and Echo+ modes | phasor, ssi263 | [Cards_Phasor.md](Cards_Phasor.md) |
 | `audio.ensoniq-stereo` | Stereo when guest uses stereo | Complete | all | IIgs | Pan in headphones | manual | Mono → both channels |
 
 ---
@@ -307,11 +309,13 @@ WOZ-focused floppy emulation speeds with host CPU throttle (disk “runs faster�
 | `debug.protocol.mem-regs` | READMEM / WRITEMEM / GET_REGS / LOADMEM | Complete | macOS, linux, win | Socket | Bytes match | debug-socket | `load_mem` loads a host file |
 | `debug.protocol.breakpoints` | Breakpoints | Complete | macOS, linux, win | Socket | Stop at PC | debug-socket | |
 | `debug.protocol.keys` | KEYEVENT / PASTE_TEXT | Complete | macOS, linux, win | Socket | Guest sees input | debug-socket | |
+| `debug.protocol.scanner` | GET_SCANNER / SET_SCANNER / VIDEO_PNG | Complete | macOS, linux, win | Socket | Stopped raster, optional dimming and primary guest PNG | test_scanner.py | Shared debugger setting |
 | `debug.protocol.video-text` | VIDEO_TEXT snapshot | Complete | macOS, linux, win | Socket | 40-col text bytes | debug-socket | Not bitmap |
 | `debug.protocol.mount` | MOUNT / UNMOUNT | Complete | macOS, linux, win | Socket | `status` code | debug-socket | |
 | `debug.protocol.state-get` | STATE_GET (e.g. Ensoniq) | Complete | macOS, linux, win | Socket | Device blob | debug-socket | |
 | `debug.python-client` | In-tree Python `gs2debug` | Complete | macOS, linux, win | PYTHONPATH | Examples run | debug-socket | [gs2debug.md](gs2debug.md) |
 | `debug.mcp-server` | Go MCP sidecar (external) | Complete | macOS, linux, win | Separate binary | MCP tools → protocol | debug-socket | Not in app bundle; [UsingTheDebugger.md](UsingTheDebugger.md), [McpServer.md](McpServer.md) |
+| `debug.card-memory` | Memory and instructions of a card in the Monitor | Complete | macOS, linux, win | A card with its own memory | `dump` lists it by name | `devicememorytest` | [UsingTheDebugger.md](UsingTheDebugger.md#card-memory) |
 | `debug.tracing-ui` | CPU tracing in debugger | Complete | all | — | Trace panes | manual | [Tracing.md](Tracing.md) |
 
 Use `c.quit()` / protocol `QUIT` in harnesses — avoid SIGKILL without `--no-quit-confirm` ([AGENTS.md](../AGENTS.md)).
@@ -399,6 +403,14 @@ Generic ProDOS block devices (older/smaller interfaces).
 |------|---------|--------|-------|---------------|--------|------------|-------|
 | `device.ramworks.8mb` | 8MB aux banks (128 × 64K) | Complete | all | IIe family, slot 0 | `$C073` bank; video stays AUX 0 | manual | [Cards_RamWorks.md](Cards_RamWorks.md) |
 
+### Z-80 SoftCard (`softcard`)
+
+| `id` | feature | status | hosts | preconditions | verify | automation | notes |
+|------|---------|--------|-------|---------------|--------|------------|-------|
+| `device.softcard.cpm` | Z80 that takes the bus of the Apple | Complete | all | Slots 1–7 | Boot a CP/M disk | `softcardtest`, `z80test` | [Cards_SoftCard.md](Cards_SoftCard.md) |
+| `device.softcard.speed` | Z80 at 2, 4 or 7 MHz on the 1 MHz bus | Complete | all | Slots 1–7 | Settings → Z-80 SoftCard while a CP/M program runs | `softcardtest` | [Cards_SoftCard.md](Cards_SoftCard.md#speed) |
+| `device.softcard.debugger` | Z80 registers, instructions and memory | Complete | macOS, linux, win | Slots 1–7 | `debug "softcard"`, `list "softcard" 0100` | `softcardtest`, `z80test` | [Cards_SoftCard.md](Cards_SoftCard.md#debugger) |
+
 ### Thunderclock Plus (`thunder_clock`)
 
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
@@ -423,7 +435,7 @@ Generic ProDOS block devices (older/smaller interfaces).
 
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
 |------|---------|--------|-------|---------------|--------|------------|-------|
-| `device.mockingboard.dual` | Two cards / four voices | Complete | all | Slots | Ultima V etc. | manual | [Cards_Mockingboard.md](Cards_Mockingboard.md) |
+| `device.mockingboard.dual` | Two cards / twelve AY channels | Complete | all | Slots | Ultima V etc. | manual | [Cards_Mockingboard.md](Cards_Mockingboard.md) |
 | `device.mockingboard.decorrelate` | Menu decorrelation | Complete | all | Card | Wider stereo | manual | Settings → Mockingboard → Mono Helper |
 | `device.mockingboard.timbre` | AY timbre | Complete | all | Card | Settings → Mockingboard → Timbre | manual | Square is hardware; others are host flavors |
 | `device.mockingboard.speech` | Mockingboard C SSI-263 speech | Complete | all | Card | Speech titles talk | manual | No extra setting |

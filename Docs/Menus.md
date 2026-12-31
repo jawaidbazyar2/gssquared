@@ -43,11 +43,14 @@ On Linux, several File items appear only when they apply: **Launch Config…** a
 
 ### Edit
   * Copy Screen
+  * Copy Text Screen
   * Paste Text
 
 Copy Screen copies the current display - with borders - into your computer's copy/paste buffer, where you can easily paste it into documents, Slack, Facebook, Twitter, etc. Shortcut: PrintScreen.
 
-Paste Text pastes text from your computer’s clipboard into the emulated Apple, as if you were typing it. Works on II / IIe and on IIgs ADB: characters are injected one per frame so the guest can keep up. Shortcut: Shift+Insert. Reset or a keyboard flush aborts an in-progress paste.
+Copy Text Screen copies the built-in Apple II display as plain text. It supports 40 and 80 columns and copies the bottom four rows in mixed mode. If there is no visible text, your clipboard stays unchanged.
+
+Paste Text pastes text from your computer’s clipboard into the emulated Apple, as if you were typing it. The II and IIe supply characters as the guest reads them. The IIgs firmware keyboard sends up to two characters per frame and waits for the guest to consume each character. Shortcut: Shift+Insert. Reset or a keyboard flush aborts an in-progress paste.
 
 ### Machine
   * Reset
@@ -107,7 +110,7 @@ Capture Mouse - see [Using a Mouse](Mouse.md)
 
 **Disconnected When No Gamepad** — when checked, paddle/button lines float as if no joystick were plugged in. When unchecked (default), an absent gamepad still reports a centered stick so software like Total Replay keeps joystick titles visible. See [Joysticks](Joysticks.md).
 
-**Mockingboard** is available while a machine is running. **Mono Helper** decorrelates the right channel so certain Mockingboard sounds don't interfere with each other. **Timbre** chooses the "voice": **Square** is the default; the others (Soft Square, Warm Sine, Organ, Sawtooth) are "reimaginings" of Mockingboard sound. See [Mockingboard](Cards_Mockingboard.md).
+**Mockingboard** is available while a machine is running. Its controls apply to both Mockingboard and [Phasor](Cards_Phasor.md). **Mono Helper** is off by default. Enabling it delays the right channel by about 5.8 ms. **Timbre** chooses the "voice": **Square** is the default; the others (Soft Square, Warm Sine, Organ, Sawtooth) are "reimaginings" of Mockingboard sound. See [Mockingboard](Cards_Mockingboard.md).
 
 **Keyboard** lets you choose the host keys for Open Apple and Closed Apple. These layouts are available even when no machine is running. **Delete as Backspace** is available only while emulating an Apple IIe model. It makes Backspace act like Left Arrow. On a IIgs, **Show IIgs Keyboard** opens a clickable keyboard that follows the language selected in the IIgs Control Panel. See [Using a Keyboard](KeyboardShortcuts.md).
 

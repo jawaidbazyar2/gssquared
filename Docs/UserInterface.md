@@ -99,8 +99,8 @@ Slow down the OSD open/close a bit, to make it whooshier.
   * Save System
   * Save As System
 * Edit
-  * Copy Text
   * Copy Screen
+  * Copy Text Screen
   * Paste Text
 * Machine
   * Reset

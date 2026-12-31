@@ -4,6 +4,7 @@
 #include <vector>
 #include "util/StorageDevice.hpp"
 #include "util/MonitorControls.hpp"
+#include "util/DeviceMenu.hpp"
 
 struct MenuDriveInfo {
     storage_key_t key;
@@ -66,6 +67,7 @@ public:
 	void setCardMonitorSeparate(bool separate);
 	void displayFullScreen();
 	void editCopyScreen();
+	void editCopyTextScreen();
 	void editPasteText();
 	void fileSaveScreenshot();
 	void fileSaveCollection();
@@ -116,6 +118,9 @@ public:
 	bool canToggleDeleteAsBackspace() const;
 	bool getDeleteAsBackspace();
 	std::vector<MenuDriveInfo> getDriveList();
+	// Menus that devices added to this application menu. Empty if no machine is
+	// running.
+	const std::vector<device_menu_entry_t> &getDeviceMenus(device_menu_place place);
 };
 
 MenuInterface *getMenuInterface();

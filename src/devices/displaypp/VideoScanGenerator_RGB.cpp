@@ -263,14 +263,14 @@ int VideoScanGenerator_RGB::raster_dots(PixelCursor &cursor, const Scan_t &scan)
     return dots;
 }
 
-bool VideoScanGenerator_RGB::generate_step(ScanBuffer *samples)
+bool VideoScanGenerator_RGB::generate_step(ScanBuffer *samples, bool dimming)
 {
     // RUN stops at VSYNC, leaving the start of the next frame queued.
     // Dim that last full raster once, even when we stopped exactly at sync.
     bool changed = at_vsync || samples->get_count();
-    if (at_vsync) frame_vsg->darken();
+    if (at_vsync && dimming) frame_vsg->darken();
     while (samples->get_count()) {
-        if (generate_frame(samples) == ScanResult::VSYNC_REACHED) frame_vsg->darken();
+        if (generate_frame(samples) == ScanResult::VSYNC_REACHED && dimming) frame_vsg->darken();
     }
     at_vsync = false;
     return changed;
@@ -445,7 +445,7 @@ ScanResult VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
 
                     uint8_t tchar = scan.auxbyte;
 
-                    char_rom->set_char_set(char_set, scan.flags & VS_FL_ALTCHARSET);
+                    char_rom->set_char_set(char_set, auxiliary_altchar(scan.flags));
                     uint8_t cdata = char_rom->get_char_scanline(tchar, vcount & 0b111);
     
                     if (char_rom->is_flash(tchar)) {
@@ -462,6 +462,7 @@ ScanResult VideoScanGenerator_RGB::generate_frame(ScanBuffer *frame_scan)
                         cdata >>= 1;
                     }
 
+                    char_rom->set_char_set(char_set, scan.flags & VS_FL_ALTCHARSET);
                     tchar = scan.mainbyte;
                     cdata = char_rom->get_char_scanline(tchar, vcount & 0b111);
                     if (char_rom->is_flash(tchar)) {
