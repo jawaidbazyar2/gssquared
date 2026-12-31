@@ -13,8 +13,10 @@ class KeyGLU {
     bool next_y = false;
     bool command_seen = false, data_seen = false;
     bool vbl = false;
+    uint32_t key_writes = 0;
 
 public:
+    uint32_t key_write_count() const { return key_writes; }
     uint8_t modifiers() const { return regs[Modifiers]; }
     void set_vbl(bool active) { vbl = active; }
     bool input_irq() const {
@@ -79,7 +81,7 @@ public:
         if (reg == Status || reg == Command) return;
         regs[reg] = value;
         switch (reg) {
-            case Key: regs[Status] |= KeyFull; break;
+            case Key: ++key_writes; regs[Status] |= KeyFull; break;
             case MouseX:
                 next_y = false;
                 regs[Status] |= MouseFull;

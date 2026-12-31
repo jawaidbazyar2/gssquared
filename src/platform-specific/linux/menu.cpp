@@ -234,6 +234,7 @@ static void build_menu_bar()
     // ── Edit ─────────────────────────────────────────────────────────────────
     if (begin_menu("Edit")) {
         if (ImGui::MenuItem("Copy Screen"))  mi->editCopyScreen();
+        if (ImGui::MenuItem("Copy Text Screen"))  mi->editCopyTextScreen();
         if (ImGui::MenuItem("Paste Text"))   mi->editPasteText();
         end_menu();
     }
