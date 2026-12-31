@@ -40,18 +40,20 @@ Both paths supply the same family-specific trace record type to one row formatte
 | Completed instruction | Trace ring or saved file | The selected record and CPU model. No reads from live memory or earlier records. |
 | Speculative instruction | Temporary batch returned by the disassembler | The generated record and CPU model. The cursor has already resolved the assumed instruction width. |
 
-The caller requests as many records as it needs, for example ten for the trace pane or thirty for the monitor. A possible interface inside a family implementation is
+The caller requests as many records as it needs, for example ten for the trace pane or thirty for the monitor. Phase 3 implements the 65xx producer in [Speculation.cpp](../src/cpus/mos65xx/Speculation.cpp). The separate row formatter is planned for Phase 4.
 
 ```cpp
 enum class RowKind { Completed, Speculative };
 
-std::vector<TraceEntry> disassemble(ListingCursor& cursor, size_t count,
-                                    const Peek& peek);
+std::vector<TraceEntry> speculate(processor_type model, ListingCursor& cursor,
+                                  size_t count, const Peek& peek);
 void format_row(const TraceEntry& entry, RowKind kind,
                 const DisplayOptions& options, LineBuffer& out);
 ```
 
-For each speculative instruction, peek at the logical PC and fill a temporary record with the address, encoding and resolved size in the family's trace representation. For 65xx this includes PB/PC, opcode, operand and the immediate width in `f_op_sz`. Advance the cursor to the next sequential address and update its assumptions for the next record. This is a linear listing, so a branch does not redirect the cursor. The monitor can retain its cursor between list commands. The trace pane starts a fresh cursor at the live PC on each refresh.
+For each speculative instruction, peek at the logical PC and fill a temporary record with the address, encoding and resolved size in the family's trace representation. For 65xx this includes PB/PC, opcode, operand and the immediate width in `f_op_sz`. Advance the cursor to the next sequential address and update its assumptions for the next record. This is a linear listing, so a branch does not redirect the cursor. The monitor retains the cursor across bare `L` commands. An explicit address starts a new walk with the monitor's M/X settings. The trace pane starts a fresh cursor at the live PC on each refresh.
+
+The [debugger adapter](../src/debugger/disasm.cpp) uses `MMU::read_raw` with a stable `$EE` fallback for locations that would require a device read. The IIgs reads the interrupt ROM at `$C071–$C07F` directly when mapped, including ROMBANK selection. The paddle strobe at `$C070` remains untouched. With I/O shadowing disabled, banks 00 and 01 show RAM there. The [interrupt listing test](../tests/harnesses/isa65test/interrupt_rom.cpp) compares the preview at `$C074` with actual 65816 execution on ROM 01 and ROM 03.
 
 Keep the row kind outside the record. Speculative records never enter the history ring or saved trace. Zero-initialize unused fields and leave columns that require observed execution blank for speculative rows. A zero cycle count, register, effective address or data value can be genuine in a completed record.
 
@@ -59,7 +61,7 @@ The shared formatter produces the PC, instruction bytes, mnemonic, operands and 
 
 ## Common decoding contract
 
-Phase 2 implements this contract in [mos65xx::Disassembler](../src/cpus/mos65xx/Disassembler.hpp). Given a logical PC, a bounded sequence of bytes in memory order and an E/M/X context, it returns a [DecodedInstruction](../src/cpus/DecodedInstruction.hpp). The decoder owns no cursor and has no dependency on a CPU instance, MMU, trace buffer or window. The debugger and gstrace share the decoder and instruction columns. Generating temporary trace records for listings remains a separate step.
+Phase 2 implements this contract in [mos65xx::Disassembler](../src/cpus/mos65xx/Disassembler.hpp). Given a logical PC, a bounded sequence of bytes in memory order and an E/M/X context, it returns a [DecodedInstruction](../src/cpus/DecodedInstruction.hpp). The decoder owns no cursor and has no dependency on a CPU instance, MMU, trace buffer or window. The debugger and gstrace share the decoder and instruction columns. The speculative producer emits [temporary trace records](../src/cpus/mos65xx/TraceEntry.hpp) in memory order. Both paths use the same decoder when displaying a record.
 
 | Result | Purpose |
 |---|---|
@@ -77,7 +79,7 @@ The common result need not be stored in the trace ring. Produce it when reading 
 
 A 256-entry table per model, built from shared definitions and overrides, is a natural fit here. Resolve model-specific invalid opcodes as well as documented instructions. Keep M/X-dependent immediate widths and E-mode constraints inside the family implementation.
 
-For example, `A9 34 12` is `LDA #$1234` with a 16-bit accumulator, but only `A9 34` belongs to the instruction with an 8-bit accumulator. A live listing starts from the CPU's E/M/X state. A cursor tracks the effects of `SEP` and `REP` on subsequent instructions, respecting emulation mode. A linear listing can lose certainty after instructions such as `PLP`, `RTI` or `XCE`. Keep these assumptions local to that listing.
+For example, `A9 34 12` is `LDA #$1234` with a 16-bit accumulator, but only `A9 34` belongs to the instruction with an 8-bit accumulator. A live listing starts from the CPU's E/M/X state. A cursor tracks the effects of `SEP` and `REP` on subsequent instructions, respecting emulation mode. The cursor also handles `XCE` when carry is known from the live CPU or an explicit change such as `CLC` or `SEC`. Outside those modeled flag changes it discards the carry assumption. An `XCE` with unknown carry retains the assumed E mode. The cursor does not simulate stack contents for `PLP` or `RTI`.
 
 History uses the width recorded for each executed instruction. The frozen 65xx record contains operand-size information and omits E. The trace adapter uses that recorded width independently of the live CPU. For `MVN` and `MVP` the core packs the source bank in the low byte and the destination in the high byte. The adapter restores the original destination-first encoding before decoding. Both paths display the assembly operands source first. See [CPU follow-ups](CPUFollowups.md) for the block-move and invalid NOP recording fixes.
 

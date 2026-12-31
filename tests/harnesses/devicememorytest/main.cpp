@@ -48,7 +48,7 @@ int main() {
     Monitor monitor;
     MemoryWatch watches;
     std::vector<std::string> panels;
-    monitor.bind(nullptr, &watches, nullptr, nullptr, &panels, nullptr, nullptr, &memory);
+    monitor.bind(nullptr, &watches, nullptr, &panels, nullptr, nullptr, &memory);
 
     const Lines names = monitor.execute("dump");
     CHECK(names.size() == 3 && names[1] == "\"data\" 00/0000.01/FFFF" && names[2] == "\"cpu\" 00/0000.FFFF");

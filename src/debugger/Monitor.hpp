@@ -72,7 +72,7 @@ class Monitor {
 public:
     Monitor() = default;
 
-    void bind(MMU *mmu, MemoryWatch *watches, BreakpointTable *breakpoints, Disassembler *disasm,
+    void bind(MMU *mmu, MemoryWatch *watches, BreakpointTable *breakpoints,
               std::vector<std::string> *debug_displays, system_trace_buffer *trace_buffer,
               DebugVideoViews *video_views = nullptr, DebugMemory *device_memory = nullptr);
 
@@ -83,7 +83,7 @@ private:
     MMU *mmu_ = nullptr;
     MemoryWatch *watches_ = nullptr;
     BreakpointTable *breakpoints_ = nullptr;
-    Disassembler *disasm_ = nullptr;
+    mos65xx::ListingCursor cursor_;
     std::vector<std::string> *debug_displays_ = nullptr;
     system_trace_buffer *trace_ = nullptr;
     DebugVideoViews *video_views_ = nullptr;

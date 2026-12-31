@@ -8,6 +8,7 @@
 #include "SDL3/SDL_keycode.h"
 #include "cpu.hpp"
 #include "debugger/trace.hpp"
+#include "debugger/disasm.hpp"
 #include "util/TextRenderer.hpp"
 #include "util/HexDecode.hpp"
 #include "computer.hpp"
@@ -19,7 +20,6 @@
 #include "ui/UIContext.hpp"
 #include "ui/Button.hpp"
 #include "ui/TextInput.hpp"
-#include "debugger/disasm.hpp"
 
 debug_window_t::debug_window_t(computer_t *computer) {
     this->computer = computer;
@@ -224,8 +224,6 @@ debug_window_t::~debug_window_t() {
     delete trace_scroll_;
     delete mon_scroll_;
     delete video_scroll_;
-    if (disasm) delete disasm;
-    if (step_disasm) delete step_disasm;
     if (renderer) {
         SDL_DestroyRenderer(renderer);
         renderer = nullptr;
@@ -236,7 +234,6 @@ debug_window_t::~debug_window_t() {
     }
 }
 
-#include "debugger/disasm.hpp"
 #include "debugger/BreakpointTable.hpp"
 #include "debugger/DebugProtocolServer.hpp"
 
@@ -311,7 +308,7 @@ bool debug_window_t::needs_breakpoint_checks() const {
 
 void debug_window_t::set_mmu(MMU *mmu) {
     this->mmu = mmu;
-    monitor_.bind(mmu, &memory_watches, computer->breakpoints, disasm, &debug_displays,
+    monitor_.bind(mmu, &memory_watches, computer->breakpoints, &debug_displays,
                   cpu ? cpu->trace_buffer : nullptr, &video_views_, &computer->debug_memory);
 }
 
@@ -321,7 +318,7 @@ void debug_window_t::execute_command(const std::string& command) {
     int num_debug_displays = debug_displays.size();
     int num_video_views = video_views_.size();
 
-    monitor_.bind(mmu, &memory_watches, computer->breakpoints, disasm, &debug_displays,
+    monitor_.bind(mmu, &memory_watches, computer->breakpoints, &debug_displays,
                   cpu->trace_buffer, &video_views_, &computer->debug_memory);
     const auto &output = monitor_.execute(command);
 
@@ -562,22 +559,19 @@ void debug_window_t::render_pane_trace() {
                                 false);
     }
     if (disasm_displayed) {
-        step_disasm->set_format(trace_layout, show_opbytes);
+        mos65xx::ListingCursor cursor{cpu->full_pc};
         if (cpu->cpu_type == PROCESSOR_65816) {
-            step_disasm->set_mx(cpu->_M != 0, cpu->_X != 0, cpu->E != 0);
-        } else {
-            step_disasm->set_mx(true, true);
+            cursor.context = {cpu->E != 0, cpu->_M != 0, cpu->_X != 0};
+            cursor.carry = cpu->C != 0;
         }
-        step_disasm->setAddress(cpu->full_pc);
-        std::vector<std::string> disasm_lines = step_disasm->disassemble(disasm_displayed);
-        // first line of disassembly is current unexecuted instruction. highlight the background. in white.
-        
+        const auto records = speculate_memory(*mmu, cpu->cpu_type, cursor, disasm_displayed);
+        // Highlight the first unexecuted instruction.
         SDL_FRect hl_rect = {0, (float)(8 + trace_displayed)*font_line_height, 750, (float)font_line_height};
         ui_ctx.fill_rect(hl_rect, 0x606060FF);
         text_renderer->set_color(0, 255, 255, 255);
-        for (int i = 0; i < disasm_lines.size(); i++) {
-            draw_text(DEBUG_PANEL_TRACE, x, 8 + trace_displayed + i, disasm_lines[i].c_str());
-            //printf("disasm_lines[%d] = %s\n", i, disasm_lines[i].c_str());
+        for (size_t i = 0; i < records.size(); ++i) {
+            const auto line = format_speculative(records[i], cpu->cpu_type, trace_layout, show_opbytes);
+            draw_text(DEBUG_PANEL_TRACE, x, 8 + trace_displayed + i, line.c_str());
         }
     }
     text_renderer->set_color(255, 255, 255, 255);
@@ -1669,9 +1663,7 @@ void debug_window_t::set_open() {
     if (!window) { // no debugger window on the web
         return;
     }
-    disasm = new Disassembler(mmu, cpu->cpu_type); // used in monitor pane
-    step_disasm = new Disassembler(mmu, cpu->cpu_type); // used in trace pane
-    monitor_.bind(mmu, &memory_watches, computer->breakpoints, disasm, &debug_displays, cpu->trace_buffer,
+    monitor_.bind(mmu, &memory_watches, computer->breakpoints, &debug_displays, cpu->trace_buffer,
                   &video_views_, &computer->debug_memory);
     window_open = true;
     computer->video_system->show(window);
@@ -1683,13 +1675,6 @@ void debug_window_t::set_closed() {
 
     computer->video_system->hide(window);
     computer->video_system->raise(computer->video_system->window); // TODO: awkward.
-
-    delete disasm;
-    disasm = nullptr;
-    delete step_disasm;
-    step_disasm = nullptr;
-    monitor_.bind(mmu, &memory_watches, computer->breakpoints, nullptr, &debug_displays, cpu->trace_buffer,
-                  &video_views_, &computer->debug_memory);
 }
 
 void debug_window_t::resize_window() {

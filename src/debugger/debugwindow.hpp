@@ -14,7 +14,6 @@
 #include "debugger/MemoryWatch.hpp"
 #include "debugger/BreakpointTable.hpp"
 #include "debugger/Monitor.hpp"
-#include "debugger/disasm.hpp"
 #include "debugger/DebugVideoView.hpp"
 
 #include <cstddef>
@@ -64,8 +63,6 @@ struct debug_window_t {
     uint32_t stepover_bp = 0;
     bool step_out_active = false;
     
-    Disassembler *disasm = nullptr;
-    Disassembler *step_disasm = nullptr;
     std::vector<std::string> debug_displays;
     
     int panel_visible[DEBUG_PANEL_COUNT] = {0};

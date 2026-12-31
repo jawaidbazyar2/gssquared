@@ -31,13 +31,14 @@ int main(int argc, char **argv) {
         mmu->map_page_both(i, &memory[i*256], "TEST RAM");
     }
 
-    Disassembler *disasm = new Disassembler(mmu, PROCESSOR_6502);
+    system_trace_buffer trace(8, PROCESSOR_6502);
+    trace.decode_opts.show_opbytes = true;
     std::vector<std::string> debug_displays;
     MemoryWatch watches;
     BreakpointTable breakpoints;
 
     Monitor monitor;
-    monitor.bind(mmu, &watches, &breakpoints, disasm, &debug_displays, nullptr);
+    monitor.bind(mmu, &watches, &breakpoints, &debug_displays, &trace);
 
     std::string command;
     while (1) {

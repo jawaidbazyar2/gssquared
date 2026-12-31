@@ -382,28 +382,34 @@ char *system_trace_buffer::decode_trace_entry(system_trace_entry_t *entry) {
         return buffer.get();
     }
 
-    // The trace stores a packed operand. Block moves store the banks in
-    // assembly order, the reverse of the instruction's memory encoding.
-    uint8_t bytes[4] = {entry->opcode};
-    if (instruction.valid() && instruction.size > 1) {
-        bytes[1] = static_cast<uint8_t>(entry->operand);
-        bytes[2] = static_cast<uint8_t>(entry->operand >> 8);
-        bytes[3] = static_cast<uint8_t>(entry->operand >> 16);
-        if (instruction.mode == mos65xx::MOVE) std::swap(bytes[1], bytes[2]);
-    }
-
-    // The recorded immediate width is authoritative. Legacy records omit E.
-    const bool narrow = entry->f_op_sz != 2;
-    const mos65xx::DecodeContext context{false, narrow, narrow};
-    const mos65xx::Disassembler decoder(cpu_type);
-    const uint32_t address = (uint32_t(entry->pb) << 16) | entry->pc;
-    // invalid_nop advances PC without recording the skipped bytes.
-    const auto decoded = decoder.decode(address, bytes, instruction.valid() ? sizeof(bytes) : 1,
-                                        context);
+    const auto decoded = decode_record(cpu_type, *entry, RowKind::Completed);
     emit_instruction(buffer, layout, is_65816, decode_opts.show_opbytes, decoded);
     emit_mem(buffer, this, entry, layout, instruction.mode, is_65816,
              decoded.referenced_address.value_or(UINT32_MAX));
     return buffer.get();
+}
+
+DecodedInstruction decode_record(processor_type model, const system_trace_entry_t &entry,
+                                 RowKind kind) {
+    const auto &insn = mos65xx::InstructionSet::get(model).lookup(entry.opcode);
+    const bool completed = kind == RowKind::Completed;
+    // Legacy traces omit E. Only the immediate operand width is needed here.
+    const bool narrow = entry.f_op_sz != 2;
+    const mos65xx::DecodeContext context{false, narrow, narrow};
+    const mos65xx::Disassembler decoder(model);
+    const uint32_t address = (uint32_t(entry.pb) << 16) | entry.pc;
+    uint8_t bytes[4] = {entry.opcode};
+
+    // The core skips invalid NOP operands and packs block moves in assembly
+    // order. Speculative records always contain the actual bytes in PC order.
+    if (completed && !insn.valid()) return decoder.decode(address, bytes, 1, context);
+    if (insn.size > 1) {
+        bytes[1] = static_cast<uint8_t>(entry.operand);
+        bytes[2] = static_cast<uint8_t>(entry.operand >> 8);
+        bytes[3] = static_cast<uint8_t>(entry.operand >> 16);
+        if (completed && insn.mode == mos65xx::MOVE) std::swap(bytes[1], bytes[2]);
+    }
+    return decoder.decode(address, bytes, sizeof(bytes), context);
 }
 
 void emit_instruction(line_buffer &buffer, const trace_column_layout &layout,

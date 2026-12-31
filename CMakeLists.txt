@@ -385,6 +385,7 @@ endif()
 add_library(gs2_isa
     src/cpus/mos65xx/InstructionSet.cpp
     src/cpus/mos65xx/Disassembler.cpp
+    src/cpus/mos65xx/Speculation.cpp
 )
 target_link_libraries(gs2_isa PUBLIC gs2_headers)
 

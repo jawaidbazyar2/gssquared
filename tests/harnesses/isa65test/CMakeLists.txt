@@ -12,3 +12,14 @@ add_executable(isa65decode decode.cpp)
 target_link_libraries(isa65decode PRIVATE gs2_isa)
 add_test(NAME cpu_65xx_decode COMMAND isa65decode)
 set_tests_properties(cpu_65xx_decode PROPERTIES LABELS "cpu;accuracy")
+
+add_executable(isa65speculation speculation.cpp)
+target_link_libraries(isa65speculation PRIVATE gs2_isa)
+add_test(NAME cpu_65xx_speculation COMMAND isa65speculation)
+set_tests_properties(cpu_65xx_speculation PROPERTIES LABELS "cpu;accuracy")
+
+add_executable(isa65interrupt interrupt_rom.cpp)
+target_link_libraries(isa65interrupt PRIVATE gs2_mmu gs2_debugger gs2_message_bus gs2_util gs2_cpu_new gs2_video_scanner)
+add_test(NAME cpu_65816_interrupt_listing COMMAND isa65interrupt)
+set_tests_properties(cpu_65816_interrupt_listing PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" LABELS "cpu;accuracy")

@@ -1,15 +1,23 @@
 #include <cstdio>
 #include <string>
 
-#include "debugger/disasm.hpp"
+#include "debugger/Monitor.hpp"
 
 gs2_app_t gs2_app_values;
 uint64_t debug_level = 0;
 
+static std::vector<std::string> listing(MMU &mmu, processor_type model, mos65xx::ListingCursor cursor) {
+    system_trace_buffer trace(8, model);
+    trace.decode_opts.show_opbytes = true;
+    std::vector<std::string> lines;
+    for (const auto &record : speculate_memory(mmu, model, cursor, 2)) {
+        lines.push_back(format_speculative(record, model, trace.get_layout(), true));
+    }
+    return lines;
+}
+
 static bool check(MMU &mmu, processor_type model, const char *next_pc) {
-    Disassembler listing(&mmu, model);
-    listing.setAddress(0x2000);
-    const auto lines = listing.disassemble(2);
+    const auto lines = listing(mmu, model, {0x2000});
     if (lines.size() != 2 || lines[1].find(next_pc) == std::string::npos ||
         lines[1].find("NOP") == std::string::npos) {
         std::fprintf(stderr, "model %d: expected NOP at %s after $22\n", int(model), next_pc);
@@ -33,7 +41,6 @@ static bool check(MMU &mmu, processor_type model, const char *next_pc) {
 }
 
 static bool check_65816(MMU &mmu, uint8_t *ram) {
-    Disassembler listing(&mmu, PROCESSOR_65816);
     system_trace_buffer trace(8, PROCESSOR_65816);
     trace.decode_opts.show_opbytes = true;
     system_trace_entry_t entry{};
@@ -42,8 +49,7 @@ static bool check_65816(MMU &mmu, uint8_t *ram) {
         ram[0] = 0x34;
         ram[1] = 0x12;
         ram[2] = 0xEA;
-        listing.setAddress(0xFFFF);
-        const auto lines = listing.disassemble(2);
+        const auto lines = listing(mmu, PROCESSOR_65816, {0xFFFF});
         entry.opcode = opcode;
         entry.operand = 0x3412;  // The core stores source in the low byte.
         const std::string completed = trace.decode_trace_entry(&entry);
@@ -64,9 +70,7 @@ static bool check_65816(MMU &mmu, uint8_t *ram) {
     ram[3] = 0x34;
     ram[4] = 0x12;
     for (bool emulation : {false, true}) {
-        listing.setAddress(0);
-        listing.set_mx(true, true, emulation);
-        const auto lines = listing.disassemble(2);
+        const auto lines = listing(mmu, PROCESSOR_65816, {0, {emulation, true, true}});
         if ((lines[1].find("#$1234") != std::string::npos) == emulation) return false;
         // A saved row carries its own width, independent of the current listing.
         entry.opcode = 0xA9;
@@ -76,6 +80,24 @@ static bool check_65816(MMU &mmu, uint8_t *ram) {
         if (line.find(emulation ? "#$1234" : "#$34") == std::string::npos) return false;
     }
     return true;
+}
+
+static bool check_monitor(MMU &mmu, uint8_t *ram) {
+    system_trace_buffer trace(8, PROCESSOR_65816);
+    Monitor monitor;
+    monitor.bind(&mmu, nullptr, nullptr, nullptr, &trace);
+    // REP is the last of 30 rows. A continuation must retain its width.
+    for (int i = 0; i < 29; ++i) ram[0x800 + i] = 0xEA;
+    ram[0x81D] = 0xC2;
+    ram[0x81E] = 0x20;
+    ram[0x81F] = 0xA9;
+    ram[0x820] = 0x34;
+    ram[0x821] = 0x12;
+    monitor.execute("l 0800");
+    const auto &continued = monitor.execute("l");
+    if (continued.size() != 31 || continued[1].find("#$1234") == std::string::npos) return false;
+    const auto &fresh = monitor.execute("l 081F");
+    return fresh.size() == 31 && fresh[1].find("#$34") != std::string::npos && trace.head == 0;
 }
 
 int main() {
@@ -90,5 +112,5 @@ int main() {
     return check(mmu, PROCESSOR_6502, "2001:") &&
            check(mmu, PROCESSOR_65C02, "2002:") &&
            check(mmu, PROCESSOR_65816, "00/2004:") &&
-           check_65816(mmu, ram) ? 0 : 1;
+           check_65816(mmu, ram) && check_monitor(mmu, ram) ? 0 : 1;
 }

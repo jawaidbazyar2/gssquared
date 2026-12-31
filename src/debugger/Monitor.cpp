@@ -8,13 +8,12 @@
 #include <iostream>
 #include <sstream>
 
-void Monitor::bind(MMU *mmu, MemoryWatch *watches, BreakpointTable *breakpoints, Disassembler *disasm,
+void Monitor::bind(MMU *mmu, MemoryWatch *watches, BreakpointTable *breakpoints,
                    std::vector<std::string> *debug_displays, system_trace_buffer *trace_buffer,
                    DebugVideoViews *video_views, DebugMemory *device_memory) {
     mmu_ = mmu;
     watches_ = watches;
     breakpoints_ = breakpoints;
-    disasm_ = disasm;
     debug_displays_ = debug_displays;
     trace_ = trace_buffer;
     video_views_ = video_views;
@@ -782,6 +781,9 @@ void Monitor::cmd_mx(bool is_m) {
         return;
     }
     flag = is_8;
+    if (!is_8) cursor_.context.emulation = false;
+    if (is_m) cursor_.context.m_8bit = is_8;
+    else cursor_.context.x_8bit = is_8;
     addFormattedOutput("%s = %d", name, flag ? 8 : 16);
 }
 
@@ -808,33 +810,23 @@ void Monitor::cmd_list() {
         list_device();
         return;
     }
-    if (!disasm_) {
-        return;
+    if (!mmu_ || !trace_) return;
+    if (nodes_.size() == 2 && nodes_[1].type == MON_NODE_TYPE_NUMBER) {
+        // An explicit address starts a new listing with the monitor defaults.
+        // A bare L continues the previous walk, including its width changes.
+        cursor_ = {as_address(nodes_[1].val_number), {false, m_8bit_, x_8bit_}, std::nullopt};
     }
-    if (nodes_.size() == 2) {
-        const auto &node1 = nodes_[1];
-        if (node1.type == MON_NODE_TYPE_NUMBER) {
-            disasm_->setAddress(as_address(node1.val_number));
-        }
+    addFormattedOutput("M=%d X=%d", cursor_.context.m_8bit ? 8 : 16,
+                       cursor_.context.x_8bit ? 8 : 16);
+    auto layout = trace_->get_layout();
+    layout.opbytes -= layout.pc;
+    layout.opcode -= layout.pc;
+    layout.operand -= layout.pc;
+    layout.pc = 0;
+    const auto records = speculate_memory(*mmu_, trace_->cpu_type, cursor_, 30);
+    for (const auto &entry : records) {
+        addOutput(format_speculative(entry, trace_->cpu_type, layout, trace_->decode_opts.show_opbytes));
     }
-    disasm_->set_mx(m_8bit_, x_8bit_);
-    addFormattedOutput("M=%d X=%d", m_8bit_ ? 8 : 16, x_8bit_ ? 8 : 16);
-    if (trace_) {
-        // Shift columns so PC starts at 0 (monitor has no register columns).
-        const trace_column_layout &src = trace_->get_layout();
-        trace_column_layout mon = src;
-        const int base = src.pc;
-        mon.pc = 0;
-        mon.opbytes = src.opbytes - base;
-        mon.opcode = src.opcode - base;
-        mon.operand = src.operand - base;
-        mon.eaddr = src.eaddr - base;
-        mon.dir = src.dir - base;
-        mon.data = src.data - base;
-        mon.label = src.label - base;
-        disasm_->set_format(mon, trace_->decode_opts.show_opbytes);
-    }
-    addOutput(disasm_->disassemble(30));
 }
 
 void Monitor::cmd_help() {
