@@ -29,7 +29,7 @@ Two existing consumers help define the boundary.
 
 A live CPU exposes its instruction set and a snapshot of its decode context. An offline tool selects the same instruction set by model and supplies recorded context and bytes. Neither path requires the decoder to know about SDL, the debugger window, an MMU or a trace buffer.
 
-Keep the family implementations under `src/cpus/`. A small standalone library such as `gs2_isa` would let tools link decoding without pulling in the emulator. Keep the specialized execution cores and direct trace writes on the hot path. Sharing definitions with execution can be evaluated separately.
+Keep the family implementations under `src/cpus/`. The standalone `gs2_isa` library supplies decoding. The offline `gstrace` tool links through `gs2_trace` to `gs2_isa` without the emulator, debugger window or SDL. Keep the specialized execution cores and direct trace writes on the hot path. Sharing definitions with execution can be evaluated separately.
 
 ## Completed and speculative execution share one display path
 
@@ -42,13 +42,15 @@ Both paths supply the same family-specific trace record type to one row formatte
 
 The caller requests as many records as it needs, for example ten for the trace pane or thirty for the monitor. Phase 3 implements the 65xx producer in [Speculation.cpp](../src/cpus/mos65xx/Speculation.cpp). Phase 4 moves row and header formatting out of the history ring into [TraceFormatter](../src/debugger/TraceFormatter.hpp). The trace pane, monitor and gstrace supply a model, byte visibility and optional labels. Each caller owns its output buffer. The monitor starts at the PC column of the formatted row.
 
+Phase 5 routes both kinds of records through the [trace pane](../src/debugger/debugwindow.cpp) with the same column colors. The live PC has a medium gray background. Subsequent speculative rows have a darker gray background. Scrolling into history reduces the visible preview count, and a fully historical page requires no live snapshot or peeks. The [live cursor adapter](../src/debugger/disasm.cpp) copies the PC and, for the 65816, E/M/X and carry. The monitor keeps its own cursor.
+
 ```cpp
 enum class RowKind { Completed, Speculative };
 
 std::vector<TraceEntry> speculate(processor_type model, ListingCursor& cursor,
                                   size_t count, const Peek& peek);
-void format_row(const TraceEntry& entry, RowKind kind,
-                const DisplayOptions& options, LineBuffer& out);
+const char *TraceFormatter::format_row(const mos65xx::TraceEntry &entry,
+                                       RowKind kind, line_buffer &out) const;
 ```
 
 For each speculative instruction, peek at the logical PC and fill a temporary record with the address, encoding and resolved size in the family's trace representation. For 65xx this includes PB/PC, opcode, operand and the immediate width in `f_op_sz`. Advance the cursor to the next sequential address and update its assumptions for the next record. This is a linear listing, so a branch does not redirect the cursor. The monitor retains the cursor across bare `L` commands. An explicit address starts a new walk with the monitor's M/X settings. The trace pane starts a fresh cursor at the live PC on each refresh.

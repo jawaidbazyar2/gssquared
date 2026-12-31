@@ -97,8 +97,12 @@ static bool check_monitor(MMU &mmu, uint8_t *ram) {
     monitor.execute("l 0800");
     const auto &continued = monitor.execute("l");
     if (continued.size() != 31 || continued[1].find("#$1234") == std::string::npos) return false;
+    trace.decode_opts.show_opbytes = true;
+    trace.labels[0x81F] = "restart";
     const auto &fresh = monitor.execute("l 081F");
-    return fresh.size() == 31 && fresh[1].find("#$34") != std::string::npos && trace.head == 0;
+    return fresh.size() == 31 && fresh[1].find("00/081F: A9 34") == 0 &&
+           fresh[1].find("#$34") != std::string::npos &&
+           fresh[1].find("restart") != std::string::npos && trace.head == 0;
 }
 
 int main() {

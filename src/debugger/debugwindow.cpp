@@ -387,94 +387,32 @@ constexpr trace_rgba kTraceWrite  = {255, 80,  60,  255}; // < write
 constexpr trace_rgba kTraceLabel  = {80,  255, 80,  255}; // symbol
 constexpr trace_rgba kTraceIrq    = {255, 40,  40,  255}; // IRQ
 
-void draw_trace_segment(TextRenderer *tr, int base_x, int pixel_y, int mono_w,
-                        const char *line, int start, int end, trace_rgba color) {
-    if (!line || start < 0 || end <= start) {
-        return;
-    }
-    const int len = static_cast<int>(strlen(line));
-    if (start >= len) {
-        return;
-    }
-    if (end > len) {
-        end = len;
-    }
-    // Skip pure-whitespace segments (common for unused mem/label columns).
-    bool any = false;
-    for (int i = start; i < end; i++) {
-        if (line[i] != ' ') {
-            any = true;
-            break;
-        }
-    }
-    if (!any) {
-        return;
-    }
-    tr->set_color(color.r, color.g, color.b, color.a);
-    tr->render(std::string(line + start, line + end), base_x + start * mono_w, pixel_y);
-}
-
 } // namespace
 
-void debug_window_t::draw_trace_line_colored(debug_panel_t pane, int x, int y, const char *line,
-                                             const trace_column_layout &layout, bool show_opbytes,
-                                             bool header) {
-    if (!line) {
-        return;
-    }
-    (void)header;
-    const int base_x = window_margin + pane_area[pane].x + x;
+void debug_window_t::draw_trace_line(int y, const char *line, const trace_column_layout &layout,
+                                     bool irq, bool write) {
+    const int base_x = window_margin + pane_area[DEBUG_PANEL_TRACE].x;
     const int pixel_y = y * font_line_height;
     const int mono_w = text_renderer->char_width('0');
-
-    const trace_rgba base  = kTraceBase;
-    const trace_rgba pc    = kTracePc;
-    const trace_rgba op    = kTraceOp;
-    const trace_rgba oper  = kTraceOper;
-    const trace_rgba mem   = kTraceMem;
-    const trace_rgba write = kTraceWrite;
-    const trace_rgba label = kTraceLabel;
-    const trace_rgba irq   = kTraceIrq;
-
-    const int pc_end = show_opbytes ? layout.opbytes : layout.opcode;
-
-    draw_trace_segment(text_renderer, base_x, pixel_y, mono_w, line, 0, layout.pc, base);
-    draw_trace_segment(text_renderer, base_x, pixel_y, mono_w, line, layout.pc, pc_end, pc);
-
-    if (show_opbytes && layout.opbytes < layout.opcode) {
-        draw_trace_segment(text_renderer, base_x, pixel_y, mono_w, line,
-                           layout.opbytes, layout.opcode, base);
-    }
-
-    // IRQ rows: mnemonic column is "IRQ" with nothing after PC/bytes.
     const int len = static_cast<int>(strlen(line));
-    if (!header && layout.opcode + 3 <= len
-        && line[layout.opcode] == 'I' && line[layout.opcode + 1] == 'R'
-        && line[layout.opcode + 2] == 'Q') {
-        draw_trace_segment(text_renderer, base_x, pixel_y, mono_w, line,
-                           layout.opcode, layout.opcode + 3, irq);
-        return;
-    }
+    auto segment = [&](int start, int end, trace_rgba color) {
+        end = std::min(end, len);
+        if (start >= end) return;
+        // Ignore empty execution fields and disabled columns.
+        if (std::all_of(line + start, line + end, [](char c) { return c == ' '; })) return;
+        text_renderer->set_color(color.r, color.g, color.b, color.a);
+        text_renderer->render(std::string(line + start, line + end), base_x + start * mono_w, pixel_y);
+    };
 
-    draw_trace_segment(text_renderer, base_x, pixel_y, mono_w, line,
-                       layout.opcode, layout.operand, op);
-    draw_trace_segment(text_renderer, base_x, pixel_y, mono_w, line,
-                       layout.operand, layout.eaddr, oper);
-    draw_trace_segment(text_renderer, base_x, pixel_y, mono_w, line,
-                       layout.eaddr, layout.dir, mem);
-
-    if (layout.dir < len && line[layout.dir] == '<') {
-        draw_trace_segment(text_renderer, base_x, pixel_y, mono_w, line,
-                           layout.dir, layout.dir + 1, write);
-    } else {
-        draw_trace_segment(text_renderer, base_x, pixel_y, mono_w, line,
-                           layout.dir, layout.dir + 1, mem);
-    }
-
-    draw_trace_segment(text_renderer, base_x, pixel_y, mono_w, line,
-                       layout.data, layout.label, mem);
-    draw_trace_segment(text_renderer, base_x, pixel_y, mono_w, line,
-                       layout.label, layout.label + layout.label_w, label);
+    segment(0, layout.pc, kTraceBase);
+    segment(layout.pc, layout.opbytes, kTracePc);
+    segment(layout.opbytes, layout.opcode, kTraceBase);
+    segment(layout.opcode, layout.operand, irq ? kTraceIrq : kTraceOp);
+    segment(layout.operand, layout.eaddr, kTraceOper);
+    segment(layout.eaddr, layout.dir, kTraceMem);
+    segment(layout.dir, layout.data, write ? kTraceWrite : kTraceMem);
+    segment(layout.data, layout.label, kTraceMem);
+    segment(layout.label, layout.label + layout.label_w, kTraceLabel);
 }
 
 bool debug_window_t::is_pane_first(debug_panel_t pane) const {
@@ -490,91 +428,53 @@ int debug_window_t::num_lines_in_pane(debug_panel_t pane) {
     return (window_height - (pane_is_first ? control_area_height : 0)) / font_line_height;
 }
 
-/*
-view_size - how big is the view area
-disasm_lines - how many lines of forward disassembly to show
+int debug_window_t::trace_preview_count() const {
+    // Keep the live PC visible even if the pane fits fewer than ten rows.
+    if (computer->execution_mode != EXEC_STEP_INTO) return 0;
+    return std::clamp(lines_in_view_area, 0, kTraceDisasmLineCount);
+}
 
-data_size =    
-    number of trace buffer lines
-    plus
-    10 (for forward disassembly)
-
-
-
-*/
 void debug_window_t::render_pane_trace() {
     char buffer[256];
     int x = 0;
     int w = pane_area[DEBUG_PANEL_TRACE].w;
 
-    bool single_step = computer->execution_mode == EXEC_STEP_INTO;
-
-    int view_size = (window_height - control_area_height) / font_line_height;
-    size_t trace_head = cpu->trace_buffer->head_index();
-    size_t trace_mask = cpu->trace_buffer->mask;
-    size_t trace_count = cpu->trace_buffer->count();
-    
-    // if we're single-stepping, we need to leave room for proactive disassembly
-    constexpr size_t disasm_line_count = kTraceDisasmLineCount;
-    size_t start_idx;
-
-    size_t disasm_displayed;
-    size_t trace_displayed;
-    if (single_step) {
-        // THIS WORKS but is complex.
-        if (trace_count < view_size-disasm_line_count) {
-            trace_displayed = trace_count;
-            start_idx = cpu->trace_buffer->tail_index();
-            disasm_displayed = disasm_line_count;
-        } else if (view_position < (int)disasm_line_count) {
-            disasm_displayed = disasm_line_count - view_position;
-            trace_displayed = view_size - disasm_displayed;
-            start_idx = (trace_head - trace_displayed) & trace_mask;
-        } else {
-            disasm_displayed = 0;
-            trace_displayed = view_size - disasm_displayed;
-            start_idx = (trace_head - view_size - view_position + disasm_line_count) & trace_mask;
-        }
-    } else {
-        disasm_displayed = 0;
-        trace_displayed = std::min<size_t>(view_size, trace_count);
-        start_idx = (trace_head - trace_displayed - view_position) & trace_mask;
-    }
-    
-    // Calculate the starting index to show the last numlines entries
-    // We need to handle wrapping around the circular buffer
-
-    // convert position (0 being at the very end of data) to index into trace buffer.
-    // if position = 0, then it's data_size + disasm_lines - view_size
-    // position = 1, then it's data_size + disasm_lines - view_size + 1   
-    // when the idx gets to trace_head, then we need to switch to show forward disassembly.
-    // do numlines minus 10, to leave room for 10 lines of prospective disassembly
-
-    const bool show_opbytes = cpu->trace_buffer->decode_opts.show_opbytes;
-    const TraceFormatter formatter(cpu->cpu_type, show_opbytes, &cpu->trace_buffer->labels);
-    const auto &trace_layout = formatter.layout();
+    sync_trace_scrollbar();
+    const auto &trace = *cpu->trace_buffer;
+    const TraceFormatter formatter(cpu->cpu_type, trace.decode_opts.show_opbytes, &trace.labels);
+    const auto &layout = formatter.layout();
     line_buffer row;
-    for (int i = 0; i < trace_displayed; i++) {
-        size_t idx = (start_idx + i) & trace_mask;
-        const char *line = formatter.format_row(cpu->trace_buffer->entries[idx], RowKind::Completed, row);
-        draw_trace_line_colored(DEBUG_PANEL_TRACE, x, 8 + i, line, trace_layout, show_opbytes,
-                                false);
+    int y = 8;
+    auto draw_row = [&](const system_trace_entry_t &entry, RowKind kind) {
+        const char *line = formatter.format_row(entry, kind, row);
+        const bool completed = kind == RowKind::Completed;
+        draw_trace_line(y++, line, layout, completed && entry.f_irq, completed && entry.f_write);
+    };
+
+    // History followed by the speculative batch forms one scrollable sequence.
+    // Position zero shows its newest page. Only history wraps in the ring.
+    const size_t history = trace.count();
+    const size_t total = history + trace_preview_count();
+    const size_t page = std::max(0, lines_in_view_area);
+    const size_t end = total - std::min<size_t>(view_position, total);
+    const size_t begin = end > page ? end - page : 0;
+    for (size_t i = begin; i < std::min(history, end); ++i) {
+        draw_row(trace.entries[(trace.tail_index() + i) & trace.mask], RowKind::Completed);
     }
-    if (disasm_displayed) {
-        mos65xx::ListingCursor cursor{cpu->full_pc};
-        if (cpu->cpu_type == PROCESSOR_65816) {
-            cursor.context = {cpu->E != 0, cpu->_M != 0, cpu->_X != 0};
-            cursor.carry = cpu->C != 0;
+    if (end > history && begin < end) {
+        auto cursor = live_listing_cursor(*cpu);
+        const auto records = speculate_memory(*mmu, cpu->cpu_type, cursor, end - history);
+        if (!records.empty()) {
+            SDL_FRect highlight = {float(pane_area[DEBUG_PANEL_TRACE].x), float(y * font_line_height),
+                                   float(w - 10), float(font_line_height)};
+            ui_ctx.fill_rect(highlight, 0x606060FF);
+            if (records.size() > 1) {
+                highlight.y += highlight.h;
+                highlight.h *= float(records.size() - 1);
+                ui_ctx.fill_rect(highlight, 0x282828FF);
+            }
         }
-        const auto records = speculate_memory(*mmu, cpu->cpu_type, cursor, disasm_displayed);
-        // Highlight the first unexecuted instruction.
-        SDL_FRect hl_rect = {0, (float)(8 + trace_displayed)*font_line_height, 750, (float)font_line_height};
-        ui_ctx.fill_rect(hl_rect, 0x606060FF);
-        text_renderer->set_color(0, 255, 255, 255);
-        for (size_t i = 0; i < records.size(); ++i) {
-            const auto line = formatter.format_row(records[i], RowKind::Speculative, row);
-            draw_text(DEBUG_PANEL_TRACE, x, 8 + trace_displayed + i, line);
-        }
+        for (const auto &entry : records) draw_row(entry, RowKind::Speculative);
     }
     text_renderer->set_color(255, 255, 255, 255);
     separator_line(DEBUG_PANEL_TRACE, 3);
@@ -620,14 +520,12 @@ void debug_window_t::render_pane_trace() {
     //draw_text(DEBUG_PANEL_TRACE, x, 6, buffer);
 
     separator_line(DEBUG_PANEL_TRACE, 7);
-    draw_trace_line_colored(DEBUG_PANEL_TRACE, x, 7, formatter.format_header(row),
-                            trace_layout, show_opbytes, true);
+    draw_trace_line(7, formatter.format_header(row), layout);
     text_renderer->set_color(255, 255, 255, 255);
     
     separator_line(DEBUG_PANEL_TRACE, 8);
     ui_ctx.line(w + x -1.0f, 0, w + x -1.0f, window_height, 0xFFFFFFFF);
 
-    sync_trace_scrollbar();
     if (trace_scroll_) {
         trace_scroll_->render();
     }
@@ -638,12 +536,8 @@ void debug_window_t::sync_trace_scrollbar() {
         return;
     }
 
-    const bool single_step = computer->execution_mode == EXEC_STEP_INTO;
-    const int trace_count = static_cast<int>(cpu->trace_buffer->count());
-    const int view_size = (window_height - control_area_height) / font_line_height;
-    const int content_size =
-        single_step ? (trace_count + static_cast<int>(kTraceDisasmLineCount)) : trace_count;
-    const int page_size = std::max(1, view_size);
+    const int content_size = static_cast<int>(cpu->trace_buffer->count()) + trace_preview_count();
+    const int page_size = std::max(1, lines_in_view_area);
 
     const int x = pane_area[DEBUG_PANEL_TRACE].x;
     const int w = pane_area[DEBUG_PANEL_TRACE].w;

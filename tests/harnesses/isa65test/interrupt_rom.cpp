@@ -62,7 +62,9 @@ static bool check_rom(const char *path, bool rom03) {
     CHECK(mega.get_C8xx_slot() == slot);
 
     // Compare the preview with the actual instruction fetches through the FPI.
-    mos65xx::ListingCursor live{cpu.full_pc};
+    auto live = live_listing_cursor(cpu);
+    CHECK(live.address == vector && live.context.emulation);
+    CHECK(live.context.m_8bit && live.context.x_8bit && live.carry == bool(cpu.C));
     const auto preview = speculate_memory(mmu, PROCESSOR_65816, live, 2);
     for (const auto &entry : preview) {
         CHECK(cpu.full_pc == entry.pc);
@@ -73,6 +75,20 @@ static bool check_rom(const char *path, bool rom03) {
         }
     }
     CHECK(cpu.full_pc == 0xE10010);
+
+    // A preview takes a snapshot. Later register changes cannot alter its walk.
+    cpu.E = 0;
+    cpu._M = 0;
+    cpu._X = 1;
+    cpu.C = 0;
+    auto native = live_listing_cursor(cpu);
+    cpu._M = 1;
+    cpu._X = 0;
+    cpu.C = 1;
+    CHECK(native.address == 0xE10010 && !native.context.emulation);
+    CHECK(!native.context.m_8bit && native.context.x_8bit && native.carry == false);
+    const auto next = live_listing_cursor(cpu);
+    CHECK(next.context.m_8bit && !next.context.x_8bit && next.carry == true);
 
     // $C070 is still I/O. Do not strobe paddles, toggle ROMBANK or select a slot.
     unsigned calls = 0;

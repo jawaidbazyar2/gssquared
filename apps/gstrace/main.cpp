@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstring>
 
 #include "debugger/TraceFormatter.hpp"
 #include "debugger/trace.hpp"
