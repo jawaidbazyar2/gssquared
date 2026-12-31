@@ -7,7 +7,6 @@
 
 #include "gs2.hpp"
 #include "cpus/processor_type.hpp"
-#include "debugger/trace_opcodes.hpp"
 
 /* #define TRACE_FLAG_IRQ 0x01
 #define TRACE_FLAG_X   0x10
@@ -73,7 +72,6 @@ struct system_trace_buffer {
     size_t mask;    // size - 1
     uint64_t head;  // Monotonic count of entries written; next write slot is (head & mask)
     processor_type cpu_type;
-    int16_t cpu_mask;
     std::unordered_map<uint32_t, std::string> labels;
     trace_decode_options decode_opts;
 
@@ -117,11 +115,6 @@ struct system_trace_buffer {
 
     void clear_labels();
 
-    void set_cpu_type(processor_type cpu_type) { 
-        this->cpu_type = cpu_type;
-        if (cpu_type == PROCESSOR_65816) cpu_mask = CPU_65816;
-        if (cpu_type == PROCESSOR_65C02) cpu_mask = CPU_65C02;
-        if (cpu_type == PROCESSOR_6502) cpu_mask = CPU_6502;
-    }
+    void set_cpu_type(processor_type type) { cpu_type = type; }
     const char *get_label(uint32_t address);
 };

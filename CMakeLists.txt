@@ -382,6 +382,9 @@ if(DEFINED GS2_FETCH_CACHE_MODE)
     target_compile_definitions(gs2_headers INTERFACE GS2_FETCH_CACHE_MODE=${GS2_FETCH_CACHE_MODE})
 endif()
 
+add_library(gs2_isa src/cpus/mos65xx/InstructionSet.cpp)
+target_link_libraries(gs2_isa PUBLIC gs2_headers)
+
 # all following targets will link to SDL3
 link_libraries(gs2_headers ${GS2_SDL3} ${GS2_SDL3_NET})
 
@@ -541,7 +544,8 @@ else()
     target_link_libraries(gs2_devices_uthernet2 PUBLIC gs2_mmu gs2_cpu)
 endif()
 
-add_library(gs2_trace src/debugger/trace.cpp src/debugger/trace_opcodes.cpp)
+add_library(gs2_trace src/debugger/trace.cpp)
+target_link_libraries(gs2_trace PUBLIC gs2_isa)
 
 add_library(gs2_debugger  src/debugger/debugwindow.cpp src/debugger/Monitor.cpp
     src/debugger/MemoryWatch.cpp src/debugger/disasm.cpp
@@ -762,7 +766,7 @@ if(WIN32)
     list(APPEND GS2_PLATFORM_SOURCES
         ${PROJECT_BINARY_DIR}/generated/gssquared.rc)
 endif()
-add_executable(GSSquared src/gs2.cpp src/debug.cpp  src/opcodes.cpp 
+add_executable(GSSquared src/gs2.cpp src/debug.cpp
     src/platforms.cpp
     src/ui/osk/OnScreenKeyboardController.cpp
     src/slots.cpp src/systemconfig.cpp

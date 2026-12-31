@@ -2,21 +2,11 @@
 
 #include "mmus/mmu.hpp"
 #include "debugger/disasm.hpp"
-#include "debugger/trace_opcodes.hpp"
 #include "debugger/trace_format.hpp"
 #include "debugger/line_buffer.hpp"
 
-Disassembler::Disassembler(MMU *mmu, processor_type cputype) : mmu(mmu), cpu_type(cputype) {
-    address = 0;
-    cpu_mask = 0;
-    if (cputype == PROCESSOR_65816) {
-        cpu_mask = CPU_65816;
-    } else if (cputype == PROCESSOR_65C02) {
-        cpu_mask = CPU_65C02;
-    } else if (cputype == PROCESSOR_6502) {
-        cpu_mask = CPU_6502;
-    }
-}
+Disassembler::Disassembler(MMU *mmu, processor_type cputype)
+    : address(0), mmu(mmu), cpu_type(cputype), isa(mos65xx::InstructionSet::get(cputype)) {}
 
 Disassembler::~Disassembler() {
 }
@@ -46,38 +36,17 @@ uint8_t Disassembler::read_mem(uint32_t address) {
     return mmu->read(address);
 }
 
-int Disassembler::resolve_insn_size(const disasm_entry *da, const address_mode_entry *am) const {
-    if (cpu_type != PROCESSOR_65816) {
-        return am->size;
-    }
-    if (da->flags & (DISASM_SEP | DISASM_REP)) {
-        return 2; // always opcode + 8-bit mask
-    }
-    if (da->flags & DISASM_IMM_M) {
-        return m_8bit ? 2 : 3;
-    }
-    if (da->flags & DISASM_IMM_X) {
-        return x_8bit ? 2 : 3;
-    }
-    return am->size;
+int Disassembler::resolve_insn_size(const mos65xx::Instruction &instruction) const {
+    if (instruction.size_rule == mos65xx::SizeRule::Accumulator && !m_8bit) return 3;
+    if (instruction.size_rule == mos65xx::SizeRule::Index && !x_8bit) return 3;
+    return instruction.size;
 }
 
-void Disassembler::apply_sep_rep(const disasm_entry *da, uint8_t mask) {
-    if (da->flags & DISASM_SEP) {
-        if (mask & 0x20) {
-            m_8bit = true;
-        }
-        if (mask & 0x10) {
-            x_8bit = true;
-        }
-    } else if (da->flags & DISASM_REP) {
-        if (mask & 0x20) {
-            m_8bit = false;
-        }
-        if (mask & 0x10) {
-            x_8bit = false;
-        }
-    }
+void Disassembler::apply_sep_rep(mos65xx::StatusChange change, uint8_t mask) {
+    if (change == mos65xx::StatusChange::None) return;
+    const bool set = change == mos65xx::StatusChange::Sep;
+    if (mask & 0x20) m_8bit = set;
+    if (mask & 0x10) x_8bit = set;
 }
 
 void Disassembler::disassemble_one() {
@@ -100,14 +69,9 @@ void Disassembler::disassemble_one() {
 
     const bool is_65816 = (cpu_type == PROCESSOR_65816);
     uint8_t opcode = read_mem(address);
-    const disasm_entry *da = &disasm_table[opcode];
-    const address_mode_entry *am = &address_mode_formats[da->mode];
-
-    int insn_size = resolve_insn_size(da, am);
-    uint8_t op_sz = 1;
-    if (da->mode == IMM) {
-        op_sz = (insn_size == 3) ? 2 : 1;
-    }
+    const auto &instruction = isa.lookup(opcode);
+    const int insn_size = resolve_insn_size(instruction);
+    const uint8_t op_sz = insn_size - 1;
 
     uint32_t operand = 0;
     for (int i = 1; i < insn_size; i++) {
@@ -120,11 +84,8 @@ void Disassembler::disassemble_one() {
 
     emit_insn_pc(buffer, layout, is_65816, pb, pc);
     emit_insn_opbytes(buffer, layout, show_opbytes_, opcode, operand, insn_size);
-    emit_insn_mnemonic_operand(buffer, layout, da, am, cpu_mask, pb, pc, operand, op_sz, nullptr);
-
-    if (da->flags & (DISASM_SEP | DISASM_REP)) {
-        apply_sep_rep(da, (uint8_t)(operand & 0xFF));
-    }
+    emit_insn_mnemonic_operand(buffer, layout, instruction, pb, pc, operand, op_sz, nullptr);
+    apply_sep_rep(instruction.status_change, static_cast<uint8_t>(operand));
 
     address += insn_size;
     output_buffer.push_back(buffer.get());

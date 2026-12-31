@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "mmus/mmu.hpp"
-#include "cpus/processor_type.hpp"
+#include "cpus/mos65xx/InstructionSet.hpp"
 #include "debugger/trace.hpp"
 
 class Disassembler {
@@ -28,7 +28,7 @@ class Disassembler {
         MMU *mmu;
         std::vector<std::string> output_buffer;
         processor_type cpu_type;
-        int16_t cpu_mask;
+        const mos65xx::InstructionSet &isa;
         bool m_8bit = true;
         bool x_8bit = true;
         trace_column_layout layout_{};
@@ -36,6 +36,6 @@ class Disassembler {
         bool layout_set_ = false;
 
         uint8_t read_mem(uint32_t address);
-        int resolve_insn_size(const disasm_entry *da, const address_mode_entry *am) const;
-        void apply_sep_rep(const disasm_entry *da, uint8_t mask);
+        int resolve_insn_size(const mos65xx::Instruction &instruction) const;
+        void apply_sep_rep(mos65xx::StatusChange change, uint8_t mask);
 };

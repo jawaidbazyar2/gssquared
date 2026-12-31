@@ -6,9 +6,9 @@ This document describes the intended refactor. Class names and new record layout
 
 ## Why change this?
 
-Today the 65xx execution core, [opcode constants](../src/opcodes.hpp), [opcode names](../src/opcodes.cpp), [trace tables](../src/debugger/trace_opcodes.cpp), [disassembler](../src/debugger/disasm.cpp) and [trace formatter](../src/debugger/trace.cpp) each know part of the instruction set. The debugger also chooses register widths and passes trace column positions into the disassembler.
+The 65xx execution core, disassembler and trace formatter used to have separate sources for opcode names, sizes and validity. Phase 1 moves the [opcode constants](../src/cpus/mos65xx/opcodes.hpp) and [model-specific instruction metadata](../src/cpus/mos65xx/InstructionSet.cpp) into the CPU family. The [disassembler](../src/debugger/disasm.cpp) and [trace formatter](../src/debugger/trace.cpp) now use the same lookup.
 
-Opcode `$22` shows how these pieces can disagree. Our 65C02 core consumes two bytes for an invalid NOP. The 65816 executes a four-byte `JSL`. The shared table describes `JSL`, and the CPU mask suppresses the mnemonic only after the disassembler has chosen the length. A 65C02 listing can skip the next two bytes. Model selection must determine both meaning and length before the listing advances.
+Opcode `$22` illustrates why model selection precedes length calculation. Our 6502 consumes one byte, the 65C02 consumes two bytes for an invalid NOP and the 65816 executes a four-byte `JSL`. The former shared table used the 65816 length for all three models and suppressed the mnemonic afterward, skipping bytes in 6502 and 65C02 listings.
 
 Two existing consumers help define the boundary.
 

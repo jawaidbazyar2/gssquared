@@ -6,8 +6,7 @@
 #include "util/HexDecode.hpp"
 #include "debugger/trace.hpp"
 #include "debugger/trace_format.hpp"
-#include "debugger/trace_opcodes.hpp"
-#include "opcodes.hpp"
+#include "cpus/mos65xx/opcodes.hpp"
 #include "debugger/line_buffer.hpp"
 
 namespace {
@@ -42,7 +41,8 @@ constexpr trace_column_layout kLayout65816NoBytes = {
     /*eaddr*/ 60, /*dir*/ 67, /*data*/ 69, /*label*/ 75, /*label_w*/ kLabelWidth,
 };
 
-bool mode_has_eaddr(address_mode mode) {
+bool mode_has_eaddr(mos65xx::AddressMode mode) {
+    using namespace mos65xx;
     switch (mode) {
         case ACC:
         case IMP:
@@ -56,7 +56,8 @@ bool mode_has_eaddr(address_mode mode) {
     }
 }
 
-bool mode_has_data(address_mode mode) {
+bool mode_has_data(mos65xx::AddressMode mode) {
+    using namespace mos65xx;
     switch (mode) {
         case ACC:
         case IMP:
@@ -134,9 +135,9 @@ void emit_regs_65816(line_buffer &buffer, const system_trace_entry_t *entry,
 }
 
 void emit_mem(line_buffer &buffer, system_trace_buffer *tb, const system_trace_entry_t *entry,
-              const trace_column_layout &layout, const disasm_entry *da, bool is_65816,
+              const trace_column_layout &layout, mos65xx::AddressMode mode, bool is_65816,
               uint32_t branch_target) {
-    if (mode_has_eaddr(da->mode)) {
+    if (mode_has_eaddr(mode)) {
         buffer.pos(layout.eaddr);
         if (is_65816) {
             buffer.put((uint32_t)entry->eaddr);
@@ -145,7 +146,7 @@ void emit_mem(line_buffer &buffer, system_trace_buffer *tb, const system_trace_e
         }
     }
 
-    if (mode_has_data(da->mode)) {
+    if (mode_has_data(mode)) {
         buffer.pos(layout.dir);
         buffer.put(entry->f_write ? '<' : '>');
         buffer.pos(layout.data);
@@ -158,7 +159,7 @@ void emit_mem(line_buffer &buffer, system_trace_buffer *tb, const system_trace_e
 
     // Trailing label: prefer eaddr, else PC, else branch target.
     const char *label = nullptr;
-    if (mode_has_eaddr(da->mode)) {
+    if (mode_has_eaddr(mode)) {
         label = tb->get_label(entry->eaddr);
     }
     if (!label) {
@@ -201,7 +202,6 @@ system_trace_buffer::system_trace_buffer(size_t capacity, processor_type cpu_typ
     mask = size - 1;
     entries = new system_trace_entry_t[size];
     head = 0;
-    cpu_mask = 0;
     set_cpu_type(cpu_type);
 }
 
@@ -366,8 +366,7 @@ char *system_trace_buffer::decode_trace_entry(system_trace_entry_t *entry) {
     buffer.reset();
     const bool is_65816 = (cpu_type == PROCESSOR_65816);
     const trace_column_layout &layout = get_layout();
-    const disasm_entry *da = &disasm_table[entry->opcode];
-    const address_mode_entry *am = &address_mode_formats[da->mode];
+    const auto &instruction = mos65xx::InstructionSet::get(cpu_type).lookup(entry->opcode);
 
     if (is_65816) {
         emit_regs_65816(buffer, entry, layout);
@@ -383,17 +382,18 @@ char *system_trace_buffer::decode_trace_entry(system_trace_entry_t *entry) {
 
     emit_insn_pc(buffer, layout, is_65816, entry->pb, entry->pc);
 
-    int insn_size = am->size;
-    if (entry->f_op_sz == 2) {
+    // invalid_nop advances PC without recording the skipped bytes.
+    int insn_size = instruction.valid() ? instruction.size : 1;
+    if (instruction.mode == mos65xx::IMM && entry->f_op_sz == 2) {
         insn_size = 3; // opcode + 16-bit immediate
     }
     emit_insn_opbytes(buffer, layout, decode_opts.show_opbytes, entry->opcode, entry->operand,
                       insn_size);
 
     uint32_t branch_target = UINT32_MAX;
-    emit_insn_mnemonic_operand(buffer, layout, da, am, cpu_mask, entry->pb, entry->pc,
+    emit_insn_mnemonic_operand(buffer, layout, instruction, entry->pb, entry->pc,
                                entry->operand, entry->f_op_sz, &branch_target);
-    emit_mem(buffer, this, entry, layout, da, is_65816, branch_target);
+    emit_mem(buffer, this, entry, layout, instruction.mode, is_65816, branch_target);
 
     return buffer.get();
 }
@@ -433,27 +433,22 @@ void emit_insn_opbytes(line_buffer &buffer, const trace_column_layout &layout, b
 }
 
 void emit_insn_mnemonic_operand(line_buffer &buffer, const trace_column_layout &layout,
-                                const disasm_entry *da, const address_mode_entry *am,
-                                int16_t cpu_mask, uint8_t pb, uint16_t pc, uint32_t operand,
+                                const mos65xx::Instruction &instruction,
+                                uint8_t pb, uint16_t pc, uint32_t operand,
                                 uint8_t op_sz, uint32_t *branch_target_out) {
     char snpbuf[256];
 
     buffer.pos(layout.opcode);
-    const char *opcode_name = da->opcode;
-    if (opcode_name && (da->cpu_mask & cpu_mask)) {
-        buffer.put((char *)opcode_name);
-    } else {
-        buffer.put("???");
-    }
+    buffer.put(instruction.mnemonic);
 
+    using namespace mos65xx;
     buffer.pos(layout.operand);
-    switch (da->mode) {
+    switch (instruction.mode) {
         case NONE:
-            buffer.put("???");
             break;
         case ACC:
         case IMP:
-            buffer.put((char *)am->format);
+            buffer.put(instruction.operand_format);
             break;
 
         case IMM:
@@ -485,7 +480,7 @@ void emit_insn_mnemonic_operand(line_buffer &buffer, const trace_column_layout &
         case ABS_IND_LONG:
         case IMM_S:
         case IMM_INT:
-            snprintf(snpbuf, sizeof(snpbuf), am->format, operand);
+            snprintf(snpbuf, sizeof(snpbuf), instruction.operand_format, operand);
             buffer.put(snpbuf);
             break;
 

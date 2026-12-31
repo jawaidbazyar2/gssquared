@@ -4,7 +4,7 @@
 
 #include "debugger/line_buffer.hpp"
 #include "debugger/trace.hpp"
-#include "debugger/trace_opcodes.hpp"
+#include "cpus/mos65xx/InstructionSet.hpp"
 
 /** Emit PB/PC or PC at layout.pc, followed by ": ". */
 void emit_insn_pc(line_buffer &buffer, const trace_column_layout &layout, bool is_65816,
@@ -23,6 +23,6 @@ void emit_insn_opbytes(line_buffer &buffer, const trace_column_layout &layout, b
  * If branch_target_out is non-null, REL/REL_L store a 24-bit (pb<<16)|target.
  */
 void emit_insn_mnemonic_operand(line_buffer &buffer, const trace_column_layout &layout,
-                                const disasm_entry *da, const address_mode_entry *am,
-                                int16_t cpu_mask, uint8_t pb, uint16_t pc, uint32_t operand,
+                                const mos65xx::Instruction &instruction,
+                                uint8_t pb, uint16_t pc, uint32_t operand,
                                 uint8_t op_sz, uint32_t *branch_target_out);
