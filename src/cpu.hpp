@@ -221,8 +221,10 @@ struct cpu_state : public cpu_regs {
     struct ReadCaches {
         ReadRange icache0{};
         ReadRange icache1{};
+        ReadRange icache2{};
         ReadRange dread0{};
         ReadRange dread1{};
+        ReadRange dread2{};
         uint32_t icache_epoch = 0;
         uint32_t dread_epoch = 0;
     };
@@ -231,8 +233,10 @@ struct cpu_state : public cpu_regs {
     void invalidate_read_caches() {
         read_caches.icache0.len = 0;
         read_caches.icache1.len = 0;
+        read_caches.icache2.len = 0;
         read_caches.dread0.len = 0;
         read_caches.dread1.len = 0;
+        read_caches.dread2.len = 0;
     }
     
     processor_type cpu_type = PROCESSOR_6502;

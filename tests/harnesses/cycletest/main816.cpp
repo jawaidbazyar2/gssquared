@@ -1,5 +1,7 @@
 // Single-instruction timing vectors. --measure emits the opcode, expected
 // cycles, observed cycles and description for machine-readable output.
+#include <algorithm>
+
 #include <SDL3/SDL.h>
 
 #include "clock.hpp"
@@ -1548,6 +1550,49 @@ static int check_batch_deadline(MMU *mmu) {
     return callbacks != 2;
 }
 
+// Reads that take turns between three memory ranges must scan each range only
+// once, and must see a new mapping at once.
+static int check_read_ranges() {
+    struct CountingMMU : MMU {
+        unsigned scans = 0;
+        CountingMMU() : MMU(256, 0x10000) {}
+        ReadRange get_read_range(uint32_t address) override {
+            ++scans;
+            return MMU::get_read_range(address);
+        }
+    } mmu;
+    std::vector<uint8_t> bank0(0x10000), bank2(0x10000), bank4(0x10000), other(0x10000);
+    mmu.map_page_both(0, bank0.data(), "BANK 0");
+    mmu.map_page_both(2, bank2.data(), "BANK 2");
+    mmu.map_page_both(4, bank4.data(), "BANK 4");
+    bank4[0] = 0x44;
+    other[0] = 0x55;
+    const uint8_t code[] = {0xa5, 0x10,             // LDA $10
+                            0xaf, 0x00, 0x00, 0x02, // LDA $020000
+                            0xaf, 0x00, 0x00, 0x04, // LDA $040000
+                            0x4c, 0x00, 0x08};      // JMP $0800
+    std::copy(std::begin(code), std::end(code), &bank0[0x800]);
+
+    NClock clock(CLOCK_SET_US, CLOCK_FREE_RUN);
+    cpu_state cpu(PROCESSOR_65816);
+    cpu.cpun = createCPU(PROCESSOR_65816, &clock);
+    cpu.core = cpu.cpun.get();
+    cpu.set_mmu(&mmu);
+    cpu.reset();
+    cpu._reset_pending = false;
+    cpu.trace = false;
+    cpu.E = 0;
+    cpu.pc = 0x800;
+    auto run = [&](int insns) {
+        for (int i = 0; i < insns; ++i) cpu.core->execute_next(&cpu);
+    };
+    run(4 * 50 + 3);
+    if (mmu.scans != 4 || cpu.a_lo != 0x44) return 1; // one for code, three for data
+    mmu.map_page_both(4, other.data(), "BANK 4");
+    run(4);
+    return cpu.a_lo != 0x55;
+}
+
 int main(int argc, char **argv) {
     bool trace_on = true;
     bool verbose = false;
@@ -1658,6 +1703,10 @@ int main(int argc, char **argv) {
 
     if (cputype == PROCESSOR_65816 && check_batch_deadline(mmu)) {
         fprintf(stderr, "Failed IIgs accelerated batch deadline test\n");
+        ++failedtests;
+    }
+    if (cputype == PROCESSOR_65816 && check_read_ranges()) {
+        fprintf(stderr, "Failed read range cache test\n");
         ++failedtests;
     }
     printf("Failed tests: %d\n", failedtests);

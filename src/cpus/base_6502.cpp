@@ -335,14 +335,17 @@ private:
         return clk->begin_fast_cycles();
     }
 
-    // Slot-1 lookup (swap-to-MRU), epoch clear, and range refill. `data` selects
-    // dread vs icache. Takes const BusCtx* only so architectural Regs never escape
-    // and *bus stays readonly.
+    // Slot-1 and slot-2 lookup (move to MRU), epoch clear, and range refill. `data`
+    // selects dread vs icache. Three slots, because IIgs programs take turns reading
+    // bank $00, bank $01 and the banks above: with two, each of those reads would
+    // scan the memory map again. Takes const BusCtx* only so architectural Regs
+    // never escape and *bus stays readonly.
     GS2_COLD
     static ColdReadResult range_cache_miss(const BusCtx *bus, bool data, uint32_t addr, bool epoch_ok, uint32_t fast_cycles_rem) {
         cpu_state::ReadCaches *c = bus->reads;
         ReadRange *slot0 = data ? &c->dread0 : &c->icache0;
         ReadRange *slot1 = data ? &c->dread1 : &c->icache1;
+        ReadRange *slot2 = data ? &c->dread2 : &c->icache2;
         uint32_t &epoch = data ? c->dread_epoch : c->icache_epoch;
         if (epoch_ok) {
             const uint32_t off1 = addr - slot1->base;
@@ -352,12 +355,22 @@ private:
                 *slot0 = hit;
                 return cached_read_byte(bus, hit.ptr[off1], fast_cycles_rem);
             }
+            const uint32_t off2 = addr - slot2->base;
+            if (off2 < slot2->len) {
+                ReadRange hit = *slot2;
+                *slot2 = *slot1;
+                *slot1 = *slot0;
+                *slot0 = hit;
+                return cached_read_byte(bus, hit.ptr[off2], fast_cycles_rem);
+            }
         } else {
             slot0->len = 0;
             slot1->len = 0;
+            slot2->len = 0;
         }
         ReadRange range = bus->mmu->get_read_range(addr);
         if (range.len != 0) {
+            *slot2 = *slot1;
             *slot1 = *slot0;
             *slot0 = range;
             if constexpr (FetchCacheTraits::check_epoch) {

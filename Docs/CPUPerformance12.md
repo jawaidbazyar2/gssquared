@@ -177,6 +177,8 @@ Two slots eliminate ping-ponging across dual-region workloads:
 * **Data reads (`dread`)**: IIgs bank `$00` DP/Stack vs. banks `$02-$7F` heap/buffers, or IIe ZP/Stack vs. aux/ROM tables.
 * **Data writes (`dwrite`)**: IIgs bank `$00` writes split around shadowed video (`$0400-$07FF` / `$2000-$5FFF`), or bank `$00` Stack/DP vs. banks `$02-$7F` buffers.
 
+Both read caches have a third slot, `icache2` and `dread2`, checked after slot `1`. Doom on the IIgs takes turns reading bank `$00`, bank `$01` and banks `$02-$7F`. With two slots it scanned the memory map 219,000 times a second, with three about 120 times.
+
 **Lookup & replacement rules (identical across `icache`, `dread`, and `dwrite`; check slot `0` then slot `1` in fixed order):**
 
 1. **Epoch check** (once for both slots, gated by `FetchCacheTraits::check_epoch`):
@@ -193,7 +195,7 @@ Two slots eliminate ping-ponging across dual-region workloads:
      * Leave valid slots and `mru` untouched (an I/O touch, ROM-space `fetch_pc` in `$F0-$FF`, or shadowed video store does not evict warm RAM ranges).
      * Fall back to `mmu->read(a)` / `mmu->write(a, data)` (using the existing `$Cxxx` fast-cycle commit / event-change path when `(a & 0xF000u) == 0xC000u`; for `fetch_pc` this also handles `fast_cycles_rem` commit/re-begin just like `fetch_pc_slow`).
 3. **WDM / MMU swap invalidation**:
-   * Whenever `icache` is invalidated (e.g., `WDM` handler), invalidate all six slots (`icache0/1`, `dread0/1`, `dwrite0/1` → `len = 0`).
+   * Whenever `icache` is invalidated (e.g., `WDM` handler), invalidate all slots (`icache0/1/2`, `dread0/1/2`, `dwrite0/1` → `len = 0`).
 
 ### MMU Contract & Scan-Outward Range Discovery
 
@@ -286,4 +288,4 @@ Clearing a shadow inhibit bit (shadow turns on) makes a previously cached range 
   * `RAMWRT` only, and a text or hires bit in `$C035`: the read epoch stays put, the write epoch changes, and the write pointer moves.
   * Language-card bank 2: the `$D000` write pointer is the `$C000` image. Write enable off: empty range, including when the read range is live ROM.
   * Stale-epoch rejection across aux, LC write enable, LC bank, `SHADOW`, and `SPEED_SHADOW_ALL`.
-* Benchmark via `tests/performance/cpuperftest` (and real IIgs/IIe workloads) to confirm net gain and monitor register pressure across all three 2-slot caches (`icache`, `dread`, `dwrite`) on both ARM64 and x86-64. The write-cache win is zero page, stack, and non-video bank `$00` / `$02+` RAM. Shadowed text and hires stay on `mmu->write`.
+* Benchmark via `tests/performance/cpuperftest` (and real IIgs/IIe workloads) to confirm net gain and monitor register pressure across all three caches (`icache`, `dread`, `dwrite`) on both ARM64 and x86-64. The write-cache win is zero page, stack, and non-video bank `$00` / `$02+` RAM. Shadowed text and hires stay on `mmu->write`.
