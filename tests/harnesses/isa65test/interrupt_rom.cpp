@@ -24,20 +24,21 @@ static bool check_rom(const char *path, bool rom03) {
     mmu.init_map();
     mmu.set_clock(&clock);
     cpu_state cpu(PROCESSOR_65816, 8);
-    cpu.set_processor(PROCESSOR_65816);
+    CHECK(cpu.cpu_type == PROCESSOR_65816);
     cpu.cpun = createCPU(PROCESSOR_65816, &clock);
     cpu.core = cpu.cpun.get();
     cpu.set_mmu(&mmu);
     cpu.reset();
     cpu.core->execute_next(&cpu); // reset vector
     auto &trace = *cpu.trace_buffer;
-    trace.decode_opts.show_opbytes = true;
-    const TraceFormatter formatter(PROCESSOR_65816, true);
+    TraceDisplayOptions display;
+    display.show_opbytes = true;
+    const TraceFormatter formatter(cpu.cpu_type, display);
     line_buffer row;
     const auto vector = mmu.vp_read(0xFFFE) | (mmu.vp_read(0xFFFF) << 8);
     CHECK(vector == 0xC074);
     cpu.full_pc = vector;
-    const auto head = trace.head;
+    const auto head = trace.total_written();
     const auto now = clock.get_c14m();
     const auto cycle = clock.cycle_type;
     const auto slot = mega.get_C8xx_slot();
@@ -53,12 +54,12 @@ static bool check_rom(const char *path, bool rom03) {
         CHECK(line.find("5C 10 00 E1") != std::string::npos && line.find("JML  $E10010") != std::string::npos);
         CHECK(mmu.read_raw(base | 0xC072) == 0x40);
     }
-    Monitor monitor;
-    monitor.bind(&mmu, nullptr, nullptr, nullptr, &trace);
+    Monitor monitor(display);
+    monitor.bind(&mmu, nullptr, nullptr, nullptr, PROCESSOR_65816, &trace);
     const auto &output = monitor.execute("l 00/C074");
     CHECK(output.size() == 31 && output[1].find("CLV") != std::string::npos);
     CHECK(output[2].find("JML  $E10010") != std::string::npos);
-    CHECK(cpu.full_pc == vector && trace.head == head && clock.get_c14m() == now && clock.cycle_type == cycle);
+    CHECK(cpu.full_pc == vector && trace.total_written() == head && clock.get_c14m() == now && clock.cycle_type == cycle);
     CHECK(mega.get_C8xx_slot() == slot);
 
     // Compare the preview with the actual instruction fetches through the FPI.

@@ -308,8 +308,13 @@ bool debug_window_t::needs_breakpoint_checks() const {
 
 void debug_window_t::set_mmu(MMU *mmu) {
     this->mmu = mmu;
+    bind_monitor();
+}
+
+void debug_window_t::bind_monitor() {
     monitor_.bind(mmu, &memory_watches, computer->breakpoints, &debug_displays,
-                  cpu ? cpu->trace_buffer : nullptr, &video_views_, &computer->debug_memory);
+                  cpu ? cpu->cpu_type : PROCESSOR_6502, cpu ? cpu->trace_buffer : nullptr,
+                  &video_views_, &computer->debug_memory);
 }
 
 void debug_window_t::execute_command(const std::string& command) {
@@ -318,8 +323,7 @@ void debug_window_t::execute_command(const std::string& command) {
     int num_debug_displays = debug_displays.size();
     int num_video_views = video_views_.size();
 
-    monitor_.bind(mmu, &memory_watches, computer->breakpoints, &debug_displays,
-                  cpu->trace_buffer, &video_views_, &computer->debug_memory);
+    bind_monitor();
     const auto &output = monitor_.execute(command);
 
     mon_history.push_back(command); // put into the scrollback
@@ -441,7 +445,7 @@ void debug_window_t::render_pane_trace() {
 
     sync_trace_scrollbar();
     const auto &trace = *cpu->trace_buffer;
-    const TraceFormatter formatter(cpu->cpu_type, trace.decode_opts.show_opbytes, &trace.labels);
+    const TraceFormatter formatter(cpu->cpu_type, trace_display_);
     const auto &layout = formatter.layout();
     line_buffer row;
     int y = 8;
@@ -459,7 +463,7 @@ void debug_window_t::render_pane_trace() {
     const size_t end = total - std::min<size_t>(view_position, total);
     const size_t begin = end > page ? end - page : 0;
     for (size_t i = begin; i < std::min(history, end); ++i) {
-        draw_row(trace.entries[(trace.tail_index() + i) & trace.mask], RowKind::Completed);
+        draw_row(trace[i], RowKind::Completed);
     }
     if (end > history && begin < end) {
         auto cursor = live_listing_cursor(*cpu);
@@ -481,7 +485,7 @@ void debug_window_t::render_pane_trace() {
     snprintf(buffer, sizeof(buffer),
              "T)race: %s  B)ytes: %s  SPACE: Step  RETURN: Run  Up/Dn/PgUp/PgDn/Home/End",
              cpu->trace ? "ON " : "OFF",
-             cpu->trace_buffer->decode_opts.show_opbytes ? "ON " : "OFF");
+             trace_display_.show_opbytes ? "ON " : "OFF");
     draw_text(DEBUG_PANEL_TRACE, x, 3, buffer);
   
     separator_line(DEBUG_PANEL_TRACE, 4);
@@ -1511,8 +1515,7 @@ bool debug_window_t::handle_event(SDL_Event &event) {
                         break;
                     case SDLK_T: cpu->trace = !cpu->trace; break;
                     case SDLK_B:
-                        cpu->trace_buffer->decode_opts.show_opbytes =
-                            !cpu->trace_buffer->decode_opts.show_opbytes;
+                        trace_display_.show_opbytes = !trace_display_.show_opbytes;
                         break;
                 }
                 return true; // consume the key down.
@@ -1559,8 +1562,7 @@ void debug_window_t::set_open() {
     if (!window) { // no debugger window on the web
         return;
     }
-    monitor_.bind(mmu, &memory_watches, computer->breakpoints, &debug_displays, cpu->trace_buffer,
-                  &video_views_, &computer->debug_memory);
+    bind_monitor();
     window_open = true;
     computer->video_system->show(window);
     computer->video_system->raise(window);

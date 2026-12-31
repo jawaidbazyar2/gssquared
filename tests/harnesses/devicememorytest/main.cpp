@@ -45,10 +45,11 @@ int main() {
     CHECK(!memory.read("data", 0x1fffe, 3, bytes) && !memory.read("data", 0x20000, 1, bytes));
     CHECK(!memory.read("data", 0, 0, bytes) && !memory.read("other", 0, 1, bytes));
 
-    Monitor monitor;
+    TraceDisplayOptions display;
+    Monitor monitor(display);
     MemoryWatch watches;
     std::vector<std::string> panels;
-    monitor.bind(nullptr, &watches, nullptr, &panels, nullptr, nullptr, &memory);
+    monitor.bind(nullptr, &watches, nullptr, &panels, PROCESSOR_6502, nullptr, nullptr, &memory);
 
     const Lines names = monitor.execute("dump");
     CHECK(names.size() == 3 && names[1] == "\"data\" 00/0000.01/FFFF" && names[2] == "\"cpu\" 00/0000.FFFF");

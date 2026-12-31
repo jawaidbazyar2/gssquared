@@ -231,15 +231,15 @@ const char *TraceFormatter::format_row(const mos65xx::TraceEntry &entry, RowKind
     const bool has_access = completed && mode_has_eaddr(insn.mode);
     if (has_access) emit_memory(out, entry, cols, banked);
 
-    if (labels_ && !labels_->empty()) {
-        auto label = has_access ? labels_->find(entry.eaddr) : labels_->end();
-        if (label == labels_->end()) label = labels_->find(decoded.address);
-        if (label == labels_->end() && decoded.referenced_address) {
-            label = labels_->find(*decoded.referenced_address);
+    if (display_ && !display_->labels.empty()) {
+        const char *label = has_access ? display_->get_label(entry.eaddr) : nullptr;
+        if (!label) label = display_->get_label(decoded.address);
+        if (!label && decoded.referenced_address) {
+            label = display_->get_label(*decoded.referenced_address);
         }
-        if (label != labels_->end()) {
+        if (label) {
             out.pos(cols.label);
-            put_label_truncated(out, label->second.c_str(), cols.label_w);
+            put_label_truncated(out, label, cols.label_w);
         }
     }
     return out.get();

@@ -84,9 +84,10 @@ static bool check_65816(MMU &mmu, uint8_t *ram) {
 }
 
 static bool check_monitor(MMU &mmu, uint8_t *ram) {
-    system_trace_buffer trace(8, PROCESSOR_65816);
-    Monitor monitor;
-    monitor.bind(&mmu, nullptr, nullptr, nullptr, &trace);
+    system_trace_buffer trace(8);
+    TraceDisplayOptions display;
+    Monitor monitor(display);
+    monitor.bind(&mmu, nullptr, nullptr, nullptr, PROCESSOR_65816, &trace);
     // REP is the last of 30 rows. A continuation must retain its width.
     for (int i = 0; i < 29; ++i) ram[0x800 + i] = 0xEA;
     ram[0x81D] = 0xC2;
@@ -97,12 +98,16 @@ static bool check_monitor(MMU &mmu, uint8_t *ram) {
     monitor.execute("l 0800");
     const auto &continued = monitor.execute("l");
     if (continued.size() != 31 || continued[1].find("#$1234") == std::string::npos) return false;
-    trace.decode_opts.show_opbytes = true;
-    trace.labels[0x81F] = "restart";
+    display.show_opbytes = true;
+    display.labels[0x81F] = "restart";
+    // Listing and symbol lookup are independent of retained history.
+    monitor.bind(&mmu, nullptr, nullptr, nullptr, PROCESSOR_65816, nullptr);
+    const auto &symbol = monitor.execute("slookup 081F");
+    if (symbol.empty() || symbol.front().find("restart") == std::string::npos) return false;
     const auto &fresh = monitor.execute("l 081F");
     return fresh.size() == 31 && fresh[1].find("00/081F: A9 34") == 0 &&
            fresh[1].find("#$34") != std::string::npos &&
-           fresh[1].find("restart") != std::string::npos && trace.head == 0;
+           fresh[1].find("restart") != std::string::npos && trace.total_written() == 0;
 }
 
 int main() {

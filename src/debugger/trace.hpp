@@ -1,63 +1,14 @@
 #pragma once
 
-#include <cstring>
-#include <fstream>
-#include <unordered_map>
 #include <string>
 
-#include "gs2.hpp"
-#include "cpus/processor_type.hpp"
 #include "cpus/mos65xx/TraceEntry.hpp"
+#include "debugger/TraceBuffer.hpp"
 
 using system_trace_entry_t = mos65xx::TraceEntry;
+using system_trace_buffer = TraceBuffer<system_trace_entry_t>;
 
-struct trace_decode_options {
-    bool show_opbytes = false;
-};
+inline constexpr size_t kDefaultTraceBufferCapacity = 128 * 1024;
 
-static constexpr size_t kDefaultTraceBufferCapacity = 128 * 1024; // 131,072 entries (power of 2)
-
-struct system_trace_buffer {
-    system_trace_entry_t *entries;
-    size_t size;    // Always a power of 2
-    size_t mask;    // size - 1
-    uint64_t head;  // Monotonic count of entries written; next write slot is (head & mask)
-    processor_type cpu_type;
-    std::unordered_map<uint32_t, std::string> labels;
-    trace_decode_options decode_opts;
-
-    system_trace_buffer(size_t capacity, processor_type cpu_type);
-    ~system_trace_buffer();
-
-    inline void add_entry(const system_trace_entry_t &entry) {
-        entries[head & mask] = entry;
-        head++;
-    }
-
-    inline size_t count() const {
-        return head < static_cast<uint64_t>(size) ? static_cast<size_t>(head) : size;
-    }
-
-    inline size_t head_index() const {
-        return static_cast<size_t>(head & mask);
-    }
-
-    inline size_t tail_index() const {
-        return head < static_cast<uint64_t>(size) ? 0 : static_cast<size_t>(head & mask);
-    }
-
-    inline system_trace_entry_t *get_entry(size_t index) {
-        return &entries[index & mask];
-    }
-
-    bool save_to_file(const std::string &filename);
-
-    void read_from_file(const std::string &filename);
-
-    bool load_labels_from_file(const std::string &filename);
-
-    void clear_labels();
-
-    void set_cpu_type(processor_type type) { cpu_type = type; }
-    const char *get_label(uint32_t address);
-};
+// The legacy file format is a chronological sequence of raw 65xx records.
+bool save_trace(const system_trace_buffer &trace, const std::string &filename);

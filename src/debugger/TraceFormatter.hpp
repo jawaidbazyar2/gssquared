@@ -1,8 +1,6 @@
 #pragma once
 
-#include <string>
-#include <unordered_map>
-
+#include "debugger/TraceDisplayOptions.hpp"
 #include "cpus/mos65xx/TraceEntry.hpp"
 #include "cpus/processor_type.hpp"
 #include "debugger/line_buffer.hpp"
@@ -26,11 +24,13 @@ struct trace_column_layout {
 
 class TraceFormatter {
 public:
-    using Labels = std::unordered_map<uint32_t, std::string>;
+    // Output belongs to the caller's buffer. The optional display settings are borrowed.
+    explicit TraceFormatter(processor_type model, bool show_bytes = false)
+        : model_(model), show_bytes_(show_bytes) {}
 
-    // The optional label table is borrowed. Output belongs to the caller's buffer.
-    explicit TraceFormatter(processor_type model, bool show_bytes = false, const Labels *labels = nullptr)
-        : model_(model), show_bytes_(show_bytes), labels_(labels) {}
+    TraceFormatter(processor_type model, const TraceDisplayOptions &options)
+        : model_(model), show_bytes_(options.show_opbytes), display_(&options) {}
+    TraceFormatter(processor_type, TraceDisplayOptions &&) = delete;
 
     const trace_column_layout &layout() const;
     const char *format_header(line_buffer &out) const;
@@ -39,5 +39,5 @@ public:
 private:
     processor_type model_;
     bool show_bytes_;
-    const Labels *labels_;
+    const TraceDisplayOptions *display_ = nullptr;
 };

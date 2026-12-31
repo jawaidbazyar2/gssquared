@@ -1,67 +1,26 @@
-#include <cstdint>
+#include "debugger/trace.hpp"
+#include "debugger/TraceDisplayOptions.hpp"
+
+#include <cstdio>
 #include <fstream>
 #include <sstream>
 
-#include "util/HexDecode.hpp"
-#include "debugger/trace.hpp"
-
-static size_t round_up_pow2(size_t n) {
-    if (n <= 1) return 1;
-    size_t p = 1;
-    while (p < n) {
-        p <<= 1;
-    }
-    return p;
-}
-
-system_trace_buffer::system_trace_buffer(size_t capacity, processor_type cpu_type) {
-    size = round_up_pow2(capacity);
-    mask = size - 1;
-    entries = new system_trace_entry_t[size];
-    head = 0;
-    set_cpu_type(cpu_type);
-}
-
-system_trace_buffer::~system_trace_buffer() {
-    if (entries != nullptr) {
-        delete[] entries;
-    }
-}
-
-bool system_trace_buffer::save_to_file(const std::string &filename) {
-    size_t n = count();
-    size_t start = tail_index();
+bool save_trace(const system_trace_buffer &trace, const std::string &filename) {
     printf("Saving trace to file: %s\n", filename.c_str());
-    printf("Head: %zu, Tail: %zu, Count: %zu, Size: %zu\n", head_index(), start, n, size);
     std::ofstream file(filename, std::ios::binary);
     if (!file.is_open()) {
         fprintf(stderr, "Warning: Could not open trace file for writing: %s\n", filename.c_str());
         return false;
     }
-    if (n > 0) {
-        size_t first = n < (size - start) ? n : (size - start);
-        file.write(reinterpret_cast<const char *>(&entries[start]),
-                   static_cast<std::streamsize>(first * sizeof(system_trace_entry_t)));
-        size_t second = n - first;
-        if (second > 0) {
-            file.write(reinterpret_cast<const char *>(&entries[0]),
-                       static_cast<std::streamsize>(second * sizeof(system_trace_entry_t)));
-        }
-    }
+    trace.visit_spans(0, trace.count(), [&](const system_trace_entry_t *entries, size_t count) {
+        file.write(reinterpret_cast<const char *>(entries),
+                   static_cast<std::streamsize>(count * sizeof(*entries)));
+    });
     file.close();
     return static_cast<bool>(file);
 }
 
-void system_trace_buffer::read_from_file(const std::string &filename) {
-    std::ifstream file(filename, std::ios::binary);
-    file.read(reinterpret_cast<char *>(entries),
-              static_cast<std::streamsize>(sizeof(system_trace_entry_t) * size));
-    size_t read_entries = static_cast<size_t>(file.gcount()) / sizeof(system_trace_entry_t);
-    head = read_entries;
-    file.close();
-}
-
-bool system_trace_buffer::load_labels_from_file(const std::string &filename) {
+bool TraceDisplayOptions::load_labels_from_file(const std::string &filename) {
     std::ifstream file(filename);
     if (!file.is_open()) {
         fprintf(stderr, "Warning: Could not open label file: %s\n", filename.c_str());
@@ -117,14 +76,10 @@ bool system_trace_buffer::load_labels_from_file(const std::string &filename) {
     return true;
 }
 
-const char *system_trace_buffer::get_label(uint32_t address) {
+const char *TraceDisplayOptions::get_label(uint32_t address) const {
     auto it = labels.find(address);
     if (it != labels.end()) {
         return it->second.c_str();
     }
     return nullptr;
-}
-
-void system_trace_buffer::clear_labels() {
-    labels.clear();
 }

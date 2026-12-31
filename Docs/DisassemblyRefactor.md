@@ -93,11 +93,15 @@ The SoftCard Z80 and Second Sight Z180 can share decoding machinery while provid
 
 ## One typed trace ring per CPU instance
 
-Keep the ring mechanics generic and let each family choose a fixed-size entry. For example, a machine might have both of these buffers.
+Phase 6 implements [TraceBuffer<Entry>](../src/debugger/TraceBuffer.hpp). The 65xx CPU writes directly to its typed ring using an inline masked store and counter increment. The ring rounds capacity up to a power of two and retains the newest records. Index zero is the oldest retained entry. The debugger protocol and file writer read chronological ranges in at most two contiguous spans, even across wrap.
+
+The CPU owns the model selection. The debugger owns [TraceDisplayOptions](../src/debugger/TraceDisplayOptions.hpp), shared by its trace pane and monitor. Labels and byte visibility are independent of trace capture. The monitor can list memory without a history ring. The offline reader has its own labels and streams saved records directly to the formatter.
+
+Each family chooses a fixed-size entry. A future machine with a SoftCard might use both of these buffers.
 
 ```cpp
-TraceBuffer<MOS65xxTraceEntry> main_trace;
-TraceBuffer<Z80TraceEntry>     softcard_trace;
+TraceBuffer<mos65xx::TraceEntry> main_trace(main_capacity);
+TraceBuffer<Z80TraceEntry> softcard_trace(card_capacity);
 ```
 
 Each producer appends directly to its concrete ring. Each ring has its own enable switch, capacity and retention window. The target identifies the source, so individual records need no CPU identifier. A second instance of the same model gets its own ring.

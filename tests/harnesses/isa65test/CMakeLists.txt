@@ -28,3 +28,8 @@ add_executable(isa65format format.cpp)
 target_link_libraries(isa65format PRIVATE gs2_trace)
 add_test(NAME cpu_65xx_trace_format COMMAND isa65format)
 set_tests_properties(cpu_65xx_trace_format PROPERTIES LABELS "cpu;accuracy")
+
+add_executable(isa65ring trace_buffer.cpp)
+target_link_libraries(isa65ring PRIVATE gs2_trace)
+add_test(NAME cpu_trace_buffer COMMAND isa65ring "${CMAKE_CURRENT_BINARY_DIR}/wrapped-trace.bin")
+set_tests_properties(cpu_trace_buffer PROPERTIES LABELS "cpu;accuracy")

@@ -1645,8 +1645,7 @@ int main(int argc, char **argv) {
         if (!verbose && result) {
             continue;
         }
-        const auto &trace = *cpu->trace_buffer;
-        const TraceFormatter formatter(trace.cpu_type, trace.decode_opts.show_opbytes, &trace.labels);
+        const TraceFormatter formatter(cpu->cpu_type);
         line_buffer row;
         const char *trace_entry = formatter.format_row(cpu->trace_entry, RowKind::Completed, row);
         // trim the start (cycles always 0 is not informative)

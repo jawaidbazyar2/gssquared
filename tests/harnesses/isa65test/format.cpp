@@ -10,8 +10,10 @@
 static bool check_layout(processor_type model, bool bytes) {
     const bool banked = model == PROCESSOR_65816;
     const uint32_t bank = banked ? 0xAB0000 : 0;
-    TraceFormatter::Labels labels{{0, "zero"}, {bank | 0x2000, "start"}, {bank | 0x2004, "target"}};
-    const TraceFormatter formatter(model, bytes, &labels);
+    TraceDisplayOptions display;
+    display.show_opbytes = bytes;
+    display.labels = {{0, "zero"}, {bank | 0x2000, "start"}, {bank | 0x2004, "target"}};
+    const TraceFormatter formatter(model, display);
     const auto &cols = formatter.layout();
     line_buffer row;
     const std::string header = formatter.format_header(row);

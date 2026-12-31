@@ -60,7 +60,8 @@ struct debug_window_t {
     Container_t *video_controls_container_ = nullptr;
     MemoryWatch memory_watches;
     DebugVideoViews video_views_;
-    Monitor monitor_;
+    TraceDisplayOptions trace_display_;
+    Monitor monitor_{trace_display_};
     uint32_t stepover_bp = 0;
     bool step_out_active = false;
     
@@ -136,6 +137,7 @@ struct debug_window_t {
     void set_mmu(MMU *mmu);
 
 protected:
+    void bind_monitor();
     void execute_command(const std::string& command);
     void step_one();
     void resume();
