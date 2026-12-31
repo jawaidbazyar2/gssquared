@@ -382,7 +382,10 @@ if(DEFINED GS2_FETCH_CACHE_MODE)
     target_compile_definitions(gs2_headers INTERFACE GS2_FETCH_CACHE_MODE=${GS2_FETCH_CACHE_MODE})
 endif()
 
-add_library(gs2_isa src/cpus/mos65xx/InstructionSet.cpp)
+add_library(gs2_isa
+    src/cpus/mos65xx/InstructionSet.cpp
+    src/cpus/mos65xx/Disassembler.cpp
+)
 target_link_libraries(gs2_isa PUBLIC gs2_headers)
 
 # all following targets will link to SDL3

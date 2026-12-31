@@ -564,7 +564,7 @@ void debug_window_t::render_pane_trace() {
     if (disasm_displayed) {
         step_disasm->set_format(trace_layout, show_opbytes);
         if (cpu->cpu_type == PROCESSOR_65816) {
-            step_disasm->set_mx(cpu->_M != 0, cpu->_X != 0);
+            step_disasm->set_mx(cpu->_M != 0, cpu->_X != 0, cpu->E != 0);
         } else {
             step_disasm->set_mx(true, true);
         }

@@ -20,6 +20,7 @@
 #include <array>
 #include <cstdint>
 
+#include "cpus/DecodedInstruction.hpp"
 #include "cpus/processor_type.hpp"
 
 namespace mos65xx {
@@ -64,6 +65,7 @@ struct Instruction {
     uint8_t size;  // Encoded bytes with 8-bit registers, including the opcode.
     SizeRule size_rule;
     StatusChange status_change;
+    FlowType flow = FlowType::Sequential;
 
     bool valid() const { return mode != NONE; }
 };

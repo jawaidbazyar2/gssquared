@@ -2,10 +2,12 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include <utility>
 
 #include "util/HexDecode.hpp"
 #include "debugger/trace.hpp"
 #include "debugger/trace_format.hpp"
+#include "cpus/mos65xx/Disassembler.hpp"
 #include "cpus/mos65xx/opcodes.hpp"
 #include "debugger/line_buffer.hpp"
 
@@ -380,133 +382,48 @@ char *system_trace_buffer::decode_trace_entry(system_trace_entry_t *entry) {
         return buffer.get();
     }
 
-    emit_insn_pc(buffer, layout, is_65816, entry->pb, entry->pc);
-
-    // invalid_nop advances PC without recording the skipped bytes.
-    int insn_size = instruction.valid() ? instruction.size : 1;
-    if (instruction.mode == mos65xx::IMM && entry->f_op_sz == 2) {
-        insn_size = 3; // opcode + 16-bit immediate
+    // The trace stores a packed operand. Block moves store the banks in
+    // assembly order, the reverse of the instruction's memory encoding.
+    uint8_t bytes[4] = {entry->opcode};
+    if (instruction.valid() && instruction.size > 1) {
+        bytes[1] = static_cast<uint8_t>(entry->operand);
+        bytes[2] = static_cast<uint8_t>(entry->operand >> 8);
+        bytes[3] = static_cast<uint8_t>(entry->operand >> 16);
+        if (instruction.mode == mos65xx::MOVE) std::swap(bytes[1], bytes[2]);
     }
-    emit_insn_opbytes(buffer, layout, decode_opts.show_opbytes, entry->opcode, entry->operand,
-                      insn_size);
 
-    uint32_t branch_target = UINT32_MAX;
-    emit_insn_mnemonic_operand(buffer, layout, instruction, entry->pb, entry->pc,
-                               entry->operand, entry->f_op_sz, &branch_target);
-    emit_mem(buffer, this, entry, layout, instruction.mode, is_65816, branch_target);
-
+    // The recorded immediate width is authoritative. Legacy records omit E.
+    const bool narrow = entry->f_op_sz != 2;
+    const mos65xx::DecodeContext context{false, narrow, narrow};
+    const mos65xx::Disassembler decoder(cpu_type);
+    const uint32_t address = (uint32_t(entry->pb) << 16) | entry->pc;
+    // invalid_nop advances PC without recording the skipped bytes.
+    const auto decoded = decoder.decode(address, bytes, instruction.valid() ? sizeof(bytes) : 1,
+                                        context);
+    emit_instruction(buffer, layout, is_65816, decode_opts.show_opbytes, decoded);
+    emit_mem(buffer, this, entry, layout, instruction.mode, is_65816,
+             decoded.referenced_address.value_or(UINT32_MAX));
     return buffer.get();
 }
 
-void emit_insn_pc(line_buffer &buffer, const trace_column_layout &layout, bool is_65816,
-                  uint8_t pb, uint16_t pc) {
+void emit_instruction(line_buffer &buffer, const trace_column_layout &layout,
+                      bool is_65816, bool show_opbytes, const DecodedInstruction &decoded) {
     buffer.pos(layout.pc);
     if (is_65816) {
-        buffer.put(pb);
+        buffer.put(static_cast<uint8_t>(decoded.address >> 16));
         buffer.put('/');
-        buffer.put(pc);
-    } else {
-        buffer.put(pc);
     }
+    buffer.put(static_cast<uint16_t>(decoded.address));
     buffer.put(": ");
-}
-
-void emit_insn_opbytes(line_buffer &buffer, const trace_column_layout &layout, bool show_opbytes,
-                       uint8_t opcode, uint32_t operand, int insn_size) {
-    if (!show_opbytes) {
-        return;
-    }
-    buffer.pos(layout.opbytes);
-    buffer.put(opcode);
-    buffer.put(' ');
-
-    uint32_t x_op = operand;
-    for (int i = 1; i < 4; i++) {
-        if (i < insn_size) {
-            buffer.put((uint8_t)(x_op & 0xFF));
+    if (show_opbytes) {
+        buffer.pos(layout.opbytes);
+        for (unsigned i = 0; i < decoded.size; ++i) {
+            buffer.put(decoded.bytes[i]);
             buffer.put(' ');
-        } else {
-            buffer.put("   ");
         }
-        x_op >>= 8;
     }
-}
-
-void emit_insn_mnemonic_operand(line_buffer &buffer, const trace_column_layout &layout,
-                                const mos65xx::Instruction &instruction,
-                                uint8_t pb, uint16_t pc, uint32_t operand,
-                                uint8_t op_sz, uint32_t *branch_target_out) {
-    char snpbuf[256];
-
     buffer.pos(layout.opcode);
-    buffer.put(instruction.mnemonic);
-
-    using namespace mos65xx;
+    buffer.put(decoded.mnemonic);
     buffer.pos(layout.operand);
-    switch (instruction.mode) {
-        case NONE:
-            break;
-        case ACC:
-        case IMP:
-            buffer.put(instruction.operand_format);
-            break;
-
-        case IMM:
-            buffer.put("#$");
-            if (op_sz == 2) {
-                buffer.put((uint16_t)operand);
-            } else {
-                buffer.put((uint8_t)operand);
-            }
-            break;
-
-        case ABS:
-        case ABS_X:
-        case ABS_Y:
-        case ABS_IND_X:
-        case INDIR:
-        case INDEX_INDIR:
-        case INDIR_INDEX:
-        case ZP:
-        case ZP_IND:
-        case ZP_X:
-        case ZP_Y:
-        case ABSL:
-        case ABSL_X:
-        case IND_LONG:
-        case IND_Y_LONG:
-        case REL_S:
-        case REL_S_Y:
-        case ABS_IND_LONG:
-        case IMM_S:
-        case IMM_INT:
-            snprintf(snpbuf, sizeof(snpbuf), instruction.operand_format, operand);
-            buffer.put(snpbuf);
-            break;
-
-        case REL: {
-            uint16_t btarget = (uint16_t)((pc + 2) + (int8_t)operand);
-            buffer.put("$");
-            buffer.put(btarget);
-            if (branch_target_out) {
-                *branch_target_out = ((uint32_t)pb << 16) | btarget;
-            }
-            break;
-        }
-        case REL_L: {
-            uint16_t btargetl = (uint16_t)((pc + 3) + (int16_t)operand);
-            buffer.put("$");
-            buffer.put(btargetl);
-            if (branch_target_out) {
-                *branch_target_out = ((uint32_t)pb << 16) | btargetl;
-            }
-            break;
-        }
-        case MOVE:
-            buffer.put("$");
-            buffer.put((uint8_t)(operand & 0x00FF));
-            buffer.put(",$");
-            buffer.put((uint8_t)(operand >> 8));
-            break;
-    }
+    buffer.put(decoded.operands.c_str());
 }

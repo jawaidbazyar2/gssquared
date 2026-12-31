@@ -6,7 +6,7 @@
 #include "debugger/line_buffer.hpp"
 
 Disassembler::Disassembler(MMU *mmu, processor_type cputype)
-    : address(0), mmu(mmu), cpu_type(cputype), isa(mos65xx::InstructionSet::get(cputype)) {}
+    : address(0), mmu(mmu), cpu_type(cputype), decoder(cputype) {}
 
 Disassembler::~Disassembler() {
 }
@@ -15,9 +15,8 @@ void Disassembler::setAddress(uint32_t address) {
     this->address = address;
 }
 
-void Disassembler::set_mx(bool m_8bit, bool x_8bit) {
-    this->m_8bit = m_8bit;
-    this->x_8bit = x_8bit;
+void Disassembler::set_mx(bool m_8bit, bool x_8bit, bool emulation) {
+    context = {emulation, m_8bit, x_8bit};
 }
 
 void Disassembler::set_format(const trace_column_layout &layout, bool show_opbytes) {
@@ -36,17 +35,11 @@ uint8_t Disassembler::read_mem(uint32_t address) {
     return mmu->read(address);
 }
 
-int Disassembler::resolve_insn_size(const mos65xx::Instruction &instruction) const {
-    if (instruction.size_rule == mos65xx::SizeRule::Accumulator && !m_8bit) return 3;
-    if (instruction.size_rule == mos65xx::SizeRule::Index && !x_8bit) return 3;
-    return instruction.size;
-}
-
 void Disassembler::apply_sep_rep(mos65xx::StatusChange change, uint8_t mask) {
     if (change == mos65xx::StatusChange::None) return;
     const bool set = change == mos65xx::StatusChange::Sep;
-    if (mask & 0x20) m_8bit = set;
-    if (mask & 0x10) x_8bit = set;
+    if (mask & 0x20) context.m_8bit = set;
+    if (mask & 0x10) context.x_8bit = set;
 }
 
 void Disassembler::disassemble_one() {
@@ -68,26 +61,18 @@ void Disassembler::disassemble_one() {
     }
 
     const bool is_65816 = (cpu_type == PROCESSOR_65816);
-    uint8_t opcode = read_mem(address);
-    const auto &instruction = isa.lookup(opcode);
-    const int insn_size = resolve_insn_size(instruction);
-    const uint8_t op_sz = insn_size - 1;
-
-    uint32_t operand = 0;
-    for (int i = 1; i < insn_size; i++) {
-        uint8_t b = read_mem(address + i);
-        operand |= ((uint32_t)b) << ((i - 1) * 8);
+    uint8_t bytes[4];
+    bytes[0] = read_mem(decoder.advance(address, 0));
+    const auto size = decoder.instruction_size(bytes[0], context);
+    for (unsigned i = 1; i < size; ++i) {
+        bytes[i] = read_mem(decoder.advance(address, i));
     }
 
-    uint8_t pb = (uint8_t)((address >> 16) & 0xFF);
-    uint16_t pc = (uint16_t)(address & 0xFFFF);
-
-    emit_insn_pc(buffer, layout, is_65816, pb, pc);
-    emit_insn_opbytes(buffer, layout, show_opbytes_, opcode, operand, insn_size);
-    emit_insn_mnemonic_operand(buffer, layout, instruction, pb, pc, operand, op_sz, nullptr);
-    apply_sep_rep(instruction.status_change, static_cast<uint8_t>(operand));
-
-    address += insn_size;
+    const auto decoded = decoder.decode(address, bytes, size, context);
+    emit_instruction(buffer, layout, is_65816, show_opbytes_, decoded);
+    const auto &instruction = mos65xx::InstructionSet::get(cpu_type).lookup(bytes[0]);
+    apply_sep_rep(instruction.status_change, decoded.bytes[1]);
+    address = decoded.next_address;
     output_buffer.push_back(buffer.get());
 }
 

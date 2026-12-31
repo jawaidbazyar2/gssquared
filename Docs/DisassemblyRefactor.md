@@ -59,7 +59,7 @@ The shared formatter produces the PC, instruction bytes, mnemonic, operands and 
 
 ## Common decoding contract
 
-Given a logical PC, a bounded sequence of bytes and any required model state, decode one instruction. Return enough information to display it and advance the listing.
+Phase 2 implements this contract in [mos65xx::Disassembler](../src/cpus/mos65xx/Disassembler.hpp). Given a logical PC, a bounded sequence of bytes in memory order and an E/M/X context, it returns a [DecodedInstruction](../src/cpus/DecodedInstruction.hpp). The decoder owns no cursor and has no dependency on a CPU instance, MMU, trace buffer or window. The debugger and gstrace share the decoder and instruction columns. Generating temporary trace records for listings remains a separate step.
 
 | Result | Purpose |
 |---|---|
@@ -69,7 +69,7 @@ Given a logical PC, a bounded sequence of bytes and any required model state, de
 | Decode status | Distinguish a valid instruction, an unsupported encoding and incomplete input |
 | Optional control-flow kind and target | Support stepping, branch highlighting and following known destinations |
 
-An unsupported encoding with a known length still advances by that length. Incomplete input must never cause an out-of-bounds read or an endless listing loop. An indirect destination may be unknown. Calls, returns, branches, interrupts and halts can be classified by the family decoder so the debugger needn't recognize individual mnemonics.
+An unsupported encoding with a known length still advances by that length. Incomplete input consumes only the supplied prefix and reports `Incomplete`. Stop the walk on this status, including when the input is empty. An indirect destination may be unknown. Calls, returns, branches, interrupts and halts can be classified by the family decoder so the debugger needn't recognize individual mnemonics.
 
 The common result need not be stored in the trace ring. Produce it when reading or displaying instructions. Keep opcode descriptors, operand representations, address modes and decode state private to each family.
 
@@ -79,7 +79,7 @@ A 256-entry table per model, built from shared definitions and overrides, is a n
 
 For example, `A9 34 12` is `LDA #$1234` with a 16-bit accumulator, but only `A9 34` belongs to the instruction with an 8-bit accumulator. A live listing starts from the CPU's E/M/X state. A cursor tracks the effects of `SEP` and `REP` on subsequent instructions, respecting emulation mode. A linear listing can lose certainty after instructions such as `PLP`, `RTI` or `XCE`. Keep these assumptions local to that listing.
 
-History uses the width recorded for each executed instruction. The frozen 65xx record contains operand-size information and omits E. Decoding old traces must work with those fields alone.
+History uses the width recorded for each executed instruction. The frozen 65xx record contains operand-size information and omits E. The trace adapter uses that recorded width independently of the live CPU. For `MVN` and `MVP` the core packs the source bank in the low byte and the destination in the high byte. The adapter restores the original destination-first encoding before decoding. Both paths display the assembly operands source first. See [CPU follow-ups](CPUFollowups.md) for the block-move and invalid NOP recording fixes.
 
 ### Z80 and Z180
 
