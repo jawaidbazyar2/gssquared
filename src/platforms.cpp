@@ -25,7 +25,31 @@
 #include "util/dialog.hpp"
 #include "ui/MainAtlas.hpp"
 
-static  platform_info platforms[] = {
+#ifdef GS2_ENABLE_IIX
+#include "cpus/65816x/factory.hpp"
+#endif
+
+static constexpr platform_info iigs_platform(PlatformId_t id, const char *name, const char *rom_dir,
+                                             platform_info::CPUFactory factory = nullptr) {
+    return {
+        id, name, rom_dir, PROCESSOR_65816, 0xC7C9C7FF, Badge_IIGS, CLOCK_2_8MHZ, MMU_MMU_IIGS,
+        {
+            DEVICE_ID_SPEAKER, // Initialize before the display.
+            DEVICE_ID_DISPLAY,
+            DEVICE_ID_KEYGLOO,
+            DEVICE_ID_RTC_PRAM,
+            DEVICE_ID_GAMECONTROLLER,
+            DEVICE_ID_ENSONIQ,
+            DEVICE_ID_SCC8530,
+            DEVICE_ID_IWM,
+            DEVICE_ID_HOST_FST,
+            DEVICE_ID_END
+        },
+        factory
+    };
+}
+
+static platform_info platforms[] = {
     { 
         PLATFORM_APPLE_II, 
         "Apple II", 
@@ -116,53 +140,12 @@ static  platform_info platforms[] = {
             DEVICE_ID_END
         }
      },
-     {
-        PLATFORM_APPLE_IIGS,
-        "Apple IIgs",
-        "apple2gs",
-        PROCESSOR_65816,
-        0xC7C9C7FF,    //0xD2D0C8FF,
-        Badge_IIGS,
-        CLOCK_2_8MHZ,
-        MMU_MMU_IIGS,
-        {
-            DEVICE_ID_SPEAKER,     // speaker must be before display so iigs can override some things?? Still a thing?
-            DEVICE_ID_DISPLAY, 
-            DEVICE_ID_KEYGLOO,     // Keyboard should be before IIGS_MEMORY
-            DEVICE_ID_RTC_PRAM,
-            DEVICE_ID_GAMECONTROLLER,
-            DEVICE_ID_ENSONIQ,
-            DEVICE_ID_SCC8530,
-            DEVICE_ID_IWM,
-            DEVICE_ID_HOST_FST,
-            DEVICE_ID_END
-        }
-     },
-     {
-        // ROM 03 firmware profile. It shares the current Apple IIgs device
-        // map, loads a 256K image (roms/apple2gs_rom3/main.rom), and lets
-        // the MMU enable ROM 03-specific behavior from the ROM size.
-        PLATFORM_APPLE_IIGS_ROM3,
-        "Apple IIgs (ROM 3)",
-        "apple2gs_rom3",
-        PROCESSOR_65816,
-        0xC7C9C7FF,    //0xD2D0C8FF,
-        Badge_IIGS,
-        CLOCK_2_8MHZ,
-        MMU_MMU_IIGS,
-        {
-            DEVICE_ID_SPEAKER,     // speaker must be before display so iigs can override some things?? Still a thing?
-            DEVICE_ID_DISPLAY,
-            DEVICE_ID_KEYGLOO,     // Keyboard should be before IIGS_MEMORY
-            DEVICE_ID_RTC_PRAM,
-            DEVICE_ID_GAMECONTROLLER,
-            DEVICE_ID_ENSONIQ,
-            DEVICE_ID_SCC8530,
-            DEVICE_ID_IWM,
-            DEVICE_ID_HOST_FST,
-            DEVICE_ID_END
-        }
-     },
+    iigs_platform(PLATFORM_APPLE_IIGS, "Apple IIgs", "apple2gs"),
+    // ROM 03 uses a 256 KiB image. The MMU derives its behavior from the ROM size.
+    iigs_platform(PLATFORM_APPLE_IIGS_ROM3, "Apple IIgs (ROM 3)", "apple2gs_rom3"),
+#ifdef GS2_ENABLE_IIX
+    iigs_platform(PLATFORM_APPLE_IIX, "Apple IIx", "apple2gs", iix::gs2::create65816X),
+#endif
     // Add more platforms as needed:
     // { "Apple IIc",         "apple2c" },
     // { "Apple IIc Plus",    "apple2c_plus" },

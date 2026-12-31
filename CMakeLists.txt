@@ -92,6 +92,9 @@ endif()
 # Define build options and set defaults
 option(GS2_BUILD_NATIVE "Build for native architecture only" OFF)
 option(GS2_PROGRAM_FILES "Build a directory of program files (bare executable and files instead of bundle/package)" OFF)
+if(NOT EMSCRIPTEN)
+    option(GS2_ENABLE_IIX "Build the experimental Apple IIx platform" ON)
+endif()
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT GS2_PROGRAM_FILES)
     option(GS2_BUNDLE_LIBS "Bundle library dependencies with the build" OFF)
 else()
@@ -556,6 +559,10 @@ add_library(gs2_cpu src/cpu.cpp )
 
 add_library(gs2_cpu_new src/cpus/cpu_implementations.cpp src/cpus/cpu_6502.cpp src/cpus/cpu_65c02.cpp src/cpus/cpu_65816.cpp)
 
+if(GS2_ENABLE_IIX)
+    add_subdirectory(src/cpus/65816x)
+endif()
+
 # Z80 and Z180 processors for slot cards.
 add_library(gs2_cpu_z180 src/cpus/z180/Z180.cpp src/cpus/z180/Z180ASCI.cpp src/cpus/z180/Z180CSIO.cpp
     src/cpus/z180/Z180Disassembler.cpp)
@@ -833,6 +840,11 @@ target_link_libraries(GSSquared
     gs2_systemconfig
     platform_specific
 )
+
+if(GS2_ENABLE_IIX)
+    target_link_libraries(GSSquared PRIVATE iix_gs2)
+    target_compile_definitions(gs2_systemconfig PUBLIC GS2_ENABLE_IIX=1)
+endif()
 
 # Ensure building just GSSquared still triggers the resource assembly step.
 add_dependencies(GSSquared assemble_resources)

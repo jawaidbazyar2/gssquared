@@ -500,7 +500,7 @@ bool run_one_frame(computer_t *computer) {
                         }
                         break;
                     }
-                    if (cpu->trace_entry.opcode == 0x00) {
+                    if (!cpu->trace_entry.f_irq && cpu->trace_entry.opcode == 0x00) {
                         computer->execution_mode = EXEC_STEP_INTO;
                         computer->instructions_left = 0;
                         break;
@@ -586,7 +586,8 @@ bool run_one_frame(computer_t *computer) {
                     }
                     break;
                 }
-                if (cpu->trace_entry.opcode == 0x00) { // catch a BRK and stop execution.
+                // An interrupt entry has no opcode. Only a real BRK stops the debugger.
+                if (!cpu->trace_entry.f_irq && cpu->trace_entry.opcode == 0x00) {
                     computer->execution_mode = EXEC_STEP_INTO;
                     computer->instructions_left = 0;
                     break;
@@ -1263,7 +1264,8 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
     }
     // need to tell the MMU about our ROM somehow.
     // need a function in MMU to "reset page to default".
-    computer->cpu->cpun = createCPU(platform->cpu_type, (NClock *)nclock);
+    computer->cpu->cpun = platform->cpu_factory ? platform->cpu_factory(nclock)
+                                                : createCPU(platform->cpu_type, nclock);
 
     computer->cpu->core = computer->cpu->cpun.get(); // set the core. Probably need a better set cpu for cpu_state.
     computer->cpu->trace = SystemSettings::instance().cpu_trace();
@@ -2096,6 +2098,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
                     std::cerr << "          0 = Apple II         3 = Apple IIe Enhanced\n";
                     std::cerr << "          1 = Apple II Plus    4 = Apple IIe 65816\n";
                     std::cerr << "          2 = Apple IIe        5 = Apple IIgs\n";
+                    std::cerr << "                               6 = Apple IIgs (ROM 3)\n";
+#ifdef GS2_ENABLE_IIX
+                    std::cerr << "                               7 = Apple IIx (experimental)\n";
+#endif
                     std::cerr << "  -dsXdY=filename: mount disk image `filename` in slot X drive Y.\n";
                     std::cerr << "        Drives are 1-indexed; e.g. -ds6d1=foo.dsk for the\n";
                     std::cerr << "        first drive of the controller in slot 6.\n";

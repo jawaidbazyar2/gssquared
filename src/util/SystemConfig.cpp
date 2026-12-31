@@ -118,6 +118,7 @@ PlatformFlags_t platform_flag(PlatformId_t platform) {
         case PLATFORM_APPLE_IIE_65816: return PLATFLAG_APPLE_IIE_65816;
         case PLATFORM_APPLE_IIGS: return PLATFLAG_APPLE_IIGS;
         case PLATFORM_APPLE_IIGS_ROM3: return PLATFLAG_APPLE_IIGS_ROM3;
+        case PLATFORM_APPLE_IIX: return PLATFLAG_APPLE_IIX;
         default: return PLATFLAG_NONE;
     }
 }
@@ -131,6 +132,9 @@ std::optional<PlatformId_t> parse_platform(const std::string& value, std::string
         {"apple2e_65816", PLATFORM_APPLE_IIE_65816},
         {"apple2gs", PLATFORM_APPLE_IIGS},
         {"apple2gs_rom3", PLATFORM_APPLE_IIGS_ROM3},
+#ifdef GS2_ENABLE_IIX
+        {"apple2x", PLATFORM_APPLE_IIX},
+#endif
     };
     const auto it = map.find(value);
     if (it == map.end()) {
@@ -154,6 +158,7 @@ video_scanner_t derive_scanner(PlatformId_t platform, clock_set_t clock_set) {
             return Scanner_AppleII;
         case PLATFORM_APPLE_IIGS:
         case PLATFORM_APPLE_IIGS_ROM3:
+        case PLATFORM_APPLE_IIX:
             return Scanner_AppleIIgs;
         case PLATFORM_APPLE_IIE:
         case PLATFORM_APPLE_IIE_ENHANCED:
@@ -514,6 +519,7 @@ const char* platform_name(PlatformId_t platform) {
         case PLATFORM_APPLE_IIE_65816: return "apple2e_65816";
         case PLATFORM_APPLE_IIGS: return "apple2gs";
         case PLATFORM_APPLE_IIGS_ROM3: return "apple2gs_rom3";
+        case PLATFORM_APPLE_IIX: return "apple2x";
         default: return "unknown";
     }
 }

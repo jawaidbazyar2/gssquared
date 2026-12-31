@@ -265,6 +265,9 @@ static bool test_platforms() {
         {"platform_apple2e_enhanced.gs2", PLATFORM_APPLE_IIE_ENHANCED},
         {"platform_apple2e_65816.gs2", PLATFORM_APPLE_IIE_65816},
         {"platform_apple2gs.gs2", PLATFORM_APPLE_IIGS},
+#ifdef GS2_ENABLE_IIX
+        {"platform_apple2x.gs2", PLATFORM_APPLE_IIX},
+#endif
     };
     for (const auto& c : cases) {
         SystemConfig config;
@@ -272,6 +275,14 @@ static bool test_platforms() {
         const auto path = fixture_dir() / c.file;
         CHECK(config.load(path.string(), error), c.file << ": " << error);
         CHECK(config.config().platform_id == c.platform, c.file << " platform id");
+        if (c.platform == PLATFORM_APPLE_IIX) {
+            const auto& machine = config.config();
+            CHECK(platform_is_iigs(machine.platform_id), "IIx uses the IIgs motherboard");
+            CHECK(std::string(platform_name(machine.platform_id)) == "apple2x", "IIx config key");
+            CHECK(machine.scanner_type == Scanner_AppleIIgs, "IIx default scanner");
+            CHECK(machine.slot_devices[3] == DEVICE_ID_SECOND_SIGHT, "IIx video card");
+            CHECK(machine.slot_devices[7] == DEVICE_ID_PD_BLOCK3, "IIx storage card");
+        }
     }
     return true;
 }

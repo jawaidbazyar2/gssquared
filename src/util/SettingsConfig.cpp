@@ -83,6 +83,9 @@ std::optional<PlatformId_t> parse_machine_token(const std::string& token) {
         {"apple2e_enhanced", PLATFORM_APPLE_IIE_ENHANCED},
         {"apple2e_65816", PLATFORM_APPLE_IIE_65816},
         {"a2gs", PLATFORM_APPLE_IIGS},
+#ifdef GS2_ENABLE_IIX
+        {"apple2x", PLATFORM_APPLE_IIX},
+#endif
     };
 
     const std::string key = to_lower(token);
@@ -148,6 +151,7 @@ video_scanner_t derive_scanner(PlatformId_t platform, clock_set_t clock_set) {
             return Scanner_AppleII;
         case PLATFORM_APPLE_IIGS:
         case PLATFORM_APPLE_IIGS_ROM3:
+        case PLATFORM_APPLE_IIX:
             return Scanner_AppleIIgs;
         case PLATFORM_APPLE_IIE:
         case PLATFORM_APPLE_IIE_ENHANCED:

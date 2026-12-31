@@ -18,6 +18,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <stddef.h>
 #include "util/ResourceFile.hpp"
 #include "cpus/processor_type.hpp"
@@ -31,7 +32,12 @@ typedef enum MMU_Type_t {
     MMU_MMU_IIGS,
 } MMU_Type_t;
 
+class BaseCPU;
+
 struct platform_info {
+    // The processor type describes the register set for tracing and debug.
+    // A platform can select its own implementation of that instruction set.
+    using CPUFactory = std::unique_ptr<BaseCPU> (*)(NClock *);
     const PlatformId_t id;       
     const char* name;           // Human readable name
     const char* rom_dir;        // Directory under roms/
@@ -41,6 +47,7 @@ struct platform_info {
     const clock_mode_t default_clock_mode; // default clock mode for this platform at startup.
     const MMU_Type_t mmu_type;
     const device_id mb_devices[16];
+    CPUFactory cpu_factory = nullptr;
 };
 
 typedef uint8_t char_rom_t[256 * 8];

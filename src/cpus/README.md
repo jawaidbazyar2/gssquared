@@ -16,6 +16,7 @@ This directory contains the implementation of a polymorphic CPU architecture tha
 ### Concrete CPU Classes
 - `CPU6502` (in `cpu_6502.cpp`) - Instantiates `CPU6502Core<CPU6502Traits>`
 - `CPU65C02` (in `cpu_65c02.cpp`) - Instantiates `CPU6502Core<CPU65C02Traits>`
+- [`CPU65816X`](65816x/README.md) implements `BaseCPU` for the experimental Apple IIx platform.
 
 ### Factory Pattern
 - `createCPU(const std::string& cpuType)` - Factory function to create CPU instances
@@ -90,7 +91,9 @@ src/cpus/
 ├── base_6502.cpp           # Template implementation
 ├── cpu_6502.cpp            # 6502 concrete class
 ├── cpu_65c02.cpp           # 65C02 concrete class
+├── cpu_65816.cpp           # Stock 65816
+├── 65816x/                 # Native Apple IIx CPU and timing tables
 ├── cpu_implementations.hpp # Factory interface
 ├── cpu_implementations.cpp # Factory implementation
 └── cpu_usage_example.cpp   # Usage examples
-``` 
+```

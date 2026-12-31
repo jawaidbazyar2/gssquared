@@ -252,10 +252,12 @@ std::optional<StopHit> BreakpointTable::check_post(cpu_state *cpu, const system_
         return std::nullopt;
     }
     uint32_t fullpc = (static_cast<uint32_t>(entry->pb) << 16) | entry->pc;
-    uint32_t eaddr = entry->eaddr;
     bool is_write = entry->f_write != 0;
-    uint8_t observed = static_cast<uint8_t>(entry->data & 0xFF);
     uint8_t access = is_write ? BP_ACCESS_W : BP_ACCESS_R;
+    // A two-byte IIx block move reports the low address and a little-endian
+    // word. Test each destination byte in transfer order, including for MVP.
+    const bool move_pair = is_write && entry->f_data_sz &&
+                           (entry->opcode == 0x44 || entry->opcode == 0x54);
 
     // Iterate by index so temporary clear is safe
     for (size_t i = 0; i < entries_.size();) {
@@ -297,15 +299,19 @@ std::optional<StopHit> BreakpointTable::check_post(cpu_state *cpu, const system_
             ++i;
             continue;
         }
-        if (e.kind == BP_KIND_DATA) {
-            if (address_match(eaddr, e) && access_match(e.access, is_write) && data_match(e, observed)) {
-                matched = true;
-                reason = STOP_BP_DATA;
-            }
-        } else if (e.kind == BP_KIND_IO) {
-            if (io_match(eaddr, e) && access_match(e.access, is_write) && data_match(e, observed)) {
-                matched = true;
-                reason = STOP_BP_IO;
+        uint32_t eaddr = entry->eaddr;
+        uint8_t observed = static_cast<uint8_t>(entry->data);
+        if ((e.kind == BP_KIND_DATA || e.kind == BP_KIND_IO) && access_match(e.access, is_write)) {
+            const bool io = e.kind == BP_KIND_IO;
+            for (unsigned j = 0; j < (move_pair ? 2u : 1u); ++j) {
+                const auto lane = move_pair && entry->opcode == 0x44 ? 1 - j : j;
+                eaddr = entry->eaddr + lane;
+                observed = static_cast<uint8_t>(entry->data >> (8 * lane));
+                if ((io ? io_match(eaddr, e) : address_match(eaddr, e)) && data_match(e, observed)) {
+                    matched = true;
+                    reason = io ? STOP_BP_IO : STOP_BP_DATA;
+                    break;
+                }
             }
         }
         if (!matched) {

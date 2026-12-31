@@ -22,6 +22,7 @@ video_scanner_t draft_derive_scanner(PlatformId_t platform, clock_set_t clock_se
             return Scanner_AppleII;
         case PLATFORM_APPLE_IIGS:
         case PLATFORM_APPLE_IIGS_ROM3:
+        case PLATFORM_APPLE_IIX:
             return Scanner_AppleIIgs;
         case PLATFORM_APPLE_IIE:
         case PLATFORM_APPLE_IIE_ENHANCED:

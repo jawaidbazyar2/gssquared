@@ -113,9 +113,23 @@ String enum → `PlatformId_t` (`src/PlatformIDs.hpp`):
 | `"apple2e"` | `PLATFORM_APPLE_IIE` | Apple IIe |
 | `"apple2e_enhanced"` | `PLATFORM_APPLE_IIE_ENHANCED` | Enhanced //e |
 | `"apple2e_65816"` | `PLATFORM_APPLE_IIE_65816` | //e with 65816 accelerator |
-| `"apple2gs"` | `PLATFORM_APPLE_IIGS` | Apple IIgs |
+| `"apple2gs"` | `PLATFORM_APPLE_IIGS` | Apple IIgs (ROM 01) |
+| `"apple2gs_rom3"` | `PLATFORM_APPLE_IIGS_ROM3` | Apple IIgs (ROM 03) |
+| `"apple2x"` | `PLATFORM_APPLE_IIX` | Experimental Apple IIx with the native 65816X core |
 
-Loaders SHOULD reject `clock = "pal"` on `"apple2gs"` (PAL clock is not applicable to GS in current code).
+The IIgs family uses NTSC. Apple IIx shares the ROM 01 motherboard, ROM files, scanner,
+clock choices and cards. The built-in **Apple IIx** system includes 8 MB of RAM, Second
+Sight in slot 3 and Bazfast3 in slot 7. Its firmware still identifies as an Apple IIgs.
+
+Native builds enable Apple IIx by default. GSSquared includes the
+[65816X core and timing tables](../src/cpus/65816x/). Set `-DGS2_ENABLE_IIX=OFF`
+when configuring CMake to omit it. Start the experimental machine with
+`./build/GSSquared -p 7`, or choose it in the system selector.
+
+The CPU uses the IIx timing model from reset. It is not cycle accurate. Existing software
+starts with ordinary interrupt stack behavior and two-byte WDM instructions. `WDM $C1`
+reports the CPU features, `WDM $C0` enables the enhanced instruction set and `WDM $C2`
+enables translation after the guest has installed page tables. Reset clears both enables.
 
 ---
 

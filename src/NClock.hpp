@@ -653,6 +653,7 @@ class NClockFactory {
                 return new NClockII(clock_set, clock_mode);
             case PLATFORM_APPLE_IIGS:
             case PLATFORM_APPLE_IIGS_ROM3:
+            case PLATFORM_APPLE_IIX:
                 return new NClockIIgs(clock_set, clock_mode);
             default:
                 assert(false && "Unknown platform in NClockFactory::create_clock");

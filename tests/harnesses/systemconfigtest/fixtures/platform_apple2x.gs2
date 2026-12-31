@@ -1,0 +1,13 @@
+gs2_version = 1
+id = "be3e3f91-c8d0-4edd-84f5-1aaa51cf6d1a"
+name = "Apple IIx"
+platform = "apple2x"
+clock = "ntsc"
+
+[[cards]]
+slot = 3
+card = "second_sight"
+
+[[cards]]
+slot = 7
+card = "bazfast3"

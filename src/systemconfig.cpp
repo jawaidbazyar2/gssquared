@@ -128,6 +128,23 @@ DeviceMap_t DeviceMap_IIGS_2[] = {
     {DEVICE_ID_END, SLOT_NONE}
 };
 
+static SystemConfig_t iigs_defaults(PlatformId_t platform, const char *name, const char *description,
+                                    const char *id) {
+    return {
+        name, platform, true, CLOCK_SET_US, Scanner_AppleIIgs, description, id,
+        {
+            DEVICE_ID_NONE,
+            DEVICE_ID_NONE,
+            DEVICE_ID_NONE,
+            DEVICE_ID_SECOND_SIGHT,
+            DEVICE_ID_NONE,
+            DEVICE_ID_NONE,
+            DEVICE_ID_NONE,
+            DEVICE_ID_PD_BLOCK3,
+        }
+    };
+}
+
 SystemConfig_t BuiltinSystemConfigs[] = {
     {
         "Apple ][", 
@@ -211,48 +228,14 @@ SystemConfig_t BuiltinSystemConfigs[] = {
     },
     /* Extra configs (Dual Mockingboard, IIe 65816, IIe PAL, IIgs Disk II)
        ship as .gs2 under assets/gs2/ and are seeded into Documents/GSSquared. */
-    {
-        "Apple IIgs",
-        PLATFORM_APPLE_IIGS,
-        //DeviceMap_IIGS,
-        //Badge_IIGS,
-        true,
-        CLOCK_SET_US,
-        Scanner_AppleIIgs,
-        "Apple IIgs 8MB RAM",
-        "6b2f0c1a-8e4d-4a91-9c3b-1f7e2d4a5b05",
-        {
-            DEVICE_ID_NONE,
-            DEVICE_ID_NONE,
-            DEVICE_ID_NONE,
-            DEVICE_ID_SECOND_SIGHT,
-            DEVICE_ID_NONE,
-            DEVICE_ID_NONE,
-            DEVICE_ID_NONE,
-            DEVICE_ID_PD_BLOCK3,
-        }
-    },
-    {
-        "Apple IIgs (ROM 3)",
-        PLATFORM_APPLE_IIGS_ROM3,
-        //DeviceMap_IIGS,
-        //Badge_IIGS,
-        true,
-        CLOCK_SET_US,
-        Scanner_AppleIIgs,
-        "Apple IIgs (ROM 3) 8MB RAM",
-        "ec541ad4-f57c-4889-96b8-9c854b11dd10",
-        {
-            DEVICE_ID_NONE,
-            DEVICE_ID_NONE,
-            DEVICE_ID_NONE,
-            DEVICE_ID_SECOND_SIGHT,
-            DEVICE_ID_NONE,
-            DEVICE_ID_NONE,
-            DEVICE_ID_NONE,
-            DEVICE_ID_PD_BLOCK3,
-        }
-    },
+    iigs_defaults(PLATFORM_APPLE_IIGS, "Apple IIgs", "Apple IIgs 8MB RAM",
+                  "6b2f0c1a-8e4d-4a91-9c3b-1f7e2d4a5b05"),
+    iigs_defaults(PLATFORM_APPLE_IIGS_ROM3, "Apple IIgs (ROM 3)", "Apple IIgs (ROM 3) 8MB RAM",
+                  "ec541ad4-f57c-4889-96b8-9c854b11dd10"),
+#ifdef GS2_ENABLE_IIX
+    iigs_defaults(PLATFORM_APPLE_IIX, "Apple IIx", "Experimental 65816X CPU, 8MB RAM",
+                  "81849add-ce6f-452b-ac2d-d86ea4158622"),
+#endif
 /*     {
         "Apple IIc",
         PLATFORM_APPLE_IIC,

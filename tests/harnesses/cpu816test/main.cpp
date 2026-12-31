@@ -4,8 +4,10 @@
 #include "cpu.hpp"
 #include "devices/videx/videx.hpp"
 #include "gs2.hpp"
-//#include "cpu.hpp"
-#include "cpus/cpu_implementations.cpp"
+#include "cpus/cpu_implementations.hpp"
+#ifdef GS2_ENABLE_IIX
+#include "cpus/65816x/factory.hpp"
+#endif
 #include "mmus/mmu.hpp"
 #include "mmus/mmu_iigs.hpp"
 #include "NClock.hpp"
@@ -57,6 +59,7 @@ int main(int argc, char **argv) {
     bool trace_on = false;
     bool display = false;
     processor_type cputype = PROCESSOR_65816;
+    bool use_iix = false;
     int testsuite = 0; // 0 = snes-test test, 1 = other test, 2 = even another test
     
     const char *rom_override = nullptr;
@@ -67,12 +70,23 @@ int main(int argc, char **argv) {
             trace_on = true;
         } else if (strcmp(argv[i], "65c02") == 0) {
             cputype = PROCESSOR_65C02;
+            use_iix = false;
         } else if (strcmp(argv[i], "65816e") == 0) {
             cputype = PROCESSOR_65816;
+            use_iix = false;
+#ifdef GS2_ENABLE_IIX
+        } else if (strcmp(argv[i], "65816x") == 0) {
+            cputype = PROCESSOR_65816;
+            use_iix = true;
+#endif
         } else if (strcmp(argv[i], "display") == 0) {
             display = true;
         } else {
-            printf("usage: cpu816test [--rom FILE] [trace] [display] [65816e|65c02]\n");
+            printf("usage: cpu816test [--rom FILE] [trace] [display] [65816e|65c02"
+#ifdef GS2_ENABLE_IIX
+                   "|65816x"
+#endif
+                   "]\n");
             return 2;
         }
     }
@@ -99,7 +113,7 @@ int main(int argc, char **argv) {
             printf("Running 65c02\n");
             break;
         case PROCESSOR_65816:
-            printf("Running 65816\n");
+            printf("Running %s\n", use_iix ? "Apple IIx 65816X" : "65816");
             break;
         default:
             printf("Invalid CPU type\n");
@@ -141,9 +155,12 @@ int main(int argc, char **argv) {
 
     cpu_state *cpu = new cpu_state(cputype);
 
-    //std::unique_ptr<BaseCPU> cpux = createCPU(cputype);
     NClock *clock = new NClock();
+#ifdef GS2_ENABLE_IIX
+    cpu->cpun = use_iix ? iix::gs2::create65816X(clock) : createCPU(cputype, clock);
+#else
     cpu->cpun = createCPU(cputype, clock);
+#endif
     if (!cpu->cpun) {
         printf("Failed to create CPU\n");
         return 1;
