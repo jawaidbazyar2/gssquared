@@ -889,6 +889,7 @@ void debug_window_t::sync_video_view_controls() {
             snprintf(addrbuf, sizeof(addrbuf), "%02X/%04X", (view.address >> 16) & 0xFF, view.address & 0xFFFF);
             TextInput_t *addr = new TextInput_t(&ui_ctx, addrbuf, SS);
             addr->set_text_renderer(text_renderer);
+            addr->set_selection_enabled(false);
             addr->set_max_length(12);
             addr->size(100, 22);
             addr->set_padding(2);
@@ -1511,7 +1512,7 @@ bool debug_window_t::handle_event(SDL_Event &event) {
         return false;
     }
     if (event.window.windowID == window_id) {
-        if (handle_pane_event_monitor(event)) {
+        if (panel_visible[DEBUG_PANEL_MONITOR] && handle_pane_event_monitor(event)) {
             return true;
         }
         switch (event.type) {
