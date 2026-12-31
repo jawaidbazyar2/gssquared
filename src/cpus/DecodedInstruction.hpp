@@ -20,9 +20,14 @@ struct DecodedInstruction {
     const char *mnemonic = "???";    // Static ISA string.
     std::string operands;
     FlowType flow = FlowType::Sequential;
-    // A relative address can also be a data reference (65816 PER).
-    std::optional<uint32_t> referenced_address;
-    std::optional<uint32_t> control_target() const {
-        return flow == FlowType::Sequential ? std::nullopt : referenced_address;
+    // An M740 bit branch has both. An indirect jump has a pointer but no known target.
+    std::optional<uint32_t> control_target;
+    std::optional<uint32_t> data_reference;  // Encoded address or base, before indexing/indirection.
+
+    // Whether a static listing should also follow the sequential PC.
+    bool falls_through() const {
+        if (status != DecodeStatus::Complete) return false;
+        return flow == FlowType::Sequential || flow == FlowType::ConditionalBranch ||
+               flow == FlowType::Call || flow == FlowType::Wait;
     }
 };

@@ -56,7 +56,7 @@ void check_bounds() {
                     CHECK(d.bytes[i] == (i < d.size ? bytes[i] : 0));
                 }
                 if (expected != DecodeStatus::Complete) {
-                    CHECK(!d.control_target() && d.operands.empty());
+                    CHECK(!d.control_target && d.operands.empty());
                 }
             }
         }
@@ -69,20 +69,20 @@ void check_syntax_and_flow() {
         return cpu.decode(pc, bytes.begin(), bytes.size());
     };
     const auto bne = decode({0xD0, 0xFC}, 0x340000);
-    CHECK(bne.flow == FlowType::ConditionalBranch && bne.control_target() == 0x34FFFE);
+    CHECK(bne.flow == FlowType::ConditionalBranch && bne.control_target == 0x34FFFE);
     CHECK(bne.operands == "$FFFE" && bne.next_address == 0x340002);
     const auto brl = decode({0x82, 0xFE, 0xFF}, 0x34FFFF);
-    CHECK(brl.flow == FlowType::Branch && brl.control_target() == 0x340000);
-    CHECK(decode({0x80, 0x02}, 0x34FFFD).control_target() == 0x340001);
+    CHECK(brl.flow == FlowType::Branch && brl.control_target == 0x340000);
+    CHECK(decode({0x80, 0x02}, 0x34FFFD).control_target == 0x340001);
     const auto per = decode({0x62, 0xFC, 0xFF});
-    CHECK(per.flow == FlowType::Sequential && per.operands == "$0FFF" && !per.control_target());
-    CHECK(per.referenced_address == 0x340FFF);
-    CHECK(decode({0x20, 0x34, 0x12}).control_target() == 0x341234);
+    CHECK(per.flow == FlowType::Sequential && per.operands == "$0FFF" && !per.control_target);
+    CHECK(per.data_reference == 0x340FFF);
+    CHECK(decode({0x20, 0x34, 0x12}).control_target == 0x341234);
     const auto jsl = decode({0x22, 0x56, 0x34, 0x12});
-    CHECK(jsl.control_target() == 0x123456 && jsl.flow == FlowType::Call && jsl.operands == "$123456");
+    CHECK(jsl.control_target == 0x123456 && jsl.flow == FlowType::Call && jsl.operands == "$123456");
     const auto indirect = decode({0xFC, 0x34, 0x12});
-    CHECK(!indirect.control_target() && indirect.flow == FlowType::Call && indirect.operands == "($1234,X)");
-    CHECK(!decode({0x6C, 0x34, 0x12}).control_target());
+    CHECK(!indirect.control_target && indirect.flow == FlowType::Call && indirect.operands == "($1234,X)");
+    CHECK(!decode({0x6C, 0x34, 0x12}).control_target);
     CHECK(decode({0x60}).flow == FlowType::Return);
     CHECK(decode({0x00, 0x42}).flow == FlowType::Interrupt);
     CHECK(decode({0xCB}).flow == FlowType::Wait);

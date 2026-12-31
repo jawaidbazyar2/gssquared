@@ -47,7 +47,8 @@ DecodedInstruction Disassembler::decode(uint32_t pc, const uint8_t *bytes, std::
             const int offset = insn.mode == REL ? static_cast<int8_t>(operand)
                                                 : static_cast<int16_t>(operand);
             const auto address = advance(out.next_address, offset);
-            out.referenced_address = address;
+            if (out.flow == FlowType::Sequential) out.data_reference = address;  // PER
+            else out.control_target = address;
             std::snprintf(text, sizeof(text), "$%04X", address & 0xFFFFu);
             break;
         }
@@ -65,8 +66,8 @@ DecodedInstruction Disassembler::decode(uint32_t pc, const uint8_t *bytes, std::
             return out;
         default:
             if (out.flow == FlowType::Call || out.flow == FlowType::Branch) {
-                if (insn.mode == ABS) out.referenced_address = (out.address & 0xFF0000u) | operand;
-                if (insn.mode == ABSL) out.referenced_address = operand;
+                if (insn.mode == ABS) out.control_target = (out.address & 0xFF0000u) | operand;
+                if (insn.mode == ABSL) out.control_target = operand;
             }
             std::snprintf(text, sizeof(text), insn.operand_format, operand);
             break;

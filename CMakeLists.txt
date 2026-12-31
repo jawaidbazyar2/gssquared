@@ -383,6 +383,8 @@ if(DEFINED GS2_FETCH_CACHE_MODE)
 endif()
 
 add_library(gs2_isa
+    src/cpus/m740/InstructionSet.cpp
+    src/cpus/m740/M740Disassembler.cpp
     src/cpus/mos65xx/InstructionSet.cpp
     src/cpus/mos65xx/Disassembler.cpp
     src/cpus/mos65xx/Speculation.cpp
@@ -392,9 +394,11 @@ target_link_libraries(gs2_isa PUBLIC gs2_headers)
 add_library(gs2_trace src/debugger/trace.cpp src/debugger/TraceFormatter.cpp)
 target_link_libraries(gs2_trace PUBLIC gs2_isa)
 
-# The offline trace reader only needs the 65xx decoder and trace library.
+# Keep the standalone disassembly tools independent of SDL.
 if(NOT EMSCRIPTEN)
     add_subdirectory(apps/gstrace)
+    add_executable(adb-disasm utils/adb-disasm.cpp)
+    target_link_libraries(adb-disasm PRIVATE gs2_isa)
 endif()
 
 # all following targets will link to SDL3

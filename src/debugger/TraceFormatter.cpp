@@ -234,9 +234,8 @@ const char *TraceFormatter::format_row(const mos65xx::TraceEntry &entry, RowKind
     if (display_ && !display_->labels.empty()) {
         const char *label = has_access ? display_->get_label(entry.eaddr) : nullptr;
         if (!label) label = display_->get_label(decoded.address);
-        if (!label && decoded.referenced_address) {
-            label = display_->get_label(*decoded.referenced_address);
-        }
+        if (!label && decoded.control_target) label = display_->get_label(*decoded.control_target);
+        if (!label && decoded.data_reference) label = display_->get_label(*decoded.data_reference);
         if (label) {
             out.pos(cols.label);
             put_label_truncated(out, label, cols.label_w);

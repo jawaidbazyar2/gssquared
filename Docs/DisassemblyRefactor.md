@@ -71,7 +71,8 @@ Phase 2 implements this contract in [mos65xx::Disassembler](../src/cpus/mos65xx/
 | Bytes consumed and length | Display the original encoding and advance through a saved byte stream |
 | Mnemonic and operand text | Allow separate display columns without parsing assembly text |
 | Decode status | Distinguish a valid instruction, an unsupported encoding and incomplete input |
-| Optional control-flow kind and target | Support stepping, branch highlighting and following known destinations |
+| Control-flow kind and optional `control_target` | Support stepping, branch highlighting and following known destinations |
+| Optional `data_reference` | Identify a data operand, indexed base or pointer independently of the control target |
 
 An unsupported encoding with a known length still advances by that length. Incomplete input consumes only the supplied prefix and reports `Incomplete`. Stop the walk on this status, including when the input is empty. An indirect destination may be unknown. Calls, returns, branches, interrupts and halts can be classified by the family decoder so the debugger needn't recognize individual mnemonics.
 
@@ -84,6 +85,12 @@ A 256-entry table per model, built from shared definitions and overrides, is a n
 For example, `A9 34 12` is `LDA #$1234` with a 16-bit accumulator, but only `A9 34` belongs to the instruction with an 8-bit accumulator. A live listing starts from the CPU's E/M/X state. A cursor tracks the effects of `SEP` and `REP` on subsequent instructions, respecting emulation mode. The cursor also handles `XCE` when carry is known from the live CPU or an explicit change such as `CLC` or `SEC`. Outside those modeled flag changes it discards the carry assumption. An `XCE` with unknown carry retains the assumed E mode. The cursor does not simulate stack contents for `PLP` or `RTI`.
 
 History uses the width recorded for each executed instruction. The frozen 65xx record contains operand-size information and omits E. The trace adapter uses that recorded width independently of the live CPU. For `MVN` and `MVP` the core packs the source bank in the low byte and the destination in the high byte. The adapter restores the original destination-first encoding before decoding. Both paths display the assembly operands source first. See [CPU follow-ups](CPUFollowups.md) for the block-move and invalid NOP recording fixes.
+
+### M740
+
+The [M740 instruction set](../src/cpus/m740/InstructionSet.cpp) derives length, mnemonic, validity and control flow from the M5074x execution table. The [decoder](../src/cpus/m740/M740Disassembler.cpp) takes a PC and a bounded byte sequence. Lengths depend only on the opcode, so it needs no width context.
+
+A zero-page `BBS` or `BBC` reports both the tested byte in `data_reference` and the branch destination in `control_target`. An indirect jump can report a pointer address while leaving the destination unknown. The [ADB listing generator](../utils/adb-disasm.cpp) follows known targets and uses `falls_through()` to decide whether to visit the next sequential instruction. It owns firmware address mapping, labels and table discovery. The [ROM listing checks](../utils/adb-listings.py) cover both firmware versions.
 
 ### Z80 and Z180
 

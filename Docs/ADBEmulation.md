@@ -137,7 +137,7 @@ The firmware path reuses the keyboard and mouse input queues through [ADBEndpoin
 
 ### Phase 0. Firmware disassembly
 
-The [native listing generator](../utils/adb-disasm.cpp) uses a [standalone M740 decoder](../src/cpus/m740/M740Disassembler.hpp). It follows control flow from the six vectors. The address column uses the firmware's logical PC for debugger lookup. The special-page JSR operand uses Parker's `\1Fxx` notation with the corresponding listing address in the comment.
+The [native listing generator](../utils/adb-disasm.cpp) uses a [standalone M740 decoder](../src/cpus/m740/M740Disassembler.hpp). It follows the shared `DecodedInstruction` control targets and fall-through paths from the six vectors. The decoder stops at the supplied byte limit so instructions cannot consume vector bytes. The address column uses the firmware's logical PC for debugger lookup. The special-page JSR operand uses Parker's `\1Fxx` notation with the corresponding listing address in the comment.
 
 | Listing | Address range | Reset | Common IRQ | ADB signal sequence | KeyGLU write |
 |---|---|---|---|---|---|
@@ -163,6 +163,7 @@ Run the [verification script](../utils/adb-listings.py) from the repository root
 
 ```sh
 python3 utils/adb-listings.py          # check without modifying files
+python3 utils/adb-listings.py --exe build/adb-disasm  # check the CMake build
 python3 utils/adb-listings.py --write  # regenerate both listings
 ```
 
