@@ -1,9 +1,11 @@
+#include <cstdio>
+#include <cstring>
+#include <fstream>
 
+#include "debugger/TraceFormatter.hpp"
 #include "debugger/trace.hpp"
 
 int main(int argc, char **argv) {
-    char *tmsg;
-
     processor_type cputype = PROCESSOR_6502;
     const char *trace_filename = nullptr;
     const char *label_filename = nullptr;
@@ -44,18 +46,26 @@ int main(int argc, char **argv) {
     
     trace_filename = argv[argc - 1];
 
-    system_trace_buffer trace_buffer(kDefaultTraceBufferCapacity, cputype);
+    TraceDisplayOptions display;
     
     // Load labels if specified
     if (label_filename != nullptr) {
-        trace_buffer.load_labels_from_file(label_filename);
+        display.load_labels_from_file(label_filename);
     }
     
-    trace_buffer.read_from_file(trace_filename);
-    
-    for (size_t i = 0; i < trace_buffer.count(); i++) {
-        system_trace_entry_t *entry = trace_buffer.get_entry(i);
-        tmsg = trace_buffer.decode_trace_entry(entry);
-        printf("%s\n", tmsg);
+    std::ifstream input(trace_filename, std::ios::binary);
+    if (!input) {
+        std::fprintf(stderr, "Cannot open trace file: %s\n", trace_filename);
+        return 1;
+    }
+    const TraceFormatter formatter(cputype, display);
+    line_buffer row;
+    system_trace_entry_t entry;
+    while (input.read(reinterpret_cast<char *>(&entry), sizeof(entry))) {
+        puts(formatter.format_row(entry, RowKind::Completed, row));
+    }
+    if (!input.eof() || input.gcount() != 0) {
+        std::fprintf(stderr, "Error reading a complete trace record from %s\n", trace_filename);
+        return 1;
     }
 }

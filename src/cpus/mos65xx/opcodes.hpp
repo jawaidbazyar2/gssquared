@@ -22,11 +22,7 @@
 #define OP_BRK_IMP 0x00
 
 #define OP_JMP 0x4C
-#define OP_JMP_IND 0x6C
-#define OP_JMP_IND_X 0x7C
-
 #define OP_JSR 0x20
-#define OP_JSR_ABS 0x20
 #define OP_JSR_IND 0x6C
 
 #define OP_ADC_IMM 0x69
@@ -426,5 +422,3 @@
 #define OP_INOP_DF 0xDF
 #define OP_INOP_EF 0xEF
 #define OP_INOP_FF 0xFF
-
-const char *get_opcode_name(uint8_t);
