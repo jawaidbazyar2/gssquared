@@ -19,7 +19,7 @@ Checked items match the tree as of the compositor work in `src/videosystem.hpp` 
 | [x] | **§10.4** Copy Screen / Save Screenshot use focused output capture (not global primary `last_texture`) |
 | [x] | **§10.4** Per-output source geometry: `last_srcrect`, `last_dstrect`, `double_scanlines` |
 | [x] | **§10.5** **Case B (Videx / VOC):** second window with Apple on primary (`register_card_picture`, Display → Card Monitor → Separate) |
-| [ ] | **§10.5** **Case B (Second Sight):** separate monitor output with Mega II on primary |
+| [x] | **§10.5** **Case B (Second Sight):** separate monitor output with Mega II on primary |
 | [ ] | **§10.5** Cards own extra outputs via `add_output()` + `add_layer()` directly (today: centralized `register_card_picture` + user setting) |
 | [x] | **§10.6** **Case C:** primary `base` + `overlay` layers (VOC camera base, Mega II overlay) |
 | [x] | **§10.6** VOC chroma-key / dissolve in the compositor path (`overlay_chroma_blit`, `voc` GPU pass) |

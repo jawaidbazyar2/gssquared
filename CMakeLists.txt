@@ -463,6 +463,19 @@ target_link_libraries(gs2_devices_ssc PUBLIC gs2_serial_devices)
 
 add_library(gs2_devices_secondsight
     src/devices/secondsight/secondsight.cpp
+    # Second Sight firmware execution, board wiring, video chips and monitor.
+    src/devices/secondsight/ss_card.cpp
+    src/devices/secondsight/ss_z180.cpp
+    src/devices/secondsight/ss_debug.cpp
+    src/devices/secondsight/ss_settings.cpp
+    src/devices/secondsight/ss_display.cpp
+    src/devices/secondsight/oti087.cpp
+    src/devices/secondsight/oti087_memory.cpp
+    src/devices/secondsight/oti087_registers.cpp
+    src/devices/secondsight/oti087_render.cpp
+    src/devices/secondsight/oti087_present.cpp
+    src/devices/secondsight/bt481.cpp
+    src/devices/secondsight/ss_eeprom.cpp
     src/devices/secondsight/ss_a2_text_sync.cpp
     src/devices/secondsight/ss_host_text.cpp
     src/devices/secondsight/ss_gpu_text.cpp
@@ -476,7 +489,7 @@ add_library(gs2_devices_secondsight
     src/devices/secondsight/vga_render_text_8x8.cpp
     src/devices/secondsight/vga_render_text_8x8_present.cpp
 )
-target_link_libraries(gs2_devices_secondsight PRIVATE ${GS2_SDL3_IMAGE} gs2_displaypp gs2_paths)
+target_link_libraries(gs2_devices_secondsight PUBLIC gs2_cpu_z180 gs2_card_monitor PRIVATE ${GS2_SDL3_IMAGE} gs2_displaypp gs2_paths)
 
 add_library(gs2_devices_softcard src/devices/softcard/softcard.cpp src/devices/softcard/softcard_z80.cpp)
 target_link_libraries(gs2_devices_softcard PUBLIC gs2_cpu_z180)

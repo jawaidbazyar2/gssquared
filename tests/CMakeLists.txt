@@ -28,3 +28,12 @@ add_subdirectory(harnesses/uartbaudtest)
 add_subdirectory(harnesses/vsgtest)
 add_subdirectory(harnesses/z80test)
 add_subdirectory(performance/cpuperftest)
+
+# Second Sight: the card, its debugger views, its clock and its video chips.
+add_subdirectory(harnesses/sscardtest)
+add_subdirectory(harnesses/ssdebugtest)
+add_subdirectory(harnesses/ssclocktest)
+add_subdirectory(harnesses/ssoaktest)
+# Monitors with the modes of the original card firmware.
+add_subdirectory(harnesses/ssgeometrytest)
+add_subdirectory(harnesses/sslcdtest)

@@ -210,6 +210,7 @@ std::optional<device_id> parse_card_type(const std::string& value, std::string& 
         {"vidhd", DEVICE_ID_VIDHD},
         {"bazfast3", DEVICE_ID_PD_BLOCK3},
         {"second_sight", DEVICE_ID_SECOND_SIGHT},
+        {"second_sight_z180", DEVICE_ID_SECOND_SIGHT_Z180},
         {"uthernet2", DEVICE_ID_UTHERNET2},
         {"super_serial", DEVICE_ID_SUPER_SERIAL},
         {"voc", DEVICE_ID_VOC},

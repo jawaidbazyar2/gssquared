@@ -1,0 +1,16 @@
+{
+  "id": "ssclocktest",
+  "suite": "video",
+  "tags": [
+    "native",
+    "video",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "ssclocktest": {"description": "Second Sight clocks and bus order", "source": "CTest ssclocktest", "expected": true}
+  }
+}

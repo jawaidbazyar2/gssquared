@@ -1,0 +1,16 @@
+{
+  "id": "ssoaktest",
+  "suite": "video",
+  "tags": [
+    "native",
+    "video",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "ssoaktest": {"description": "Second Sight video chips and DMA", "source": "CTest ssoaktest", "expected": true}
+  }
+}

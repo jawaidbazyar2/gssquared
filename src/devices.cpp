@@ -41,6 +41,7 @@
 #include "devices/scc8530/scc8530.hpp"
 #include "devices/iwm/iwm_device.hpp"
 #include "devices/secondsight/secondsight.hpp"
+#include "devices/secondsight/ss_z180.hpp"
 #include "devices/hostfst/hostfst.hpp"
 #include "devices/uthernet2/uthernet2.hpp"
 #include "devices/ssc/ssc.hpp"
@@ -110,6 +111,7 @@ Device_t Devices[NUM_DEVICE_IDS] = {
     make_device(DEVICE_ID_RAMWORKS, init_slot_ramworks, NULL),
     make_device(DEVICE_ID_PHASOR, init_slot_phasor, NULL),
     make_device(DEVICE_ID_SOFTCARD, init_slot_softcard, NULL),
+    make_device(DEVICE_ID_SECOND_SIGHT_Z180, init_secondsight_z180, NULL),
 };
 
 Device_t *get_device(device_id id) {

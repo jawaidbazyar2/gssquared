@@ -1,0 +1,16 @@
+{
+  "id": "ssdebugtest",
+  "suite": "video",
+  "tags": [
+    "native",
+    "video",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "ssdebugtest": {"description": "Second Sight debugger panels and memory views", "source": "CTest ssdebugtest", "expected": true}
+  }
+}

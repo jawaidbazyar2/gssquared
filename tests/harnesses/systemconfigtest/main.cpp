@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "paths.hpp"
+#include "util/ConfigDraft.hpp"
 #include "util/SystemConfig.hpp"
 #include "util/ConfigDraft.hpp"
 
@@ -233,6 +234,61 @@ static bool test_bram_roundtrip() {
     CHECK(reloaded.bram_data() != nullptr, "bram pointer");
     CHECK(reloaded.bram_data()[0] == 255, "bram[0]");
     CHECK(reloaded.bram_data()[255] == 0, "bram[255]");
+
+    fs::remove(tmp);
+    return true;
+}
+
+// Two models of one card don't fit in one machine.
+static bool test_card_models() {
+    SystemConfig_t sc{};
+    sc.platform_id = PLATFORM_APPLE_IIGS;
+    sc.slot_devices[3] = DEVICE_ID_SECOND_SIGHT;
+    std::string error;
+    CHECK(validate_slot_devices(sc, error), "one model: " << error);
+    for (const auto& choice : cards_allowed_for_slot(sc.platform_id, 4, sc.slot_devices)) {
+        CHECK(choice.id != DEVICE_ID_SECOND_SIGHT_Z180, "the other model is not offered");
+    }
+    sc.slot_devices[4] = DEVICE_ID_SECOND_SIGHT_Z180;
+    CHECK(!validate_slot_devices(sc, error), "two models are refused");
+    CHECK(error == "Cards second_sight and second_sight_z180 are models of one card; choose one", error);
+    sc.slot_devices[3] = DEVICE_ID_SECOND_SIGHT_Z180;
+    CHECK(!validate_slot_devices(sc, error), "two cards of one model are refused");
+    CHECK(error == "Multiple instances of card second_sight_z180 are not allowed", error);
+    return true;
+}
+
+// A card's properties stay in its [[cards]] entry.
+static bool test_card_properties() {
+    namespace fs = std::filesystem;
+    const auto tmp = fs::temp_directory_path() / "gssquared_card_properties.gs2";
+    const std::string entry = "gs2_version = 1\nname = \"Card Machine\"\nplatform = \"apple2gs\"\n\n[[cards]]\nslot = 3\ncard = \"second_sight_z180\"\n";
+    const std::string eeprom(256, '7');
+    std::string error;
+
+    std::ofstream(tmp) << entry << "firmware = \"1.5\"\nmonitor = \"vga_lcd\"\n";
+    SystemConfig config;
+    CHECK(config.load(tmp.string(), error), "load card properties: " << error);
+    CHECK(config.warnings().empty(), "known properties give no warning");
+    config.set_card_property(3, "lattice_chip", "v2.0");
+    config.set_card_property(3, "eeprom", eeprom);
+    CHECK(config.save(tmp.string(), error), "save card properties: " << error);
+    SystemConfig reloaded;
+    CHECK(reloaded.load(tmp.string(), error), "reload card properties: " << error);
+    const std::map<std::string, std::string> expected = {
+        {"eeprom", eeprom}, {"firmware", "1.5"}, {"lattice_chip", "v2.0"}, {"monitor", "vga_lcd"}};
+    CHECK(reloaded.config().card_properties[3] == expected, "properties after save, got:\n" << read_config_file(tmp));
+
+    ConfigDraft draft;
+    draft.load_from(reloaded);
+    CHECK(draft.config().card_properties[3] == expected, "the editor keeps the properties");
+    draft.set_slot_device(3, DEVICE_ID_SECOND_SIGHT_Z180);
+    CHECK(draft.config().card_properties[3].empty(), "a new card has no saved properties");
+
+    std::ofstream(tmp) << entry << "firmware = \"1.6\"\n";
+    SystemConfig wrong;
+    CHECK(!wrong.load(tmp.string(), error), "a wrong value is refused");
+    CHECK(error == "Invalid firmware on card second_sight_z180", error);
 
     fs::remove(tmp);
     return true;
@@ -640,6 +696,8 @@ static bool run_self_tests() {
     static const test_fn tests[] = {
         {"shipped_resources", test_shipped_resources},
         {"minimal", test_minimal},
+        {"card_models", test_card_models},
+        {"card_properties", test_card_properties},
         {"apple2plus", test_apple2plus},
         {"platforms", test_platforms},
         {"clock_scanner", test_clock_scanner},
