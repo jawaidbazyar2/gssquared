@@ -190,7 +190,7 @@ using TraceRequested = TraceDisabled;
 using TraceRequested = TraceEnabled;
 #endif
 
-// Traits for 2-slot instruction fetch range caching (see Docs/CPUPerformance12.md).
+// Traits for 3-slot read range caching (see Docs/CPUPerformance12.md).
 // FetchCacheNone:   always calls mmu->read() per byte.
 // FetchCacheStatic: caches contiguous read ranges without checking MMU epoch (flat/static maps).
 // FetchCacheEpoch:  caches contiguous read ranges and validates MMU read_map_epoch.
