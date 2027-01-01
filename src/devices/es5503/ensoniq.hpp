@@ -54,6 +54,10 @@ public:
     void set_irq_callback(std::function<void(bool)> callback) { m_irq_callback = callback; }
     void set_adc_callback(std::function<uint8_t()> callback) { m_adc_callback = callback; }
 
+    // Stereo cards get nothing during refresh, so their last voice is as loud as
+    // any other. Mono output from the board holds that voice and is louder.
+    void set_stereo_card(bool stereo) { m_stereo_card = stereo; }
+
     // Set wave memory pointer
     void set_wave_memory(uint8_t *memory) { m_wave_memory = memory; }
 
@@ -94,6 +98,8 @@ private:
     uint8_t m_bus_fetch;
     int m_modulation;
     int32_t m_previous_output;
+    int32_t m_carry; // gain added by the previous slot's volume
+    bool m_stereo_card;
     int m_scan_count;
     int m_count_delay;
     int m_frame_slots;

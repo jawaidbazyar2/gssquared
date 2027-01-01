@@ -27,23 +27,25 @@ class SpeakerFX {
         constexpr static speaker_t volume_scale = 5120ULL;
         // Evenly scaled from 0 to 15, with 15 == 5120ULL
         uint16_t volume = 6;
+        // Steps of k_sys_atten_q8 (ensoniq.cpp): in a IIgs, one attenuator follows
+        // speaker and DOC. Machines without $C03C stay at step 6.
         constexpr static uint64_t volume_table[16] = {
-            0,
-            1304,
-            1642,
-            2067,
-            2603,
-            3277,
+            49,
+            125,
+            309,
+            661,
+            1398,
+            2457,
             4125,
-            5193,
-            6538,
-            8231,
+            6031,
+            8326,
             10362,
-            13045,
-            16422,
-            20675,
-            26028,
-            32767,
+            12602,
+            14139,
+            15683,
+            16804,
+            17596,
+            18215,
         };
         constexpr static uint32_t polarity_flipper = 1;
         speaker_t decay_coeff = static_cast<speaker_t>(0.9990f * (1ULL << FRACTION_BITS));

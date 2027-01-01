@@ -8,23 +8,96 @@ static constexpr uint32_t wavemasks[8] = { 0x1ff00, 0x1fe00, 0x1fc00, 0x1f800, 0
 static constexpr uint32_t accmasks[8]  = { 0xff, 0x1ff, 0x3ff, 0x7ff, 0xfff, 0x1fff, 0x3fff, 0x7fff };
 static constexpr int      resshifts[8] = { 9, 10, 11, 12, 13, 14, 15, 16 };
 
-// $C03C attenuator, Q8 divisors. Same ~2 dB steps as SpeakerFX::volume_table.
-// The mix is divided by (entry/256). Step 15 is 256, so the mix is unchanged.
-// Step 0 is mute. Every other step is a cut. There is no /8 and no boost.
+// $C03C attenuator, Q8 divisors: steps measured at the headphone socket of a
+// ROM 01 (SoundAccuracy.md, linked below). SpeakerFX::volume_table has the same
+// steps, because one attenuator follows the DOC and the speaker. Both tables are
+// scaled to step 6, the speaker level of machines without $C03C.
+// Step 0 is very quiet, not silent.
 static constexpr int32_t k_sys_atten_q8[16] = {
-    0,
-    6434, 5108, 4058, 3222, 2560, 2034, 1615,
-    1283, 1019, 809, 643, 511, 406, 322, 256
+    171140, 67352, 27124, 12687, 6003, 3415, 2034, 1391,
+    1008, 810, 666, 593, 535, 499, 477, 461
 };
 
 // Analog gain after the DOC attenuator. One averaged slot at system volume 6
-// would otherwise sit at −18 dBFS; 64× (+36 dB) brings a $3C voice on the
+// would otherwise sit at −18 dBFS; 64× (+36 dB) brings a $52 voice on the
 // highest oscillator of a 4-oscillator frame to about 0 dBFS. Applied in the
 // same int64 product as the slot divide so the remainder is not thrown away first.
 static constexpr int32_t k_doc_makeup = 64;
 
 // MC3340 control voltage does not follow sub-ms $C03C blips. One-pole, 20 ms.
 static constexpr float k_vol_slew_ms = 20.0f;
+
+// Voice levels recorded from two machines. On both, quiet voices are much quieter
+// than (byte - 128) * volume from the data sheet.
+// - Volumes: both machines.
+// - Uneven wave steps: a ROM 01,
+//   https://github.com/virtualwebber/Cortland-Emulator/blob/main/SoundAccuracy.md
+// - Carry into the next slot: Geoff Pursell's machine, through a stereo card
+//   (his page is linked in issue #276).
+static constexpr int k_level_bits = 8;
+struct VoiceLevels { // Q8
+    int32_t gain[256];   // by volume: level of one wave step
+    int32_t loss[256];   // by volume: level that each step in uneven[] costs
+    int32_t uneven[256]; // by wave byte: steps lost between $80 and this byte
+    int32_t carry[256];  // by volume: gain that this voice adds to the next slot
+};
+
+// Volts at the waveform DAC's reference. An op-amp gives 5 V * volume / 256 and
+// drives that pin through a 1N914, with 1 kOhm to ground, so quiet voices lose
+// most of their level in the diode. Diode values fit both machines within 0.4 dB
+// RMS above volume 30.
+static double dac_reference(int volume) {
+    const double v = 5.0 * volume / 256;
+    double low = 0, high = v;
+    for (int i = 0; i < 50; ++i) {
+        const double mid = (low + high) / 2; // also mA through 1 kOhm
+        (mid + 0.0491 * std::log1p(mid / 5.2e-6) > v ? high : low) = mid;
+    }
+    return low;
+}
+
+template<int count>
+static double interpolate(const double (&point)[count][2], double x) {
+    int i = 1;
+    while (i < count - 1 && x > point[i][0]) ++i;
+    const double part = (x - point[i - 1][0]) / (point[i][0] - point[i - 1][0]);
+    return point[i - 1][1] + std::clamp(part, 0.0, 1.0) * (point[i][1] - point[i - 1][1]);
+}
+
+static VoiceLevels measured_levels() {
+    // Each step between two wave bytes loses a part that depends on the highest bit
+    // that changes, most at $7F to $80. That part grows as the volume falls, so a
+    // small wave in a quiet voice almost disappears.
+    static constexpr double bit_loss[8] = {0.03, 0.045, 0.13, 0.254, 0.507, 0.611, 0.8, 1.0};
+    static constexpr double volume_loss[8][2] = { // against 1 / volume
+        {1.0 / 255, 0.8}, {1.0 / 192, 0.9}, {1.0 / 128, 1.2}, {1.0 / 96, 1.5},
+        {1.0 / 64, 2.2}, {1.0 / 48, 3.2}, {1.0 / 32, 5.65}, {1.0 / 24, 6.85}};
+    // Share of full scale that a voice adds to the gain of the next slot. A quiet
+    // note is up to 13 dB louder after a loud one.
+    static constexpr double next_slot[4][2] = {{0, 0}, {63, 0.0085}, {127, 0.0195}, {255, 0.0202}};
+    // Volumes were measured with full-size sines, which already include the loss
+    // from uneven steps: this part of the level for a volume_loss of 1.
+    constexpr double sine_loss = 0.0965;
+    constexpr double unit = 1 << k_level_bits;
+
+    double lost[256] = {};
+    for (int data = 1; data < 256; ++data) {
+        int bit = 0;
+        while (!(data >> bit & 1)) ++bit;
+        lost[data] = lost[data - 1] + bit_loss[bit];
+    }
+    VoiceLevels levels;
+    for (int i = 0; i < 256; ++i) {
+        const double loss = interpolate(volume_loss, 1.0 / std::max(i, 1));
+        const double gain = 255 * unit * dac_reference(i) / dac_reference(255) / (1 - sine_loss * loss);
+        levels.gain[i] = int32_t(std::lround(gain));
+        levels.loss[i] = int32_t(std::lround(gain * loss));
+        levels.uneven[i] = int32_t(std::lround((lost[i] - lost[128]) * unit));
+        levels.carry[i] = int32_t(std::lround(255 * unit * interpolate(next_slot, i)));
+    }
+    return levels;
+}
+static const VoiceLevels k_levels = measured_levels();
 
 //==============================================================================
 // ES5503 Implementation
@@ -56,8 +129,9 @@ void ES5503::reset() {
     m_ack_source = -1;
     m_presented_at = m_ticks = 0;
     m_slot = m_refresh = m_bus_fetch = 0;
-    m_previous_output = 0;
+    m_previous_output = m_carry = 0;
     m_modulation = -1;
+    m_stereo_card = false;
     m_scan_count = m_oscsenabled;
     m_frame_slots = m_count_delay = m_channel_strobe = 0;
     m_mix_buffer.assign(m_output_channels, 0);
@@ -121,15 +195,21 @@ void ES5503::visit(unsigned index, bool last) {
     // AM drives the next slot's gain without changing the carrier's
     // programmed volume. The active modulator holds the preceding sample.
     const bool modulator = odd && mode == MODE_SYNCAM;
+    const int32_t carry = m_carry;
+    m_carry = 0;
     if (!halted) {
         m_channel_strobe = o.control >> 4;
         if (!modulator) {
             const int volume = m_modulation < 0 ? o.vol : m_modulation;
-            m_previous_output = (int(previous) - 128) * volume;
+            m_previous_output = (int(previous) - 128) * (k_levels.gain[volume] + carry)
+                              - ((k_levels.loss[volume] * k_levels.uneven[previous]) >> k_level_bits);
+            m_carry = k_levels.carry[volume];
         }
         int channel = m_channel_strobe & (m_output_channels - 1);
         if (m_output_channels == 2) channel ^= 1; // TN #19: odd left, even right
-        m_mix_buffer[channel] += m_previous_output * (last ? 3 : 1);
+        // Mono output from the board holds the last voice through both refresh
+        // slots, 10.1 dB (3.2 slots) above other voices. Stereo cards do not.
+        m_mix_buffer[channel] += last && !m_stereo_card ? m_previous_output * 16 / 5 : m_previous_output;
     } else {
         m_previous_output = 0;
     }
@@ -260,8 +340,7 @@ bool ES5503::advance_halted_frames(int16_t *buffer, uint32_t frames, uint8_t sys
 }
 
 void ES5503::advance_volume(uint8_t sys_volume) {
-    const int32_t atten = k_sys_atten_q8[sys_volume & 15];
-    const float target = atten ? 256.0f / atten : 0.0f;
+    const float target = 256.0f / k_sys_atten_q8[sys_volume & 15];
     if (m_vol_gain < 0.0f) m_vol_gain = target;
     m_vol_gain += m_slew * (target - m_vol_gain);
 }
@@ -269,7 +348,7 @@ void ES5503::advance_volume(uint8_t sys_volume) {
 void ES5503::finish_frame(int16_t *frame, uint8_t sys_volume) {
     advance_volume(sys_volume);
     const int32_t gain = int32_t(m_vol_gain * 65536.0f);
-    const int64_t denom = int64_t(m_frame_slots) << 16;
+    const int64_t denom = int64_t(m_frame_slots) << (16 + k_level_bits);
     for (int c = 0; c < m_output_channels; ++c) {
         const int64_t sample = int64_t(m_mix_buffer[c]) * gain * k_doc_makeup / denom;
         frame[c] = int16_t(std::clamp<int64_t>(sample, -32768, 32767));
