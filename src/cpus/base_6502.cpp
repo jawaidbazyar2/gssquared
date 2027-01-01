@@ -23,7 +23,7 @@
 
 #include "cpu.hpp"
 
-#include "opcodes.hpp"
+#include "cpus/mos65xx/opcodes.hpp"
 
 #include "cpu_traits.hpp"
 #include "NClock.hpp"

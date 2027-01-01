@@ -15,6 +15,18 @@ endif()
 add_executable(adb_layouts layouts.cpp)
 add_test(NAME adb_layouts COMMAND adb_layouts)
 
+add_executable(m740decode m740decode.cpp)
+target_link_libraries(m740decode PRIVATE gs2_isa)
+add_test(NAME m740_decode COMMAND m740decode)
+set_tests_properties(m740_decode PROPERTIES LABELS "cpu;accuracy")
+
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME m740_adb_listings COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_SOURCE_DIR}/utils/adb-listings.py" --exe $<TARGET_FILE:adb-disasm>)
+    set_tests_properties(m740_adb_listings PROPERTIES LABELS "cpu;accuracy")
+endif()
+
 add_executable(m740test m740test.cpp ${CMAKE_SOURCE_DIR}/src/cpus/m740/M5074x.cpp)
 target_include_directories(m740test PRIVATE ${CMAKE_SOURCE_DIR}/src/cpus/m740)
 add_test(NAME m740_core COMMAND m740test)

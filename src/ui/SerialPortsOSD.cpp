@@ -607,6 +607,13 @@ bool SerialPortsOSD_t::needs_redraw() const {
 bool SerialPortsOSD_t::handle_overlay_event(const SDL_Event &event) {
     if (!has_overlay()) return false;
 
+    if (overlay_mode_ == OverlayMode::NET_PRINTER &&
+        (event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_BUTTON_UP)) {
+        for (auto *field : {net_host_input_, net_port_input_}) {
+            if (field && field->handle_mouse_event(event)) return true;
+        }
+    }
+
     if (overlay_mode_ == OverlayMode::VIDEO_INPUT && event.type == SDL_EVENT_MOUSE_WHEEL) {
         if (event.wheel.y != 0) first_source_ += event.wheel.y > 0 ? -1 : 1;
         hover_row_ = -1;

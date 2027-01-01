@@ -12,6 +12,7 @@
 #include "debugger/DebugMemory.hpp"
 #include "debugger/disasm.hpp"
 #include "debugger/trace.hpp"
+#include "debugger/TraceDisplayOptions.hpp"
 #include "mmus/mmu.hpp"
 
 class DebugVideoViews;
@@ -70,10 +71,11 @@ struct mon_node_entry_t {
 
 class Monitor {
 public:
-    Monitor() = default;
+    explicit Monitor(TraceDisplayOptions &display) : display_(display) {}
 
-    void bind(MMU *mmu, MemoryWatch *watches, BreakpointTable *breakpoints, Disassembler *disasm,
-              std::vector<std::string> *debug_displays, system_trace_buffer *trace_buffer,
+    void bind(MMU *mmu, MemoryWatch *watches, BreakpointTable *breakpoints,
+              std::vector<std::string> *debug_displays, processor_type model,
+              const system_trace_buffer *trace_buffer,
               DebugVideoViews *video_views = nullptr, DebugMemory *device_memory = nullptr);
 
     /** Parse + run one line; returns output valid until the next execute(). */
@@ -83,9 +85,11 @@ private:
     MMU *mmu_ = nullptr;
     MemoryWatch *watches_ = nullptr;
     BreakpointTable *breakpoints_ = nullptr;
-    Disassembler *disasm_ = nullptr;
+    mos65xx::ListingCursor cursor_;
     std::vector<std::string> *debug_displays_ = nullptr;
-    system_trace_buffer *trace_ = nullptr;
+    TraceDisplayOptions &display_;
+    processor_type model_ = PROCESSOR_6502;
+    const system_trace_buffer *trace_ = nullptr;
     DebugVideoViews *video_views_ = nullptr;
     DebugMemory *device_memory_ = nullptr;
     std::map<std::string, uint16_t> list_address_; // where list continues, per card memory

@@ -240,14 +240,13 @@ class MMU {
         /** Total addressable bus space covered by this MMU's page table. */
         uint32_t get_address_space_size() const { return static_cast<uint32_t>(num_pages) * page_size; }
 
-        // Raw. Do not trigger cycles or do the IO bus stuff
-        uint8_t read_raw(uint32_t address) {
-            uint16_t page = address >> page_size_bits; // / GS2_PAGE_SIZE;
-            uint16_t offset = address & page_size_mask; // % GS2_PAGE_SIZE;
-            if (page > num_pages) return floating_bus_read();
-            uint8_t *p = read_p[page];
-            if (p == nullptr) return floating_bus_read();
-            return p[offset];
+        // Inspect mapped storage without a bus cycle, slot selection or I/O
+        // handler. Listings request a stable fallback instead of the video bus.
+        uint8_t read_raw(uint32_t address) { return read_raw(address, floating_bus_read()); }
+        virtual uint8_t read_raw(uint32_t address, uint8_t fallback) {
+            const uint32_t page = address >> page_size_bits;
+            if (page >= static_cast<uint32_t>(num_pages) || !read_p[page]) return fallback;
+            return read_p[page][address & page_size_mask];
         }
 
         // no writable check here, do it higher up - this needs to be able to write to 

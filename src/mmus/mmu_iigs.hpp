@@ -133,6 +133,9 @@ class MMU_IIgs : public MMU {
 
         virtual ~MMU_IIgs() { delete[] main_ram; /* main_rom is owned by caller */ }
 
+        using MMU::read_raw;
+        uint8_t read_raw(uint32_t address, uint8_t fallback) override;
+
         virtual uint8_t read(uint32_t address) override {
             if (address >= ROM_SPACE_BASE) set_next_cycle_type(CYCLE_TYPE_FAST_ROM); // rom access is fast.
 
