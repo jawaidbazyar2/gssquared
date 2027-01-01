@@ -571,6 +571,14 @@ protected:
     // A slow access starting partway through PH0 waits for the next slot.
     bool needs_slow_sync() const { return video_cycle_14M_count != 0; }
 
+    // Start of the slow cycle that serves an access made now.
+    uint64_t get_slow_cycle_c14m() {
+        if (!needs_slow_sync()) return get_c14m();
+        // Each scanline ends with a longer cycle, so a wait across its end is longer too.
+        const uint64_t stretch = vidlinecycles == 64 ? current.extra_per_scanline : 0;
+        return get_c14m() + 14 - video_cycle_14M_count + stretch;
+    }
+
     // IIgs
     // Fast path: N CPU cycles per 14M when ludicrous. SYNC / slow / 1 MHz ignore N.
     inline void slow_incr_cycles() override {
