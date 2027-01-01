@@ -21,6 +21,31 @@ This directory contains the implementation of a polymorphic CPU architecture tha
 - `createCPU(const std::string& cpuType)` - Factory function to create CPU instances
 - `create6502()` and `create65C02()` - Individual factory functions for each CPU type
 
+## CPU memory accesses
+
+The MMU owns the live [FastMemoryMap](../mmus/FastMemoryMap.hpp). Each fetch,
+read and write resolves one byte after the low clock phase. A soft switch or
+clock event between bytes therefore affects the next byte of the same word.
+The CPU no longer keeps instruction or data range caches.
+
+* The IIgs selects separate read and write rows for the current auxiliary,
+  language-card and shadow settings. Rows are allocated on first use and
+  reused across soft-switch changes. Each row covers a pair of 64 KiB banks
+  in 512-byte blocks. SHADOW_ALL reuses it relative to each installed pair.
+* The Apple II, II Plus and IIe update the affected blocks when their MMU
+  pages change. Both 256-byte pages must agree on a contiguous mapping.
+  A slot observer routes every access on these machines through the bus.
+* I/O, slot ROM, unpopulated banks and timed IIgs ROM reads stay on the
+  MMU path. Shadow writes still present the CPU address to slot observers
+  and copy the translated byte to the Mega II when allowed.
+
+A generic MMU uses regular bus calls by default. Flat 16 MiB test machines
+can call `publish_flat_ram()` after mapping all pages. Run
+`ctest --test-dir build -R fastmemorymaptest --output-on-failure` to check
+direct access, mid-instruction remapping, I/O timing and shadow writes.
+The test also checks the ends of every 512-byte block for 65,536 switch
+settings per IIgs ROM and 512 IIe settings on each RamWorks bank tested.
+
 ## Usage Examples
 
 ### Basic Polymorphic Usage

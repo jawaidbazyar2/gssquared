@@ -212,29 +212,8 @@ struct cpu_state : public cpu_regs {
     //bool EFFI = 0; /* if set, the E flag has changed */
     bool rdy = false; /* if set, the RDY signal is asserted */
 
-    MMU *mmu = nullptr; // cpu only needs to know about base interface with read() and write().
+    MMU *mmu = nullptr; // Owns the direct map and handles special bus cycles.
 
-    // Range slots live here, not in the CPU register snapshot. The cold miss
-    // path updates them through this pointer so fetch_pc/bus_read stay small
-    // enough to inline, and so the miss call does not take the address of the
-    // architectural registers.
-    struct ReadCaches {
-        ReadRange icache0{};
-        ReadRange icache1{};
-        ReadRange dread0{};
-        ReadRange dread1{};
-        uint32_t icache_epoch = 0;
-        uint32_t dread_epoch = 0;
-    };
-    ReadCaches read_caches;
-
-    void invalidate_read_caches() {
-        read_caches.icache0.len = 0;
-        read_caches.icache1.len = 0;
-        read_caches.dread0.len = 0;
-        read_caches.dread1.len = 0;
-    }
-    
     processor_type cpu_type = PROCESSOR_6502;
 
     std::unique_ptr<BaseCPU> cpun; // CPU instance.
@@ -264,7 +243,6 @@ struct cpu_state : public cpu_regs {
             dma_asserted = level;
             if (level) end_batch();
         });
-        invalidate_read_caches();
     }
     // Run the slot card that has the bus (/DMA) instead of one instruction.
     void dma_turn();

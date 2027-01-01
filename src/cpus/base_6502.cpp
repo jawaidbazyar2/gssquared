@@ -258,7 +258,7 @@ private:
         GS2_FORCE_INLINE void    clear_xy_hi() { x &= 0x00FFu; y &= 0x00FFu; }
     };
 
-    // Immutable batch bus/cache/clock/trace pointers. Declared const in
+    // Immutable batch bus/clock/trace pointers. Declared const in
     // execute_batch_core and passed as `const BusCtx *` so same-TU GS2_COLD
     // helpers never write through *bus (allowing LLVM to infer readonly
     // nocapture and avoid reloading pointers from the stack on the hot path).
@@ -267,7 +267,6 @@ private:
         NClock *const clk;
         cpu_state *const state;
         system_trace_entry_t &trace_entry;
-        cpu_state::ReadCaches *const reads;
         BatchExit *const reason;
 
         GS2_FORCE_INLINE BusCtx(cpu_state *s, NClock *clock, BatchExit *exit_reason)
@@ -275,7 +274,6 @@ private:
               clk(clock),
               state(s),
               trace_entry(s->trace_entry),
-              reads(&s->read_caches),
               reason(exit_reason) {}
     };
 
@@ -283,13 +281,6 @@ private:
         uint8_t data;
         uint32_t fast_cycles_rem;
     };
-
-    // A byte served from a read-cache range. In ludicrous this latches FAST_ROM
-    // for the batch; every other speed the call is a null check.
-    static GS2_FORCE_INLINE ColdReadResult cached_read_byte(const BusCtx *bus, uint8_t data, uint32_t fast_cycles_rem) {
-        bus->clk->note_cached_read();
-        return {data, fast_cycles_rem};
-    }
 
     GS2_COLD
     static uint32_t clock_slow_tick(const BusCtx *bus) {
@@ -335,42 +326,19 @@ private:
         return clk->begin_fast_cycles();
     }
 
-    // Slot-1 lookup (swap-to-MRU), epoch clear, and range refill. `data` selects
-    // dread vs icache. Takes const BusCtx* only so architectural Regs never escape
-    // and *bus stays readonly.
+    // Language-card ROM, devices, slots, holes and timing-sensitive reads.
     GS2_COLD
-    static ColdReadResult range_cache_miss(const BusCtx *bus, bool data, uint32_t addr, bool epoch_ok, uint32_t fast_cycles_rem) {
-        cpu_state::ReadCaches *c = bus->reads;
-        ReadRange *slot0 = data ? &c->dread0 : &c->icache0;
-        ReadRange *slot1 = data ? &c->dread1 : &c->icache1;
-        uint32_t &epoch = data ? c->dread_epoch : c->icache_epoch;
-        if (epoch_ok) {
-            const uint32_t off1 = addr - slot1->base;
-            if (off1 < slot1->len) {
-                ReadRange hit = *slot1;
-                *slot1 = *slot0;
-                *slot0 = hit;
-                return cached_read_byte(bus, hit.ptr[off1], fast_cycles_rem);
-            }
-        } else {
-            slot0->len = 0;
-            slot1->len = 0;
+    static ColdReadResult bus_read_special(const BusCtx *bus, uint32_t addr, uint32_t rem) {
+        const auto &map = bus->mmu->fast;
+        if (map.lc_rom && addr < map.mapped_end && addr < map.ram_end &&
+            (addr & 0xffff) >= 0xd000) {
+            bus->clk->note_direct_read();
+            return {map.lc_rom[addr & 0x3fff], rem};
         }
-        ReadRange range = bus->mmu->get_read_range(addr);
-        if (range.len != 0) {
-            *slot1 = *slot0;
-            *slot0 = range;
-            if constexpr (FetchCacheTraits::check_epoch) {
-                epoch = bus->mmu->get_read_map_epoch();
-            }
-            return cached_read_byte(bus, range.ptr[addr - range.base], fast_cycles_rem);
-        }
-        if ((addr & 0xF000u) == 0xC000u) {
-            return bus_read_io_slow(bus, addr, fast_cycles_rem);
-        }
-        bus->clk->commit_fast_cycles(fast_cycles_rem);
-        uint8_t b = bus->mmu->read(addr);
-        return {b, bus->clk->begin_fast_cycles()};
+        if ((addr & 0xf000u) == 0xc000u) return bus_read_io_slow(bus, addr, rem);
+        bus->clk->commit_fast_cycles(rem);
+        uint8_t data = bus->mmu->read(addr);
+        return {data, bus->clk->begin_fast_cycles()};
     }
 
     static GS2_FORCE_INLINE bool mode_mismatch(const Regs &r) {
@@ -430,7 +398,7 @@ public:
 
     // TODO(timing) Retire the split/unsplit selector once every clock supplies both phases.
     // Clock mode can change between batches. Specialize the entire opcode
-    // loop so even inlined cache hits need no per-access mode check.
+    // loop so inlined RAM accesses need no per-access mode check.
     int execute_batch_core(cpu_state *cpu, int max_insns, BatchExit *reason) override {
         if (cpu->dma_asserted) {
             cpu->dma_turn();
@@ -497,44 +465,35 @@ GS2_FORCE_INLINE uint8_t word_hi(word_t w) { return (w >> 8) & 0xFF; }
 GS2_FORCE_INLINE word_t word(uint8_t lo, uint8_t hi) { return lo | (hi << 8); }
 
 /* Memory Bus Routines */
-/*
- Raw cache/MMU access depends only on BusCtx* (never Regs) so it can be
- out-of-lined later without escaping Regs. bus_read/bus_write wrap the raw
- access in a single bus_cycle, including cache hits.
-*/
-static GS2_FORCE_INLINE ColdReadResult bus_read_raw(const BusCtx *bus, uint32_t addr, uint32_t fast_cycles_rem) {
-    uint32_t a = addr & 0xFFFFFFu;
-    if constexpr (FetchCacheTraits::enabled) {
-        cpu_state::ReadCaches *c = bus->reads;
-        bool epoch_ok = true;
-        if constexpr (FetchCacheTraits::check_epoch) {
-            epoch_ok = (bus->mmu->get_read_map_epoch() == c->dread_epoch);
-        }
-        if (__builtin_expect(epoch_ok, 1)) {
-            const uint32_t off0 = a - c->dread0.base;
-            if (__builtin_expect(off0 < c->dread0.len, 1)) {
-                return cached_read_byte(bus, c->dread0.ptr[off0], fast_cycles_rem);
-            }
-        }
-        return range_cache_miss(bus, true, a, epoch_ok, fast_cycles_rem);
-    } else {
-        if (__builtin_expect((a & 0xF000u) == 0xC000u, 0)) {
-            return bus_read_io_slow(bus, a, fast_cycles_rem);
-        }
-        return {bus->mmu->read(a), fast_cycles_rem};
+// The MMU is the sole owner of the live mapping. Resolve every physical
+// byte, including opcode and operand fetches, after its low clock phase.
+static GS2_FORCE_INLINE uint8_t read_byte_raw(const BusCtx *bus, uint32_t a, uint32_t &rem) {
+    const FastMemoryMap &map = bus->mmu->fast;
+    if (const auto base = map.read_base(a)) {
+        const uint8_t data = *reinterpret_cast<const uint8_t *>(base + a);
+        bus->clk->note_direct_read();
+        return data;
     }
+    const auto result = bus_read_special(bus, a, rem);
+    rem = result.fast_cycles_rem;
+    return result.data;
 }
 
 GS2_FORCE_INLINE uint8_t bus_read(Regs &r, const BusCtx *bus, uint32_t addr) {
     before_access(bus);
-    ColdReadResult res = bus_read_raw(bus, addr, r.fast_cycles_rem);
-    r.fast_cycles_rem = res.fast_cycles_rem;
+    const uint8_t data = read_byte_raw(bus, addr & 0xffffffu, r.fast_cycles_rem);
     after_access(r, bus);
-    return res.data;
+    return data;
 }
 
-static GS2_NOINLINE GS2_PRESERVE_MOST uint32_t bus_write_raw(const BusCtx *bus, uint32_t addr, uint8_t data, uint32_t fast_cycles_rem) {
+static GS2_NOINLINE GS2_PRESERVE_MOST uint32_t bus_write_raw(const BusCtx *bus, uint32_t addr, uint8_t data, uint32_t fast_cycles_rem, uint32_t index) {
     uint32_t a = addr & 0xFFFFFFu;
+    const FastMemoryMap &map = bus->mmu->fast;
+    const uint32_t translated = index - FastMemoryMap::mirror;
+    if (translated < map.ram_end) {
+        map.shadow_store(bus->mmu, a, translated, data);
+        return fast_cycles_rem;
+    }
     if (__builtin_expect((a & 0xF000u) == 0xC000u, 0)) {
         return bus_write_io_slow(bus, a, data, fast_cycles_rem);
     }
@@ -544,7 +503,12 @@ static GS2_NOINLINE GS2_PRESERVE_MOST uint32_t bus_write_raw(const BusCtx *bus, 
 
 GS2_FORCE_INLINE void bus_write(Regs &r, const BusCtx *bus, uint32_t addr, uint8_t data) {
     before_access(bus);
-    r.fast_cycles_rem = bus_write_raw(bus, addr, data, r.fast_cycles_rem);
+    const FastMemoryMap &map = bus->mmu->fast;
+    const uint32_t index = map.write_index(addr & 0xffffffu);
+    if (__builtin_expect(index < map.ram_end, 1))
+        map.ram[index] = data;
+    else
+        r.fast_cycles_rem = bus_write_raw(bus, addr, data, r.fast_cycles_rem, index);
     after_access(r, bus);
 }
 
@@ -800,35 +764,12 @@ GS2_FORCE_INLINE uint32_t _PC(const Regs &r) {
     }
 }
 
-static GS2_FORCE_INLINE ColdReadResult fetch_byte_raw(const BusCtx *bus, uint32_t fpc, uint32_t fast_cycles_rem) {
-    if constexpr (FetchCacheTraits::enabled) {
-        cpu_state::ReadCaches *c = bus->reads;
-        bool epoch_ok = true;
-        if constexpr (FetchCacheTraits::check_epoch) {
-            epoch_ok = (bus->mmu->get_read_map_epoch() == c->icache_epoch);
-        }
-        if (__builtin_expect(epoch_ok, 1)) {
-            const uint32_t off0 = fpc - c->icache0.base;
-            if (__builtin_expect(off0 < c->icache0.len, 1)) {
-                return cached_read_byte(bus, c->icache0.ptr[off0], fast_cycles_rem);
-            }
-        }
-        return range_cache_miss(bus, false, fpc, epoch_ok, fast_cycles_rem);
-    } else {
-        if (__builtin_expect((fpc & 0xF000u) == 0xC000u, 0)) {
-            return bus_read_io_slow(bus, fpc, fast_cycles_rem);
-        }
-        return {bus->mmu->read(fpc), fast_cycles_rem};
-    }
-}
-
 GS2_FORCE_INLINE uint8_t fetch_pc(Regs &r, const BusCtx *bus) {
     before_access(bus);
-    ColdReadResult res = fetch_byte_raw(bus, _PC(r), r.fast_cycles_rem);
-    r.fast_cycles_rem = res.fast_cycles_rem;
+    const uint8_t data = read_byte_raw(bus, _PC(r), r.fast_cycles_rem);
     after_access(r, bus);
     r.pc++;
-    return res.data;
+    return data;
 }
 
 /** Memory Read/Write Helpers */
@@ -4385,9 +4326,6 @@ int run(cpu_state *ext_cpu, NClock *clock, int max_insns, BatchExit *exit_reason
                     wdm.handler(bus->state, wdm.context);
                     r.load_from(bus->state);
                     r.fast_cycles_rem = bus->clk->begin_fast_cycles();
-                    if constexpr (FetchCacheTraits::enabled) {
-                        bus->state->invalidate_read_caches();
-                    }
                     if ((bus->state->E != static_cast<uint8_t>(CPUTraits::e_mode)) ||
                         mode_mismatch(r) ||
                         (bus->state->mmu != bus->mmu)) {

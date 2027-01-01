@@ -1,0 +1,16 @@
+{
+  "id": "fastmemorymaptest",
+  "suite": "mmu",
+  "tags": ["native", "mmu", "cpu", "ctest"],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 60,
+  "completion": "CPU and map assertions complete",
+  "checks": {
+    "fastmemorymaptest": {
+      "description": "Direct CPU bytes, remaps, ROM timing, shadow copies and bus fallback",
+      "source": "CTest fastmemorymaptest",
+      "expected": true
+    }
+  }
+}

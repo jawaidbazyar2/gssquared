@@ -13,7 +13,7 @@
 
 gs2_app_t gs2_app_inues;
 
-uint8_t memory[65536];
+uint8_t memory[16 * 1024 * 1024];
 
 uint64_t debug_level = 0;
 
@@ -1587,10 +1587,16 @@ int main(int argc, char **argv) {
     gs2_app_inues.console_mode = false;
 
 
-// create MMU, map all pages to our "ram"
-    MMU *mmu = new MMU(256, 0x10000); // 16M for testing 816
-    for (int i = 0; i < 256; i++) {
-        mmu->map_page_both(i, &memory[i*256], "TEST RAM");
+    // The accelerated deadline check needs the same direct RAM cycles as
+    // motherboard RAM. Give each 24-bit address its own backing byte.
+    constexpr page_t pages = sizeof(memory) / GS2_PAGE_SIZE;
+    MMU *mmu = new MMU(pages, GS2_PAGE_SIZE);
+    for (page_t page = 0; page < pages; ++page) {
+        mmu->map_page_both(page, memory + page * GS2_PAGE_SIZE, "TEST RAM");
+    }
+    if (!mmu->publish_flat_ram(memory)) {
+        fprintf(stderr, "Unable to publish the 16 MiB CPU test map.\n");
+        return 1;
     }
 
     cpu_state *cpu = new cpu_state(cputype);

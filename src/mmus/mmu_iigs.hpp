@@ -41,6 +41,14 @@ class MMU_IIgs : public MMU {
         uint8_t aux_read_flags{};
         uint8_t aux_write_flags{};
         void fill_aux_region();
+
+        // Four LC states x 16 aux masks. Add two LC ROM windows for reads
+        // and the six shadow bits for writes. Allocate each row on first use.
+        using RowPtr = std::unique_ptr<FastMemoryMap::Row>;
+        std::array<std::unique_ptr<FastMemoryMap::Pages>, 6*16> low_rows{};
+        std::vector<RowPtr> write_rows = std::vector<RowPtr>(64 * 64);
+        void select_fast_rows();
+        void fill_deltas(FastMemoryMap::Row &row, bool writing, unsigned lc);
         uint8_t reg_speed = 0x08;
         uint8_t motor_detect = 0; // bits 0..3 correspond to slots 4..7
 
@@ -148,14 +156,27 @@ class MMU_IIgs : public MMU {
             MMU::write(address, value);
         }
 
-        // Ludicrous cache-hit reads (RAM and ROM) are charged as FAST_ROM.
-        // Any other speed leaves ROM uncached so each access sets FAST_ROM itself.
-        inline bool cache_fast_rom() const {
+        // Free run charges direct RAM and ROM reads as FAST_ROM. At timed
+        // speeds each ROM access goes through the MMU to request its cycle.
+        inline bool can_read_rom_directly() const {
             return clock != nullptr && clock->get_clock_mode() == CLOCK_FREE_RUN;
         }
 
+        void publish_direct_rom() {
+            const bool next = can_read_rom_directly();
+            if (next != fast.direct_rom) {
+                fast.direct_rom = next;
+                for (unsigned b = 0xf0; b < 256; ++b)
+                    fast.high[b] = next ? FastMemoryMap::bias(read_p[b], b << 16) : 0;
+            }
+            fast.lc_rom = fast.direct_rom && main_rom && rom_banks && is_iolc_shadowed() && !is_lc_read_enable()
+                ? main_rom + rom_bank_ff_offset() + mega_rom_offset(0xc000) : nullptr;
+        }
+
         static void on_ludicrous(void *self) {
-            static_cast<MMU_IIgs *>(self)->invalidate_fetch_cache();
+            auto *gs = static_cast<MMU_IIgs *>(self);
+            gs->select_fast_rows();
+            gs->invalidate_fetch_cache();
         }
 
         // Host pointer for one 256-byte page in a shadowed fast-RAM bank, or
@@ -166,7 +187,7 @@ class MMU_IIgs : public MMU {
                 if (page >= 0xC0u && page <= 0xCFu) return nullptr; // I/O: side effects + CYCLE_TYPE_SYNC
                 if (page >= 0xD0u) {
                     if (!is_lc_read_enable()) {
-                        if (!cache_fast_rom()) return nullptr; // LC ROM: preserve CYCLE_TYPE_FAST_ROM
+                        if (!can_read_rom_directly()) return nullptr; // LC ROM: preserve CYCLE_TYPE_FAST_ROM
                         return main_rom + rom_bank_ff_offset() + mega_rom_offset(static_cast<uint16_t>(page << 8));
                     }
                     if (!is_lc_bank1() && page <= 0xDFu) {
@@ -181,7 +202,7 @@ class MMU_IIgs : public MMU {
 
         ReadRange get_read_range(uint32_t address) override {
             const bool rom_space = address >= ROM_SPACE_BASE;
-            if (rom_space && !cache_fast_rom()) return {}; // preserve CYCLE_TYPE_FAST_ROM timing
+            if (rom_space && !can_read_rom_directly()) return {}; // preserve CYCLE_TYPE_FAST_ROM timing
             const uint32_t bank = address >> 16;
             assert(bank < static_cast<uint32_t>(num_pages));
             uint8_t *p0 = read_p[bank];
@@ -283,6 +304,11 @@ class MMU_IIgs : public MMU {
             return !bus_observers.empty() && report_megaii_access(address, value, read);
         }
 
+        inline void shadow_copy(uint32_t guest, uint32_t translated, uint8_t &value) {
+            if (!observe_megaii_access(guest, value, false))
+                megaiiWrite(translated & 0x1ffff, value);
+        }
+
         inline void megaiiWrite(uint32_t address, uint8_t value) { 
             if ((address & 0x1'0000) && g_bank_latch) {
                 uint32_t idx = address & 0x1'FFFF;
@@ -321,6 +347,7 @@ class MMU_IIgs : public MMU {
             if (DEBUG(DEBUG_MMUGS)) printf("setting shadow register: %02X\n", value);
             if ((reg_shadow ^ value) & SHADOW_INH_IOLC) invalidate_fetch_cache();
             reg_shadow = value;
+            select_fast_rows();
         }
         inline void set_speed_register(uint8_t value) { 
             if (DEBUG(DEBUG_MMUGS)) printf("setting speed register: %02X\n", value); 
@@ -343,6 +370,7 @@ class MMU_IIgs : public MMU {
             reg_state = value; 
             ll.FF_READ_ENABLE = !g_rdrom; // sync LC state with state reg 
             ll.FF_BANK_1 = !g_lcbnk2; // this was missing.. 
+            select_fast_rows();
             if (changed != 0) invalidate_fetch_cache();
             if (!map_initialized) return;
             // ROM 03 keeps ROMBANK in this register and does not rebuild ROM for it.
@@ -367,17 +395,19 @@ class MMU_IIgs : public MMU {
             if (ll.FF_BANK_1 != value || g_lcbnk2 != !value) invalidate_fetch_cache();
             ll.FF_BANK_1 = value;
             g_lcbnk2 = !value;
+            select_fast_rows();
         }
         inline bool is_lc_read_enable() { return ll.FF_READ_ENABLE == 1; }
         inline void set_lc_read_enable(bool value) {
             if (ll.FF_READ_ENABLE != value || g_rdrom != !value) invalidate_fetch_cache();
             ll.FF_READ_ENABLE = value;
             g_rdrom = !value;
+            select_fast_rows();
         }
         inline bool is_lc_pre_write() { return ll.FF_PRE_WRITE == 1; }
         inline void set_lc_pre_write(bool value) { ll.FF_PRE_WRITE = value; }
         inline bool is_lc_write_enable() { return ll._FF_WRITE_ENABLE == 0; } // reverse sense since this is active low
-        inline void set_lc_write_enable(bool value) { ll._FF_WRITE_ENABLE = value; }
+        inline void set_lc_write_enable(bool value) { ll._FF_WRITE_ENABLE = value; select_fast_rows(); }
         inline bool is_page2() { return g_page2; }
         inline void set_page2(bool value) { g_page2 = value; }
         inline bool is_hires() { return g_hires; }
@@ -441,6 +471,7 @@ class MMU_IIgs : public MMU {
         inline void set_clock(NClockII *clock) {
             this->clock = clock;
             update_cpu_speed();
+            select_fast_rows();
             if (clock) clock->set_ludicrous_notify(&MMU_IIgs::on_ludicrous, this);
         }
         inline void set_clock_mode(clock_mode_t mode) { clock->set_clock_mode(mode); }

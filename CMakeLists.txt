@@ -377,9 +377,8 @@ target_compile_definitions(gs2_headers INTERFACE
 if(DEFINED GS2_TRACE_REQUESTED)
     target_compile_definitions(gs2_headers INTERFACE GS2_TRACE_REQUESTED=${GS2_TRACE_REQUESTED})
 endif()
-# -DGS2_FETCH_CACHE_MODE=0|1|2 selects FetchCacheNone / FetchCacheStatic / FetchCacheEpoch.
 if(DEFINED GS2_FETCH_CACHE_MODE)
-    target_compile_definitions(gs2_headers INTERFACE GS2_FETCH_CACHE_MODE=${GS2_FETCH_CACHE_MODE})
+    message(STATUS "GS2_FETCH_CACHE_MODE is obsolete. The CPU uses the live MMU map.")
 endif()
 
 add_library(gs2_isa

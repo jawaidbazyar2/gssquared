@@ -321,6 +321,8 @@ MMU_IIe2::MMU_IIe2(int page_table_size, int ram_amount, uint8_t *rom_pointer,
     if (install_memory_switches_) {
         install_memory_handlers();
         bsr_map_memory();
+        if (num_pages == 256 && ram_size_ >= FastMemoryMap::pair_size)
+            publish_small_pages(main_ram, FastMemoryMap::pair_size, main_rom_D0 ? main_rom_D0 + 0x1000 : nullptr);
     }
 }
 

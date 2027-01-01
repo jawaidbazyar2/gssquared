@@ -190,39 +190,15 @@ using TraceRequested = TraceDisabled;
 using TraceRequested = TraceEnabled;
 #endif
 
-// Traits for 2-slot instruction fetch range caching (see Docs/CPUPerformance12.md).
-// FetchCacheNone:   always calls mmu->read() per byte.
-// FetchCacheStatic: caches contiguous read ranges without checking MMU epoch (flat/static maps).
-// FetchCacheEpoch:  caches contiguous read ranges and validates MMU read_map_epoch.
+// Legacy factory arguments. These type names are accepted by the direct-map
+// CPU for source compatibility. All instantiations use the live MMU map for
+// each byte. The traits neither allocate read ranges nor select a cache path.
 struct FetchCacheNone {
     static constexpr bool enabled = false;
     static constexpr bool check_epoch = false;
     static constexpr const char *mode_name = "none";
 };
 
-struct FetchCacheStatic {
-    static constexpr bool enabled = true;
-    static constexpr bool check_epoch = false;
-    static constexpr const char *mode_name = "static";
-};
-
-struct FetchCacheEpoch {
-    static constexpr bool enabled = true;
-    static constexpr bool check_epoch = true;
-    static constexpr const char *mode_name = "epoch";
-};
-
-// Build default: FetchCacheEpoch (safe for all bank-switching MMUs).
-// Override via -DGS2_FETCH_CACHE_MODE=0 (none) / 1 (static) / 2 (epoch) or per-core template arg.
-struct FetchCacheRequested {
-#if defined(GS2_FETCH_CACHE_MODE)
-    static constexpr bool enabled = (GS2_FETCH_CACHE_MODE != 0);
-    static constexpr bool check_epoch = (GS2_FETCH_CACHE_MODE == 2);
-    static constexpr const char *mode_name =
-        (GS2_FETCH_CACHE_MODE == 0) ? "none" : ((GS2_FETCH_CACHE_MODE == 1) ? "static" : "epoch");
-#else
-    static constexpr bool enabled = true;
-    static constexpr bool check_epoch = true;
-    static constexpr const char *mode_name = "epoch";
-#endif
-};
+using FetchCacheStatic = FetchCacheNone;
+using FetchCacheEpoch = FetchCacheNone;
+using FetchCacheRequested = FetchCacheNone;

@@ -339,59 +339,27 @@ void MMU_IIgs::megaii_compose_map() {
            $C068 access selected, and a stale aux mapping made $E0's LC alias $E1's. */
         bsr_map_memory();
     }
-    if (n_text1_r != m_text1_r) {
-        // change $04 - $07
-        uint32_t altoffset = n_text1_r ? 0x1'0000 : 0x0'0000;
-        for (int i = 0x04; i <= 0x07; i++) {
-            megaii->map_page_read(i, memory_base + altoffset + (i * GS2_PAGE_SIZE), n_text1_r ? TAG_ALT : TAG_MAIN);
-        }
-    }
-    if (n_text1_w != m_text1_w) {
-        // change $04 - $07
-        uint32_t altoffset = n_text1_w ? 0x1'0000 : 0x0'0000;
-        for (int i = 0x04; i <= 0x07; i++) {
-            megaii->map_page_write(i, memory_base + altoffset + (i * GS2_PAGE_SIZE), n_text1_w ? TAG_ALT : TAG_MAIN);
-        }
-    }
-    if (n_hires1_r != m_hires1_r) {
-        // change $20 - $3F
-        uint32_t altoffset = n_hires1_r ? 0x1'0000 : 0x0'0000;
-        for (int i = 0x20; i <= 0x3F; i++) {
-            megaii->map_page_read(i, memory_base + altoffset + (i * GS2_PAGE_SIZE), n_hires1_r ? TAG_ALT : TAG_MAIN);
-        }
-    }
-    if (n_hires1_w != m_hires1_w) {
-        // change $20 - $3F
-        uint32_t altoffset = n_hires1_w ? 0x1'0000 : 0x0'0000;
-        for (int i = 0x20; i <= 0x3F; i++) {
-            megaii->map_page_write(i, memory_base + altoffset + (i * GS2_PAGE_SIZE), n_hires1_w ? TAG_ALT : TAG_MAIN);
-        }
-    }
-    if (n_all_r != m_all_r) {  
-        // change $02 - $03, $08 - $1F, $40 - $BF
-        uint32_t altoffset = n_all_r ? 0x1'0000 : 0x0'0000;
-        for (int i = 0x02; i <= 0x03; i++) {
-            megaii->map_page_read(i, memory_base + altoffset + (i * GS2_PAGE_SIZE), n_all_r ? TAG_ALT : TAG_MAIN);
-        }
-        for (int i = 0x08; i <= 0x1F; i++) {
-            megaii->map_page_read(i, memory_base + altoffset + (i * GS2_PAGE_SIZE), n_all_r ? TAG_ALT : TAG_MAIN);
-        }
-        for (int i = 0x40; i <= 0xBF; i++) {
-            megaii->map_page_read(i, memory_base + altoffset + (i * GS2_PAGE_SIZE), n_all_r ? TAG_ALT : TAG_MAIN);
-        }
+    // Publish the same Mega II PTEs in contiguous runs. The subordinate
+    // MMU has no CPU-facing map of its own.
+    auto publish = [&](bool write, bool aux, page_t lo, page_t hi) {
+        auto *base = memory_base + (aux ? 0x10000 : 0) + lo * GS2_PAGE_SIZE;
+        const char *tag = aux ? TAG_ALT : TAG_MAIN;
+        if (write) megaii->map_range_write(lo, hi, base, tag);
+        else megaii->map_range_read(lo, hi, base, tag);
+    };
+    if (n_text1_r != m_text1_r) publish(false, n_text1_r, 0x04, 0x07);
+    if (n_text1_w != m_text1_w) publish(true, n_text1_w, 0x04, 0x07);
+    if (n_hires1_r != m_hires1_r) publish(false, n_hires1_r, 0x20, 0x3f);
+    if (n_hires1_w != m_hires1_w) publish(true, n_hires1_w, 0x20, 0x3f);
+    if (n_all_r != m_all_r) {
+        publish(false, n_all_r, 0x02, 0x03);
+        publish(false, n_all_r, 0x08, 0x1f);
+        publish(false, n_all_r, 0x40, 0xbf);
     }
     if (n_all_w != m_all_w) {
-        // change $02 - $03, $08 - $1F, $40 - $BF
-        uint32_t altoffset = n_all_w ? 0x1'0000 : 0x0'0000;
-        for (int i = 0x02; i <= 0x03; i++) {
-            megaii->map_page_write(i, memory_base + altoffset + (i * GS2_PAGE_SIZE), n_all_w ? TAG_ALT : TAG_MAIN);
-        }
-        for (int i = 0x08; i <= 0x1F; i++) {
-            megaii->map_page_write(i, memory_base + altoffset + (i * GS2_PAGE_SIZE), n_all_w ? TAG_ALT : TAG_MAIN);
-        }
-        for (int i = 0x40; i <= 0xBF; i++) {
-            megaii->map_page_write(i, memory_base + altoffset + (i * GS2_PAGE_SIZE), n_all_w ? TAG_ALT : TAG_MAIN);
-        }
+        publish(true, n_all_w, 0x02, 0x03);
+        publish(true, n_all_w, 0x08, 0x1f);
+        publish(true, n_all_w, 0x40, 0xbf);
     }
 
     // update the "current memory map state" flags.
@@ -417,9 +385,11 @@ void MMU_IIgs::megaii_compose_map() {
         invalidate_fetch_cache();
     }
     aux_write_flags = pack(n_zp, n_text1_w, n_hires1_w, n_all_w);
+    select_fast_rows();
 }
 
 void MMU_IIgs::bsr_map_memory() {
+    select_fast_rows();
 
     uint32_t bankd0offset = (ll.FF_BANK_1 == 1) ? 0xD000 : 0xC000;
     uint32_t banke0offset = 0xE000;
@@ -708,8 +678,7 @@ void bank_shadow_write(void *context, uint32_t address, uint8_t value) {
 
     if ( mmu_iigs->shadow_is_enabled(address)) {
         // Shadowed
-        if (!mmu_iigs->observe_megaii_access(cpu_address, value, false))
-            mmu_iigs->megaiiWrite(address & 0x1'FFFF, value); // this will cover case of writing to bank 01 -> shadow to E1
+        mmu_iigs->shadow_copy(cpu_address, address, value);
     }
     if (DEBUG(DEBUG_MMUGS)) printf("Write: Effective address: %06X\n", address);
     // Unpopulated banks: Mega II shadow already applied; discard RAM store.
@@ -730,7 +699,7 @@ void MMU_IIgs::toggle_rombank() {
     // ROM 03 tracks the latch. CYA pin 60 is grounded, so the windows stay put.
     if (map_initialized && !is_rom03) {
         // Ludicrous may be holding the language-card ROM window. A14 just moved.
-        if (cache_fast_rom()) invalidate_fetch_cache();
+        if (can_read_rom_directly()) invalidate_fetch_cache();
         sync_rom_windows();
     }
 }
@@ -805,7 +774,68 @@ void MMU_IIgs::init_c0xx_handlers() {
     megaii->set_C0XX_write_handler(0xC068, {write_c068, this});
 }
 
+// lc = 0 for ordinary RAM, 1 for ROM / write-inhibited, 2 for LC bank 1,
+// 3 for LC bank 2. The latter maps only $D000-$DFFF down by $1000.
+// Resolve aux *after* the LC fold and shadow *after* aux, like the FPI.
+void MMU_IIgs::fill_deltas(FastMemoryMap::Row &row, bool writing, unsigned lc) {
+    for (unsigned i = 0; i < FastMemoryMap::slots; ++i) {
+        const uint32_t start = i << FastMemoryMap::shift;
+        uint32_t addr = start;
+        const uint16_t lo = uint16_t(start);
+        if (lc && lo >= 0xc000) {
+            if (lo < 0xd000 || lc == 1) {
+                row[i] = FastMemoryMap::slow;
+                continue;
+            }
+            if (lc == 3 && lo < 0xe000) addr -= 0x1000;
+        }
+        addr += writing ? calc_aux_write(addr) : calc_aux_read(addr);
+        const int32_t delta = int32_t(addr) - int32_t(start);
+        if (writing && shadow_is_enabled(addr))
+            row[i] = FastMemoryMap::mirror + delta;
+        else
+            row[i] = delta;
+    }
+}
+
+void MMU_IIgs::select_fast_rows() {
+    if (!fast.ram) return;
+    publish_direct_rom();
+    const unsigned bank = is_lc_bank1() ? 2 : 3;
+    const unsigned r = !is_iolc_shadowed() ? 0 : is_lc_read_enable() ? bank : 1;
+    const unsigned w = !is_iolc_shadowed() ? 0 : is_lc_write_enable() ? bank : 1;
+    if (!fast.ram_end) return;
+    auto &writes = write_rows[((reg_shadow & 63) << 6) | (w << 4) | aux_write_flags];
+    if (!writes) {
+        writes = std::make_unique<FastMemoryMap::Row>();
+        fill_deltas(*writes, true, w);
+    }
+    fast.writes = writes->data();
+
+    // In free run we can also publish the two possible LC ROM windows.
+    // Across several pairs the ROM must not move with the RAM offset.
+    // Let the special read path resolve the overlay in that configuration.
+    const bool direct_lc = fast.lc_rom && fast.mapped_end <= FastMemoryMap::pair_size;
+    const unsigned lc = direct_lc ? 4 + (mega_rom_offset(0xc000) == 0x8000) : r;
+    auto &low = low_rows[(lc << 4) | aux_read_flags];
+    if (!low) {
+        FastMemoryMap::Row delta;
+        fill_deltas(delta, false, r);
+        low = std::make_unique<FastMemoryMap::Pages>();
+        for (unsigned i = 0; i < low->size(); ++i) {
+            const uint32_t a = i << FastMemoryMap::shift;
+            const uint32_t index = a + uint32_t(delta[i]);
+            if (index < fast.ram_end)
+                (*low)[i] = FastMemoryMap::bias(fast.ram + index, a);
+            else if (direct_lc && (a & 0xffff) >= 0xd000 && a < fast.ram_end)
+                (*low)[i] = FastMemoryMap::bias(fast.lc_rom + (a & 0x3fff), a);
+        }
+    }
+    fast.low = low->data();
+}
+
 void MMU_IIgs::set_ram_shadow_banks() {
+    fast = {}; // republish only after all bank handlers have been installed
     const bool all_banks = (reg_speed & SPEED_SHADOW_ALL) != 0;
     uint32_t max_shadow_bank = all_banks ? ram_banks : 0x02;
     if (DEBUG(DEBUG_MMUGS)) printf("setting ram shadow banks: 0x00 - 0x%02X (all=%d)\n", max_shadow_bank - 1, all_banks);
@@ -849,6 +879,26 @@ void MMU_IIgs::set_ram_shadow_banks() {
             map_float_plain(i);
         }
     }
+
+    // A card's secondary write handler must still be called. A full
+    // bank remap replaces read/write mappings but retains these handlers.
+    fast.ram = main_ram;
+    // Only video RAM can get this tag. Its address has no LC fold. The
+    // card sees the original address and the Mega II sees the translation.
+    fast.shadow_store = [](MMU *base, uint32_t guest, uint32_t translated, uint8_t value) {
+        auto *gs = static_cast<MMU_IIgs *>(base);
+        gs->shadow_copy(guest, translated, value);
+        gs->main_ram[translated] = value;
+    };
+    fast.mapped_end = max_shadow_bank * BANK_SIZE;
+    fast.ram_end = get_memory_size();
+    for (unsigned i = max_shadow_bank; i < ram_banks; ++i) fast.high[i] = FastMemoryMap::bias(read_p[i], i << 16);
+    // The last even bank of an incomplete pair could address a missing
+    // partner via AUX. Keep the bus responsible for that configuration.
+    if (all_banks && (ram_banks & 1)) fast.disable();
+    for (unsigned i = 0; i < ram_banks; ++i)
+        if (shadow_h[i].write) fast.disable();
+    select_fast_rows();
 
     if (DEBUG(DEBUG_MMUGS)) {
         dump_page_table(0x00, 0x03);

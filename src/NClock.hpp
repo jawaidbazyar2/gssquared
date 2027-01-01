@@ -110,10 +110,10 @@ protected:
     void (*ludicrous_notify)(void *) = nullptr;
     void *ludicrous_notify_ctx = nullptr;
     // NClockIIgs publishes &cycle_type. The hot-path pointer aliases it only
-    // in CLOCK_FREE_RUN, so a cache-hit read can latch FAST_ROM without a
+    // in CLOCK_FREE_RUN, so a direct read can latch FAST_ROM without a
     // virtual call. Null on every other clock and at every other speed.
     cycle_type_t *gs_cycle_type = nullptr;
-    cycle_type_t *ludicrous_cached_read_type = nullptr;
+    cycle_type_t *ludicrous_direct_read_type = nullptr;
 
     // TODO(timing) Retire split_phase0 and uses_phase0() with the CPU batch selector.
     // Only stock 8-bit clocks share one video slot with every CPU cycle.
@@ -326,8 +326,7 @@ public:
 
     clock_mode_t get_clock_mode() { return clock_mode; }
 
-    // Fired when the mode crosses the ludicrous boundary, so a map cache that
-    // treats ROM as fast RAM can drop those ranges.
+    // Let the MMU change ROM eligibility on entry to and exit from free run.
     void set_ludicrous_notify(void (*fn)(void *), void *ctx) {
         ludicrous_notify = fn;
         ludicrous_notify_ctx = ctx;
@@ -344,21 +343,21 @@ public:
             cpu_per_14m = 1;
         }
         reload_fast_cycles();
-        // A FAST_ROM latch left by a ludicrous cache hit is a batch charge,
-        // not a per-cycle MMU request. Drop it when leaving ludicrous.
+        // A direct read latches FAST_ROM for the batch. Drop that charge
+        // when leaving free run so the next timed cycle starts clean.
         if (was_ludicrous && mode != CLOCK_FREE_RUN && gs_cycle_type
             && *gs_cycle_type == CYCLE_TYPE_FAST_ROM) {
             *gs_cycle_type = CYCLE_TYPE_FAST;
         }
-        ludicrous_cached_read_type = (mode == CLOCK_FREE_RUN) ? gs_cycle_type : nullptr;
+        ludicrous_direct_read_type = (mode == CLOCK_FREE_RUN) ? gs_cycle_type : nullptr;
         if (was_ludicrous != (mode == CLOCK_FREE_RUN) && ludicrous_notify)
             ludicrous_notify(ludicrous_notify_ctx);
     }
 
-    // Ludicrous only. A read served from the cache (RAM or ROM) is charged as
+    // Ludicrous only. A direct read (RAM or ROM) is charged as
     // FAST_ROM when this batch closes. SYNC already latched by the MMU stays.
-    inline void note_cached_read() {
-        cycle_type_t *t = ludicrous_cached_read_type;
+    inline void note_direct_read() {
+        cycle_type_t *t = ludicrous_direct_read_type;
         if (t != nullptr && *t == CYCLE_TYPE_FAST)
             *t = CYCLE_TYPE_FAST_ROM;
     }
@@ -522,7 +521,7 @@ protected:
         // TODO(timing) Remove this exception once IIgs PH2 and Mega II timing are modeled.
         split_phase0 = false;
         gs_cycle_type = &cycle_type;
-        ludicrous_cached_read_type = (get_clock_mode() == CLOCK_FREE_RUN) ? &cycle_type : nullptr;
+        ludicrous_direct_read_type = (get_clock_mode() == CLOCK_FREE_RUN) ? &cycle_type : nullptr;
         NClockIIgs::reload_fast_cycles();
 
         // LANGSEL changes only the vertical preset, not the crystal, CPU,

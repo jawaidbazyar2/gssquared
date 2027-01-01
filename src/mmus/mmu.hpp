@@ -5,7 +5,9 @@
 
 #include <array>
 #include <functional>
+#include <memory>
 #include <vector>
+#include "FastMemoryMap.hpp"
 #include "gs2.hpp"
 #include "util/DebugFormatter.hpp"
 #include "slot_bus.hpp"
@@ -56,8 +58,8 @@ struct page_table_entry_t {
     const char *write_d;
 };
 
-// Contiguous guest-to-host extent for instruction/data range caches.
-// base and len are 256-byte aligned; len == 0 means uncacheable / empty.
+// Contiguous read extent for clients of the range query API. The CPU
+// uses FastMemoryMap. A zero length means callers must read via the MMU.
 struct ReadRange {
     const uint8_t *ptr = nullptr; // host pointer for guest address `base`
     uint32_t base = 0;
@@ -67,8 +69,34 @@ struct ReadRange {
 class NClock;
 
 class MMU {
+    public:
+        FastMemoryMap fast;
+        // Opt in only after the flat harness has mapped the entire 16 MiB.
+        bool publish_flat_ram(uint8_t *base);
+
     protected:
-        //cpu_state *cpu;
+        struct SmallPages {
+            FastMemoryMap::Row writes{};
+            FastMemoryMap::Pages low{};
+            const uint8_t *rom_d000 = nullptr;
+            uint32_t ram_bytes = 0;
+        };
+        std::unique_ptr<SmallPages> small;
+        void publish_small_pages(uint8_t *base, uint32_t ram_bytes, const uint8_t *rom_d000 = nullptr);
+        void update_small_page(page_t page);
+        void observer_changed();
+        inline void mapping_changed(page_t page) {
+            if (!fast.ram) return; // e.g. the subordinate Mega II
+            if (page_size_bits == 16) fast.high[page] = 0;
+            if (small && page < 512) {
+                update_small_page(page);
+            } else if ((page << page_size_bits) < fast.ram_end) {
+                // An external mapping overrides a linear page or FPI bank.
+                // Only a complete republish can guarantee the mapping again.
+                fast.disable();
+            }
+        }
+
         int num_pages = 0;
         // One array per field. A read loads read_p[page] (stride 8).
         uint8_t **read_p = nullptr;
@@ -279,7 +307,7 @@ class MMU {
         /**
          * write 
          * Perform bus write which includes potential I/O and slot-card handlers etc.
-         * This is the only interface to the CPU.
+         * The CPU takes this path for writes that need bus handling.
          * 
          * If a page has a write_h, it's "IO" and we call that handler.
          * If a page has a write_p, it is "RAM" and can be written to.
@@ -361,7 +389,7 @@ class MMU {
         }
 
         void map_page_both(page_t page, uint8_t *data, const char *read_d) {
-            if (page > num_pages) {
+            if (page >= static_cast<page_t>(num_pages)) {
                 return;
             }
             read_p[page] = data;
@@ -371,11 +399,12 @@ class MMU {
             this->read_d[page] = read_d;
             write_d[page] = read_d;
             ++read_map_epoch;
+            mapping_changed(page);
         }
 
         // map page to read only
         void map_page_read_only(page_t page, uint8_t *data, const char *read_d) {
-            if (page > num_pages) {
+            if (page >= static_cast<page_t>(num_pages)) {
                 return;
             }
             read_p[page] = data;
@@ -383,60 +412,79 @@ class MMU {
             this->read_d[page] = read_d;
             write_d[page] = nullptr;
             ++read_map_epoch;
+            mapping_changed(page);
         }
 
         void map_page_read(page_t page, uint8_t *data, const char *read_d) {
-            if (page > num_pages) {
+            if (page >= static_cast<page_t>(num_pages)) {
                 return;
             }
             read_p[page] = data;
             this->read_d[page] = read_d;
             ++read_map_epoch;
+            mapping_changed(page);
         }
 
         void map_page_write(page_t page, uint8_t *data, const char *write_d) {
-            if (page > num_pages) {
+            if (page >= static_cast<page_t>(num_pages)) {
                 return;
             }
             write_p[page] = data;
             this->write_d[page] = write_d;
+            mapping_changed(page);
         }
 
         // Pages [lo, hi] map to consecutive page_size blocks. base is the pointer
         // for page lo (not for page 0). A null base is stored as-is on every page.
+        template<bool Write>
+        void map_contiguous(page_t lo, page_t hi, uint8_t *base, const char *desc) {
+            if (lo > hi || hi >= uint32_t(num_pages)) return;
+            auto **pages = Write ? write_p : read_p;
+            auto **tags = Write ? write_d : read_d;
+            for (page_t page = lo; page <= hi; ++page) {
+                pages[page] = base ? base + (page - lo) * page_size : nullptr;
+                tags[page] = desc;
+            }
+            // No bus access can interleave a range publication. Notify once
+            // per touched 512-byte block and preserve the epoch increment.
+            if constexpr (!Write) read_map_epoch += hi - lo + 1;
+            if (!fast.ram) return;
+            if (page_size_bits == 16)
+                for (page_t p = lo; p <= hi; ++p) fast.high[p] = 0;
+            if (small && hi < 512) {
+                for (page_t p = lo & ~1u; p <= hi; p += 2) update_small_page(p);
+            } else if ((lo << page_size_bits) < fast.ram_end) {
+                fast.disable();
+            }
+        }
+
         void map_range_read(page_t lo, page_t hi, uint8_t *base, const char *read_d) {
-            if (lo > hi) {
-                return;
-            }
-            for (page_t page = lo; page <= hi; page++) {
-                uint8_t *ptr = base == nullptr ? nullptr : base + (page - lo) * page_size;
-                map_page_read(page, ptr, read_d);
-            }
+            map_contiguous<false>(lo, hi, base, read_d);
         }
 
         void map_range_write(page_t lo, page_t hi, uint8_t *base, const char *write_d) {
-            if (lo > hi) {
-                return;
-            }
-            for (page_t page = lo; page <= hi; page++) {
-                uint8_t *ptr = base == nullptr ? nullptr : base + (page - lo) * page_size;
-                map_page_write(page, ptr, write_d);
-            }
+            map_contiguous<true>(lo, hi, base, write_d);
         }
 
         void set_page_shadow(page_t page, write_handler_t handler) {
+            if (page >= static_cast<page_t>(num_pages)) return;
             shadow_h[page] = handler;
+            mapping_changed(page);
         }
 
         void set_page_read_h(page_t page, read_handler_t handler, const char *read_d) {
+            if (page >= static_cast<page_t>(num_pages)) return;
             read_h[page] = handler;
             this->read_d[page] = read_d;
             ++read_map_epoch;
+            mapping_changed(page);
         }
 
         void set_page_write_h(page_t page, write_handler_t handler, const char *write_d) {
+            if (page >= static_cast<page_t>(num_pages)) return;
             write_h[page] = handler;
             this->write_d[page] = write_d;
+            mapping_changed(page);
         }
 
         void dump_page_table(page_t start_page, page_t end_page) {
@@ -516,6 +564,7 @@ class MMU {
         }
 
         void set_page_table_entry(page_t page, page_table_entry_t *pte) {
+            if (page >= static_cast<page_t>(num_pages)) return;
             read_p[page] = pte->read_p;
             write_p[page] = pte->write_p;
             read_h[page] = pte->read_h;
@@ -524,6 +573,7 @@ class MMU {
             read_d[page] = pte->read_d;
             write_d[page] = pte->write_d;
             ++read_map_epoch;
+            mapping_changed(page);
         }
 
 };

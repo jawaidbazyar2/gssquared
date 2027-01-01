@@ -9,15 +9,16 @@
 
 void MMU::add_bus_observer(SlotType_t slot, bus_observer_t observer) {
     bus_observers.push_back({slot, slot_has_m2b0(slot), std::move(observer)});
-    // CPU fetches from its caches don't go through MMU::read(), but an observer
-    // must see every read.
+    // An Apple II or IIe slot observer sees every CPU cycle, including fetches.
     invalidate_fetch_cache();
+    observer_changed();
 }
 
 void MMU::remove_bus_observer(SlotType_t slot) {
     bus_observers.erase(std::remove_if(bus_observers.begin(), bus_observers.end(),
         [slot](const bus_observer_entry_t &observer) { return observer.slot == slot; }), bus_observers.end());
     invalidate_fetch_cache();
+    observer_changed();
 }
 
 // Start of the current bus cycle, in slot_bus.hpp ticks. A clock with phases
@@ -404,3 +405,63 @@ void MMU::set_page_table_entry(page_t page, page_table_entry_t *pte) {
     page_table[page] = *pte;
 }
 #endif
+
+// Combine two adjacent 256-byte pages only if one host mapping covers
+// both. Apple II and IIe slot space can select ROMs or trigger I/O even
+// when a page pointer exists. External RamWorks banks use the normal bus.
+void MMU::update_small_page(page_t page) {
+    const uint32_t lo = page & ~1u;
+    const uint32_t i = lo >> 1;
+    const bool io = num_pages == 256 && (lo & 0xf0) == 0xc0;
+    const auto delta = [&](uint8_t **pages) -> int32_t {
+        const auto a = reinterpret_cast<uintptr_t>(pages[lo]);
+        const auto b = reinterpret_cast<uintptr_t>(fast.ram);
+        if (io || a < b || a - b > small->ram_bytes - 512 ||
+            reinterpret_cast<uintptr_t>(pages[lo+1]) != a + 256)
+            return FastMemoryMap::slow;
+        return int32_t(a - b) - int32_t(lo << 8);
+    };
+    const bool system_rom = small->rom_d000 && lo >= 0xd0 && lo < 256 &&
+        read_p[lo] == small->rom_d000 + ((lo - 0xd0) << 8) &&
+        read_p[lo + 1] == read_p[lo] + 256;
+    const bool readable = system_rom || delta(read_p) != FastMemoryMap::slow;
+    small->low[i] = readable ? FastMemoryMap::bias(read_p[lo], lo << 8) : 0;
+    const bool special = write_h[lo].write || write_h[lo+1].write ||
+                         shadow_h[lo].write || shadow_h[lo+1].write;
+    small->writes[i] = special ? FastMemoryMap::slow : delta(write_p);
+}
+
+void MMU::observer_changed() {
+    if (small && num_pages == 256) {
+        fast.ram_end = bus_observers.empty() ? small->ram_bytes : 0;
+        fast.low = fast.ram_end ? small->low.data() : FastMemoryMap::disabled.data();
+    }
+}
+
+void MMU::publish_small_pages(uint8_t *base, uint32_t ram_bytes, const uint8_t *rom_d000) {
+    assert(page_size == 256 && (num_pages == 256 || num_pages == 65536));
+    assert(base && ram_bytes >= 512);
+    small = std::make_unique<SmallPages>();
+    small->ram_bytes = ram_bytes;
+    small->rom_d000 = rom_d000;
+    fast = {base, small->writes.data(), FastMemoryMap::pair_size, ram_bytes};
+    fast.low = small->low.data();
+    if (num_pages == 256) {
+        // The 16-bit bus exposes AUX through switches, never as guest bank 1.
+        small->writes.fill(FastMemoryMap::slow);
+        observer_changed();
+    }
+    const unsigned count = num_pages == 256 ? 256 : 512;
+    for (page_t p = 0; p < count; p += 2) update_small_page(p);
+}
+
+bool MMU::publish_flat_ram(uint8_t *base) {
+    if (!base || page_size != 256 || num_pages != 65536) return false;
+    for (page_t p = 0; p < 65536; ++p) {
+        if (read_p[p] != base + (p << 8) || write_p[p] != read_p[p] ||
+            write_h[p].write || shadow_h[p].write) return false;
+    }
+    publish_small_pages(base, 0x1000000u);
+    for (unsigned b = 2; b < 256; ++b) fast.high[b] = FastMemoryMap::bias(base, 0);
+    return true;
+}

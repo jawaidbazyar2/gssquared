@@ -332,6 +332,10 @@ struct Harness {
         for (page_t page = 0; page < pages; page++) {
             mmu->map_page_both(page, memory.get() + page * GS2_PAGE_SIZE, "RAM");
         }
+        if (!mmu->publish_flat_ram(memory.get())) {
+            std::fprintf(stderr, "Unable to publish the 16 MiB CPU performance map.\n");
+            std::exit(1);
+        }
         clock = std::make_unique<NClock>();
         cpu = std::make_unique<cpu_state>(PROCESSOR_65816, 1);
         select_trace_variant(true);
@@ -483,12 +487,12 @@ static bool append_log(const Options &opt, const SuiteResult &res) {
     }
 
     if (out.tellp() == std::streampos(0)) {
-        out << "# timestamp         |    MHz (mean +/- sd) | ns/cyc (mean +/- sd) |       ms (mean +/- sd)  | w/r/rep/b/tr/fc            |       cycles | description\n";
+        out << "# timestamp         |    MHz (mean +/- sd) | ns/cyc (mean +/- sd) |       ms (mean +/- sd)  | w/r/rep/b/tr/map            |       cycles | description\n";
     }
 
     char cfg[48];
-    std::snprintf(cfg, sizeof(cfg), "%d/%d/%d/b=%d/t=%d/fc=%s", opt.warmup, opt.runs, opt.repeat,
-                  opt.batch, res.trace_enabled ? 1 : 0, FetchCacheRequested::mode_name);
+    std::snprintf(cfg, sizeof(cfg), "%d/%d/%d/b=%d/t=%d/map=fast", opt.warmup, opt.runs, opt.repeat,
+                  opt.batch, res.trace_enabled ? 1 : 0);
 
     char line[512];
     std::snprintf(line, sizeof(line),
@@ -612,8 +616,7 @@ int main(int argc, char **argv) {
     std::printf("description: %s\n", opt.description.c_str());
     std::printf("warmup %d, timed runs %d, repeat %d, batch %d  (cpu->trace off, no SNES display)\n",
                 opt.warmup, opt.runs, opt.repeat, opt.batch);
-    std::printf("variants: TraceEnabled (t=1) & TraceDisabled (t=0), FetchCacheRequested::mode = %s\n",
-                FetchCacheRequested::mode_name);
+    std::printf("variants: TraceEnabled (t=1) & TraceDisabled (t=0), FastMemoryMap\n");
 
     const SuiteResult traced = run_suite(h, opt, true);
     if (!traced.ok) {

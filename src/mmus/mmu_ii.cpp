@@ -52,6 +52,10 @@ MMU_II::MMU_II(int page_table_size, int ram_amount, uint8_t *rom_pointer) : MMU(
         slot_rom_ptable[i].write_h = {nullptr, nullptr};
         slot_rom_ptable[i].shadow_h = {nullptr, nullptr};
     }
+    // Standard 48 KiB Apple II and II Plus. The IIe installs its map
+    // after it has composed its own auxiliary and language-card pages.
+    if (ram_size_ == 48 * 1024)
+        publish_small_pages(main_ram, ram_size_, main_rom_D0);
 }
 
 MMU_II::~MMU_II() {

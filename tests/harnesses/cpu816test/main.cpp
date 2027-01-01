@@ -118,7 +118,10 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 16384*1024/256; i++) {
         mmu->map_page_both(i, &memory[i*256], "TEST RAM");
     }
-    //mmu->dump_page_table();
+    if (!mmu->publish_flat_ram(memory)) {
+        fprintf(stderr, "Unable to publish the 16 MiB CPU test map.\n");
+        return 1;
+    }
 
     // The external LoROM image supplies eight 32 KiB banks.
     const char *file = rom_override ? rom_override : CPU_TEST_DIR "/cputest-full.sfc";
