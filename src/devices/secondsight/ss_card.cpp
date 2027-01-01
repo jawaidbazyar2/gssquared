@@ -89,6 +89,7 @@ SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattic
         advance_copy(copy_cpu_edge);
         copy_in_cpu_edge = false;
     });
+    vga.bus_time = [this] { return cpu_time(); };
     vga.cint_callback = [this](bool asserted) { cpu->set_input(Z180::Input::INT0, this->int0_pullup && asserted); };
     cpu->set_scheduler([this] { return schedule(); });
     reset(0, true);
@@ -99,19 +100,25 @@ SSCard::SSCard(const uint8_t *image, uint64_t rate, SSCapture::LatticeMap lattic
 // run next.
 uint64_t SSCard::schedule() {
     const Z180Time now = card_time();
-    service_card_deadlines(now);
+    Z180Time const event = service_card_deadlines(now);
     if (next_step != Step::none && now >= next_time) {
         if (next_step == Step::fall)
             transfer_fall();
         // Now the Apple can continue. At the end of its machine cycle the Z180
-        // stops, always before the Apple's next access, which is 7 ticks away
-        // or more.
+        // stops. That is before the Apple's next access, which is 7 ticks away
+        // or more, except in a cycle with a long wait for the VRAM. Then the
+        // card gets that access at the end of the cycle.
         next_step = Step::none;
         next_time = Z180Time::never;
         cpu->stop_after_cycle();
     }
-    // With no step left, 16 PHI are enough for the end of the machine cycle.
-    Z180Time end = limit_card_deadline(next_step == Step::none ? now + cpu->phi_time(16) : next_time);
+    // With no step left, REST_PHI are enough for the end of the machine cycle.
+    bool const rest = next_step == Step::none;
+    Z180Time const end = rest ? now + rest_period : next_time, first = std::min(event, copy_wake());
+    if (first < end)
+        return cpu->half_cycles() + std::max<uint64_t>(1, (first - now).ceil_ticks(edge_rate));
+    if (rest)
+        return cpu->half_cycles() + 2 * REST_PHI;
     return cpu->half_cycles() + std::max<uint64_t>(1, (end - now).ceil_ticks(edge_rate));
 }
 
@@ -181,6 +188,7 @@ void SSCard::reset(uint64_t ticks, bool power_on) {
     host_epoch = Z180Time::from_ticks(ticks, ticks_per_second) - cpu->time();
     edge_rate = cpu->clock_hz() * 2;
     update_periods();
+    beam_check = 0;
     vga.reset();
     vga.output_divider_w(rgb);
     vga.advance(cpu_time());
@@ -191,6 +199,7 @@ void SSCard::reset(uint64_t ticks, bool power_on) {
 
 void SSCard::clock_changed(uint32_t hz) {
     edge_rate = hz * 2;
+    beam_check = 0;
     if (cpu) {
         update_periods();
         // Until now, the time that the Z180 can run was calculated with the old
@@ -203,19 +212,8 @@ void SSCard::update_periods() {
     tick_period = cpu->cycles_to_time(1);
     phi_period = cpu->phi_time(1);
     copy_write_period = cpu->phi_time(COPY_WRITE_PHI);
-    // Wait states for an access to the Oak's memory. This model has no timing
-    // of the Oak's DRAM. It uses the reference's counts for 18 MHz without
-    // contention: 5 for a read, 5 for a write, 3 for a write with the write
-    // cache on (second-sight-reference docs/05-z180.md, "A functional timing
-    // estimate"). At other rates the time stays the same, rounded up to a whole
-    // PHI. In all cases the U15 Z180 memory decoder forces FORCED_MEMORY_WAITS
-    // or more.
-    const auto waits = [this](unsigned clocks) {
-        const auto ticks = cpu->time_to_cycles(Z180Time::from_seconds(double(clocks) / 18'000'000));
-        return std::max(FORCED_MEMORY_WAITS, unsigned((ticks + 1) / 2));
-    };
-    oak_wait = waits(5);
-    oak_cached_write_wait = waits(3);
+    rest_period = cpu->phi_time(REST_PHI);
+    vga.set_cpu_clock(cpu->clock_hz(), FORCED_MEMORY_WAITS);
 }
 
 // Pages of 64 KiB. Like memory_read(), a direct read also stores its byte in
@@ -314,8 +312,11 @@ void SSCard::run_copy_edges(Z180Time now) {
     }
 }
 
-// While the U17 copy controller is busy, it remembers one CATCH; more than one
-// gives one copy. This is an assumption, because its logic is not dumped.
+// Guess: while the U17 copy controller is busy, it remembers one CATCH, and
+// more than one gives one copy. This matters only if an access of the Z180
+// waits so long that the next byte comes before the copy of the last one. A
+// chip that forgets the CATCH would then leave an old byte on the card's
+// screen.
 void SSCard::copy_capture(Z180Time when, Z180Time now) {
     copy_pending = true;
     if (copy_phase == CopyPhase::idle) {
@@ -362,7 +363,7 @@ unsigned SSCard::memory_wait(uint32_t address, bool write) {
     address = cpu->a18_tout_address(address);
     if (address < 0x80000)
         return 0;
-    return write && vga.write_cache_enabled() ? oak_cached_write_wait : oak_wait;
+    return std::max(FORCED_MEMORY_WAITS, vga.memory_wait(oak_address(address), write, cpu->half_cycles()));
 }
 
 // Z180 memory map:
@@ -418,8 +419,13 @@ void SSCard::memory_write(uint32_t address, uint8_t data) {
     }
     else if (address < 0x60000)
         vga_half = address & 0x10000;
-    else
+    else {
+        if (cpu->half_cycles() >= beam_check) {
+            vga.advance(cpu_time());
+            beam_check = cpu->half_cycles() + uint64_t(vga.follow_beam() * edge_rate.hz);
+        }
         vga.memory_w(oak_address(address), data);
+    }
 }
 
 // Board ports. Any access does the action, even a read:
@@ -489,6 +495,9 @@ uint8_t SSCard::io_read(uint16_t port) {
         bus_data = data;
         if (reg == 0 || (reg >= 4 && reg <= 7))
             bus_valid = true;
+    } else if (vga.is_input_status(port)) {
+        bus_data = vga.input_status(cpu->half_cycles());
+        bus_valid = true;
     } else if (vga.io_read_selected(port)) {
         vga.advance(cpu_time());
         bus_data = vga.io_r(port);
@@ -523,7 +532,7 @@ void SSCard::io_write(uint16_t port, uint8_t data) {
     }
 }
 
-inline void SSCard::service_card_deadlines(Z180Time now) {
+inline Z180Time SSCard::service_card_deadlines(Z180Time now) {
     advance_copy(now);
     if (cpu->bus_acknowledged())
         schedule_copy_release(now);
@@ -531,12 +540,13 @@ inline void SSCard::service_card_deadlines(Z180Time now) {
         schedule_copy_edge(copy_deadline, now);
     // cpu_time() can round to a time before now. One pass could then leave an
     // Oak event that is already due, and the Z180 would get no time to run.
-    for (double event = vga.next_event(); now >= vga_deadline(event); event = vga.next_event())
+    for (;;) {
+        double const event = vga.next_event();
+        Z180Time const time = vga_deadline(event);
+        if (now < time)
+            return time;
         vga.advance(std::max(cpu_time(), event));
-}
-
-inline Z180Time SSCard::limit_card_deadline(Z180Time end) {
-    return std::min({end, vga_deadline(vga.next_event()), copy_wake()});
+    }
 }
 
 // CATCH also comes while RUN is low, but the U2 Apple data-in latch doesn't
@@ -619,7 +629,6 @@ bool SSCard::observe(slot_bus_transfer_t &transfer) {
     const uint64_t fall = slot_bus_fall_at_or_after(std::max(transfer.ticks, next_transfer_tick));
     access = &transfer;
     expect_fall(fall);
-    assert(card_time() < rise_time + tick_period);
     run();
     next_transfer_tick = slot_bus_next_fall(fall);
     step_ticks = std::max(step_ticks, fall + TIME_STEP);

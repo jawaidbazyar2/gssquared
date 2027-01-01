@@ -7,9 +7,6 @@
  *   256-color, CGA and Oak packed modes, and the hardware cursor. Output is
  *   opaque ARGB8888.
  *
- *   If a program changes registers during the frame, the renderer draws each
- *   part of the picture with the registers that it had.
- *
  *   Sources: Oak OTI-087 February 1993 databook pp. 21, 39-46 and OTI-087X
  *   addendum; IBM VGA/XGA Technical Reference May 1992 pp. 2-72 to 2-95
  *   (address generation and palettes); Brooktree Bt481A L481A_C pp. 7-8
@@ -217,43 +214,6 @@ void packed_colors(uint32_t *dest, uint8_t const *source, unsigned count, Bt481 
 }
 } // namespace
 
-OTI087::display_registers_t OTI087::display_registers() const {
-    display_registers_t state{sequencer, crtc, gc, attribute, {}, ramdac, setup, enable,
-                              uint8_t(scan_test() && system_data ? *system_data : 0xff)};
-    std::copy(std::begin(ext), std::end(ext), state.ext.begin());
-    return state;
-}
-
-// Use saved registers to draw a part of the picture. Callers must put the
-// chip's own registers back.
-void OTI087::display_registers(const display_registers_t &state) {
-    sequencer = state.sequencer;
-    crtc = state.crtc;
-    gc = state.gc;
-    attribute = state.attribute;
-    std::copy(state.ext.begin(), state.ext.end(), std::begin(ext));
-    ramdac = state.dac;
-    setup = state.setup;
-    enable = state.enable;
-    test_data = state.test_data;
-    rendering_snapshot = true;
-    packed_scanout = packed() && !scan_test();
-    // A saved palette can be a different one.
-    render_colors_valid = false;
-}
-
-// A palette write comes here only with its last component, which changes the
-// color (Bt481::display_write()).
-void OTI087::record_display_change() {
-    int const position = vpos() * timing.total_width + hpos();
-    // At the start of the frame there is no picture before the beam. Of more
-    // than one write at the same position, only the registers before the first
-    // one drew anything.
-    if (position <= 0 || (!display_changes.empty() && position <= display_changes.back().position))
-        return;
-    display_changes.push_back({position, display_registers()});
-}
-
 // CRTC address bits (IBM p. 2-75, Figure 2-65), for text and all VGA graphics
 // modes. Oak packed modes don't use them: draw_packed() has its own address.
 uint32_t OTI087::display_address(uint32_t counter, unsigned row_scan) const {
@@ -269,34 +229,40 @@ uint32_t OTI087::display_address(uint32_t counter, unsigned row_scan) const {
     return address & sequencer.address_mask;
 }
 
-unsigned OTI087::serializer_load_shift() const {
-    // How many characters the serializer shows from one load: 1, 2 or 4. SH4
-    // has priority (IBM Type 1, pp. 2-11, 2-49, 2-50). No Oak source says which
-    // IBM type the chip follows, or what it shows for the characters without a
-    // load. Its planar and word modes agree better with Type 1 than with the
-    // XGA's exception (Type 2, Extended Graphics). This model loads 1, 2 or 4
-    // bytes that follow each other in each plane and shows them one after the
-    // other. Packed modes don't use this.
-    return bit(sequencer.data[1], 4) ? 2 : bit(sequencer.data[1], 2) ? 1 : 0;
+// Address in a plane for a character of the row. The address counter can go on
+// only every 1, 2 or 4 characters.
+uint32_t OTI087::character_address(const scan_row_t &row, unsigned character) const {
+    return display_address(row.address + crtc.byte_panning + (character >> count_shift()), row.scan);
 }
 
-// Address of the byte for a character: the address of its load, and the place
-// of the character in that load. count_shift: the address counter goes on only
-// every 1, 2 or 4 characters.
-uint32_t OTI087::serializer_address(const scan_row_t &row, unsigned character,
-                                  unsigned count_shift, unsigned load_shift) const {
-    unsigned const lane_mask = (1U << load_shift) - 1;
-    uint32_t const counter = row.address + crtc.byte_panning + ((character & ~lane_mask) >> count_shift);
-    // Apply the mask two times: the place in the load can carry into the bits
-    // that sequencer_write() switches off.
-    return (display_address(counter, row.scan) + (character & lane_mask)) & sequencer.address_mask;
+// Four shift registers, one for each bit of a color index, get new bytes only
+// every 1, 2 or 4 characters (IBM pp. 2-49, 2-50).
+unsigned OTI087::characters_since_load(unsigned character) const {
+    return character & (bit(sequencer.data[1], 4) ? 3 : bit(sequencer.data[1], 2) ? 1 : 0);
+}
+
+OTI087::load_t OTI087::load(const scan_row_t &row, unsigned character) const {
+    unsigned const later = characters_since_load(character);
+    uint32_t const address = character_address(row, character - later) * 4;
+    return {{linear_byte(address), linear_byte(address + 1), linear_byte(address + 2), linear_byte(address + 3)}, later};
 }
 
 void OTI087::prepare_render_colors() {
-    if (render_colors_valid)
+    static auto const indexes = [] {
+        std::array<uint32_t, ATTRIBUTE_INDEX + 16> table{};
+        for (unsigned i = 0; i < table.size(); ++i)
+            table[i] = i;
+        return table;
+    }();
+    dac_colors = draw_indexes ? indexes.data() : render_dac_colors.data();
+    attribute_colors = draw_indexes ? &indexes[ATTRIBUTE_INDEX] : render_attribute_colors.data();
+    if (draw_indexes || render_colors_valid)
         return;
+    // VGA modes have a register that switches off planes, which are the bits 0
+    // and 4, 1 and 5, 2 and 6, and 3 and 7 of a pixel of eight bits.
+    unsigned const plane_mask = packed() ? 255 : (attribute.data[0x12] & 15) * 17;
     for (unsigned i = 0; i < render_dac_colors.size(); ++i)
-        render_dac_colors[i] = ramdac.pixel_select(i);
+        render_dac_colors[i] = ramdac.pixel_select(i & plane_mask);
     for (unsigned i = 0; i < render_attribute_colors.size(); ++i)
         render_attribute_colors[i] = attribute_color(i);
     render_colors_valid = true;
@@ -305,12 +271,13 @@ void OTI087::prepare_render_colors() {
 // One panning step is a different distance in nine-dot text and in 256-color
 // modes (IBM p. 2-95).
 unsigned OTI087::horizontal_pan(const scan_row_t &row) const {
-    if (row.split && bit(attribute.data[0x10], 5))
+    if (row.splits && bit(attribute.data[0x10], 5))
         return 0;
-    // Packed modes use IBM's rule for eight dots: one pixel for each step. No
-    // Oak document states it, and the Oak's BIOS programs zero there
-    // (second-sight-reference docs/15-oak-drawing.md, "Horizontal pixel
-    // panning").
+    // Guess: packed modes use IBM's rule for eight dots, one pixel for each
+    // step. Oak's BIOS writes zero in these modes, so zero moves nothing. But
+    // Oak's VESA program writes the values of the nine-dot modes, so 1 to 7
+    // could also be different (second-sight-reference docs/15-oak-drawing.md,
+    // "Horizontal pixel panning").
     if (packed())
         return row.pan & 7;
     if (!gc.alpha_dis && !bit(sequencer.data[1], 0))
@@ -320,32 +287,12 @@ unsigned OTI087::horizontal_pan(const scan_row_t &row) const {
     return row.pan & 7;
 }
 
-// If the registers stay the same in the whole frame, the row follows from y. If
-// they change, render_changes() counts the rows and supplies the current one.
-OTI087::scan_row_t OTI087::scan_row(unsigned y) const {
-    if (render_row)
-        return *render_row;
-    unsigned const fields = get_interlace_mode() ? 2 : 1;
-    unsigned const line = y / fields;
-    unsigned const split_line = (crtc.line_compare + 1) * vertical_divisor();
-    bool const split = line >= split_line;
-    unsigned const scan_repeat = crtc.scan_doubling + 1;
-    unsigned const scan = (split ? line - split_line : line) / scan_repeat +
-                          (split ? 0 : crtc.preset_row_scan);
-    unsigned const rows = scan / crtc.maximum_scan_line;
-    // In both fields the address starts at zero at the split. Only above it
-    // does the odd field start one row later.
-    return {(split ? 0 : crtc.start_addr) + (rows * fields + (split ? 0 : y % fields)) * crtc.offset * 2,
-            scan % crtc.maximum_scan_line, (split ? line - split_line : line) % scan_repeat, split,
-            attribute.pel_shift};
-}
-
 // At the end of a character row the CRTC adds the pitch, with the value that
 // the pitch register has then (IBM pp. 2-71, 2-103). A change during the frame
 // thus moves only the rows below it.
 void OTI087::next_scan_row(scan_row_t &row, unsigned field_line) const {
     if ((field_line + 1) % vertical_divisor() == 0 && field_line / vertical_divisor() == crtc.line_compare) {
-        row = {0, 0, 0, true, row.pan};
+        row = {0, 0, 0, row.splits + 1, row.pan};
         return;
     }
     if (++row.repeat <= crtc.scan_doubling)
@@ -354,102 +301,53 @@ void OTI087::next_scan_row(scan_row_t &row, unsigned field_line) const {
     if (++row.scan < crtc.maximum_scan_line)
         return;
     row.scan = 0;
-    row.address += crtc.offset * (get_interlace_mode() ? 4 : 2);
-}
-
-// Row state goes on from one part to the next, so a new pitch and a new palette
-// in the same row both show at the right place.
-void OTI087::render_changes(ss_video_buffer_t surface) {
-    auto live = display_registers();
-    unsigned change = 0;
-    display_registers(display_changes.front().registers);
-    unsigned const fields = get_interlace_mode() ? 2 : 1;
-    unsigned const total = timing.total_height / fields;
-    scan_row_t row = scan_row(0);
-    for (unsigned beam_y = 0; beam_y < unsigned(timing.total_height); ++beam_y) {
-        unsigned const field_line = beam_y % total;
-        unsigned const y = field_line * fields + beam_y / total;
-        int x = 0;
-        // Apply the changes up to the first pixel of this row. Its address was
-        // calculated when the row above it ended, so a new pitch doesn't move
-        // this row.
-        while (change < display_changes.size() &&
-               display_changes[change].position <= int(beam_y) * timing.total_width) {
-            ++change;
-            display_registers(change < display_changes.size() ? display_changes[change].registers : live);
-        }
-        if (!field_line)
-            row = {crtc.start_addr + (beam_y / total) * crtc.offset * 2, crtc.preset_row_scan, 0, false, 0};
-        row.pan = attribute.pel_shift;
-        render_row = &row;
-        while (x < timing.total_width) {
-            int end = timing.total_width;
-            if (change < display_changes.size())
-                end = std::min(end, display_changes[change].position - int(beam_y) * timing.total_width);
-            if (end > x && y < unsigned(surface.height) && x < surface.width)
-                render(surface, {x, std::min(end, surface.width) - 1, int(y), int(y)});
-            x = std::max(x, end);
-            if (x == timing.total_width)
-                break;
-            if (change < display_changes.size() &&
-                display_changes[change].position <= int(beam_y) * timing.total_width + x) {
-                ++change;
-                display_registers(change < display_changes.size() ? display_changes[change].registers : live);
-            }
-        }
-        next_scan_row(row, field_line);
-    }
-    render_row = nullptr;
-    display_registers(live);
-    rendering_snapshot = false;
+    row.address += crtc.offset * (timing.interlaced ? 4 : 2);
 }
 
 void OTI087::draw_packed(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
     unsigned const bytes = ramdac.bytes_per_pixel();
     // A packed mode counts the start address in units of 8 bytes and the pitch
-    // in units of 16 bytes, without the VGA's word and doubleword modes. These
-    // units are inferred from the settings of the Oak's BIOS and from XFree86
-    // OAKAdjust (second-sight-reference docs/06-video.md, "Packed-pixel mode
-    // and the CRTC", and docs/15-oak-drawing.md, "Display features that cost no
+    // in units of 16 bytes, without the VGA's word and doubleword modes. The
+    // settings of the Oak's BIOS and XFree86's OAKAdjust show this
+    // (second-sight-reference docs/06-video.md, "Packed-pixel mode and the
+    // CRTC", and docs/15-oak-drawing.md, "Display features that cost no
     // drawing").
     packed_row.resize(clip.width() * bytes);
     for (int y = clip.top; y <= clip.bottom; ++y) {
-        auto const row = scan_row(y);
+        auto const &row = rows[y];
         uint32_t const address = row.address * 8 + horizontal_pan(row) * bytes;
         packed_bytes_bounded(packed_row.data(), memory.data(), address + clip.left * bytes, packed_row.size());
-        packed_colors(&surface.pixel(y, clip.left), packed_row.data(), clip.width(), ramdac, render_dac_colors.data());
+        packed_colors(&surface.pixel(y, clip.left), packed_row.data(), clip.width(), ramdac, dac_colors);
     }
 }
 
-VideoColor OTI087::attribute_color(uint8_t index) const {
+uint8_t OTI087::attribute_index(uint8_t index) const {
     index &= attribute.data[0x12] & 15;
     uint8_t palette = attribute.data[index];
     if (bit(attribute.data[0x10], 7))
         palette = (palette & 15) | ((attribute.data[0x14] & 3) << 4);
-    palette |= (attribute.data[0x14] & 12) << 4;
-    return ramdac.pixel_select(palette);
+    return palette | (attribute.data[0x14] & 12) << 4;
 }
 
 template<bool Test>
 void OTI087::draw_text(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
     // Characters are in plane 0, attributes in plane 1 and the font in plane 2.
     unsigned const dots = char_dots();
-    unsigned const count_shift = serializer_count_shift();
-    unsigned const load_shift = serializer_load_shift();
     bool const fonts = bit(sequencer.data[4], 1);
     bool const font_select = fonts && sequencer.char_sel.A != sequencer.char_sel.B;
     bool const blink = bit(attribute.data[0x10], 3);
     bool const blink_off = bit(frames, 5);
     for (int y = clip.top; y <= clip.bottom; ++y) {
-        auto const row = scan_row(y);
+        auto const &row = rows[y];
         unsigned const glyph_row = row.scan;
         unsigned const pan = horizontal_pan(row);
         for (int x = clip.left; x <= clip.right;) {
             unsigned dx = x + pan;
             unsigned const character = dx / dots;
-            uint32_t counter = row.address + crtc.byte_panning + (character >> count_shift);
-            uint32_t cell = serializer_address(row, character, count_shift, load_shift);
-            uint8_t ch = linear_byte(cell * 4), attr = Test ? test_data : linear_byte(cell * 4 + 1);
+            uint32_t counter = row.address + crtc.byte_panning + (character >> count_shift());
+            uint32_t cell = character_address(row, character);
+            uint8_t ch = linear_byte(cell * 4);
+            uint8_t attr = !Test ? linear_byte(cell * 4 + 1) : system_data ? *system_data : 0xff;
             unsigned bank = fonts ? (bit(attr, 3) ? sequencer.char_sel.A : sequencer.char_sel.B) : 0;
             uint32_t font = bank * 0x2000 + ch * 32 + (glyph_row & 31);
             uint8_t glyph = Test ? 0xff : linear_byte(font * 4 + 2);
@@ -459,12 +357,17 @@ void OTI087::draw_text(ss_video_buffer_t &surface, ss_video_rect_t const &clip) 
             // one, as is the value in the Underline Location register.
             if ((attr & 0x77) == 1 && glyph_row == crtc.underline_loc)
                 glyph = 0xff;
+            // Guess: without a new load, the font's shift register is empty. No
+            // text mode of the firmware does this.
+            if (characters_since_load(character))
+                glyph = 0;
             bool cursor = crtc.cursor_enable && bit(frames, 4) && counter == crtc.cursor_addr + crtc.cursor_skew &&
                           glyph_row >= crtc.cursor_scan_start && glyph_row <= crtc.cursor_scan_end;
             uint32_t row_pixels[9];
             vga_raster_text_glyph_row(row_pixels, dots, glyph, ch, bit(attribute.data[0x10], 2),
-                                      blink && blink_off && bit(attr, 7), cursor, render_attribute_colors[attr & (font_select ? 7 : 15)],
-                                      render_attribute_colors[(attr >> 4) & (blink ? 7 : 15)]);
+                                      blink && blink_off && bit(attr, 7), cursor,
+                                      attribute_colors[attr & (font_select ? 7 : 15)],
+                                      attribute_colors[(attr >> 4) & (blink ? 7 : 15)]);
             for (unsigned column = dx % dots; column < dots && x <= clip.right; column++, x++)
                 surface.pixel(y, x) = row_pixels[column];
         }
@@ -473,14 +376,12 @@ void OTI087::draw_text(ss_video_buffer_t &surface, ss_video_rect_t const &clip) 
 
 // In a scan test, the Oak shows its data pins in place of the VRAM (OTI-087
 // databook p. 33). SD15:8 supply the font or the pixels. They are open on this
-// card, and this model reads them as $FF. SD7:0 supply the text attributes: the
-// last byte on the Z180's data bus (second-sight-reference
-// docs/reference/oti087-registers.md, extended register $03).
+// card. SD7:0 supply the text attributes: the last byte on the Z180's data bus
+// (second-sight-reference docs/reference/oti087-registers.md, extended register
+// $03).
+//
+// Guess: the open pins read as $FF. Only a test of the chip shows them.
 void OTI087::draw_scan_test(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
-    // For a part of the picture with saved registers, test_data already has the
-    // byte that was saved with them.
-    if (!rendering_snapshot)
-        test_data = system_data ? *system_data : 0xff;
     if (!packed() && !gc.alpha_dis) {
         draw_text<true>(surface, clip);
         return;
@@ -488,23 +389,24 @@ void OTI087::draw_scan_test(ss_video_buffer_t &surface, ss_video_rect_t const &c
     uint32_t color;
     if (packed()) {
         const uint8_t pixels[4] = {0xff, 0xff, 0xff, 0xff};
-        packed_colors(&color, pixels, 1, ramdac, render_dac_colors.data());
+        packed_colors(&color, pixels, 1, ramdac, dac_colors);
     } else if (gc.shift256 && bit(attribute.data[0x10], 6))
-        color = render_dac_colors[(attribute.data[0x12] & 15) * 17];
+        color = dac_colors[255];
     else
-        color = render_attribute_colors[15];
+        color = attribute_colors[15];
     surface.fill(color, clip);
 }
 
-// A character of nine dots still has only eight bits in each plane. IBM defines
-// the ninth dot only for text (p. 2-93); here it gets color index zero, which
-// is this model's choice.
+// A character of nine dots still has only eight bits in each plane, and IBM
+// defines the ninth dot only for text (p. 2-93).
+//
+// Guess: in graphics it has color index zero, because a shift register without
+// more bits gives zeros. No mode of the firmware has nine dots in graphics.
 template<bool Nine>
 void OTI087::draw_planar(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
     constexpr unsigned dots = Nine ? 9 : 8;
-    unsigned const count_shift = serializer_count_shift();
-    unsigned const load_shift = serializer_load_shift();
-    auto colors = render_attribute_colors;
+    std::array<uint32_t, 16> colors;
+    std::copy_n(attribute_colors, colors.size(), colors.begin());
     // With monochrome attributes, other rules select the color. Apply them to
     // the 16 colors here, so that the loop below needs no test for each pixel.
     if (bit(attribute.data[0x10], 1))
@@ -512,23 +414,20 @@ void OTI087::draw_planar(ss_video_buffer_t &surface, ss_video_rect_t const &clip
             unsigned color = i & attribute.data[0x12] & 5;
             if (color == 4 && bit(attribute.data[0x10], 3) && bit(frames, 5))
                 color = 0;
-            colors[i] = render_attribute_colors[color];
+            colors[i] = attribute_colors[color];
         }
     for (int y = clip.top; y <= clip.bottom; ++y) {
-        auto const row = scan_row(y);
+        auto const &row = rows[y];
         unsigned const pan = horizontal_pan(row);
         for (int x = clip.left; x <= clip.right;) {
             unsigned const dx = x + pan;
-            uint32_t const address = serializer_address(row, dx / dots, count_shift, load_shift) * 4;
-            uint8_t planes[4];
-            for (unsigned p = 0; p != 4; ++p)
-                planes[p] = linear_byte(address + p);
+            auto const [planes, later] = load(row, dx / dots);
             unsigned column = dx % dots;
             for (; column < 8 && x <= clip.right; ++column, ++x) {
                 unsigned const shift = 7 - column;
                 unsigned const color = bit(planes[0], shift) | (bit(planes[1], shift) << 1) |
                                        (bit(planes[2], shift) << 2) | (bit(planes[3], shift) << 3);
-                surface.pixel(y, x) = colors[color];
+                surface.pixel(y, x) = colors[color >> later];
             }
             if (Nine && column == 8 && x <= clip.right)
                 surface.pixel(y, x++) = colors[0];
@@ -544,13 +443,10 @@ void OTI087::draw_vga256(ss_video_buffer_t &surface, ss_video_rect_t const &clip
     // With attribute mode bit 6 set, each byte is one pixel of two dots, and
     // timing.width already counts these pixels.
     bool const eight_bit = bit(attribute.data[0x10], 6);
-    unsigned const count_shift = serializer_count_shift();
-    unsigned const load_shift = serializer_load_shift();
     unsigned const pixel_shift = eight_bit ? 0 : 1;
     unsigned const group_width = eight_bit ? 4 : 8;
-    unsigned const plane_mask = (attribute.data[0x12] & 15) * 17;
     for (int y = clip.top; y <= clip.bottom; ++y) {
-        auto const row = scan_row(y);
+        auto const &row = rows[y];
         unsigned const pan = horizontal_pan(row);
         if (Nine && eight_bit) {
             // A pixel is two dots that follow each other, so some pixels
@@ -558,12 +454,11 @@ void OTI087::draw_vga256(ss_video_buffer_t &surface, ss_video_rect_t const &clip
             unsigned const dot = (clip.left + pan) * 2;
             unsigned character = dot / 9, column = dot % 9;
             uint8_t samples[9] = {};
-            auto load = [&] {
-                uint32_t const address = serializer_address(row, character, count_shift, load_shift) * 4;
+            auto load_samples = [&] {
+                auto const [pixels, later] = load(row, character);
                 for (unsigned p = 0; p < 4; ++p) {
-                    uint8_t const pixel = linear_byte(address + p);
-                    samples[p * 2] = pixel >> 4;
-                    samples[p * 2 + 1] = pixel & 15;
+                    samples[p * 2] = pixels[p] >> 4 >> later;
+                    samples[p * 2 + 1] = (pixels[p] & 15) >> later;
                 }
             };
             auto next = [&] {
@@ -571,40 +466,75 @@ void OTI087::draw_vga256(ss_video_buffer_t &surface, ss_video_rect_t const &clip
                 if (++column == 9) {
                     column = 0;
                     ++character;
-                    load();
+                    load_samples();
                 }
                 return sample;
             };
-            load();
+            load_samples();
             for (int x = clip.left; x <= clip.right; ++x) {
                 unsigned const high = next();
-                surface.pixel(y, x) = render_dac_colors[((high << 4) | next()) & plane_mask];
+                surface.pixel(y, x) = dac_colors[(high << 4) | next()];
             }
             continue;
         }
         for (int x = clip.left; x <= clip.right;) {
             unsigned const dot = x + pan;
             unsigned const character = Nine ? dot / 9 : dot >> (2 + pixel_shift);
-            uint32_t const address = serializer_address(row, character, count_shift, load_shift) * 4;
-            uint8_t pixels[4];
-            for (unsigned p = 0; p < 4; ++p)
-                pixels[p] = linear_byte(address + p) & plane_mask;
+            auto [pixels, later] = load(row, character);
+            // A byte has two color indexes, so the shift applies to each half.
+            for (uint8_t &pixel : pixels)
+                pixel = (pixel >> later) & (15 >> later) * 17;
             // With attribute mode bit 6 clear, each dot shows four bits of a
-            // byte (IBM p. 2-22). Low four bits first is this model's choice:
-            // IBM's own 256-color mode always sets attribute mode bit 6 (p.
-            // 2-92).
+            // byte (IBM p. 2-22), the high four bits first (82C450 p. 55).
             unsigned column = Nine ? dot % 9 : dot & (group_width - 1);
             if (eight_bit)
                 for (; column < 4 && x <= clip.right; ++column, ++x)
-                    surface.pixel(y, x) = render_dac_colors[pixels[column]];
+                    surface.pixel(y, x) = dac_colors[pixels[column]];
             else {
                 for (; column < 8 && x <= clip.right; ++column, ++x)
-                    surface.pixel(y, x) = render_attribute_colors[(pixels[column >> 1] >> ((column & 1) * 4)) & 15];
+                    surface.pixel(y, x) = attribute_colors[(pixels[column >> 1] >> (column & 1 ? 0 : 4)) & 15];
                 if (Nine && column == 8 && x <= clip.right)
-                    surface.pixel(y, x++) = render_attribute_colors[0];
+                    surface.pixel(y, x++) = attribute_colors[0];
             }
         }
     }
+}
+
+uint8_t OTI087::pixel_index(int y, int x) const {
+    int const skew = display_skew();
+    if (x < skew || x >= skew + timing.width || y >= timing.height)
+        return attribute.data[0x11];
+    scan_row_t const &row = rows[y];
+    unsigned const dot = x - skew + horizontal_pan(row);
+    if (packed() || scan_test() || char_dots() == 8)
+        return pixel_index(row, dot);
+    // A 256-color mode with nine dots for a character, as in draw_vga256(): a
+    // pixel is two dots, and the ninth dot is zero.
+    auto const sample = [&](unsigned n) -> uint8_t {
+        unsigned const column = n % 9;
+        if (column == 8)
+            return 0;
+        auto const [pixels, later] = load(row, n / 9);
+        uint8_t const pixel = pixels[column / 2];
+        return (column & 1 ? pixel & 15 : pixel >> 4) >> later;
+    };
+    return (sample(dot * 2) << 4 | sample(dot * 2 + 1)) & (attribute.data[0x12] & 15) * 17;
+}
+
+// dot counts from the address of the row, so it includes the panning.
+uint8_t OTI087::pixel_index(scan_row_t const &row, unsigned dot) const {
+    unsigned const planes = attribute.data[0x12] & 15;
+    if (scan_test())
+        return packed() ? 255 : planes * 17;
+    if (packed())
+        return linear_byte(row.address * 8 + dot * ramdac.bytes_per_pixel());
+    auto const [bytes, later] = load(row, dot / (gc.shift256 ? 4 : 8));
+    if (gc.shift256)
+        return (bytes[dot % 4] >> later) & (15 >> later & planes) * 17;
+    unsigned color = 0;
+    for (unsigned p = 0; p != 4; ++p)
+        color |= bit(bytes[p], 7 - dot % 8) << p;
+    return attribute_index(color >> later);
 }
 
 void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip) {
@@ -623,21 +553,23 @@ void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip
     unsigned const px = ext[0x44], py = ext[0x45];
     if (px > 63 || py > 63)
         return; // p45: presets end at 63, never wrap
-    unsigned const skew = crtc.disp_enable_skew * char_dots() * horizontal_multiplier() / pixel_divisor();
+    int const skew = display_skew();
     // Cursor positions count from the start of the display area (Oak p. 44).
     // Oak's Windows driver uses signed positions, and its Y is the row above
     // the cursor (STD8_HC.DRV file offsets $56AD-$56C6 and $5537-$557A), so
-    // this model adds one to each Y. WHATVGA rounds X to a multiple of four and
-    // reports wrong positions, and the driver avoids X = -14, but no document
-    // lists the wrong positions. This model draws the cursor at each X as it is
-    // programmed (second-sight-reference docs/06-video.md, "How Oak's driver
-    // positions it").
-    int const x0 = int(int16_t((ext[0x40] << 8) | ext[0x41])) + int(skew);
+    // each Y gets one more here.
+    //
+    // Guess: each X is correct. Oak's driver never uses X = -14, and WHATVGA
+    // uses only multiples of four, so the real chip probably draws the cursor
+    // wrong at some X, but nobody tells where (second-sight-reference
+    // docs/06-video.md, "Probably: some X positions draw wrongly").
+    int const x0 = int(int16_t((ext[0x40] << 8) | ext[0x41])) + skew;
     int const yreg = int16_t((ext[0x42] << 8) | ext[0x43]);
-    // In an interlaced mode the chip probably counts the lines of a field, so
-    // each row of the cursor shows in both fields (second-sight-reference
-    // docs/06-video.md, "Probably: twice as tall in interlace"). Position and
-    // height are then two times as large.
+    // Guess: in an interlaced mode, each row of the cursor shows in both
+    // fields, so position and height are two times as large. Another chip of
+    // that time with such a cursor does this, because its CRTC counts the lines
+    // of a field (second-sight-reference docs/06-video.md, "Probably: twice as
+    // tall in interlace").
     unsigned const field_shift = get_interlace_mode() ? 1 : 0;
     unsigned const fields = 1U << field_shift;
     int const y0 = (yreg + 1) * int(fields);
@@ -650,12 +582,9 @@ void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip
     // Bit 1 lets the cursor go into the border, but never into the blanking
     // (Oak p. 46).
     if (!bit(control, 1))
-        area = area.intersect({int(skew), int(skew) + timing.width - 1, 0, timing.height - 1});
-    uint32_t const color0 = render_dac_colors[ext[0x4a]];
-    uint32_t const color1 = render_dac_colors[ext[0x4b]];
-    scan_row_t row;
-    unsigned pan = 0;
-    int inverted_row = -1;
+        area = area.intersect({skew, skew + timing.width - 1, 0, timing.height - 1});
+    uint32_t const color0 = dac_color(ext[0x4a]);
+    uint32_t const color1 = dac_color(ext[0x4b]);
     for (int y = area.top; y <= area.bottom; ++y) {
         for (int x = area.left; x <= area.right; ++x) {
             if (blanked(x, y))
@@ -665,8 +594,8 @@ void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip
             // plane B, as Oak's Windows driver writes them (STD8_HC.DRV offsets
             // $53D2-$541B and $87A9-$87E7; second-sight-reference
             // docs/06-video.md, "Hardware cursor"). Bit 2 of the control
-            // register probably changes only the order of the pixels in each
-            // byte (Oak databook p. 46).
+            // register selects which bit of a byte is the first pixel (Oak
+            // databook p. 46).
             uint8_t const a = linear_byte(address + sy * 16 + sx / 8);
             uint8_t const b = linear_byte(address + sy * 16 + 8 + sx / 8);
             unsigned const lane = bit(control, 2) ? 7 - (sx & 7) : (sx & 7);
@@ -686,29 +615,7 @@ void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip
                     // docs/06-video.md, "Hardware cursor"). Read the index from
                     // the VRAM: the drawn color doesn't give it, because two
                     // indexes can have the same color.
-                    unsigned index = attribute.data[0x11];
-                    if (x >= int(skew) && x < int(skew) + timing.width && y < timing.height) {
-                        // Find the row and its pan only here, because few lines
-                        // have an inverted pixel.
-                        if (inverted_row != y) {
-                            row = scan_row(y);
-                            pan = horizontal_pan(row);
-                            inverted_row = y;
-                        }
-                        unsigned const dot = x - skew + pan;
-                        if (scan_test())
-                            index = packed() ? 255 : (attribute.data[0x12] & 15) * 17;
-                        else if (packed())
-                            index = linear_byte(row.address * 8 + dot);
-                        else {
-                            unsigned const count_shift = serializer_count_shift();
-                            unsigned const load_shift = serializer_load_shift();
-                            unsigned const plane_mask = (attribute.data[0x12] & 15) * 17;
-                            index = linear_byte(serializer_address(row, dot >> 2, count_shift, load_shift) * 4 +
-                                                (dot & 3)) & plane_mask;
-                        }
-                    }
-                    surface.pixel(y, x) = render_dac_colors[index ^ 255];
+                    surface.pixel(y, x) = dac_color(pixel_index(y, x) ^ 255);
                     break;
                 }
             }
@@ -717,18 +624,24 @@ void OTI087::draw_cursor(ss_video_buffer_t &surface, ss_video_rect_t const &clip
 }
 
 void OTI087::render(ss_video_buffer_t surface, ss_video_rect_t clip) {
+    render_colors_valid = false;
+    update_rows();
+    render_part(surface, clip);
+}
+
+void OTI087::render_part(ss_video_buffer_t surface, ss_video_rect_t clip) {
     auto bounds = clip.intersect(surface.bounds());
     if (bounds.empty())
         return;
-    if (!enabled() || (sequencer.data[0] & 3) != 3 || (sequencer.data[1] & 0x20) || !(attribute.index & 0x20)) {
+    // While the attribute controller is off, the FIFO still reads the VRAM, so
+    // indexes are needed.
+    if (!enabled() || !sequencer_shows() || !(draw_indexes || (attribute.index & 0x20))) {
         surface.fill(0xff000000, bounds);
         return;
     }
-    if (!render_row)
-        render_colors_valid = false;
     prepare_render_colors();
     unsigned const dots = char_dots();
-    int const skew = crtc.disp_enable_skew * dots * horizontal_multiplier() / pixel_divisor();
+    int const skew = display_skew();
     auto active = bounds.intersect({skew, timing.width + skew - 1, 0, timing.height - 1});
     bool const overscan = active.width() != bounds.width() || active.height() != bounds.height();
     if (overscan)
@@ -753,7 +666,7 @@ void OTI087::render(ss_video_buffer_t surface, ss_video_rect_t clip) {
         for (int y = bounds.top; y <= bounds.bottom; y++)
             for (int x = bounds.left; x <= bounds.right; x++)
                 if (!active.contains(x, y) && !blanked(x, y))
-                    surface.pixel(y, x) = ramdac.pixel_select(attribute.data[0x11]);
+                    surface.pixel(y, x) = draw_indexes ? uint32_t(OVERSCAN_INDEX) : border_color().value;
     // Blanking can start inside the picture. Fill it as a range, which needs no
     // test for each pixel.
     int const hb_start = horizontal_blank_first() * dots * horizontal_multiplier() / pixel_divisor();
@@ -774,144 +687,51 @@ void OTI087::render(ss_video_buffer_t surface, ss_video_rect_t clip) {
     draw_cursor(surface, bounds);
 }
 
-bool OTI087::render_packed_frame(ss_video_buffer_t surface) {
+bool OTI087::finish_packed() {
     unsigned const bytes = ramdac.bytes_per_pixel();
-    bool const active_changes = !display_changes.empty() &&
-        (get_interlace_mode() || display_changes.front().position < timing.height * timing.total_width);
-    if (active_changes || !packed_scanout || bytes == 4 || !enabled() || (sequencer.data[0] & 3) != 3 || (sequencer.data[1] & 0x20) ||
-        !(attribute.index & 0x20) || crtc.disp_enable_skew || (ext[0x4c] & 1) || surface.width != timing.width ||
-        surface.height != timing.height || surface.width <= 0 || surface.height <= 0)
+    if (!packed() || scan_test() || bytes == 4 || !enabled() || !sequencer_shows() || !(attribute.index & 0x20) ||
+        crtc.disp_enable_skew || (ext[0x4c] & 1) || blank_in_picture)
         return false;
-    // This path draws no blanking, so there must be none inside the picture.
-    if (horizontal_blank_first() <= crtc.horz_disp_end || vertical_blank_first() <= crtc.vert_disp_end ||
-        horizontal_blank_first() + horizontal_blank_length() > crtc.horz_total + 5u ||
-        vertical_blank_first() + vertical_blank_length() > crtc.vert_total + 2u)
-        return false;
-    // This path needs the start addresses in the order of their lines, the
-    // first one at line zero.
-    if (!starts.empty()) {
-        if (starts.front().line != 0)
-            return false;
-        for (unsigned i = 1; i < starts.size(); ++i)
-            if (starts[i].line <= starts[i - 1].line)
-                return false;
-    }
-    std::array<uint32_t, 256> palette{};
-    if (bytes == 1)
-        for (unsigned i = 0; i < palette.size(); ++i)
-            palette[i] = ramdac.pixel_select(i);
-    // After a change of the size, the color format, the palette or the sleep
-    // state, a row with the same bytes looks different.
-    bool const width_changed = packed_width != surface.width;
-    bool const redraw = !packed_valid || width_changed || packed_height != surface.height ||
-                        packed_command != ramdac.command_r() || packed_asleep != ramdac.asleep() ||
-                        packed_palette != palette;
-    packed_width = surface.width;
-    packed_height = surface.height;
+    int const width = timing.width, height = timing.height;
+    unsigned const row_bytes = width * bytes;
+    packed_source.resize(size_t(row_bytes) * height);
+    packed_valid.resize(height);
+    // After a change of the color format, the palette or the sleep state, a row
+    // with the same bytes looks different.
+    prepare_render_colors();
+    if (packed_command != ramdac.command_r() || packed_asleep != ramdac.asleep() ||
+        packed_palette != render_dac_colors)
+        std::fill(packed_valid.begin(), packed_valid.end(), 0);
     packed_command = ramdac.command_r();
     packed_asleep = ramdac.asleep();
-    packed_palette = palette;
-    unsigned const row_bytes = surface.width * bytes;
+    packed_palette = render_dac_colors;
+    if (int const part = drawn % width)
+        draw_to(drawn - part + width, drawn - part + width);
+    update_rows();
     packed_row.resize(row_bytes);
-    packed_source.resize(row_bytes * surface.height);
-    frame_pixels.resize(surface.width * surface.height);
-    std::array<uint32_t, 10> const address_state = {
-        unsigned(surface.height), starts.empty() ? crtc.start_addr : starts.front().address,
-        crtc.offset, crtc.maximum_scan_line, crtc.scan_doubling, crtc.preset_row_scan,
-        crtc.line_compare, unsigned(get_interlace_mode()), vertical_divisor(),
-        attribute.pel_shift | (unsigned(attribute.data[0x10] & 0x20) << 8) | (bytes << 16)};
-    bool const address_changes = starts.size() > 1 && starts[1].line < surface.height;
-    // A new width can put the end of a row outside the VRAM, also when the row
-    // addresses stay the same.
-    if (!packed_addresses_valid || width_changed || address_changes || packed_address_state != address_state) {
-        packed_addresses.resize(surface.height);
-        packed_rows_in_memory = true;
-        unsigned const fields = get_interlace_mode() ? 2 : 1;
-        for (unsigned field = 0; field < fields; ++field) {
-            unsigned change = 0, field_line = 0;
-            auto row = scan_row(field);
-            for (unsigned y = field; y < unsigned(surface.height); y += fields) {
-                while (change + 1 < starts.size() && unsigned(starts[change + 1].line) <= y)
-                    ++change;
-                uint32_t address = row.address;
-                if (!row.split && !starts.empty())
-                    address += starts[change].address - crtc.start_addr;
-                packed_addresses[y] = address * 8 + horizontal_pan(row) * bytes;
-                if (packed_addresses[y] >= VRAM_SIZE || row_bytes > VRAM_SIZE - packed_addresses[y])
-                    packed_rows_in_memory = false;
-                next_scan_row(row, field_line++);
-            }
+    for (int number = 0; number < height; ++number) {
+        int const y = picture_row(number);
+        uint32_t *const pixels = frame_pixels.data() + y * width;
+        if (number < drawn / width) {
+            uint32_t const *const source = beam_pixels.data() + y * width;
+            if (!std::memcmp(pixels, source, width * sizeof(uint32_t)))
+                continue;
+            std::memcpy(pixels, source, width * sizeof(uint32_t));
+            packed_valid[y] = 0;
+        } else {
+            // Comparing the shown bytes also finds a page flip or a new pitch.
+            uint32_t const address = rows[y].address * 8 + horizontal_pan(rows[y]) * bytes;
+            packed_bytes_bounded(packed_row.data(), memory.data(), address, row_bytes);
+            uint8_t *const source = packed_source.data() + y * row_bytes;
+            if (packed_valid[y] && !std::memcmp(source, packed_row.data(), row_bytes))
+                continue;
+            std::memcpy(source, packed_row.data(), row_bytes);
+            packed_colors(pixels, packed_row.data(), width, ramdac, render_dac_colors.data());
+            packed_valid[y] = 1;
         }
-        packed_address_state = address_state;
-        // Addresses with a change of the start address in them are correct for
-        // this frame only.
-        packed_addresses_valid = !address_changes;
+        present_rows(y, y);
     }
-    // Part of a row is outside the VRAM, which only the general renderer can
-    // draw.
-    if (!packed_rows_in_memory)
-        return false;
-    for (int y = 0; y < surface.height; ++y) {
-        packed_bytes(packed_row.data(), memory.data(), packed_addresses[y], row_bytes);
-        uint8_t *previous = packed_source.data() + y * row_bytes;
-        uint32_t *pixels = frame_pixels.data() + y * surface.width;
-        // Comparing the shown bytes also finds a page flip or a new pitch, and
-        // a VRAM write doesn't have to set a flag.
-        if (redraw || std::memcmp(previous, packed_row.data(), row_bytes)) {
-            std::memcpy(previous, packed_row.data(), row_bytes);
-            packed_colors(pixels, packed_row.data(), surface.width, ramdac, palette.data());
-            if (present_bottom < present_top)
-                present_top = y;
-            else
-                present_top = std::min(present_top, y);
-            present_bottom = std::max(present_bottom, y);
-        }
-        if (&surface.pixel(y, 0) != pixels)
-            std::memcpy(&surface.pixel(y, 0), pixels, surface.width * sizeof(uint32_t));
-    }
-    packed_valid = true;
     return true;
-}
-
-// Drawing must not change what the Z180 reads from the chip, so each path puts
-// the chip's own registers back.
-void OTI087::render_frame(ss_video_buffer_t surface) {
-    // A program usually changes the start address after the last displayed
-    // line. In that case the complete picture has the registers from before the
-    // change, and the fast path for packed modes can draw it.
-    if (!display_changes.empty() && !get_interlace_mode() && surface.width == timing.width &&
-        surface.height == timing.height && display_changes.front().position >= timing.height * timing.total_width) {
-        auto live = display_registers();
-        display_registers(display_changes.front().registers);
-        if (!render_packed_frame(surface)) {
-            packed_valid = false;
-            present_top = 0;
-            present_bottom = surface.height - 1;
-            render(surface, surface.bounds());
-        }
-        display_registers(live);
-        rendering_snapshot = false;
-        return;
-    }
-    if (render_packed_frame(surface))
-        return;
-    packed_valid = false;
-    present_top = 0;
-    present_bottom = surface.height - 1;
-    if (!display_changes.empty()) {
-        render_changes(surface);
-        return;
-    }
-    uint32_t address = crtc.start_addr;
-    if (starts.empty())
-        render(surface, surface.bounds());
-    for (unsigned i = 0; i < starts.size(); i++) {
-        int end = i + 1 < starts.size() ? starts[i + 1].line - 1 : surface.height - 1;
-        crtc.start_addr = starts[i].address;
-        if (end >= starts[i].line)
-            render(surface, {0, surface.width - 1, starts[i].line, end});
-    }
-    crtc.start_addr = address;
 }
 
 ss_video_frame_t OTI087::display_state() const {
@@ -943,26 +763,21 @@ void OTI087::draw_cga(ss_video_buffer_t &surface, const ss_video_rect_t &clip) {
     // Planes 0 and 1 have the low two bits of the colors, and planes 2 and 3
     // the high two: planes 0 and 2 for the first four pixels, planes 1 and 3
     // for the next four (IBM p. 2-84).
-    unsigned const count_shift = serializer_count_shift();
-    unsigned const load_shift = serializer_load_shift();
     for (int y = clip.top; y <= clip.bottom; y++) {
-        auto const row = scan_row(y);
+        auto const &row = rows[y];
         unsigned const pan = horizontal_pan(row);
         for (int x = clip.left; x <= clip.right;) {
             unsigned const dx = x + pan;
-            uint32_t const address = serializer_address(row, dx / dots, count_shift, load_shift) * 4;
-            uint8_t planes[4];
-            for (unsigned p = 0; p < 4; ++p)
-                planes[p] = linear_byte(address + p);
+            auto const [planes, later] = load(row, dx / dots);
             unsigned column = dx % dots;
             for (; column < 8 && x <= clip.right; ++column, ++x) {
                 unsigned const plane = column >> 2;
                 unsigned const shift = 6 - (column & 3) * 2;
                 unsigned const color = ((planes[plane] >> shift) & 3) | (((planes[plane + 2] >> shift) & 3) << 2);
-                surface.pixel(y, x) = render_attribute_colors[color];
+                surface.pixel(y, x) = attribute_colors[color >> later];
             }
             if (Nine && column == 8 && x <= clip.right)
-                surface.pixel(y, x++) = render_attribute_colors[0];
+                surface.pixel(y, x++) = attribute_colors[0];
         }
     }
 }

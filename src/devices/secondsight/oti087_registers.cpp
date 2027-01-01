@@ -102,9 +102,11 @@ uint8_t OTI087::crtc_read(unsigned offset) const {
         }
         case 0x10: {
             // On an EGA, registers $10 and $11 read as the light pen position
-            // while register $03 bit 7 is clear. This model always gives the
-            // written values (second-sight-reference docs/14-custom-code.md,
-            // "The current line").
+            // while register $03 bit 7 is clear.
+            // Guess: here they always read as written, because a VGA has no
+            // light pen. No known program clears that bit
+            // (second-sight-reference docs/14-custom-code.md, "The current
+            // line").
             return crtc.vert_retrace_start & 0xff;
         }
         case 0x11: {
@@ -459,10 +461,4 @@ uint16_t OTI087::offset() const {
         return crtc.offset << 1;
     else
         return crtc.offset << 2;
-}
-
-uint8_t OTI087::vga_latch_write(int offs, uint8_t data) {
-    // Rules of a VGA write (IBM VGA/XGA TRM pp. 2-83 to 2-89), with the latch
-    // of the plane.
-    return vga_write_byte(offs, data, gc.latch[offs]);
 }

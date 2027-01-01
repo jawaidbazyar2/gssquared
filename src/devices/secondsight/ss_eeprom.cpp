@@ -8,8 +8,9 @@
 
 #include "ss_eeprom.hpp"
 
-// How long the chip is busy. This model's choice, because the times differ
-// between makers of the 93C46.
+// How long the chip is busy.
+// Guess: cards have chips of different makers, and each has its own times. A
+// program must test the data output and not wait for a fixed time.
 static constexpr double ERASE_SECONDS = 0.001;
 static constexpr double WRITE_SECONDS = 0.00175;
 static constexpr double BULK_SECONDS = 0.008;

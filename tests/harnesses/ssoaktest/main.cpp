@@ -3,19 +3,20 @@
  *   Bt481, and the Z180's DMA in the video memory. No firmware and no window.
  *
  *   Expected values come from the documents and are calculated here in a
- *   different way than in the model, for example bit by bit. Where no document
- *   gives the behavior, the comment at the check says so, and the check only
- *   keeps the model's choice.
+ *   different way than in the model, for example bit by bit. If the model only
+ *   guesses the behavior, the comment at the check says so.
  *
  *   Sources: IBM VGA/XGA Technical Reference, May 1992, chapter 2; Oak OTI-087
  *   databook, February 1993, pp. 29-46 and OTI-087X addendum; Brooktree Bt481A
- *   L481A_C, pp. 6-8 and 14-20. Rules from the card's software:
+ *   L481A_C, pp. 6-8 and 14-20; Chips and Technologies 82C450 data book, June
+ *   1993, p. 55. Rules from the card's software:
  *   https://github.com/Webifi/second-sight-reference, docs/06-video.md,
  *   docs/14-custom-code.md, docs/15-oak-drawing.md,
  *   docs/reference/oti087-registers.md, firmware/v1.5/src/text.asm and
  *   firmware/v1.5/src/textsetup.asm.
  */
 #include "devices/secondsight/ss_card.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -56,8 +57,17 @@ static void enable(OTI087 &v) {
     gc(v, 6, 5); gc(v, 8, 255); oak(v, 0x19, 15);
 }
 static void beam(OTI087 &v, unsigned y, unsigned x = 0) {
+    // Without a monitor that asks for pictures, the chip draws nothing.
+    v.completed_frame();
     v.advance(v.time() + v.time_until_pos(y, x));
     EQ(v.vpos(), y); EQ(v.hpos(), x);
+}
+// Go to the time when pixel x of row y goes into the Bt481. In graphics, that is
+// 13 dots after its count: two characters of eight dots, less the three dots in
+// IBM's DAC (IBM pp. 2-111 and 4-4). When the picture is only 32 pixels wide, a
+// pixel has two dots, so this is 6 pixels.
+static void output(OTI087 &v, unsigned y, unsigned x) {
+    beam(v, y, x + (v.display_timing().width == 32 ? 6 : 13));
 }
 // Set a small raster: 64 x 8 dots displayed, 160 x 16 with the blanking. packed
 // selects the Oak's 8-bit packed mode, else c256 selects the VGA's 256-color
@@ -78,12 +88,18 @@ static void mode(OTI087 &v, bool packed = false, bool c256 = true) {
     for (unsigned i = 0; i < 256; ++i) v.dac().set_color(i, VideoColor(0, 0, i));
     beam(v, 0);
 }
-// Pixels that the renderer doesn't write keep the value $DEADBEEF.
-static std::vector<uint32_t> frame(OTI087 &v) {
+// Picture of this frame. Pixels that the renderer doesn't write keep the value
+// $DEADBEEF.
+static std::vector<uint32_t> beam_frame(OTI087 &v) {
     const auto &t = v.display_timing();
     std::vector<uint32_t> pixels(t.width * t.height, 0xdeadbeef);
     v.render_frame({pixels.data(), t.width, t.height, t.width});
     return pixels;
+}
+// Picture of the next frame, which has all changes made until now.
+static std::vector<uint32_t> frame(OTI087 &v) {
+    beam(v, 0);
+    return beam_frame(v);
 }
 // Palette of mode(): color i has i in its blue component.
 static uint32_t color(unsigned i) { return 0xff000000 | i; }
@@ -312,13 +328,12 @@ static void oak_checks() {
     for (unsigned i = 0; i < 8; ++i) { v.memory_w(0xa0200+i, 0); EQ(v.mem_linear_r(0x200+i), 0x40+i); }
     oak(v, 0x35, 7); v.io_w(0x3de, 0x36); EQ(v.io_r(0x3df), 0x47);
     EQ(read(v, 0x3de, 0x35), 0);
-    // A swap applies here too (Oak p. 42), and one byte is stored, also with
-    // the pixel mask on (docs/15-oak-drawing.md, "Filling from the latch
-    // registers").
+    // A swap applies here too (Oak p. 42). It is a guess that the pixel mask
+    // makes this write four bytes, as with the wide latch.
     oak(v,0x22,0x21); oak(v,0x30,8); oak(v,0x34,255);
     for(unsigned i=0;i<8;++i) v.mem_linear_w(0x300+i,0xee);
     v.memory_w(0xa0301,0);
-    for(unsigned i=0;i<8;++i) EQ(v.mem_linear_r(0x300+i),i==1 ? 0x45 : 0xee);
+    for(unsigned i=0;i<8;++i) EQ(v.mem_linear_r(0x300+i),i>=4 ? 0x45 : 0xee);
     oak(v,0x30,0);
     // A linear window shows the same memory as the banks. $19 puts 1 MiB at
     // $100000.
@@ -368,8 +383,8 @@ static void timing_checks() {
     beam(v,0); auto frames=v.frame_number(); beam(v,24); EQ(v.frame_number(),frames);
     beam(v,0); EQ(v.frame_number(),frames+1);
     // In the odd field, retrace starts at the character position in $15 (Oak p.
-    // 40). That the chip also takes the new start address there is the model's
-    // choice. Sequencer register 1 bit 0 selects eight or nine dots for a
+    // 40). It is a guess that the chip also takes the new start address there.
+    // Sequencer register 1 bit 0 selects eight or nine dots for a
     // character, in text and in graphics. A pixel is two dots here.
     for (unsigned graphics : {0U, 1U}) for (unsigned clock8 : {0U, 1U})
         for (unsigned position : {0U, 1U, 3U, 7U}) {
@@ -410,7 +425,7 @@ static void timing_checks() {
          {1,1,3,3,2,2,0,1, 12,8,8,8,8,8,8,12}, {1,1,3,3,2,2,0,1,0, 12,8,8,8,8,8,8,12,0}},
         {0x20, 0x01, {0x1b, 0xe4, 0, 0x03, 0x55, 0xaa, 0, 0}, // CGA shift
          {0,1,2,3,3,2,1,12, 1,1,1,1,2,2,2,2}, {0,1,2,3,3,2,1,12,0, 1,1,1,1,2,2,2,2,0}},
-        {0x40, 0x01, {0x21, 0x43, 0x65, 0x87, 0xa9, 0xcb, 0xed, 0x1f}, // 256-color, PW=0
+        {0x40, 0x01, {0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf1}, // 256-color, PW=0
          {1,2,3,4,5,6,7,8, 9,10,11,12,13,14,15,1}, {1,2,3,4,5,6,7,8,0, 9,10,11,12,13,14,15,1,0}},
         {0x40, 0x41, {0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf1}, // 256-color, PW=1
          {0x12,0x34,0x56,0x78,0x9a,0xbc,0xde,0xf1}, {0x12,0x34,0x56,0x78,0x09,0xab,0xcd,0xef,0x10}},
@@ -419,7 +434,6 @@ static void timing_checks() {
         OTI087 v; mode(v, false, false);
         gc(v, 5, c.gc5); attr(v, 0x10, c.attr10); seq(v, 1, nine ? 0 : 1);
         for (unsigned i = 0; i < 8; ++i) v.mem_linear_w(i, c.maps[i]);
-        beam(v, 12); beam(v, 0);
         auto const pixels = frame(v);
         auto const &expected = nine ? c.nine : c.eight;
         for (unsigned x = 0; x < expected.size(); ++x) EQ(pixels[x], color(expected[x]));
@@ -446,6 +460,12 @@ static void deadline_checks() {
     EQ(v.cint_r(),true); EQ(v.display_state().start,0);
     EQ(std::abs(v.next_event()-v.time()-v.time_until_pos(12))<1e-12,true);
     v.advance(v.next_event()); EQ(v.display_state().start,0x100);
+    // A write to a timing register just before the retrace must not delay the
+    // new start address.
+    beam(v,10); cr(v,0x0d,0x40);
+    edge = v.time() + v.time_until_pos(12);
+    v.advance(edge-1e-9); cr(v,0x17,0xc3);
+    v.advance(edge+1e-9); EQ(v.display_state().start,0x200);
     v.reset(); EQ(v.next_event()>v.time(),true);
     v.advance(v.next_event()); EQ(v.next_event()>v.time(),true);
     std::puts("PASS raster deadline retiming, retrace latch and reset");
@@ -457,21 +477,22 @@ static void raster_checks() {
     // Row 2 keeps its address 16. Each row after it adds the new pitch of 2.
     beam(v,2,3); cr(v,0x13,1);
     beam(v,8);
-    auto pixels=frame(v);
+    auto pixels=beam_frame(v);
     const unsigned rows[]={0,8,16,18,20,22,24,26};
     for(unsigned y=0;y<8;++y) EQ(pixels[y*32],color(rows[y]));
     // Drawing must not change the chip's registers.
     EQ(read(v,0x3d4,0x13),1);
     // With a split at line 3, the address starts again at zero there.
     mode(v); for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,1);
-    beam(v,3,8);
+    beam(v,12); output(v,3,8);
     v.io_w(0x3c8,1); v.io_w(0x3c9,0x44); v.io_w(0x3c9,0x55);
     EQ(v.dac().pixel_select(1),color(1)); v.io_w(0x3c9,0x66);
-    beam(v,8); pixels=frame(v);
+    beam(v,8); pixels=beam_frame(v);
     for(unsigned y=0;y<8;++y) for(unsigned x=0;x<32;++x)
-        EQ(pixels[y*32+x],y<3||(y==3&&x<8)?color(1):0xff445566);
+        // While the Bt481 stores the color, pixel 8 repeats pixel 7.
+        EQ(pixels[y*32+x],y<3||(y==3&&x<9)?color(1):0xff445566);
     mode(v); for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,0x21);
-    beam(v,2,5); v.io_w(0x3c6,0x0f); beam(v,8); pixels=frame(v);
+    beam(v,12); output(v,2,5); v.io_w(0x3c6,0x0f); beam(v,8); pixels=beam_frame(v);
     for(unsigned y=0;y<8;++y) for(unsigned x=0;x<32;++x)
         EQ(pixels[y*32+x],y<2||(y==2&&x<5)?color(0x21):color(1));
     // In a 256-color mode without chain-4, pixel p comes from plane p. A step
@@ -480,15 +501,15 @@ static void raster_checks() {
     mode(v); v.io_w(0x3c6,255);
     for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,a&255);
     for(unsigned pan=0;pan<4;++pan) {
-        attr(v,0x13,pan*2); beam(v,12); beam(v,0); pixels=frame(v);
+        attr(v,0x13,pan*2); pixels=frame(v);
         for(unsigned x=0;x<32;++x) EQ(pixels[x],color(x+pan));
     }
     cr(v,0x18,2); cr(v,7,0); cr(v,9,0); attr(v,0x10,0x61);
-    beam(v,12); beam(v,0); pixels=frame(v);
+    pixels=frame(v);
     EQ(pixels[3*32],color(0)); EQ(pixels[2*32],color(67));
     // In doubleword mode, address bits 13:12 go to bits 1:0 (IBM p. 2-75).
     mode(v); cr(v,0x14,0x40); cr(v,0x0c,0x10); cr(v,0x0d,0);
-    v.mem_linear_w(0x10004,0x7d); beam(v,12); beam(v,0); pixels=frame(v); EQ(pixels[0],color(0x7d));
+    v.mem_linear_w(0x10004,0x7d); pixels=frame(v); EQ(pixels[0],color(0x7d));
     std::puts("PASS cumulative offset, pixel-level palette/mask changes, unchained scanout, panning and split");
 }
 
@@ -579,7 +600,7 @@ static void address_checks() {
     for (auto e : examples) {
         OTI087 v; mode(v); cr(v,0x17,e.mode); cr(v,0x14,e.underline);
         cr(v,0xc,e.counter>>8); cr(v,0xd,e.counter); v.mem_linear_w(e.address*4,0x79);
-        beam(v,12); beam(v,0); auto pixels=frame(v); EQ(pixels[0],color(0x79));
+        auto pixels=frame(v); EQ(pixels[0],color(0x79));
     }
     OTI087 v; mode(v);
     for(unsigned a=0;a<1024;++a) for(unsigned p=0;p<4;++p) v.mem_linear_w(4*a+p,a&255);
@@ -600,7 +621,7 @@ static void address_checks() {
     // At the end of a row the CRTC adds the pitch. A new pitch, written at the
     // start of row 2, thus moves row 3 first (IBM p. 2-103).
     mode(v); for(unsigned a=0;a<256;++a) for(unsigned p=0;p<4;++p) v.mem_linear_w(4*a+p,a);
-    beam(v,2); cr(v,0x13,1); beam(v,8); pixels=frame(v);
+    beam(v,12); beam(v,2); cr(v,0x13,1); beam(v,8); pixels=beam_frame(v);
     const unsigned offsets[]={0,8,16,18,20,22,24,26};
     for(unsigned y=0;y<8;++y) EQ(pixels[32*y],color(offsets[y]));
     std::puts("PASS byte/word/dword mux, byte pan, preset, double scan, row substitutions and offset edge");
@@ -621,7 +642,7 @@ static void display_control_checks() {
     // is off.
     mode(v); cr(v,5,0x30); beam(v,0,48); EQ(v.hsync_r(),0);
     beam(v,0,52); EQ(v.hsync_r(),1); seq(v,1,0x21);
-    EQ(v.hsync_r(),1); pixels=frame(v);
+    EQ(v.hsync_r(),1); pixels=beam_frame(v);
     // Pixels from before the screen went off must stay.
     EQ(pixels[0],color(1)); EQ(pixels[32],color(0));
     // Skew delays the picture; its place shows the overscan color.
@@ -635,16 +656,16 @@ static void display_control_checks() {
     attr(v,0x10,0x81); pixels=frame(v); EQ(pixels[0],color(0xa5));
     attr(v,0x14,0x09); pixels=frame(v); EQ(pixels[0],color(0x95));
     // With attribute mode bit 6 clear, each dot shows four bits of a byte (IBM
-    // p. 2-22). That the low four bits come first is the model's choice.
+    // p. 2-22), the high four first (82C450 p. 55).
     mode(v); attr(v,0x10,1); v.mem_linear_w(0,0xa3); pixels=frame(v);
-    EQ(pixels[0],color(3)); EQ(pixels[1],color(10));
-    attr(v,0x12,5); pixels=frame(v); EQ(pixels[0],color(1)); EQ(pixels[1],color(0));
+    EQ(pixels[0],color(10)); EQ(pixels[1],color(3));
+    attr(v,0x12,5); pixels=frame(v); EQ(pixels[0],color(0)); EQ(pixels[1],color(1));
     // With nine dots, a panning value of 8 means no shift, and 0 means one dot
     // (IBM p. 2-95).
     mode(v,false,false); gc(v,6,4); attr(v,0x10,0); seq(v,1,0);
     v.mem_linear_w(0,1); v.mem_linear_w(1,1); v.mem_linear_w(32*4+2,0x80);
-    attr(v,0x13,8); beam(v,12); beam(v,0); pixels=frame(v); EQ(pixels[0],color(1));
-    attr(v,0x13,0); beam(v,12); beam(v,0); pixels=frame(v); EQ(pixels[0],color(0));
+    attr(v,0x13,8); pixels=frame(v); EQ(pixels[0],color(1));
+    attr(v,0x13,0); pixels=frame(v); EQ(pixels[0],color(0));
     // Monochrome graphics of mode $0F: black, normal, blinking and bright,
     // through the palette registers.
     mode(v,false,false); attr(v,0x10,0x0b); attr(v,1,7); attr(v,4,7); attr(v,5,15);
@@ -654,14 +675,443 @@ static void display_control_checks() {
     std::puts("PASS blanking, sync skew, screen off, display skew, color select, PW, nine-dot pan and monochrome palette");
 }
 
-static void sequencer_checks() {
-    // How many characters the chip shows from one load of the memory: 1, 2 or 4
-    // (IBM pp. 2-49, 2-50). That the Oak shows the bytes that follow each other
-    // (IBM Type 1) is the model's choice. In word mode, a load at the wrong
-    // character gives a wrong address.
-    const unsigned addresses[3][8] = {
-        {0,2,4,6,8,10,12,14}, {0,1,4,5,8,9,12,13}, {0,1,2,3,8,9,10,11}
+// A program that flips pages changes the old page as soon as the beam has drawn
+// its last line. Even then, the monitor must get the picture from before that.
+static void completed_frame_checks() {
+    OTI087 v; mode(v);
+    v.mem_linear_w(0, 0x11);
+    beam(v, 12); beam(v, 8);
+    v.mem_linear_w(0, 0x22); EQ(v.completed_frame().pixels[0], color(0x11));
+    for (unsigned line : {12U, 0U}) {
+        beam(v, line); EQ(v.completed_frame().pixels[0], color(0x11));
+    }
+    beam(v, 8); EQ(v.completed_frame().pixels[0], color(0x22));
+    // Pixels of an old mode don't fit the size of a new one.
+    cr(v, 0x12, 5); EQ(v.completed_frame().pixels == nullptr, true);
+    beam(v, 0); beam(v, 8); EQ(v.completed_frame().pixels[0], color(0x22));
+    std::puts("PASS completed picture stays the same after its last line");
+    // Without a write, a frame is drawn again only for a cursor or a character
+    // that blinks, or when the Bt481 wakes up.
+    auto same = [&](int count) {
+        beam(v, 9); beam(v, 0);
+        while (count--) {
+            beam(v, 8);
+            const auto &t = v.display_timing();
+            std::vector<uint32_t> now(t.width * t.height);
+            v.render({now.data(), t.width, t.height, t.width}, {0, t.width - 1, 0, t.height - 1});
+            const uint32_t *shown = v.completed_frame().pixels;
+            EQ(std::equal(now.begin(), now.end(), shown), true);
+            beam(v, 0);
+        }
     };
+    mode(v); gc(v, 6, 4); attr(v, 0x10, 8); cr(v, 9, 7); cr(v, 0x0a, 0); cr(v, 0x0b, 7); cr(v, 0x0f, 2);
+    v.mem_linear_w(1, 0x87); for (unsigned a = 0; a < 32; ++a) v.mem_linear_w(a * 4 + 2, 0xaa);
+    same(130);
+    for (unsigned rate = 0; rate < 4; ++rate) {
+        mode(v, true); oak(v, 0x48, 0x20); oak(v, 0x4a, 2); oak(v, 0x4b, 3); oak(v, 0x4c, 9 | rate << 4);
+        v.mem_linear_w(0x10000, 0xcc);
+        same(130);
+    }
+    mode(v, true); v.mem_linear_w(0, 1); same(3);
+    v.dac().command_w(1); same(3); v.dac().command_w(0); same(3);
+    v.reset(); same(3); EQ(v.completed_frame().pixels[0], 0xff000000);
+    std::puts("PASS picture without changes");
+}
+
+// Value of a register or a byte of the memory at each time of a test. Times are
+// beam positions, counted in pixels from the start of the test.
+class History {
+public:
+    explicit History(unsigned first = 0) : entries{{-1000000, first}} {}
+    void set(int64_t when, unsigned value) { entries.push_back({when, value}); }
+    // Value for a use at this time. A write at the same time comes first.
+    unsigned at(int64_t when) const {
+        size_t n = entries.size();
+        while (entries[n - 1].first > when) --n;
+        return entries[n - 1].second;
+    }
+private:
+    std::vector<std::pair<int64_t, unsigned>> entries;
+};
+
+// Random changes of colors, border, pixel mask, panning, pitch, start address,
+// split and video memory, and reads of the pixel that goes into the Bt481
+// (Input Status Register 1), at any pixel of the frame, as in a program that
+// races the beam. Expected pixels come from the time at which the chip uses
+// each value: memory when the display FIFO reads it, a color when the pixel
+// goes into the Bt481, the address of a row when the FIFO starts to read the
+// row, and the panning of a row when it starts.
+static void racing_checks() {
+    enum Kind { packed, unchained, planar, text };
+    unsigned random = 1;
+    auto pick = [&](unsigned count) {
+        random = random * 1103515245 + 12345;
+        return (random >> 16) % count;
+    };
+    unsigned border_changes = 0, held_border = 0, status_reads = 0, pixels = 0, open_pixels = 0;
+    // For a pixel whose byte changes within one clock of the DRAM (25 ns) from
+    // its read. This clock has another phase after each power-on, so the pixel
+    // can show the old byte or the new one.
+    constexpr unsigned OPEN = ~0U;
+    for (Kind kind : {packed, unchained, planar, text}) for (int fields : {1, 2}) {
+        OTI087 v; mode(v, kind == packed, kind == unchained);
+        if (kind == text) { gc(v, 6, 4); attr(v, 0x10, 0); }
+        if (fields == 2) oak(v, 0x14, 0x80);
+        // One field has 24 rows, more than follow_beam() looks ahead. Each
+        // field has eight more lines, with the retrace at the fourth.
+        const int rows = fields == 1 ? 24 : 8, lines = rows + 8;
+        cr(v, 6, lines - 2); cr(v, 0x10, rows + 4); cr(v, 0x12, rows - 1);
+        cr(v, 0x15, rows + 1); cr(v, 0x16, lines - 2);
+        cr(v, 7, 0); cr(v, 9, 0); attr(v, 0x11, 0x80);
+        const int width = v.display_timing().width, line = v.display_timing().total_width;
+        const int64_t field = line * lines, total = field * fields;
+        EQ(v.display_timing().height, rows * fields); EQ(v.display_timing().total_height, lines * fields);
+        // Two characters less three dots, and in text one more character (IBM
+        // pp. 2-111 and 4-4).
+        const int delay = kind == unchained ? 6 : kind == text ? 21 : 13, character = kind == unchained ? 4 : 8;
+        // Position in a row at which the FIFO has read this word of the row:
+        // the first 16 words from the start of the blanking before the row, 100
+        // ns for the first and 50 ns for each other word, and then one word for
+        // each one that has been shown. In text, each word takes 175 ns.
+        const double pixel_time = v.display_timing().pixel_period();
+        auto read_at = [&](int word) {
+            if (word >= 16) return (word - 15) * (kind == packed ? 4 : character);
+            const double start = kind == text ? word * 175e-9 : word ? 100e-9 + (word - 1) * 50e-9 : 0;
+            return width - line + int(std::ceil(start / pixel_time - 1e-6));
+        };
+        std::vector<History> memory(256 * 128), colors(256), attributes(16);
+        for (unsigned i = 0; i < 256; ++i) colors[i] = History(color(i));
+        for (unsigned i = 0; i < 16; ++i) attributes[i] = History(i);
+        for (unsigned a = 0; a < memory.size(); ++a) {
+            memory[a] = History(pick(256));
+            v.mem_linear_w(a, memory[a].at(0));
+        }
+        History pan(0), pitch(4), start(0), split(255), mask(255), overscan(0x80);
+        // Positions of the output while the Bt481 stored a new color. A pixel
+        // at such a position has the color of the pixel before it.
+        std::vector<int64_t> held;
+        auto is_held = [&](int64_t position) { return std::binary_search(held.begin(), held.end(), position); };
+        // As SSCard does, write to the memory without advance(), except when
+        // follow_beam() is due. These writes take no time of the DRAM.
+        double bus = 0, due = 0;
+        v.bus_time = [&] { return bus; };
+        beam(v, 0);
+        for (int64_t f = 0; f < 12000 / rows; ++f) {
+            // Of each five frames, the third has changes only below the
+            // picture, and the last two have none. In those, the chip can skip
+            // the drawing, and the picture must still be correct.
+            std::vector<int> times;
+            for (unsigned n = f % 5 < 3 ? pick(3 * rows * fields) : 0; n; --n)
+                times.push_back(f % 5 == 2 ? (fields * lines - 8 + pick(6)) * line + 1 + pick(line - 1)
+                                           : 1 + pick((fields * lines - 2) * line - 1));
+            std::sort(times.begin(), times.end());
+            struct Read { int64_t when; unsigned pair, status; };
+            std::vector<Read> reads;
+            for (size_t n = 0; n < times.size(); ++n) {
+                if (times[n] % line == 0 || (n && times[n] == times[n - 1])) continue;
+                const int64_t when = f * total + times[n];
+                const unsigned action = pick(14);
+                if (action < 9) beam(v, times[n] / line, times[n] % line);
+                switch (action) {
+                    case 0: { const unsigned i = pick(16); overscan.set(when, i); attr(v, 0x11, i); break; }
+                    case 1: { const unsigned m = pick(2) ? 255 : 0x3f; mask.set(when, m); v.io_w(0x3c6, m); break; }
+                    case 2: { const unsigned p = pick(4) * 2; pan.set(when, p); attr(v, 0x13, p); break; }
+                    case 3: { const unsigned p = 1 + pick(4); pitch.set(when, p); cr(v, 0x13, p); break; }
+                    case 4: { const unsigned s = pick(64); start.set(when, s); cr(v, 0x0d, s); break; }
+                    case 5: { const unsigned s = pick(rows + 4); split.set(when, s); cr(v, 0x18, s); break; }
+                    case 6: case 7: {
+                        const unsigned i = pick(kind < planar ? 256 : 16), c = pick(256);
+                        colors[i].set(when, 0xff000000 | c * 0x10101);
+                        v.io_w(0x3c8, i); for (int part = 0; part < 3; ++part) v.io_w(0x3c9, c);
+                        held.push_back(when - delay);
+                        break;
+                    }
+                    case 8: {
+                        const unsigned i = pick(16), c = pick(16);
+                        attributes[i].set(when, c); attr(v, i, c);
+                        break;
+                    }
+                    case 9: {
+                        beam(v, times[n] / line, times[n] % line);
+                        const unsigned pair = pick(4);
+                        attr(v, 0x12, pair << 4 | 15);
+                        reads.push_back({when, pair, v.io_r(0x3da) & 0x30u});
+                        break;
+                    }
+                    default: {
+                        // In text, half of the writes change the font.
+                        const unsigned a = kind == text && pick(2) ? pick(256) * 128 + 2 : pick(100 * rows * fields);
+                        const unsigned d = pick(256);
+                        memory[a].set(when, d);
+                        bus = v.time() + v.time_until_pos(times[n] / line, times[n] % line);
+                        if (bus >= due) {
+                            v.advance(bus);
+                            due = bus + v.follow_beam();
+                        }
+                        v.mem_linear_w(a, d);
+                    }
+                }
+            }
+            // After the retrace, the picture and its border are complete.
+            beam(v, fields * lines - 2);
+            const auto shown = v.completed_frame();
+            std::vector<unsigned> indexes(width * rows * fields);
+            unsigned row = 0;
+            for (int number = 0; number < rows * fields; ++number) {
+                const int y = number % rows, odd = number / rows;
+                const int64_t begin = f * total + odd * field + y * line;
+                // A new start address was taken at the retrace before.
+                if (!y) row = start.at(begin - 4 * line - 1) + odd * pitch.at(begin - line + width - 1) * 2;
+                const unsigned move = pan.at(begin - 1) >> (kind == unchained ? 1 : 0);
+                uint32_t before = colors[overscan.at(begin + delay) & mask.at(begin + delay)].at(begin + delay - 1);
+                for (int x = 0; x < width; ++x) {
+                    const unsigned dot = x + move, cell = (row + dot / 8) * 4;
+                    const int word = kind == packed ? dot / 4 : dot / character;
+                    // A byte that changed after this time shows its old value.
+                    const int64_t read = begin + read_at(word) - 1, out = begin + x + delay;
+                    bool open = false;
+                    auto byte = [&](unsigned a, int64_t when) {
+                        open |= memory[a].at(when - 1) != memory[a].at(when + 1);
+                        return memory[a].at(when);
+                    };
+                    unsigned index = 0;
+                    if (kind == packed) index = byte(row * 8 + dot, read);
+                    else if (kind == unchained) index = byte(row * 4 + dot, read);
+                    else if (kind == planar)
+                        for (unsigned p = 0; p < 4; ++p)
+                            index |= ((byte(cell + p, read) >> (7 - dot % 8)) & 1) << p;
+                    else {
+                        const unsigned glyph = byte(byte(cell, read) * 128 + 2, begin + read_at(word + 1) - 1);
+                        index = byte(cell + 1, read) >> (((glyph >> (7 - dot % 8)) & 1) ? 0 : 4) & 15;
+                    }
+                    if (kind >= planar) index = attributes[index].at(out);
+                    const int place = (y * fields + odd) * width + x;
+                    indexes[place] = open ? OPEN : index;
+                    ++pixels;
+                    open_pixels += open;
+                    if (open) before = shown.pixels[place];
+                    else if (!is_held(out - delay)) before = colors[index & mask.at(out)].at(out);
+                    EQ(shown.pixels[place], before);
+                }
+                if (split.at(begin + width - 1) == unsigned(y)) row = 0;
+                else row += pitch.at(begin + width - 1) * 2 * fields;
+            }
+            for (const Read &read : reads) {
+                const int64_t position = (read.when - delay + total) % total;
+                const int x = position % line, y = position / line % lines, odd = position / line / lines;
+                // Blanking starts one character and one line after the start
+                // registers and ends with the count in the end registers.
+                const bool blank = x >= width + character || (y >= rows + 2 && y < lines - 1);
+                const unsigned index = blank ? 0 : x < width && y < rows ? indexes[(y * fields + odd) * width + x]
+                                                                         : overscan.at(read.when);
+                const unsigned low[] = {0, 4, 1, 6}, high[] = {2, 5, 3, 7};
+                if (index == OPEN) continue;
+                EQ(read.status, ((index >> low[read.pair]) & 1) << 4 | ((index >> high[read.pair]) & 1) << 5);
+                ++status_reads;
+            }
+            // Lines after the retrace belong to the border above the next
+            // picture.
+            const int last = (fields * lines - 4) * line - delay;
+            for (int position = 0; f && position < total; ++position) {
+                const int64_t out = (position < last ? f : f - 1) * total + position + delay;
+                uint32_t actual = shown.border;
+                if (shown.border_changes) {
+                    size_t n = 0;
+                    while ((*shown.border_changes)[n].end <= position) ++n;
+                    actual = (*shown.border_changes)[n].color;
+                    ++border_changes;
+                }
+                uint32_t expected = colors[overscan.at(out) & mask.at(out)].at(out);
+                const int y = position / line % lines, odd = position / line / lines;
+                if (position % line == width && y < rows && is_held(out - delay)) {
+                    expected = shown.pixels[(y * fields + odd + 1) * width - 1];
+                    ++held_border;
+                }
+                EQ(actual, expected);
+            }
+            beam(v, 0);
+        }
+    }
+    EQ(border_changes > 1000, true); EQ(held_border > 10, true); EQ(status_reads > 1000, true);
+    EQ(open_pixels * 100 < pixels, true);
+    // Just before the time that follow_beam() gives, a write still changes no
+    // pixel that the beam has passed.
+    OTI087 v; mode(v, true);
+    cr(v, 6, 30); cr(v, 0x10, 28); cr(v, 0x12, 23); cr(v, 0x15, 25); cr(v, 0x16, 30); cr(v, 7, 0); cr(v, 9, 0);
+    double bus = 0;
+    v.bus_time = [&] { return bus; };
+    for (unsigned start = 0; start < 15; ++start) for (unsigned x : {0, 159}) {
+        for (unsigned i = 0; i < 24 * 64; ++i) v.mem_linear_w(i, 1);
+        beam(v, 31); beam(v, 0); if (start || x) beam(v, start, x);
+        bus = v.time() + v.follow_beam() - v.display_timing().pixel_period();
+        const unsigned pixel = (start + 8) * 64 + 20;
+        v.mem_linear_w(pixel, 2);
+        beam(v, 25); EQ(v.completed_frame().pixels[pixel], color(1));
+        beam(v, 0); beam(v, 25); EQ(v.completed_frame().pixels[pixel], color(2));
+    }
+    // A write cycle can start before the FIFO starts a frame, and end after it.
+    // This frame must show its byte and all later ones.
+    for (int before = 0; before < 20; ++before) {
+        constexpr double TICKS = 36e6;
+        OTI087 w; mode(w, true);
+        for (unsigned i = 0; i < 8 * 64; ++i) w.mem_linear_w(i, 1);
+        beam(w, 9);
+        uint64_t tick = uint64_t((w.time() + w.time_until_pos(15, 64)) * TICKS) - before;
+        w.bus_time = [&] { return double(tick) / TICKS; };
+        w.set_cpu_clock(TICKS / 2, 3);
+        oak(w, 0x22, 8);
+        for (unsigned pixel : {5, 6 * 64 + 20}) {
+            const unsigned waits = w.memory_wait(0xa0000 + pixel, true, tick);
+            tick += 5 + 2 * std::max(3U, waits);
+            w.advance(w.bus_time());
+            w.follow_beam();
+            w.memory_w(0xa0000 + pixel, 2);
+            tick += 20;
+        }
+        beam(w, 9);
+        const auto picture = w.completed_frame().pixels;
+        EQ(picture[6 * 64 + 20], color(2));
+        // With a later start, the DRAM reads this byte before its write.
+        if (before > 5) EQ(picture[5], color(2));
+    }
+    std::puts("PASS random changes of all display values at any pixel of the frame");
+}
+
+// OTI087DRAM calculates a wait from formulas. This simulation follows the same
+// rules one clock at a time, so it finds an error in them. Modes and accesses
+// are random, and some accesses come minutes after the one before.
+static void dram_checks() {
+    struct Simulation {
+        OTI087DRAM::Setup setup;
+        int64_t clock = -1000000000, line = 0, next_line = 0, busy = 0, access_end = 0;
+        double start = 0; // of the line, with a fraction
+        int words = 0, read = 0, refresh = 0;
+        bool open = false, refreshed = false;
+        // First clock at which n words of the line have gone to the picture
+        int64_t gone(int n) const {
+            return n <= 0 ? line : n > words ? INT64_MAX : int64_t(std::ceil(start + setup.blank + n * setup.word));
+        }
+        void start_line() {
+            const double number = std::floor((double(next_line) - setup.start) / setup.line);
+            const int row = int(std::fmod(std::fmod(number, setup.lines) + setup.lines, setup.lines));
+            start = setup.start + number * setup.line;
+            line = next_line;
+            next_line = int64_t(std::floor(start + setup.line)) + 1;
+            words = row % setup.field < setup.shown ? setup.words : 0;
+            refresh = setup.refresh;
+            read = 0;
+            busy = access_end;
+            open = refreshed = false;
+        }
+        void read_word() {
+            busy = clock + (!setup.paged ? 7 : open ? 2 : 4);
+            open = setup.paged;
+            ++read;
+        }
+        void step() {
+            if (clock >= next_line) start_line();
+            if (clock < busy) return;
+            if (refresh && (read >= 16 || !words)) {
+                // After an open page, a precharge comes first.
+                if (clock < busy + (open ? 3 : 0)) return;
+                busy = clock + 7 + !refreshed;
+                open = false;
+                refreshed = true;
+                --refresh;
+            } else if (words && read < words + 16 && gone(read - 15) <= clock) {
+                read_word();
+            }
+        }
+        // Returns the clock at which the DRAM cycle starts for an access that
+        // comes at this clock.
+        int64_t access(int64_t at) {
+            // After a long time, start two lines before the access: older work
+            // has no effect on it.
+            if (at - clock > 4 * setup.line) {
+                const double number = std::floor((double(at) - setup.start) / setup.line) - 2;
+                clock = next_line = int64_t(std::floor(setup.start + number * setup.line)) + 1;
+            }
+            for (; clock < at; ++clock) step();
+            if (clock >= next_line) start_line();
+            for (;; ++clock) {
+                if (clock < busy) continue;
+                const int64_t begin = clock + (open ? 3 : 0);
+                int level = read;
+                for (int n = 1; n <= words && gone(n) <= begin; ++n) --level;
+                if (!words || level >= setup.minimum) {
+                    busy = access_end = begin + 7;
+                    open = refreshed = false;
+                    return begin;
+                }
+                read_word();
+            }
+        }
+    };
+    unsigned random = 1;
+    auto pick = [&](unsigned count) {
+        random = random * 1103515245 + 12345;
+        return int((random >> 16) % count);
+    };
+    unsigned kept = 0;
+    for (int number = 0; number < 300; ++number) {
+        OTI087DRAM::Setup setup;
+        // As in text, a third of the modes need a whole cycle for each word, and
+        // one word more than the line shows.
+        setup.paged = pick(3);
+        setup.word = (setup.paged ? 2 : 7) + pick(3000) * 0.00937;
+        setup.words = 20 + pick(140);
+        setup.blank = 60 + pick(400) + pick(1000) * 0.00097;
+        setup.line = setup.blank + setup.words * setup.word + pick(60) + 0.377;
+        setup.words += !setup.paged;
+        setup.start = -pick(5000) * 1.0031;
+        setup.refresh = 1 + 2 * pick(3);
+        setup.field = 10 + pick(20);
+        setup.shown = setup.field - pick(8);
+        setup.lines = setup.field * (1 + pick(2));
+        setup.minimum = pick(3) ? pick(8) : pick(16);
+        setup.write_cache = true;
+        // About 18 and 36 MHz. At 36 MHz, a write into the empty write cache
+        // can need more wait states than the board adds.
+        setup.tick = 40 / (number % 8 ? 36.864 : 73.1);
+        setup.board_waits = 3;
+        // With these, no time is exactly at a clock or at the end of a wait.
+        setup.command = 4.317;
+        setup.ready = 2 * setup.tick - 5.0003;
+        OTI087DRAM dram;
+        dram.place = [](uint32_t address, bool) { return OTI087DRAM::Place{address, 15}; };
+        dram.set_up(setup);
+        Simulation simulation{setup};
+        const int reads = pick(4) * 25, rest = pick(3) ? pick(30) : pick(400);
+        uint64_t tick = 1000 + pick(3000);
+        int64_t write_end = 0;
+        for (int n = 0; n < 600; ++n) {
+            const bool write = pick(100) >= reads, posted = write && pick(8) && dram.post(n, tick);
+            const unsigned waits = posted ? 0 : dram.access(write, n, tick);
+            kept += posted;
+            // The command of a write comes one tick later than that of a read,
+            // and leaves one tick less for the answer.
+            const double command = double(tick + write) * setup.tick + setup.command;
+            const int64_t at = int64_t(command), from = std::max(at, write_end), begin = simulation.access(from);
+            const int64_t ready = write ? from : begin + 5;
+            if (write) write_end = begin + 7;
+            const double late = (double(ready) - command - setup.ready + write * setup.tick) / (2 * setup.tick);
+            const unsigned expected = std::ceil(std::max(0.0, late));
+            EQ(std::max(3U, waits), std::max(3U, expected));
+            tick += 6 + 2 * std::max(3U, waits) + rest + pick(rest / 2 + 3);
+            if (!pick(100)) tick += uint64_t(pick(30000)) * 1000000;
+        }
+    }
+    EQ(kept > 10000, true);
+    std::puts("PASS waits for the DRAM, clock by clock");
+}
+
+static void sequencer_checks() {
+    // The chip loads its four shift registers every 1, 2 or 4 characters (IBM
+    // pp. 2-49, 2-50). Between two loads, each register gets the bits of the
+    // next one (82C450 p. 55), and it is a guess that the last one gets zeros.
+    // So each character shows the color index of the one before it, shifted right
+    // by one. In word mode, a load at the wrong character gives a wrong address.
+    // Text gets no new font bits between two loads, which is a guess too.
     OTI087 v;
     for(unsigned kind=0;kind<4;++kind) {
         mode(v,false,kind==1); cr(v,0x17,0x83);
@@ -669,28 +1119,38 @@ static void sequencer_checks() {
         if(kind==3) { gc(v,6,4); attr(v,0x10,0); cr(v,0xa,0x20); }
         for(unsigned a=0;a<32;++a) for(unsigned p=0;p<4;++p) {
             unsigned value=kind==0 ? ((a>>p)&1)*255 : kind==1 ? a*4+p
-                : kind==2 ? ((a>>(p<2 ? 0 : 2))&3)*0x55 : p==0 ? 1 : p==1 ? a&15 : 0;
+                : kind==2 ? ((a>>(p<2 ? 0 : 2))&3)*0x55 : p==0 ? 1 : p==1 ? (a&15)<<4|(~a&15) : 0;
             v.mem_linear_w(a*4+p,value);
         }
         if(kind==3) v.mem_linear_w(32*4+2,255);
         for(unsigned bits : {0U,4U,16U,20U}) {
             seq(v,1,1|bits); auto pixels=frame(v);
-            unsigned group=bits&16 ? 2 : bits&4 ? 1 : 0;
-            for(unsigned c=0;c<8;++c) for(unsigned pixel=0;pixel<(kind==1 ? 4U : 8U);++pixel)
-                EQ(pixels[c*(kind==1 ? 4 : 8)+pixel],color(kind==1 ? addresses[group][c]*4+pixel : addresses[group][c]));
+            unsigned const length=bits&16 ? 4 : bits&4 ? 2 : 1;
+            for(unsigned c=0;c<8;++c) for(unsigned pixel=0;pixel<(kind==1 ? 4U : 8U);++pixel) {
+                unsigned const later=c%length, address=(c-later)*2;
+                unsigned index=address;
+                for(unsigned n=0;n<later;++n) index/=2;
+                if(kind==1) {
+                    unsigned high=(address*4+pixel)/16, low=(address*4+pixel)%16;
+                    for(unsigned n=0;n<later;++n) { high/=2; low/=2; }
+                    index=high*16+low;
+                }
+                if(kind==3) index=later ? c*2 : ~(c*2)&15;
+                EQ(pixels[c*(kind==1 ? 4 : 8)+pixel],color(index));
+            }
         }
     }
     mode(v,false,false); cr(v,0x17,0x8b); seq(v,1,5);
     for(unsigned a=0;a<32;++a) for(unsigned p=0;p<4;++p) v.mem_linear_w(a*4+p,((a>>p)&1)*255);
     auto pixels=frame(v);
     // Mode control bit 3 (count by two) is a separate setting.
-    for(unsigned c=0;c<8;++c) EQ(pixels[c*8],color(c));
+    for(unsigned c=0;c<8;++c) EQ(pixels[c*8],color(c%2 ? (c-1)/2 : c));
     mode(v,true); for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,a&255);
     auto ordinary=frame(v); seq(v,1,0x15); EQ(frame(v)==ordinary,true);
 
     // With the extended memory bit clear, the VGA has 64 KiB (IBM p. 2-54).
-    // That each plane then repeats every 16 KiB inside the Oak's bank is the
-    // model's choice.
+    // It is a guess that each plane then repeats every 16 KiB inside the Oak's
+    // bank.
     v.reset(); enable(v); seq(v,4,4);
     for(unsigned p=0;p<4;++p) v.mem_linear_w(0x1048c+p,0xee);
     for(unsigned quarter=0;quarter<4;++quarter) {
@@ -712,7 +1172,7 @@ static void sequencer_checks() {
     // In a packed mode, the extended memory bit has no effect.
     mode(v,true); seq(v,4,12); oak(v,0x25,1); v.memory_w(0xa4004,0x93);
     EQ(v.mem_linear_r(0x14004),0x93); EQ(v.memory_r(0xa4004),0x93);
-    std::puts("PASS Type 1 SL/SH4 convention in four VGA paths, independent counting and EM capacity convention");
+    std::puts("PASS loads every 1, 2 or 4 characters in four VGA paths, independent counting and EM capacity");
 }
 
 static void cursor_checks() {
@@ -737,13 +1197,13 @@ static void cursor_checks() {
     oak(v,0x45,0);
     // Cursor, palette mask and pitch change in the same line. Pixels before the
     // beam must stay.
-    beam(v,2,8); oak(v,0x41,16); cr(v,0x13,1); v.io_w(0x3c6,3); beam(v,8);
-    pixels=frame(v); EQ(pixels[64],color(2)); EQ(pixels[2*64],color(2)); EQ(pixels[2*64+16],color(2));
+    output(v,2,8); oak(v,0x41,16); cr(v,0x13,1); v.io_w(0x3c6,3); beam(v,8);
+    pixels=beam_frame(v); EQ(pixels[64],color(2)); EQ(pixels[2*64],color(2)); EQ(pixels[2*64+16],color(2));
     for(unsigned rate=0;rate<4;++rate) {
         mode(v,true); oak(v,0x48,0x20); oak(v,0x4a,2); oak(v,0x4b,3); oak(v,0x4c,9|(rate<<4));
         unsigned on=0,off=0,period=4<<rate;
         for(unsigned f=0;f<period*2;++f) {
-            pixels=frame(v);
+            pixels=beam_frame(v);
             if ((v.frame_number()/period)&1) { EQ(pixels[64],color(1)); ++off; }
             else { EQ(pixels[64],color(2)); ++on; }
             beam(v,0);
@@ -781,10 +1241,10 @@ static void cursor_position_checks() {
     for(unsigned a=0;a<1024;++a) v.mem_linear_w(0x10000+a,0);
     oak(v,0x48,0x20); oak(v,0x4a,2); oak(v,0x4c,5);
     oak(v,0x40,255); oak(v,0x41,254); oak(v,0x42,255); oak(v,0x43,254);
-    beam(v,2,8);
+    beam(v,0); output(v,2,8);
     oak(v,0x40,0); oak(v,0x41,16); oak(v,0x42,0); oak(v,0x43,2);
     beam(v,8);
-    auto pixels=frame(v);
+    auto pixels=beam_frame(v);
     for(unsigned row=0;row<8;++row) for(unsigned col=0;col<64;++col) {
         bool old=row<2 || (row==2 && col<8);
         bool visible=old ? col<62 : row>=3 && col>=16;
@@ -829,18 +1289,31 @@ static void cursor_index_checks() {
             EQ(pixels[y * width + x], palette(index) & (precision == 8 ? 0xffffffff : 0xfffcfcfc));
         }
     }
+    // With nine dots for a character, some pixels contain the ninth dot, which
+    // has no bits in the VRAM. An inverted pixel must use the same bits as the
+    // picture.
+    mode(v); seq(v, 1, 0);
+    for (unsigned a = 0; a < 2048; ++a) v.mem_linear_w(a, a * 29);
+    for (unsigned a = 0; a < 1024; ++a) v.mem_linear_w(0x10000 + a, 255);
+    oak(v, 0x48, 0x20);
+    auto const plain = frame(v);
+    oak(v, 0x4c, 5);
+    auto const inverted = frame(v);
+    EQ(v.display_timing().width, 36);
+    for (unsigned n = 0; n < plain.size(); ++n) EQ(inverted[n], n < 36 ? plain[n] : plain[n] ^ 255);
     // A new mask, palette and pitch in the same line also apply to an inverted
-    // pixel. Pixels before the beam must stay.
+    // pixel. Pixels before the beam must stay, and pixel 16 repeats pixel 15
+    // while the Bt481 stores the color.
     mode(v, true);
     for (unsigned a = 0; a < 2048; ++a) v.mem_linear_w(a, 1);
     for (unsigned a = 0; a < 1024; ++a) v.mem_linear_w(0x10000 + a, 255);
     oak(v, 0x48, 0x20); oak(v, 0x4c, 5);
-    beam(v, 2, 16); v.io_w(0x3c6, 127);
+    beam(v, 0); output(v, 2, 16); v.io_w(0x3c6, 127);
     v.io_w(0x3c8, 126); v.io_w(0x3c9, 0x31); v.io_w(0x3c9, 0x57); v.io_w(0x3c9, 0x93);
     cr(v, 0x13, 1); beam(v, 8);
-    auto pixels = frame(v);
+    auto pixels = beam_frame(v);
     for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 64; ++x)
-        EQ(pixels[y * 64 + x], !y ? color(1) : y < 2 || (y == 2 && x < 16) ? color(254) : 0xff315793);
+        EQ(pixels[y * 64 + x], !y ? color(1) : y < 2 || (y == 2 && x < 17) ? color(254) : 0xff315793);
     // Bit 1 lets the cursor go into the border (Oak p. 46). There it inverts
     // the index of the overscan color, which has eight bits (IBM p. 2-94).
     mode(v, true); attr(v, 0x11, 0x35); oak(v, 0x48, 0x20);
@@ -870,7 +1343,7 @@ static void cursor_size_checks() {
             v.mem_linear_w(0x10000 + row * 16 + a, a < 8 ? 0 : row & 1 ? 0xaa : 0x55);
         oak(v, 0x48, 0x20); oak(v, 0x4a, 2); oak(v, 0x4b, 3); oak(v, 0x4c, 5);
         oak(v, 0x41, 7); oak(v, 0x43, 2); oak(v, 0x44, preset); oak(v, 0x45, preset);
-        beam(v, 0); auto pixels = frame(v);
+        auto pixels = frame(v);
         unsigned const width = kind == 0 ? 192 : 96;
         EQ(v.display_timing().width, width); EQ(v.display_timing().height, 80);
         for (unsigned y = 0; y < 80; ++y) for (unsigned x = 0; x < width; ++x) {
@@ -891,7 +1364,7 @@ static void packed_address_checks() {
     auto pixels=frame(v); EQ(pixels[64],color(64));
     pixels=frame(v); EQ(pixels[64],color(64));
     cr(v,0x13,1); pixels=frame(v); EQ(pixels[64],color(16));
-    cr(v,0x0d,1); beam(v,12); beam(v,0); pixels=frame(v); EQ(pixels[0],color(8));
+    cr(v,0x0d,1); pixels=frame(v); EQ(pixels[0],color(8));
     cr(v,0x18,2); cr(v,7,0); cr(v,9,0); pixels=frame(v);
     EQ(pixels[2*64],color(40)); EQ(pixels[3*64],color(0));
     cr(v,0x18,255); cr(v,7,0x10); cr(v,9,0x41); pixels=frame(v);
@@ -899,7 +1372,7 @@ static void packed_address_checks() {
     cr(v,8,1); pixels=frame(v); EQ(pixels[64],color(24));
     cr(v,8,0); cr(v,9,0xc0); pixels=frame(v);
     EQ(pixels[64],color(8)); EQ(pixels[2*64],color(24));
-    cr(v,9,0x40); oak(v,0x14,0x80); beam(v,0); pixels=frame(v);
+    cr(v,9,0x40); oak(v,0x14,0x80); pixels=frame(v);
     EQ(pixels[0],color(8)); EQ(pixels[64],color(24)); EQ(pixels[2*64],color(40));
     cr(v,0x18,2); cr(v,7,0); cr(v,9,0); pixels=frame(v);
     EQ(pixels[6*64],color(0)); EQ(pixels[7*64],color(0));
@@ -960,7 +1433,7 @@ static void revision_e_checks() {
 
 static void wide_function_checks() {
     // Each byte of a write from the wide latch follows the rules of a VGA
-    // write, and mode 0 writes four pixels. No document states this
+    // write, and mode 0 writes four pixels, as Oak's drivers need
     // (docs/15-oak-drawing.md, "The standard VGA graphics controller").
     OTI087 v; enable(v); oak(v,0x21,4); seq(v,4,14); seq(v,2,0);
     const unsigned saved[]={0x12,0x34,0x56,0x78,0x87,0x65,0x43,0x21};
@@ -981,8 +1454,7 @@ static void wide_function_checks() {
             }
         }
     }
-    // Four pixels are also written with the wide latch off, which is the
-    // model's choice too.
+    // Four pixels are also written with the wide latch off, which is a guess.
     gc(v,0,0); gc(v,1,0); gc(v,3,0); gc(v,5,0); gc(v,8,255);
     for(unsigned wide : {0U,16U}) for(unsigned address=0;address<8;++address) {
         oak(v,0x22,wide); oak(v,0x30,8); oak(v,0x34,255);
@@ -998,13 +1470,29 @@ static void wide_function_checks() {
         v.memory_w(0xa0100+p,0x96);
         EQ(v.mem_linear_r(0x100+p),written(0,3,0,0x96,p&3,0,0,0x3c,saved[p^4]));
     }
-    std::puts("PASS probable per-byte wide-latch functions, masks, set/reset, swap and mode-0 half fills");
+    // In a planar mode, address bit 0 selects the half of the wide latch. A copy
+    // between an even and an odd address needs the swap (Oak p. 42).
+    oak(v,0x21,0); oak(v,0x30,0); seq(v,4,6); seq(v,2,15); gc(v,6,5); gc(v,8,255); gc(v,3,0);
+    for(unsigned source=0;source<2;++source) for(unsigned target=0;target<2;++target)
+    for(unsigned swap : {0U,32U}) for(unsigned wide : {0U,16U}) for(unsigned fn : {0U,3U}) {
+        for(unsigned p=0;p<8;++p) { v.mem_linear_w(0x200+p,saved[p]); v.mem_linear_w(0x300+p,0xee); }
+        oak(v,0x22,wide|swap); gc(v,3,fn*8); gc(v,5,fn ? 0 : 1);
+        v.memory_r(0xa0080+source); v.memory_w(0xa00c0+target,0x96);
+        for(unsigned p=0;p<4;++p) {
+            unsigned const latch=wide ? saved[(target*4+p)^(swap ? 4 : 0)] : saved[source*4+p];
+            EQ(v.mem_linear_r(0x300+target*4+p),fn ? latch^0x96 : latch);
+        }
+    }
+    // It is a guess that expanded colors don't use the VGA's functions.
+    oak(v,0x21,4); oak(v,0x22,0); seq(v,4,14); gc(v,3,0x18); gc(v,5,0);
+    oak(v,0x30,1); oak(v,0x31,0x5a); oak(v,0x32,0xa5); v.memory_w(0xa0100,0xc3);
+    for(unsigned p=0;p<4;++p) EQ(v.mem_linear_r(0x100+p),(0xc3>>(7-p))&1 ? 0x5a : 0xa5);
+    std::puts("PASS per-byte wide-latch functions, masks, set/reset, swap and mode-0 half fills");
 }
 
 static void memory_end_and_pan_checks() {
     // Addresses past 1 MiB select DRAM that the card doesn't have
-    // (docs/15-oak-drawing.md, "Hardware scrolling"). $FF is the model's
-    // choice.
+    // (docs/15-oak-drawing.md, "Hardware scrolling"). $FF is a guess.
     OTI087 v; mode(v,true); seq(v,4,14);
     v.mem_linear_w(0,0x12); v.mem_linear_w(0xfffff,0x34);
     for(unsigned address : {0x100000U,0x1fffffU,0x200000U}) {
@@ -1033,7 +1521,7 @@ static void memory_end_and_pan_checks() {
         for(unsigned p=0;p<64;++p) EQ(pixels[p],color(x+p));
         std::vector<uint32_t> general(pixels.size());
         v.render({general.data(),64,8,64},{0,63,0,7}); EQ(pixels==general,true);
-        attr(v,0x10,0x21); cr(v,7,0); cr(v,9,0); cr(v,0x18,2); beam(v,0); pixels=frame(v);
+        attr(v,0x10,0x21); cr(v,7,0); cr(v,9,0); cr(v,0x18,2); pixels=frame(v);
         EQ(pixels[3*64],color(0));
     }
     mode(v,true); for(unsigned a=0;a<64;++a) v.mem_linear_w(a,0x33);
@@ -1103,29 +1591,29 @@ static void display_address_and_pan_checks() {
     // here at line 12.
     mode(v,true); for(unsigned a=0;a<4096;++a) v.mem_linear_w(a,a&255);
     v.mem_linear_w(0x80010,0x5a);
-    beam(v,2); cr(v,0xd,1); beam(v,11); pixels=frame(v);
+    beam(v,2); cr(v,0xd,1); beam(v,11); pixels=beam_frame(v);
     EQ(pixels[0],color(0)); EQ(pixels[7*64],color(0xc0));
-    beam(v,12); beam(v,0); pixels=frame(v); EQ(pixels[0],color(8));
-    beam(v,13); cr(v,0xd,2); beam(v,0); pixels=frame(v); EQ(pixels[0],color(8));
-    beam(v,12); beam(v,0); pixels=frame(v); EQ(pixels[0],color(16));
-    beam(v,3); oak(v,0x17,1); beam(v,11); pixels=frame(v); EQ(pixels[0],color(16));
-    beam(v,12); beam(v,0); pixels=frame(v); EQ(pixels[0],color(0x5a));
+    pixels=frame(v); EQ(pixels[0],color(8));
+    beam(v,13); cr(v,0xd,2); pixels=frame(v); EQ(pixels[0],color(8));
+    pixels=frame(v); EQ(pixels[0],color(16));
+    beam(v,3); oak(v,0x17,1); beam(v,11); pixels=beam_frame(v); EQ(pixels[0],color(16));
+    pixels=frame(v); EQ(pixels[0],color(0x5a));
 
     // A new panning value doesn't wait for the retrace. A start address from
     // the picture and a panning value from the retrace show in the same frame.
     mode(v,true); for(unsigned a=0;a<4096;++a) v.mem_linear_w(a,a&255);
     beam(v,2); cr(v,0xd,1); beam(v,12); attr(v,0x13,3);
-    pixels=frame(v); EQ(pixels[0],color(0));
-    beam(v,0); pixels=frame(v);
+    pixels=beam_frame(v); EQ(pixels[0],color(0));
+    pixels=frame(v);
     for(unsigned y=0;y<8;++y) EQ(pixels[y*64],color((8+3+y*64)&255));
     // A panning value that is written in the middle of a line shows from the
     // next line.
     mode(v,true); for(unsigned a=0;a<4096;++a) v.mem_linear_w(a,a&255);
-    beam(v,3,8); attr(v,0x13,2); beam(v,8); pixels=frame(v);
+    beam(v,3,8); attr(v,0x13,2); beam(v,8); pixels=beam_frame(v);
     for(unsigned y=0;y<8;++y) for(unsigned x:{0U,8U,63U})
         EQ(pixels[y*64+x],color((y*64+x+(y>3?2:0))&255));
     mode(v); for(unsigned a=0;a<2048;++a) v.mem_linear_w(a,a&255);
-    beam(v,3,8); attr(v,0x13,4); beam(v,8); pixels=frame(v);
+    beam(v,3,8); attr(v,0x13,4); beam(v,8); pixels=beam_frame(v);
     for(unsigned y=0;y<8;++y) for(unsigned x:{0U,8U,31U})
         EQ(pixels[y*32+x],color((y*32+x+(y>3?2:0))&255));
 
@@ -1134,18 +1622,17 @@ static void display_address_and_pan_checks() {
     for(unsigned compat:{0U,1U}) {
         mode(v,true); for(unsigned a=0;a<4096;++a) v.mem_linear_w(a,a&255);
         cr(v,0xd,1); attr(v,0x13,3); attr(v,0x10,compat?0x21:1);
-        cr(v,0x18,2); cr(v,7,0); cr(v,9,0); beam(v,12); beam(v,0);
+        cr(v,0x18,2); cr(v,7,0); cr(v,9,0);
         for(unsigned frames=0;frames<2;++frames) {
             pixels=frame(v);
             for(unsigned y=0;y<8;++y) for(unsigned x:{0U,63U})
                 EQ(pixels[y*64+x],color(((y<3?8+y*64+3:(y-3)*64+(compat?0:3))+x)&255));
-            beam(v,12); beam(v,0);
         }
     }
 
     // A new pitch during the frame moves all rows after it.
     mode(v,true); for(unsigned a=0;a<4096;++a) v.mem_linear_w(a,a&255);
-    beam(v,2,3); cr(v,0x13,1); beam(v,8); pixels=frame(v);
+    beam(v,2,3); cr(v,0x13,1); beam(v,8); pixels=beam_frame(v);
     const unsigned rows[]={0,64,128,144,160,176,192,208};
     for(unsigned y=0;y<8;++y) EQ(pixels[y*64],color(rows[y]));
     std::puts("PASS display address past 64K, 1 MB end, start latch, unlatched pan, split restart and mid-frame offset");
@@ -1205,15 +1692,23 @@ static void test_register_checks() {
     // A byte can be read back at once, with the write cache and its flush on or
     // off.
     for (unsigned cache : {0U, 8U}) for (unsigned control : {0U, 0x10U, 0x80U, 0x90U}) {
-        mode(v, true); oak(v, 0x22, cache); oak(v, 3, control);
+        mode(v, true); seq(v, 4, 14); oak(v, 0x22, cache); oak(v, 3, control);
         for (unsigned a = 0; a < 32; ++a) {
             v.memory_w(0xa0000 + a, a ^ 0x93);
             EQ(v.memory_r(0xa0000 + a), a ^ 0x93);
             EQ(v.mem_linear_r(a), a ^ 0x93);
         }
     }
-    // Test modes without a defined output show the normal picture, which is the
-    // model's choice.
+    // With chain-4 off, a read gets the plane of the Read Map Select register
+    // (IBM p. 2-83).
+    mode(v, true);
+    for (unsigned a = 0; a < 16; ++a) v.mem_linear_w(a, a ^ 0x93);
+    for (unsigned plane = 0; plane < 4; ++plane) {
+        gc(v, 4, plane);
+        for (unsigned a = 0; a < 16; ++a) EQ(v.memory_r(0xa0000 + a), (a / 4 * 4 + plane) ^ 0x93);
+    }
+    // Test modes without a defined output show the normal picture, which is a
+    // guess.
     for (unsigned kind = 0; kind < 5; ++kind) {
         mode(v, kind == 4, kind == 2 || kind == 4);
         if (kind == 0) { gc(v, 6, 4); attr(v, 0x10, 0); }
@@ -1330,8 +1825,8 @@ static void test_register_checks() {
     EQ(frame(text)[0], color(11));
     // Pixels from before the scan test must stay.
     mode(v, true); for (unsigned a = 0; a < 4096; ++a) v.mem_linear_w(a, 3);
-    beam(v, 2, 16); oak(v, 3, 0x85);
-    auto split = frame(v);
+    beam(v, 0); output(v, 2, 16); oak(v, 3, 0x85);
+    auto split = beam_frame(v);
     EQ(split[2 * 64 + 15], color(3)); EQ(split[2 * 64 + 16], color(255));
     // A scan test doesn't hide the cursor.
     mode(v, true); oak(v, 3, 0x85);
@@ -1350,7 +1845,8 @@ static void test_register_checks() {
 
 int main() {
     memory_checks(); font_address_checks(); oak_checks(); timing_checks(); deadline_checks(); raster_checks(); text_and_cga_checks();
-    dac_checks(); address_checks(); display_control_checks(); sequencer_checks();
+    dac_checks(); address_checks(); display_control_checks(); completed_frame_checks(); racing_checks();
+    dram_checks(); sequencer_checks();
     cursor_checks(); cursor_position_checks(); cursor_index_checks(); cursor_size_checks(); packed_address_checks(); dma_checks();
     revision_e_checks(); wide_function_checks(); memory_end_and_pan_checks(); display_address_and_pan_checks();
     cursor_087x_checks();

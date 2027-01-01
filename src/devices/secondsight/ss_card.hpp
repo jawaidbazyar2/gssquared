@@ -104,8 +104,9 @@ public:
     // Byte in the U3 Apple data-out latch, for Apple reads of $C0B0-$C0BF.
     uint8_t output_latch() const { return host_output; }
     // Byte that the Z180 reads in an interrupt acknowledge cycle. No device
-    // drives the data bus in that cycle, so the Z180 gets the last byte on it,
-    // or $FF if no device has driven it since power-on.
+    // drives the data bus in that cycle.
+    // Guess: the bus then keeps its last byte, or has $FF after power-on. The
+    // firmware uses interrupt mode 1, which ignores this byte.
     uint8_t interrupt_bus_byte() const { return bus_valid ? bus_data : 0xff; }
     // True if a device has driven the bus since power-on.
     bool data_bus_driven() const { return bus_valid; }
@@ -120,19 +121,28 @@ private:
     // Oscillator on the board. After a reset the Z8S180 divides this clock by
     // two.
     static constexpr uint32_t EXTAL_HZ = 36'000'000;
-    // U17 copy controller is an 18CV8 whose logic is not dumped. This model
-    // fits the known times of the copy (second-sight-reference
-    // docs/07-glue-logic.md, "Copy timing budget"): BUSREQ at the first PHI
-    // edge after CATCH, and /WR from the first PHI edge after BUSACK, for two
-    // PHI. That is the shortest whole number of PHI that gives the SRAM its 60
-    // ns at 18 MHz.
+    // Guess: the U17 copy controller asks for the bus at the first PHI edge
+    // after CATCH, and its /WR starts at the first PHI edge after BUSACK and
+    // lasts two PHI. Nobody has read the logic out of this chip, an 18CV8. But
+    // two PHI are the shortest pulse that gives the SRAM its 60 ns, and a copy
+    // must end before the next one comes, so the chip can't be much slower
+    // (second-sight-reference docs/07-glue-logic.md, "Copy timing budget").
+    // Each PHI more would take one PHI from the Z180 for each byte that the
+    // Apple writes to its screen.
     static constexpr unsigned COPY_WRITE_PHI = 2;
     // Every access to the Oak's memory gets wait states from the U15 Z180
-    // memory decoder. Its logic is not dumped. It has no read/write input, so
-    // reads and writes get the same count. Three is the smallest count that is
-    // enough for the Oak's slowest write at 18 MHz (second-sight-reference
-    // docs/05-z180.md, "External waits and worst-case margins").
+    // memory decoder. It has no read/write input, so reads and writes get the
+    // same count.
+    //
+    // Guess: three, because nobody has read the logic out of this chip. Three
+    // is the smallest count that is enough for the Oak's slowest write at 18
+    // MHz: with two, 6 ns are missing (second-sight-reference docs/05-z180.md,
+    // "External waits and worst-case margins"). Four would also work. Then each
+    // write, and each read from the Oak's read cache, needs one PHI more, and
+    // drawing the Apple's screen takes about 2% longer.
     static constexpr unsigned FORCED_MEMORY_WAITS = 3;
+    // How long the Z180 runs when the card has no step left.
+    static constexpr unsigned REST_PHI = 16;
     std::array<uint8_t, ROM_SIZE> rom{};
     std::array<uint8_t, SRAM_SIZE> sram{};
     SSCapture capture;
@@ -180,6 +190,9 @@ private:
     // copy_cpu_edge: step of the copy controller for which the Z180 core calls
     // back (set_board_edge), the start or the end of BUSREQ.
     Z180Time copy_deadline = Z180Time::never, copy_cpu_edge, host_epoch;
+    // Half-PHI count from which a write to the Oak's memory must first call
+    // vga.follow_beam().
+    uint64_t beam_check = 0;
     bool copy_in_cpu_edge = false;
     // Apple access that is on the slot now, and what the U7 Lattice chip
     // decodes from it. Both are needed again if ACK changes between two PH0
@@ -190,17 +203,15 @@ private:
     void phase(bool high, Z180Time timestamp);
     void transfer_rise();
     [[gnu::always_inline]] inline void transfer_fall();
-    [[gnu::always_inline]] inline void service_card_deadlines(Z180Time now);
-    [[gnu::always_inline]] inline Z180Time limit_card_deadline(Z180Time end);
+    // Do all card events that are due, except those of the slot bus. Returns
+    // the time of the Oak's next one.
+    [[gnu::always_inline]] inline Z180Time service_card_deadlines(Z180Time now);
     // Half-PHI edges per second: two times the PHI rate.
     Z180Rate edge_rate{EXTAL_HZ};
-    // Length of a half-PHI, of a PHI and of the copy's /WR at the current PHI
-    // rate. Kept, because each conversion needs divisions.
-    Z180Time tick_period, phi_period, copy_write_period;
+    // Length of a half-PHI, of a PHI, of the copy's /WR and of REST_PHI at the
+    // current PHI rate. Kept, because each conversion needs divisions.
+    Z180Time tick_period, phi_period, copy_write_period, rest_period;
     void update_periods();
-    // Wait states for an access to the Oak's memory at the current PHI rate:
-    // normal, and for a write while the Oak's write cache is on.
-    unsigned oak_wait = 0, oak_cached_write_wait = 0;
     double event_seconds = -1;
     Z180Time event_time;
     uint64_t transfer_epoch_tick = UINT64_MAX;

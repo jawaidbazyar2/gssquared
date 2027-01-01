@@ -36,6 +36,8 @@ bool SecondSightDisplay::render(bool force_full_frame) {
         frame.pixels = picture.pixels;
         frame.top = picture.top;
         frame.bottom = picture.bottom;
+        // Registers can already have the color of the next picture.
+        frame.signal.border = picture.border;
         frame.border_changes = picture.border_changes;
     }
     CardMonitor::Type type = CardMonitor::APPLECOLOR_RGB;

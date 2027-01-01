@@ -27,10 +27,6 @@ constexpr unsigned bit(uint32_t value, unsigned n) {
 }
 } // namespace
 
-bool OTI087::enabled() const {
-    return bit(enable, 0) && bit(setup, 3) && !bit(setup, 4);
-}
-
 bool OTI087::decode_memory(uint32_t address, bool write, uint32_t &offset) const {
     uint32_t const relative = address - memory_base;
     if (relative >= memory_size)
@@ -61,23 +57,54 @@ void OTI087::update_memory_mapping() {
         memory_size = 0;
 }
 
-uint32_t OTI087::storage_address(uint32_t linear) const {
-    // Each block of 256 KiB is stored as four planes of 64 KiB, the layout of
-    // the VGA modes.
-    return (linear & 0xc0000) | ((linear & 3) << 16) | ((linear >> 2) & 0xffff);
-}
-
-uint8_t OTI087::linear_byte(uint32_t address) const {
-    // Addresses above $FFFFF select a second bank of DRAM (RASHn), which this
-    // card doesn't have (Oak p. 22; second-sight-reference
-    // docs/15-oak-drawing.md, "Hardware scrolling"). They don't mirror the
-    // first bank. $FF for a read there is this model's choice.
-    return address < VRAM_SIZE ? memory[storage_address(address)] : 0xff;
-}
-
 void OTI087::linear_byte_w(uint32_t address, uint8_t data) {
-    if (address < VRAM_SIZE)
-        memory[storage_address(address)] = data;
+    if (address >= VRAM_SIZE)
+        return;
+    uint8_t &byte = memory[storage_address(address)];
+    // Programs often store the byte that is already there, which never changes
+    // the picture. A host processor can't predict when that happens, so all
+    // conditions go into one branch, with & and | in place of && and ||.
+    bool const change = byte != data, is_near = near.contains(address), is_font = font_byte(address);
+    changed |= change & watched.contains(address);
+    if (change & (is_near | is_font))
+        before_vram_change(address);
+    byte = data;
+}
+
+void OTI087::set_cpu_clock(double hz, unsigned waits) {
+    dram_changed();
+    tick_seconds = 0.5 / hz;
+    board_waits = waits;
+    beam.end = 0;
+}
+
+void OTI087::mem_linear_w(uint32_t address, uint8_t data) {
+    if (bus_time)
+        advance(bus_time());
+    // Pixels that the DRAM has read until now must show the old byte.
+    dram_changed();
+    set_up_dram(0);
+    dram.run_to(dram_clock(now));
+    dram_valid = false;
+    linear_byte_w(address, data);
+}
+
+OTI087DRAM::Place OTI087::dram_place(uint32_t address, bool write) const {
+    uint32_t offset = 0;
+    decode_memory(address, write, offset);
+    bool const chain4 = bit(sequencer.data[4], 3), wide = write && half_store();
+    if (packed())
+        return {wide ? (offset & ~7U) / 4 + (offset & 1) : offset / 4,
+                uint8_t(wide ? 15 : 1 << (offset & 3))};
+    bool const odd_even = write ? !bit(sequencer.data[4], 2) : gc.host_oe;
+    uint32_t const word = chain4 ? chain4_address(offset) : odd_even ? odd_even_address(offset) : offset;
+    return {word & sequencer.address_mask, sequencer.map_mask};
+}
+
+[[gnu::noinline]] unsigned OTI087::timed_wait(uint32_t address, bool write, uint64_t tick) {
+    if (!dram_valid)
+        set_up_dram(tick);
+    return dram.access(write, address, tick);
 }
 
 uint8_t OTI087::memory_r(uint32_t address) {
@@ -93,16 +120,18 @@ uint8_t OTI087::memory_r(uint32_t address) {
         std::fill(std::begin(gc.latch), std::end(gc.latch), 0xff);
     } else if (bit(ext[0x22], 4) && bit(sequencer.data[4], 3)) {
         // With chain-4 on, a read loads the four bytes of its group into both
-        // halves of the wide latch. No document says this. It follows from how
-        // the firmware builds its table for Super Hi-Res (ROM_BEEF.asm
-        // sub_AE92; second-sight-reference docs/06-video.md, "The 64-bit latch
-        // lane rule").
+        // halves of the wide latch. The firmware needs this to build its table
+        // for Super Hi-Res (ROM_BEEF.asm sub_AE92; second-sight-reference
+        // docs/06-video.md, "The 64-bit latch lane rule").
         uint32_t const base = storage_address(offset & ~3U);
         for (unsigned i = 0; i != 4; ++i)
             latch[i] = latch[4 + i] = gc.latch[i] = memory[base + (i << 16)];
     } else {
-        // No IBM or Oak document defines a packed mode with chain-4 off. This
-        // model loads the eight bytes of the aligned group.
+        // Guess: in a packed mode with chain-4 off, a read loads the eight
+        // bytes of its group, and returns the plane of the Read Map Select
+        // register, as in the VGA modes (IBM p. 2-83). Neither IBM nor Oak
+        // defines this combination, and the firmware's packed modes all have
+        // chain-4 on.
         uint32_t const base = storage_address(offset & ~7U);
         for (unsigned i = 0; i != 4; ++i) {
             latch[i] = memory[base + (i << 16)];
@@ -115,7 +144,7 @@ uint8_t OTI087::memory_r(uint32_t address) {
     }
     // Read mode 1 compares the bytes in the latches (IBM p. 2-85).
     if (!gc.read_mode)
-        return gc.latch[offset & 3];
+        return gc.latch[bit(sequencer.data[4], 3) ? offset & 3 : gc.read_map_sel & 3];
     uint8_t result = 0xff;
     for (unsigned p = 0; p != 4; ++p)
         if (bit(gc.color_dont_care, p))
@@ -152,6 +181,10 @@ uint32_t OTI087::chain4_address(uint32_t address) const {
     return (address & ~uint32_t(3)) | ((address >> 14) & 3);
 }
 
+uint32_t OTI087::odd_even_address(uint32_t address) const {
+    return gc.chain_oe ? (address & ~1U) | bit(address, 16) : address;
+}
+
 uint8_t OTI087::planar_r(uint32_t address) {
     unsigned plane = gc.read_map_sel & 3;
     if (bit(sequencer.data[4], 3)) {
@@ -159,12 +192,9 @@ uint8_t OTI087::planar_r(uint32_t address) {
         address = chain4_address(address);
     } else if (gc.host_oe) {
         plane = (plane & 2) | (address & 1);
-        // Odd/even mode: bit 0 of the address selects the plane. With the chain
-        // bit set, address bit 16 then takes its place in the address (IBM
-        // VGA/XGA TRM pp. 2-84, 2-86). All other bits stay, also those of the
-        // Oak's bank.
-        if (gc.chain_oe)
-            address = (address & ~1U) | bit(address, 16);
+        // Odd/even mode: bit 0 of the address selects the plane (IBM VGA/XGA TRM
+        // pp. 2-84, 2-86). All other bits stay, also those of the Oak's bank.
+        address = odd_even_address(address);
     }
     address &= sequencer.address_mask;
     uint8_t plane_latch[4];
@@ -182,20 +212,19 @@ uint8_t OTI087::planar_r(uint32_t address) {
     return result;
 }
 
+inline uint8_t OTI087::latch_byte(unsigned pos, uint32_t address) const {
+    unsigned const swap = bit(ext[0x22], 5) ? 4 : 0;
+    if (bit(ext[0x22], 4))
+        return latch[pos ^ swap];
+    if (bit(ext[0x22], 0) && gc.write_mode == 1)
+        return latch[(address & 7) ^ swap];
+    return gc.latch[pos & 3];
+}
+
 void OTI087::planar_w(uint32_t address, uint8_t data) {
-    // How a write in a VGA mode uses the latches is in extended register $22:
-    // - Bits 4 and 0 clear: the VGA's four latches.
-    // - Bit 4 clear, bit 0 set, write mode 1: address bits 2:0 select one byte
-    //   of the eight-byte latch, as register $35 does (OTI-087X data book,
-    //   index $22).
-    // - Bit 4 set: a read loads eight bytes. For a write, the Oak documents
-    //   give only the swap and the mask rules (pp. 42, 44), not the logical
-    //   functions. This model uses the VGA's four latches for these.
-    //
     // Oak's 16-bit moves (pp. 1, 6) don't occur here, because the Z180 has only
     // 8-bit cycles.
-    bool const addressed_latch = (ext[0x22] & 0x11) == 1 && gc.write_mode == 1;
-    uint8_t const latch_byte = latch[(address & 7) ^ (bit(ext[0x22], 5) ? 4 : 0)];
+    uint32_t const cpu_address = address;
     // Chain-4 writes one plane. Odd/even mode writes planes 0 and 2 at an even
     // address, 1 and 3 at an odd one.
     uint8_t mask = sequencer.map_mask;
@@ -207,8 +236,7 @@ void OTI087::planar_w(uint32_t address, uint8_t data) {
         // Sequencer register 4 bit 2, tested above, switches odd/even mode off
         // for writes. Then the chain bit has no effect; programs leave it set
         // when they load fonts (IBM pp. 2-54, 2-86).
-        if (gc.chain_oe)
-            address = (address & ~1U) | bit(address, 16);
+        address = odd_even_address(address);
     }
     address &= sequencer.address_mask;
     // In a planar mode, the pixel mask ($34) selects planes: its high four bits
@@ -216,103 +244,76 @@ void OTI087::planar_w(uint32_t address, uint8_t data) {
     // which reverses the order of the pixels, is only for packed modes.
     if (bit(ext[0x30], 3))
         mask = ext[0x34] >> ((address & 1) ? 0 : 4);
-    for (unsigned p = 0; p != 4; ++p) {
-        if (!bit(mask, p))
-            continue;
-        uint8_t value = addressed_latch ? latch_byte : vga_latch_write(p, data);
-        if ((ext[0x30] & 3) == 3) {
-            uint8_t const pattern = bit(ext[0x30], 2) ? ext[0x33] : data;
-            value = (bit(ext[0x31], p) ? pattern : 0) | (bit(ext[0x32], p) ? ~pattern : 0);
-        }
-        linear_byte_w((address << 2) | p, value);
+    uint32_t values;
+    if ((ext[0x30] & 3) == 3 && gc.write_mode != 1) {
+        // Color expansion: bits of the pattern select the plane's bit of the
+        // foreground or of the background color (Oak p. 43).
+        uint8_t const pattern = bit(ext[0x30], 2) ? ext[0x33] : data;
+        values = 0;
+        for (unsigned p = 0; p != 4; ++p)
+            values |= uint32_t((bit(ext[0x31], p) ? pattern : 0) | (bit(ext[0x32], p) ? uint8_t(~pattern) : 0)) << (8 * p);
+    } else {
+        uint32_t saved = 0;
+        if (!gc.plain_write)
+            for (unsigned p = 0; p != 4; ++p)
+                saved |= uint32_t(latch_byte((address & 1) * 4 + p, cpu_address)) << (8 * p);
+        values = vga_write_word(data, saved);
     }
+    for (unsigned p = 0; p != 4; ++p)
+        if (bit(mask, p))
+            linear_byte_w((address << 2) | p, uint8_t(values >> (8 * p)));
 }
 
 void OTI087::packed_w(uint32_t address, uint8_t data) {
     if (address >= VRAM_SIZE)
         return;
-    // All groups below are aligned, so all their bytes are in the VRAM too.
-    auto store = [this](uint32_t a, uint8_t value) { memory[storage_address(a)] = value; };
     bool const pixel_mask = bit(ext[0x30], 3);
     bool const expand = (ext[0x30] & 3) == 1;
-    bool const wide_chain4 = bit(ext[0x22], 4) && bit(sequencer.data[4], 3);
     if (!expand && !pixel_mask) {
+        // Without them, the chip writes one byte as a VGA does (Oak p. 43).
         unsigned const p = address & 3;
-        // A plain write in mode 0 stores one byte, also with the wide latch on.
-        if (gc.plain_write) {
-            if (bit(sequencer.map_mask, p))
-                store(address, data);
-            return;
-        }
-        if (!wide_chain4) {
-            // Without the pixel mask, the Oak writes as a VGA does (Oak p. 43):
-            // the byte goes together with the latch of its plane.
-            if (bit(sequencer.map_mask, p)) {
-                bool const addressed = (ext[0x22] & 0x11) == 1 && gc.write_mode == 1;
-                store(address, addressed ? latch[(address & 7) ^ (bit(ext[0x22], 5) ? 4 : 0)]
-                                         : vga_latch_write(p, data));
-            }
-            return;
-        }
         if (bit(sequencer.map_mask, p))
-            store(address, vga_write_byte(p, data, latch[(address & 7) ^ (bit(ext[0x22], 5) ? 4 : 0)]));
+            linear_byte_w(address, gc.plain_write ? data : vga_write_byte(p, data, latch_byte(address & 7, address)));
         return;
     }
     // Most frequent copy through the wide latch: four stores from one half of
     // it. For this case the loop below would give the same result, but slower.
-    if (wide_chain4 && pixel_mask && !expand && gc.write_mode == 1) {
+    if (bit(ext[0x22], 4) && pixel_mask && !expand && gc.write_mode == 1) {
         unsigned const half = (address & 1) * 4;
         uint32_t const base = (address & ~7U) + half;
         unsigned const source = half ^ (bit(ext[0x22], 5) ? 4 : 0);
         bool const reverse = bit(ext[0x30], 4);
         for (unsigned p = 0; p != 4; ++p)
             if (bit(ext[0x34], reverse ? 7 - half - p : half + p))
-                store(base + p, latch[source + p]);
+                linear_byte_w(base + p, latch[source + p]);
         return;
     }
-    // $22 bit 4 makes the latch eight bytes wide, but only write mode 1 writes
-    // from it. This is what the firmware needs: while bit 4 is set, it builds
-    // its table for Super Hi-Res with writes in mode 0. Then it selects mode 1
-    // and the pixel mask for the copy (ROM_BEEF.asm sub_AE92).
-    bool const addressed_latch = (ext[0x22] & 0x11) == 1;
-    bool const use_latch = (bit(ext[0x22], 4) || addressed_latch) && gc.write_mode == 1;
-    // Bytes that this write goes to:
-    // - With the pixel mask on, the VGA's map mask has no effect (OTI-087X data
-    //   book p. 43).
-    // - Wide latch and pixel mask: four bytes. Address bit 0 selects the half
-    //   of the eight-byte group, and bits 2:1 have no effect
-    //   (second-sight-reference docs/06-video.md, "The 64-bit latch lane
-    //   rule").
-    // - Color expansion: the same half (docs/15-oak-drawing.md, "Color
-    //   expansion: 4 pixels from 4 bits").
-    // - Mode 0 with the pixel mask: the same half, also without expansion.
-    //   Oak's Windows driver writes such bytes in pairs
-    //   (docs/15-oak-drawing.md, "The pixel mask: transparency for latch
-    //   writes").
-    bool const half_store = (pixel_mask && (wide_chain4 || gc.write_mode != 1)) || expand;
-    bool const single_store = addressed_latch && gc.write_mode == 1 && !expand;
-    uint32_t const base = single_store ? address
-                          : half_store ? (address & ~7) + 4 * (address & 1)
-                                       : address & ~7;
-    unsigned const count = single_store ? 1 : half_store ? 4 : 8;
+    // With the pixel mask or the color expansion on, a write goes to four
+    // bytes: address bit 0 selects the half of the eight-byte group, and bits
+    // 2:1 have no effect (second-sight-reference docs/06-video.md, "The 64-bit
+    // latch lane rule", and docs/15-oak-drawing.md, "Color expansion: 4 pixels
+    // from 4 bits" and "The pixel mask: transparency for latch writes"). The
+    // pixel mask also switches off the VGA's map mask (OTI-087X data book p.
+    // 43).
+    //
+    // Guess: this is the same with the wide latch or chain-4 off. No known
+    // program does that.
+    uint32_t const base = (address & ~7) + 4 * (address & 1);
     uint8_t const pattern = bit(ext[0x30], 2) ? ext[0x33] : data;
-    for (unsigned i = 0; i != count; ++i) {
+    for (unsigned i = 0; i != 4; ++i) {
         unsigned const pos = (base + i) & 7;
         if (pixel_mask) {
             // Bit 4 reverses the order of the mask bits (OTI-087X data book pp.
             // 43-44).
             if (!bit(ext[0x34], bit(ext[0x30], 4) ? 7 - pos : pos))
                 continue;
-        } else if (!bit(sequencer.map_mask, (base + i) & 3))
+        } else if (!bit(sequencer.map_mask, pos & 3))
             continue;
-        uint8_t value;
-        if (use_latch)
-            value = latch[(addressed_latch ? address & 7 : pos) ^ (bit(ext[0x22], 5) ? 4 : 0)];
-        else if (expand)
-            value = ext[bit(pattern, 7 - pos) ? 0x31 : 0x32];
-        else
-            value = vga_write_byte(pos & 3, data, bit(ext[0x22], 4)
-                ? latch[pos ^ (bit(ext[0x22], 5) ? 4 : 0)] : gc.latch[pos & 3]);
-        store(base + i, value);
+        // Guess: an expanded color goes to the memory without the VGA's logical
+        // functions and bit mask, as in chips of Cirrus Logic (CL-GD542x
+        // manual, register GR3), and write mode 1 still writes the latch. No
+        // known program combines these.
+        linear_byte_w(base + i, expand && gc.write_mode != 1 ? ext[bit(pattern, 7 - pos) ? 0x31 : 0x32]
+                                                             : vga_write_byte(pos & 3, data, latch_byte(pos, address)));
     }
 }
