@@ -842,14 +842,14 @@ void video_system_t::calculate_target_rect(video_output_t &out, int new_w, int n
     float new_aspect = (float)new_w / new_h;
     constexpr float aspect_epsilon = 0.001f;
     if (std::fabs(new_aspect - out.aspect_ratio) <= aspect_epsilon) {
-        printf("aspect match ");   
+        /* printf("aspect match ");    */
         // how accurate will a float be here?
         out.target.w = new_w;
         out.target.h = new_h;
         out.target.x = 0.0f;
         out.target.y = 0.0f;
     } else if (new_aspect > out.aspect_ratio) { 
-        printf("aspect wide ");
+        /* printf("aspect wide "); */
         // wider than our aspect ratio.
         out.target.h = new_h;
         out.target.w = (float) new_h * out.aspect_ratio;        
@@ -857,14 +857,14 @@ void video_system_t::calculate_target_rect(video_output_t &out, int new_w, int n
         out.target.x = ((float)new_w - out.target.w) / 2.0f;
     } else {
         // narrower than our aspect ratio.
-        printf("aspect tall ");
+        /* printf("aspect tall "); */
         out.target.w = new_w;
         out.target.h = (float) new_w / out.aspect_ratio;
         out.target.x = 0.0f;
         out.target.y = ((float)new_h - out.target.h) / 2.0f;
     }
-    printf("calculate_target_rect: (%f, %f) [%f x %f] @ %f\n",
-        out.target.x, out.target.y, out.target.w, out.target.h, (float)out.target.w/out.target.h);
+    /* printf("calculate_target_rect: (%f, %f) [%f x %f] @ %f\n",
+        out.target.x, out.target.y, out.target.w, out.target.h, (float)out.target.w/out.target.h); */
     if (out.primary) {
         target = out.target;
     }

@@ -424,8 +424,9 @@ inline const uint8_t *picture_line(const Picture &picture, const std::vector<uin
         size_t(picture.width);
 }
 // Level at sample s of a line. Phase shifts all samples by phase/64 of a
-// sample. No source says where phase 0 is in the signal; this model puts it at
-// the start of HSync.
+// sample.
+// Guess: phase 0 is at the start of HSync. Another place only changes the
+// number that the user or Auto finds for the sharpest picture.
 inline int sample_level(const Picture &picture, const uint8_t *line, int samples, int s, int phase) {
     const int64_t at = (int64_t(phases) * s + phase) * picture.width, period = int64_t(phases) * samples;
     const int x = int((picture.hsync + at / period) % picture.width);
@@ -795,8 +796,9 @@ private:
 // Panel picture at output size. A panel pixel in the 4:3 area is made from four
 // samples, across and then down. If the window is smaller than the panel, each
 // output pixel averages the panel pixels it covers. Weights of both steps are
-// combined in advance (Taps). No source gives the scaler's start position; here
-// samples and panel share the same edges.
+// combined in advance (Taps).
+// Guess: samples and panel share the same edges. Another start of the scaler
+// would move the picture by less than one sample.
 class Panel {
 public:
     // Set capture size in samples and output size in pixels, at most the panel

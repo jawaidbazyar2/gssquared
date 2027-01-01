@@ -67,6 +67,7 @@ public:
 	void setCardMonitorView(int view);
 	void displayFullScreen();
 	void editCopyScreen();
+	void editCopyTextScreen();
 	void editPasteText();
 	void fileSaveScreenshot();
 	void fileSaveCollection();

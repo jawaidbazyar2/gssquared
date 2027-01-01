@@ -111,7 +111,8 @@ Native menus: [Menus.md](Menus.md). Control Panel / hover strip / drives: [OSD.m
 | `id` | feature | status | hosts | preconditions | verify | automation | notes |
 |------|---------|--------|-------|---------------|--------|------------|-------|
 | `workflow.edit.copy-screen` | Copy Screen to clipboard | Complete | all | — | Paste image in host app | manual | PrintScreen |
-| `workflow.edit.paste-text` | Paste Text into guest | Complete | all | II / IIe / IIgs ADB | Characters appear; one/frame | both | Shift+Insert; `PASTE_TEXT` |
+| `workflow.edit.copy-text-screen` | Copy Text Screen to clipboard | Complete | desktop | Built-in Apple II text | Paste 40/80-column text in host app | both | Mixed mode copies four rows |
+| `workflow.edit.paste-text` | Paste Text into guest | Complete | all | II / IIe / IIgs ADB | Characters arrive in order | both | Shift+Insert; `PASTE_TEXT` |
 
 ### Machine
 

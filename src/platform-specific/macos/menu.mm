@@ -147,6 +147,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)cardMonitorView:(id)sender;
 - (void)toggleSsTextMode:(id)sender;
 - (void)editCopyScreen:(id)sender;
+- (void)editCopyTextScreen:(id)sender;
 - (void)editPasteText:(id)sender;
 - (void)diskToggleDrive:(id)sender;
 - (void)helpOpenDocs:(id)sender;
@@ -370,6 +371,7 @@ I don't know what all these words mean exactly. But I confirmed it does seem to 
 - (void)cardMonitorView:(id)sender { getMenuInterface()->setCardMonitorView((int)[sender tag]); }
 - (void)toggleSsTextMode:(id)sender  { getMenuInterface()->toggleSsTextMode(); (void)sender; }
 - (void)editCopyScreen:(id)sender    { getMenuInterface()->editCopyScreen(); (void)sender; }
+- (void)editCopyTextScreen:(id)sender    { getMenuInterface()->editCopyTextScreen(); (void)sender; }
 - (void)editPasteText:(id)sender     { getMenuInterface()->editPasteText(); (void)sender; }
 
 // representedObject points to the item's device_menu_entry_t. This pointer
@@ -774,6 +776,13 @@ static void setupMenus(void) {
 		keyEquivalent:@""] autorelease];
 	[copyScreenItem setTarget:sMenuHandler];
 	[editMenu addItem:copyScreenItem];
+
+	NSMenuItem *copyTextScreenItem = [[[NSMenuItem alloc]
+		initWithTitle:NSLocalizedString(@"Copy Text Screen", nil)
+		       action:@selector(editCopyTextScreen:)
+		keyEquivalent:@""] autorelease];
+	[copyTextScreenItem setTarget:sMenuHandler];
+	[editMenu addItem:copyTextScreenItem];
 
 	NSMenuItem *pasteTextItem = [[[NSMenuItem alloc]
 		initWithTitle:NSLocalizedString(@"Paste Text", nil)

@@ -29,7 +29,7 @@
 #include "clock.hpp"
 #include "memory.hpp"
 #include "display/display.hpp"
-#include "opcodes.hpp"
+#include "cpus/mos65xx/opcodes.hpp"
 #include "debug.hpp"
 #include "test.hpp"
 //#include "display/text_40x24.hpp"

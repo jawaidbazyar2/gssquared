@@ -13,6 +13,7 @@ public:
     void set_text(const std::string& text);
     std::string get_text() const;
     void set_cursor_position(int position);
+    void set_selection_enabled(bool enabled);
     void set_max_length(int max_length);
     bool handle_mouse_event(const SDL_Event& event) override;
     void set_edit_active(bool active);
@@ -25,15 +26,24 @@ public:
 protected:
     using EventHandler = std::function<bool(const SDL_Event&)>;
 
-    void test_truncate();
-    void calc_cursor_pixel_position();
-    void set_cursor_position_by_pixel(int pixel_pos);
+    int prefix_width(int pos) const;
+    int position_at(float x, bool word_mode) const;
+    void move_cursor(int position, bool extend);
+    void select_word(int pos, bool begin);
+    void replace_selection(std::string value);
+    void clipboard_action(SDL_Keycode key);
+    int inset() const { return style.padding + style.border_width; }
+    enum class Drag { None, Character, Word };
+    Drag drag = Drag::None;
+    bool selection_enabled = true;
+    int anchor = 0;
+    int word_start = 0, word_end = 0;
+    int scroll_x = 0;
     void reset_cursor_blink();
     uint32_t cursor_color() const;
 
     std::string text;
     int cursor_position = 0;
-    int cursor_pixel_pos = 0;
     bool cursor_visible = true;
     Uint64 cursor_blink_ms = 0;
     static constexpr Uint64 kCursorBlinkPeriodMs = 530;

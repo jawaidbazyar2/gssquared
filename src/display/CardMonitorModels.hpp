@@ -86,8 +86,9 @@ inline constexpr double applecolor_window_time = 40 * 14 / 14'318'180.0 * applec
 inline constexpr double applecolor_window_frame = 200 * (65 * 14 + 2) / 14'318'180.0 * applecolor_face;
 // Rates at which the AppleColor RGB locks (A2M6014 schematic and service
 // manual). For a mode outside the factory setting, the user turns H-HOLD or
-// V-HOLD on the back. No source gives the ranges; these are the most probable
-// values from the parts:
+// V-HOLD on the back.
+// Guess: these ranges, which decide if a mode needs a turn of a control. They
+// are the most probable values from the parts:
 // - Lines: a Sanyo LA7822 keeps the line oscillator at the sync rate. H-HOLD is
 //   factory-set for the IIgs line. Second Sight firmware has modes from 15.58
 //   to 16.54 kHz that must lock at this setting, so the range is at least the
@@ -118,8 +119,9 @@ inline constexpr double applecolor_middle_y = 138 / iigs_line, iigs_frame_time =
 // to 1.30 times the factory height. Values come from the schematic: VR403 (500
 // ohm, in series with 220 ohm) taps the voltage that measures the yoke current.
 // R421 (1k) and R420 (1.2k) mix this with the full voltage for vertical
-// feedback. wiper is the control position, 0 to 1; factory setting is assumed
-// to be the middle.
+// feedback. wiper is the control position, 0 to 1.
+// Guess: the factory setting is the middle. Another one only changes how far
+// the user can turn the control in each direction.
 inline constexpr double applecolor_height(double wiper) {
     return (1 / 1.2 + (220 + 500 * 0.5) / 720) / (1 / 1.2 + (220 + 500 * wiper) / 720);
 }

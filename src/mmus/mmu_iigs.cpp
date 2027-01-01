@@ -644,6 +644,41 @@ uint8_t bank_shadow_read(void *context, uint32_t address) {
     return mmu_iigs->get_memory_base()[address];
 }
 
+uint8_t MMU_IIgs::read_raw(uint32_t address, uint8_t fallback) {
+    const uint32_t bank = address >> 16;
+    if (bank >= static_cast<uint32_t>(num_pages)) return fallback;
+    if (read_p[bank]) return MMU::read_raw(address, fallback);
+
+    // Mirror the FPI translations without touching cycle type, motor latches
+    // or bus observers. Never call an arbitrary card's read handler.
+    const auto read_fn = read_h[bank].read;
+    const uint16_t offset = static_cast<uint16_t>(address);
+    const bool io = (offset & 0xF000) == 0xC000;
+    const bool shadow = read_fn == bank_shadow_read;
+    const bool mega = read_fn == mega_bus_read || read_fn == bank_e1_read;
+    if (!shadow && !mega) return fallback;
+
+    if (io && (mega || is_iolc_shadowed())) {
+        // The FPI serves the interrupt trampolines directly from ROM.
+        // $C070 is still the paddle strobe. Respect ROMBANK without a bus read.
+        if (offset >= 0xC071 && offset <= 0xC07F) return read_mega_rom(offset);
+        return megaii->read_raw(offset, fallback);
+    }
+    if (mega) {
+        if (read_fn == mega_bus_read || !is_bank_latch()) {
+            return megaii->read_raw(offset, fallback);
+        }
+        if (offset >= 0xD000 && !is_lc_read_enable()) return read_mega_rom(offset);
+        return megaii->get_memory_base()[e1_aux_index(offset)];
+    }
+    if (is_iolc_shadowed() && offset >= 0xD000 && !is_lc_read_enable()) {
+        return read_mega_rom(offset);
+    }
+    const auto *page = resolve_shadow_read_page(bank, offset >> 8);
+    if (!page) return fallback;
+    return page[offset & 0xFF];
+}
+
 // use different routine for direct aux bank shadow
 void bank_shadow_write(void *context, uint32_t address, uint8_t value) {
     MMU_IIgs *mmu_iigs = (MMU_IIgs *)context;

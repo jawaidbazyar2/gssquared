@@ -2,6 +2,7 @@
  * 6522 Chip Emulation Test Harness
  */
 
+#include "debugger/TraceFormatter.hpp"
 #include "devices/mockingboard/W6522.hpp"
 #include "NClock.hpp"
 #include "cpus/cpu_implementations.cpp"
@@ -160,7 +161,9 @@ int main(int argc, char *argv[]) {
     while (1) {
         (cpux->execute_next)(cpu);
         if (cpu->trace) {
-            char * trace_entry = cpu->trace_buffer->decode_trace_entry(&cpu->trace_entry);
+            const TraceFormatter formatter(cpu->cpu_type);
+            line_buffer row;
+            const char *trace_entry = formatter.format_row(cpu->trace_entry, RowKind::Completed, row);
             printf("%s\n", trace_entry);
         }
         /* if (recindex < sizeof(recs) / sizeof(recs[0])) {

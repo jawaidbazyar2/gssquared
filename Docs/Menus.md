@@ -43,11 +43,14 @@ On Linux, several File items appear only when they apply: **Launch Config…** a
 
 ### Edit
   * Copy Screen
+  * Copy Text Screen
   * Paste Text
 
 Copy Screen copies the current display - with borders - into your computer's copy/paste buffer, where you can easily paste it into documents, Slack, Facebook, Twitter, etc. Shortcut: PrintScreen.
 
-Paste Text pastes text from your computer’s clipboard into the emulated Apple, as if you were typing it. Works on II / IIe and on IIgs ADB: characters are injected one per frame so the guest can keep up. Shortcut: Shift+Insert. Reset or a keyboard flush aborts an in-progress paste.
+Copy Text Screen copies the built-in Apple II display as plain text. It supports 40 and 80 columns and copies the bottom four rows in mixed mode. If there is no visible text, your clipboard stays unchanged.
+
+Paste Text pastes text from your computer’s clipboard into the emulated Apple, as if you were typing it. The II and IIe supply characters as the guest reads them. The IIgs firmware keyboard sends up to two characters per frame and waits for the guest to consume each character. Shortcut: Shift+Insert. Reset or a keyboard flush aborts an in-progress paste.
 
 ### Machine
   * Reset
