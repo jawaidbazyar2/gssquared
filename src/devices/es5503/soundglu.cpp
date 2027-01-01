@@ -78,7 +78,7 @@ static void ensoniq_flush_sdl_staging(ensoniq_state_t *st) {
 
     constexpr int ch = ensoniq_state_t::CHANNELS;
     const uint32_t src_n = st->sdl_staging_count; // DOC frames
-    const uint32_t src_rate = st->chip->calculate_output_rate();
+    const uint32_t src_rate = st->sdl_staging_rate;
     const uint32_t dst_rate = st->sdl_device_rate ? st->sdl_device_rate : 48000;
     if (src_rate == 0 || dst_rate == 0 || !st->sdl_resample_buf) {
         st->sdl_staging_count = 0;
@@ -94,11 +94,8 @@ static void ensoniq_flush_sdl_staging(ensoniq_state_t *st) {
     // Once the host is already holding ~100ms, drop this frame. Oscillator
     // state was already advanced in catch-up. Same idea as the speaker
     // MAX_QUEUE skip.
-    // SDL's Emscripten callback can be 64 ms at 16 kHz. Reserve two complete
-    // callback buffers there, so a single long video frame need not empty it.
-    // Keep the queue cap at least three callback buffers and the target at
-    // two. This absorbs long frames without changing Ensoniq DOC (Digital
-    // Oscillator Chip) sample generation or interrupt timing.
+    // On the web one callback can take 43 ms or more. A cap of at least three
+    // callback buffers leaves room for the normal queue.
     const int callback_bytes = (int)(st->sdl_callback_frames * ch * sizeof(int16_t));
     const int cap_bytes = std::max((int)((uint64_t)dst_rate * (uint32_t)ch * sizeof(int16_t) * 100 / 1000),
                                    3 * callback_bytes);
@@ -112,9 +109,13 @@ static void ensoniq_flush_sdl_staging(ensoniq_state_t *st) {
     // 1024 frames); if the queue dips below that, the callback pads with silence,
     // which is an audible dropout. Prefill on (re)start, then trim the resample
     // ratio ±0.5% to hold the target depth.
-    const int target_bytes = std::max((int)(dst_rate * ch * sizeof(int16_t) * 60 / 1000), 2 * callback_bytes);
+    // On the web the callback runs on the video frame thread, so it can't drain
+    // the queue during a long frame. One callback buffer plus one video frame is
+    // enough there.
+    const uint32_t web_frames = st->sdl_callback_frames ? st->sdl_callback_frames + dst_rate / 60 : 0;
+    const int target_bytes = (int)((web_frames ? web_frames : dst_rate * 60 / 1000) * ch * sizeof(int16_t));
     if (queued_now == 0) {
-        uint32_t pre = std::max(dst_rate / 20, 2 * st->sdl_callback_frames); // Startup reserve, in frames.
+        uint32_t pre = web_frames ? web_frames : dst_rate / 20; // Startup reserve, in frames.
         if (pre > ensoniq_state_t::SDL_STAGING_CAP) pre = ensoniq_state_t::SDL_STAGING_CAP;
         std::memset(st->sdl_resample_buf, 0, pre * ch * sizeof(int16_t));
         SDL_PutAudioStreamData(st->stream, st->sdl_resample_buf, (int)(pre * ch * sizeof(int16_t)));
@@ -240,6 +241,14 @@ static void ensoniq_catch_up(ensoniq_state_t *st, uint64_t now_c14m) {
 
         // Queue DOC frames only — SDL is fed once per frame in generate_ensoniq_frame.
         if (st->sdl_staging) {
+            // Output rate depends on the number of enabled oscillators. Flush
+            // staged frames when it changes: frames made with 1 oscillator would
+            // play 11 times too long at the rate for 32.
+            const uint32_t rate = st->chip->calculate_output_rate();
+            if (rate != st->sdl_staging_rate) {
+                ensoniq_flush_sdl_staging(st);
+                st->sdl_staging_rate = rate;
+            }
             uint32_t off = 0; // frames into audio_buffer
             while (off < n) {
                 uint32_t space = ensoniq_state_t::SDL_STAGING_CAP - st->sdl_staging_count;
