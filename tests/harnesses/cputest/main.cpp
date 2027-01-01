@@ -1,3 +1,4 @@
+#include "debugger/TraceFormatter.hpp"
 #include <SDL3/SDL.h>
 
 #include "cpu.hpp"
@@ -144,8 +145,10 @@ int main(int argc, char **argv) {
         (cpux->execute_next)(cpu);
 
         if (trace_on) {
-                char * trace_entry = cpu->trace_buffer->decode_trace_entry(&cpu->trace_entry);
-                printf("%s\n", trace_entry);
+            const TraceFormatter formatter(cpu->cpu_type);
+            line_buffer row;
+            const char *trace_entry = formatter.format_row(cpu->trace_entry, RowKind::Completed, row);
+            printf("%s\n", trace_entry);
         }
 
         if (cpu->pc == opc) {

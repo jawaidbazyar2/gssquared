@@ -155,17 +155,7 @@ template<class Handler>
 void register_inputs(keygloo_state_t *state, Handler input) {
     auto &dispatch = *state->computer->dispatch;
     keyboard_events::listen(dispatch, input);
-    dispatch.registerHandler(SDL_EVENT_KEY_DOWN, [state, input](const SDL_Event &event) {
-        if (event.key.key == SDLK_INSERT && (event.key.mod & SDL_KMOD_SHIFT)) {
-            if (char *text = SDL_GetClipboardText()) {
-                keygloo_start_paste(state, text);
-                SDL_free(text);
-            }
-            return true;
-        }
-        return input(event);
-    });
-    for (auto type : {SDL_EVENT_KEY_UP, SDL_EVENT_MOUSE_MOTION,
+    for (auto type : {SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP, SDL_EVENT_MOUSE_MOTION,
                       SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP})
         dispatch.registerHandler(type, input);
 }
@@ -253,6 +243,8 @@ struct FirmwareDevice final : ADBMouseSync {
                 auto *device = static_cast<FirmwareDevice *>(context);
                 device->sync();
                 device->update_reset();
+                auto *clock = device->clock();
+                device->input.paste_scanline(clock->get_c14m_per_frame(), clock->get_c14m_per_scanline());
                 device->update_irq();
                 device->schedule();
             }, firmware_event, this);
@@ -309,7 +301,6 @@ void init_firmware(keygloo_state_t *state, bool rom03) {
     register_inputs(state, input);
     computer->device_frame_dispatcher->registerHandler([device]() {
         device->sync();
-        device->input.frame();
         device->mouse_frame();
         device->update_irq();
         return true;

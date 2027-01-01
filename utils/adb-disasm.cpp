@@ -1,11 +1,13 @@
 // Standalone Apple IIgs ADB firmware listing generator. See Docs/ADBEmulation.md.
-#include "../src/cpus/m740/M740Disassembler.hpp"
+#include "cpus/m740/M740Disassembler.hpp"
+#include <cstdio>
 #include <iterator>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <set>
 #include <regex>
+#include <utility>
 #include <vector>
 
 using namespace m740;
@@ -67,7 +69,8 @@ int main(int argc, char **argv) {
     const int vectors = size - 12;
     auto word = [&](int i) { return rom[i] | (rom[i+1] << 8); };
     auto address = [&](int pc) { return (base & 0xE000) | (pc & 0x1FFF); };
-    std::map<int, Instruction> code;
+    const Disassembler decoder;
+    std::map<int, DecodedInstruction> code;
     std::set<int> pending, targets, tables;
     Symbols symbols;
     for (int arg = 2; arg < argc; ++arg)
@@ -81,24 +84,21 @@ int main(int argc, char **argv) {
         pending.erase(pending.begin());
         if (pc < base || pc >= base + vectors || code.count(pc)) continue;
         int i = pc - base;
-        auto ins = decode(pc, rom[i], rom[i+1], rom[i+2]);
-        if (ins.opcode.mode == Unknown || i + ins.opcode.size() > vectors) {
+        auto ins = decoder.decode(pc, rom.data() + i, vectors - i);
+        if (ins.status != DecodeStatus::Complete) {
             fprintf(stderr,"Bad instruction at %04X\n", pc);
             return 1;
         }
-        code.emplace(pc, ins);
-        if (ins.opcode.mode == AbsX || ins.opcode.mode == AbsY)
-            tables.insert(address(word(i+1)));
-        if (ins.target >= 0) {
-            int dest = address(ins.target);
+        const auto mode = InstructionSet::lookup(ins.bytes[0]).mode;
+        if (mode == AbsX || mode == AbsY)
+            tables.insert(address(*ins.data_reference));
+        if (ins.control_target) {
+            const int dest = address(*ins.control_target);
             pending.insert(dest);
             targets.insert(dest);
         }
-        switch (rom[i]) {
-            case 0x00: case 0x40: case 0x60: case 0x4C: case 0x6C: case 0x80: case 0xB2:
-                break; // BRK, RTI, RTS, JMP or BRA
-            default: pending.insert(pc + ins.opcode.size());
-        }
+        if (ins.falls_through()) pending.insert(ins.next_address);
+        code.emplace(pc, std::move(ins));
     }
 
     int end = base;
@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Overlapping instructions at %04X\n", pc);
             return 1;
         }
-        end = pc + ins.opcode.size();
+        end = pc + ins.size;
         for (int byte = pc; byte < end; ++byte) {
             if (symbols.data.count(byte) || (byte != pc && labels.count(byte))) {
                 fprintf(stderr, "Symbol conflicts with instruction at %04X\n", pc);
@@ -134,18 +134,20 @@ int main(int argc, char **argv) {
             if (labels.count(dest)) note += " -> " + labels.at(dest);
         } else if (code.count(pc)) {
             const auto &ins = code.at(pc);
-            n = ins.opcode.size();
-            text = ins.text;
-            int ref = ins.reg;
-            if (ins.target >= 0) ref = address(ins.target);
-            else if (ins.opcode.mode == AbsX || ins.opcode.mode == AbsY || ins.opcode.mode == Abs)
-                ref = address(word(i+1));
-            else if (ins.opcode.mode == ZpX || ins.opcode.mode == ZpY ||
-                     ins.opcode.mode == IndX || ins.opcode.mode == IndY || ins.opcode.mode == IndZp)
-                ref = rom[i+1];
-            if (ins.opcode.mode == Special) {
+            n = ins.size;
+            text = ins.mnemonic;
+            if (!ins.operands.empty()) text += " " + ins.operands;
+            const auto mode = InstructionSet::lookup(ins.bytes[0]).mode;
+            int ref = -1;
+            if (ins.control_target) ref = address(*ins.control_target);
+            else if (ins.data_reference) {
+                ref = *ins.data_reference;
+                if (mode == Abs || mode == AbsX || mode == AbsY || mode == IndAbs)
+                    ref = address(ref);
+            }
+            if (mode == Special) {
                 char buf[48];
-                snprintf(buf, sizeof buf, "special page -> $%04X", address(ins.target));
+                snprintf(buf, sizeof buf, "special page -> $%04X", ref);
                 note = buf;
             }
             if (labels.count(ref)) {

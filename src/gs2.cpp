@@ -1360,8 +1360,6 @@ void transition_to_emulation(GS2AppState *state, const SystemConfig_t *system_co
         );
 
 
-        computer->cpu->trace_buffer->set_cpu_type(PROCESSOR_65816);
-
         computer->register_reset_handler([state](bool cold_start) {
             state->mmu_iigs->reset(cold_start);
             return true;
@@ -1801,7 +1799,7 @@ bool transition_to_shutdown(GS2AppState *state) {
         && computer->cpu != nullptr && computer->cpu->trace_buffer != nullptr) {
         std::string tracepath;
         Paths::calc_docs(tracepath, "gssquared-trace.bin");
-        computer->cpu->trace_buffer->save_to_file(tracepath);
+        save_trace(*computer->cpu->trace_buffer, tracepath);
     }
 
     // deallocate stuff.
@@ -2502,7 +2500,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
             && state->computer->cpu->trace_buffer != nullptr) {
             std::string tracepath;
             Paths::calc_docs(tracepath, "gssquared-trace.bin");
-            state->computer->cpu->trace_buffer->save_to_file(tracepath);
+            save_trace(*state->computer->cpu->trace_buffer, tracepath);
         }
         return SDL_APP_SUCCESS;
     }
@@ -2732,7 +2730,7 @@ SDL_AppResult SDL_AppIterate(void *appstate) {
                     && computer->cpu != nullptr && computer->cpu->trace_buffer != nullptr) {
                     std::string tracepath;
                     Paths::calc_docs(tracepath, "gssquared-trace.bin");
-                    computer->cpu->trace_buffer->save_to_file(tracepath);
+                    save_trace(*computer->cpu->trace_buffer, tracepath);
                 }
                 return SDL_APP_SUCCESS;
             }

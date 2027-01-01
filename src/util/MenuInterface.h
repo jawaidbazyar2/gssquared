@@ -67,6 +67,7 @@ public:
 	void setCardMonitorSeparate(bool separate);
 	void displayFullScreen();
 	void editCopyScreen();
+	void editCopyTextScreen();
 	void editPasteText();
 	void fileSaveScreenshot();
 	void fileSaveCollection();

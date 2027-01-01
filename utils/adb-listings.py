@@ -32,11 +32,16 @@ def verify(image, listing, base, handler):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="update the reference listings")
+    parser.add_argument("--exe", type=Path, help="use a prebuilt adb-disasm executable")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        exe = Path(tmp) / "adb-disasm"
-        subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra",
-                        ROOT / "utils/adb-disasm.cpp", "-o", exe], check=True)
+        exe = args.exe or Path(tmp) / "adb-disasm"
+        if not args.exe:
+            m740 = ROOT / "src/cpus/m740"
+            subprocess.run([os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra",
+                            "-I", ROOT / "src", ROOT / "utils/adb-disasm.cpp",
+                            m740 / "InstructionSet.cpp", m740 / "M740Disassembler.cpp",
+                            "-o", exe], check=True)
         for version, base, handler in [("01", 0x1400, 0x14DC), ("03", 0xF000, 0xF13E)]:
             image, = (ROOT / "assets/roms/cards/keyglu").glob(f"rom{version}-adb-*.bin")
             output = ROOT / f"Docs/adb/rom{version}.lst"

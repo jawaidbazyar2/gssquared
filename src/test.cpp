@@ -6,7 +6,7 @@
 
 #include "gs2.hpp"
 #include "cpu.hpp"
-#include "opcodes.hpp"
+#include "cpus/mos65xx/opcodes.hpp"
 #include "test.hpp"
 
 void run_test(Test& test) {
