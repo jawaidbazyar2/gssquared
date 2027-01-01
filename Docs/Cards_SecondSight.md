@@ -105,8 +105,6 @@ Both the debugger and the [debug protocol](DebugProtocol.md) read and write memo
 
 `dump` and `watch` show the card's memory: `"ssram"` is its 128 KB of RAM, `"ssvram"` its 1 MB of video RAM, and `"z180"` the 64 KB that the Z180 sees now. `list "z180" 0100` shows the Z180's instructions. If the machine stops while the Z180 is inside an instruction, the list starts at its PC. See [Using the Debugger](UsingTheDebugger.md#card-memory).
 
-If a card timing check fails, the card stops and its monitor goes black. A message names the failed check, and the machine keeps running. To run the card again, start the machine again.
-
 ## Related
 
 - [Displays](Displays.md)
