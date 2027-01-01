@@ -54,10 +54,11 @@ static void open_panels(SSCard &card, const DebugMemory &memory) {
 }
 
 static void check_commands(DebugMemory &memory) {
-    Monitor monitor;
+    TraceDisplayOptions display;
+    Monitor monitor(display);
     MemoryWatch watches;
     std::vector<std::string> panels;
-    monitor.bind(nullptr, &watches, nullptr, nullptr, &panels, nullptr, nullptr, &memory);
+    monitor.bind(nullptr, &watches, nullptr, &panels, PROCESSOR_6502, nullptr, nullptr, &memory);
     assert(monitor.execute("dump").size() == 4);
     assert(monitor.execute("dump \"ssram\" 00/0400.041F").size() == 3);
     assert(monitor.execute("dump \"ssvram\" 08/0000.001F").size() == 3);
