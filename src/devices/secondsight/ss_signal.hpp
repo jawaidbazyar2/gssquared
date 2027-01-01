@@ -48,12 +48,9 @@ inline card_monitor::Blanking blanking(const OTI087 &video) {
 // displayed line. Pixels reach the connector some time after the CRTC counts
 // them, but HSYNC goes there directly from the Oak. So its place in the picture
 // is the CRTC position minus the two delays of the pixels:
-// - In the Oak: 2 characters in graphics, and 3 in text, which also reads the
-//   character generator. No source gives the Oak's delay. These are the delays
-//   of IBM's VGA, whose HSYNC starts one border and one front porch after the
-//   display (VGA/XGA TRM pp. 4-4, 4-5, timing set 1). Both the Oak's BIOS and
-//   the card's firmware program IBM's horizontal values unchanged, so this
-//   model gives the Oak the same delays.
+// - In the Oak: output_delay_characters(), the delays of IBM's VGA. Both the
+//   Oak's BIOS and the card's firmware program IBM's horizontal values
+//   unchanged, so this model gives the Oak the same delays.
 // - In the DAC: IBM's delays contain 3 dot clocks of IBM's DAC (TRM Fig. 2-97,
 //   T8). For the Bt481, pipeline_clocks() replaces these 3.
 //
@@ -64,7 +61,7 @@ inline int connector_hsync(const OTI087 &video) {
     const auto &timing = video.display_timing();
     const auto &crtc = video.crtc_state();
     const int characters = int(timing.line_characters), pixels = timing.total_width;
-    const int delay = (video.gc_read(6) & 1) ? 2 : 3;
+    const int delay = int(video.output_delay_characters());
     const int start = ((crtc.horz_retrace_start + crtc.horz_retrace_skew - delay) % characters + characters) %
         characters;
     // For an AppleColor RGB, the U12 RGB timing logic halves that clock.

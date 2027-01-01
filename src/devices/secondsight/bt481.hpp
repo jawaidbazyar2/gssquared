@@ -47,6 +47,12 @@ public:
     bool display_write(uint8_t rs) const {
         return (rs & 3) == 2 || ((rs & 3) == 1 && addr_rgb == 2);
     }
+    // True if this access moves a whole color between the color registers and
+    // the palette (L481A_C p. 6): a read or write of blue, the last component,
+    // or a write of a read address, which loads that color.
+    bool moves_color(uint8_t rs, bool write) const {
+        return (rs & 3) == 1 ? addr_rgb == 2 : write && (rs & 3) == 3;
+    }
     // Command register A. This read doesn't count for the hidden access to it
     // (vga_w()).
     uint8_t command_r() const { return cra; }

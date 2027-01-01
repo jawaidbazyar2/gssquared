@@ -119,10 +119,9 @@ public:
         // active low (data/lattice/Lattice_original-BE8C.ldf, blocks A7/A2).
         //
         // CATCH also needs M2B0 low while PH0 is high. At that time the Apple
-        // doesn't drive M2B0 (Apple IIgs Technical Note 68, Fig. 1), and it is
-        // not known what pulls it low on the card (second-sight-reference
-        // docs/04-capture-logic.md, "Copying video writes"). This model takes
-        // it as low.
+        // doesn't drive M2B0 (Apple IIgs Technical Note 68, Fig. 1). It must be
+        // low then, or the card could never copy a byte (second-sight-reference
+        // docs/04-capture-logic.md, "Copying video writes").
         const bool data_in = ph0 && ((decode.copy && run) || (!t.read && event_latch));
         const bool copy = ph0 && decode.copy;
         if (data_in_active && !data_in) host_input = t.data;

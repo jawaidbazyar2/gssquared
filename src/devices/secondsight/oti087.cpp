@@ -52,6 +52,70 @@ bool OTI087::io_read_selected(uint16_t port) const {
     return (port & 0xfff0) == get_crtc_port() && ((port & 15) == 4 || (port & 15) == 5 || (port & 15) == 10);
 }
 
+void OTI087::set_beam(uint64_t tick) {
+    if (bus_time)
+        advance(bus_time());
+    if (!beam_spans_valid)
+        update_beam_spans();
+    auto const &spans = beam_spans;
+    int const width = timing.total_width, total = width * timing.total_height;
+    double const at = (now - blank_origin) / pixel_time + 0.5;
+    int const count = int(at), position = (count + spans.end_position) % total;
+    beam.y = position / width;
+    int const x = position - beam.y * width;
+    beam.tick = tick;
+    beam.x = int64_t((x + (at - count)) * 0x1p32);
+    tick_pixels = int64_t(tick_seconds / pixel_time * 0x1p32);
+    double const line_end = (width - x - 1) * pixel_time;
+    beam.end = tick + uint64_t(std::min(line_end, std::max(0.0, next_event() - now)) / tick_seconds);
+    beam.odd = beam.y >= spans.field_lines;
+    int const line = beam.y % spans.field_lines;
+    beam.position = line * width;
+    beam.dark = spans.blank_y.contains(line);
+    auto const &retrace = spans.retrace[beam.odd];
+    bool const in_retrace = retrace.contains(beam.position);
+    // A retrace is never shorter than a line.
+    beam.retrace_edge = in_retrace != retrace.contains(beam.position + width - 1);
+    beam.status = (line >= spans.shown_lines || beam.dark) | (in_retrace && !beam.retrace_edge) << 3;
+    beam.number = beam.y * timing.width;
+    beam.simple = sequencer_shows() && (attribute.index & 0x20) && !timing.interlaced && beam.y < timing.height &&
+                  simple_pixels();
+    if (beam.simple) {
+        update_rows();
+        beam.pan = horizontal_pan(rows[beam.y]);
+    }
+}
+
+uint8_t OTI087::input_status(uint64_t tick) {
+    // Reading this port also makes the next write to $3C0 an index.
+    attribute.state = 0;
+    if (tick >= beam.end)
+        set_beam(tick);
+    auto const &spans = beam_spans;
+    int const x = int((beam.x + int64_t(tick - beam.tick) * tick_pixels) >> 32), out = x - spans.output_delay;
+    unsigned const column = beam_columns[x];
+    uint8_t status = beam.status | (column & HIDDEN);
+    if (beam.retrace_edge)
+        status |= spans.retrace[beam.odd].contains(beam.position + x) << 3;
+    if (column & BLANK)
+        return status;
+    uint8_t pixel = 0;
+    if (column & PREVIOUS_LINE)
+        pixel = output_pixel(out, beam.y);
+    else if (!beam.dark) {
+        if (!beam.simple || (column & BORDER) || (!finished && beam.number + out < drawn))
+            pixel = output_pixel(out, beam.y);
+        else
+            pixel = pixel_index(rows[beam.y], out - spans.skew + beam.pan);
+    }
+    // Bits 5 and 4 show two of the eight bits that go to the Bt481. Attribute
+    // register $12 selects which ones. Oak's OTI-087 databook doesn't describe
+    // this register, so the pairs come from its OTI-64107 specification.
+    static constexpr uint8_t pairs[4][2] = {{0, 2}, {4, 5}, {1, 3}, {6, 7}};
+    auto const &pair = pairs[(attribute.data[0x12] >> 4) & 3];
+    return status | bit(pixel, pair[0]) << 4 | bit(pixel, pair[1]) << 5;
+}
+
 uint8_t OTI087::io_r(uint32_t port) {
     port &= 0xffff;
     if (port == 0x102)
@@ -63,11 +127,11 @@ uint8_t OTI087::io_r(uint32_t port) {
     if (port == 0x3df)
         return extended_r();
     if (port >= 0x3c6 && port <= 0x3c9)
-        return ramdac.vga_r(port & 3);
+        return dac_r(port & 3);
     // Extended register $19 gives the color converter's ports a second address
     // (Oak p. 41).
     if (ext[0x19] != 15 && (port & 0xfff0) == (0x300 | (ext[0x19] << 4)))
-        return ramdac.vga_r(port & 3);
+        return dac_r(port & 3);
     switch (port) {
         case 0x3c0:
             return attribute.index;
@@ -94,28 +158,11 @@ uint8_t OTI087::io_r(uint32_t port) {
                 return crtc.index;
             case 5:
                 return crtc_read(crtc.index);
-            case 10: {
-                // Reading this port also makes the next write to $3C0 an index.
-                attribute.state = 0;
-                int const vt = crtc.vert_total + 2;
-                int const field_y = (vpos() % field_total()) / vertical_divisor();
-                unsigned const char_width = char_dots() * horizontal_multiplier();
-                int const hchar = hpos() * pixel_divisor() / char_width;
-                // Blank end registers have only the low bits of the end
-                // position, so the length is correct modulo 64 or 256, and zero
-                // means the full 64 or 256. This status bit follows the
-                // character count (IBM VGA/XGA TRM p. 2-57). At the output,
-                // blanking comes one character later
-                // (horizontal_blank_first()).
-                int const hb_len = (crtc.horz_blank_end - crtc.horz_blank_start) & 63;
-                int const ht = crtc.horz_total + 5;
-                bool const hb = (hchar + ht - crtc.horz_blank_start % ht) % ht <
-                                (hb_len ? hb_len : 64);
-                bool const vb = (field_y + vt - int(vertical_blank_first()) % vt) % vt < int(vertical_blank_length());
-                bool const de = hchar < crtc.disp_enable_skew ||
-                                hchar > crtc.horz_disp_end + crtc.disp_enable_skew || field_y > crtc.vert_disp_end;
-                return (hb || vb || de ? 1 : 0) | (vertical_retrace() ? 8 : 0);
-            }
+            case 10:
+                // SSCard calls input_status() with its tick. No tick is known
+                // here, so find the beam again.
+                beam.end = 0;
+                return input_status(0);
         }
     }
     return 0xff;
@@ -123,16 +170,17 @@ uint8_t OTI087::io_r(uint32_t port) {
 
 void OTI087::io_w(uint32_t port, uint8_t data) {
     port &= 0xffff;
+    beam.end = 0;
     // $0102 answers only in the setup state, and $46E8 is write-only (Oak pp.
     // 29-30).
     if (port == 0x46e8) {
-        record_display_change();
+        before_picture_change();
         setup = data & 0x18;
         update_memory_mapping();
         return;
     }
     if (port == 0x102) {
-        record_display_change();
+        before_picture_change();
         if (bit(setup, 4))
             enable = data & 1;
         update_memory_mapping();
@@ -159,19 +207,26 @@ void OTI087::io_w(uint32_t port, uint8_t data) {
     switch (port) {
         case 0x3c0: {
             unsigned const addr = attribute.index & 31;
-            bool const mode = attribute.state && addr == 0x10;
+            bool const mode = attribute.state && addr == 0x10, panning = attribute.state && addr == 0x13;
             // Bit 5 of the index (Palette Address Source) switches the picture
             // on. All other index bits only select a register.
             if ((!attribute.state && ((data ^ attribute.index) & 0x20)) ||
-                (attribute.state && addr <= 0x14 && data != attribute_read(attribute.index)))
-                record_display_change();
+                (attribute.state && addr <= 0x14 && data != attribute_read(attribute.index))) {
+                // Panning moves the picture. All others change colors.
+                if (mode || panning)
+                    before_picture_change();
+                else
+                    before_color_change();
+            }
             attribute_write(data);
             if (mode)
                 recompute_params();
+            if (panning)
+                panning_changed();
             return;
         }
         case 0x3c2:
-            record_display_change();
+            before_picture_change();
             ext[6] = (ext[6] & 12) | ((data >> 2) & 3);
             eeprom_update();
             miscellaneous_output = data;
@@ -184,7 +239,7 @@ void OTI087::io_w(uint32_t port, uint8_t data) {
         case 0x3c5:
             if ((sequencer.index <= 1 || sequencer.index == 3 || sequencer.index == 4) &&
                 sequencer.data[sequencer.index] != data)
-                record_display_change();
+                before_picture_change();
             sequencer_write(data);
             if (sequencer.index == 1)
                 recompute_params();
@@ -196,7 +251,7 @@ void OTI087::io_w(uint32_t port, uint8_t data) {
             bool const display = (gc.index == 5 && ((data ^ gc_read(gc.index)) & 0x60)) ||
                                  (gc.index == 6 && ((data ^ gc_read(gc.index)) & 1));
             if (display)
-                record_display_change();
+                before_picture_change();
             gc_write(data);
             if (gc.index == 6)
                 update_memory_mapping();
@@ -215,7 +270,7 @@ void OTI087::io_w(uint32_t port, uint8_t data) {
                 // so the current picture stays the same.
                 if (crtc.index <= 0x18 && crtc.index != 0x0c && crtc.index != 0x0d &&
                     crtc.data[crtc.index] != data)
-                    record_display_change();
+                    before_picture_change();
                 crtc_write(data);
                 if (crtc.index <= 7 || crtc.index == 0x10 || crtc.index == 0x11 ||
                     crtc.index == 0x12 || crtc.index == 0x17)
@@ -239,13 +294,14 @@ void OTI087::io_w(uint32_t port, uint8_t data) {
 // foreground; 32 background; 33 expansion pattern; 34 pixel mask; 35 latch byte
 // index; 36 latch data, which moves the index on; 40/41 cursor X; 42/43 cursor
 // Y; 44/45 cursor crop X/Y; 47-49 cursor address; 4A/4B cursor colors; 4C
-// cursor enable, order and blink. Other registers read as $FF. This model has
-// no FIFO (pixel queue), so its threshold has no effect.
+// cursor enable, order and blink. Other registers read as $FF.
 uint8_t OTI087::extended_r() {
     // This card has an OTI-087X, revision E (second-sight-reference
     // docs/06-video.md, "Which Oak chip"). Oak's INSTALL.EXE knows it by 1 in
-    // register 00 and 2 in the high four bits of register 01. What revision E
-    // gives in the low four bits of 01 is not known; this model has zero there.
+    // register 00 and 2 in the high four bits of register 01.
+    //
+    // Guess: the low four bits of register 01 are zero. INSTALL.EXE doesn't use
+    // them.
     switch (index) {
         case 0:
         case 1:
@@ -328,20 +384,19 @@ void OTI087::extended_w(uint8_t data) {
         // 6 (I/O write test) need no action here, because each write is
         // complete at once. All bits read back as written.
         if ((data & 0x87) != (ext[3] & 0x87))
-            record_display_change();
+            before_picture_change();
         if ((data & 0x80) && (data & 7) != 5)
             std::fprintf(stderr, "Second Sight OTI-087X test register $03 = $%02X: mode %u has no defined output; retaining normal operation\n",
                          unsigned(data), unsigned(data & 7));
-        // It is not known what the chip shows in a test mode without a defined
-        // output. This model shows the normal picture, as the reference
-        // suggests.
+        // Guess: a test mode without a defined output shows the normal picture.
+        // Only a test of the chip itself would use it.
         ext[3] = data;
-        packed_scanout = packed() && !scan_test();
+        dram_changed();
         return;
     }
     if ((index == 0x0d || index == 6 || index == 0x14 || index == 0x15 ||
          index == 0x21 || (index >= 0x40 && index <= 0x4c)) && data != extended_r())
-        record_display_change();
+        before_picture_change();
     // Bits of each register that can be written. Page numbers are those of the
     // Oak databook.
     uint8_t mask = 0;
@@ -368,7 +423,6 @@ void OTI087::extended_w(uint8_t data) {
         case 0x0d: // p. 38: other places for bits of $20, $21 and $06
             ext[0x20] = (ext[0x20] & 8) | (data & 7);
             ext[0x21] = (ext[0x21] & ~12) | ((data >> 1) & 12);
-            packed_scanout = packed() && !scan_test();
             ext[6] = (ext[6] & ~4) | ((data >> 3) & 4);
             eeprom_update();
             recompute_params();
@@ -448,8 +502,7 @@ void OTI087::extended_w(uint8_t data) {
             return; // Straps are read-only; the others are unused or not documented.
     }
     ext[index] = data & mask;
-    if (index == 0x21)
-        packed_scanout = packed() && !scan_test();
+    dram_changed();
     if (index == 5 || index == 0x23 || index == 0x24)
         update_memory_mapping();
     if (index == 6)
@@ -470,7 +523,8 @@ uint8_t OTI087::csel_pins() const {
 }
 
 unsigned OTI087::horizontal_multiplier() const {
-    // Both bits together are not defined in the databook (Oak p. 41).
+    // Guess: 3 if both bits are set. Oak doesn't define this (p. 41), and no
+    // known program does it.
     return bit(ext[0x21], 1) ? 3 : bit(ext[0x21], 0) ? 2 : 1;
 }
 
@@ -491,24 +545,65 @@ unsigned OTI087::odd_field_sync_phase() const {
     return (ext[0x15] & 0x7f) * char_dots() * horizontal_multiplier() / pixel_divisor();
 }
 
-bool OTI087::vertical_retrace() {
-    if (!crtc.sync_en)
-        return false;
-    int const ht = timing.total_width, vt = field_total();
-    int const field_y = vpos() % vt;
-    bool const odd = get_interlace_mode() && vpos() >= vt;
-    // In the odd field, vertical retrace starts at the character position in
-    // $15, which a program can set to another place than half a line (Oak p.
-    // 40).
-    int const phase = odd ? odd_field_sync_phase() : 0;
-    int const lines = crtc.vert_total + 2;
-    if (int(crtc.vert_retrace_start) >= lines)
-        return false;
-    int const length = retrace_length(crtc.vert_retrace_start, crtc.vert_retrace_end & 15, 15, lines);
-    int const position = field_y * ht + hpos();
-    int const sync_start = crtc.vert_retrace_start * vertical_divisor() * ht + phase;
-    return !length || (position + vt * ht - sync_start % (vt * ht)) % (vt * ht) <
-           length * int(vertical_divisor()) * ht;
+void OTI087::update_beam_spans() {
+    beam_spans_valid = true;
+    auto &spans = beam_spans;
+    int const ht = crtc.horz_total + 5, vt = crtc.vert_total + 2, lines = vertical_divisor();
+    int const dots = char_dots() * horizontal_multiplier(), divisor = pixel_divisor();
+    auto const first_pixel = [&](int character) { return (character * dots + divisor - 1) / divisor; };
+    auto const first_line = [&](int count) { return count * lines; };
+    auto const span = [](int start, int length, int total, auto const &position) -> span_t {
+        if (length >= total)
+            return {0, ~0U, 0};
+        // While the firmware programs a mode, start can be larger than total.
+        start %= total;
+        int const end = start + length, first = position(start);
+        return {unsigned(first), unsigned(position(std::min(end, total)) - first),
+                unsigned(end > total ? position(end - total) : 0)};
+    };
+    spans.interlaced = get_interlace_mode();
+    spans.field_lines = field_total();
+    spans.shown_lines = (crtc.vert_disp_end + 1) * lines;
+    spans.end_position = active_end_line() * timing.total_width;
+    spans.output_delay = output_delay();
+    spans.skew = display_skew();
+    int const shown = first_pixel(crtc.disp_enable_skew);
+    int const shown_end = first_pixel(crtc.horz_disp_end + crtc.disp_enable_skew + 1);
+    // Blanking in the status follows the character count (IBM VGA/XGA TRM p.
+    // 2-57). At the output, it comes one character later
+    // (horizontal_blank_first()).
+    span_t const status_blank_x = span(crtc.horz_blank_start, horizontal_blank_length(), ht, first_pixel);
+    spans.blank_x = span(horizontal_blank_first(), horizontal_blank_length(), ht, first_pixel);
+    spans.blank_y = span(vertical_blank_first(), vertical_blank_length(), vt, first_line);
+    int const total_width = timing.total_width;
+    beam_columns.resize(total_width);
+    for (int x = 0; x < total_width; ++x) {
+        int const out = x - spans.output_delay, drawn_x = out - spans.skew;
+        beam_columns[x] = (x < shown || x >= shown_end || status_blank_x.contains(x) ? HIDDEN : 0) |
+                          (spans.blank_x.contains(out < 0 ? out + total_width : out) ? BLANK : 0) |
+                          (out < 0 ? PREVIOUS_LINE : 0) |
+                          (drawn_x < 0 || drawn_x >= timing.width || out >= timing.width ? BORDER : 0);
+    }
+    spans.retrace[0] = spans.retrace[1] = {};
+    if (!crtc.sync_en || int(crtc.vert_retrace_start) >= vt)
+        return;
+    int const length = retrace_length(crtc.vert_retrace_start, crtc.vert_retrace_end & 15, 15, vt);
+    int const width = timing.total_width * lines;
+    for (int odd = 0; odd < 2; ++odd) {
+        // In the odd field, vertical retrace starts at the character position
+        // in $15, which a program can set to another place than half a line
+        // (Oak p. 40).
+        int const phase = odd && get_interlace_mode() ? odd_field_sync_phase() : 0;
+        spans.retrace[odd] = span(crtc.vert_retrace_start * width + phase, (length ? length : vt) * width, vt * width,
+                                  [](int n) { return n; });
+    }
+}
+
+bool OTI087::vertical_retrace(int x, int y) {
+    if (!beam_spans_valid)
+        update_beam_spans();
+    int const lines = beam_spans.field_lines;
+    return beam_spans.retrace[y >= lines].contains(y % lines * timing.total_width + x);
 }
 
 // Retrace delay moves the start and the end of the pulse (IBM VGA/XGA TRM p.
@@ -519,7 +614,7 @@ int OTI087::hsync_r() const {
     int const start = (crtc.horz_retrace_start + crtc.horz_retrace_skew) % total;
     int const width = retrace_length(crtc.horz_retrace_start, crtc.horz_retrace_end & 31, 31, total);
     bool const active = crtc.sync_en && crtc.horz_retrace_start < total &&
-                        (!width || (h + total - start) % total < width);
+                        (!width || in_range(h, start, width, total));
     return active ^ hsync_negative();
 }
 
@@ -530,25 +625,18 @@ int OTI087::vsync_r() {
     // does, and not the counters, Input Status 1 or CINT
     // (second-sight-reference docs/reference/oti087-registers.md, extended
     // register $03).
-    return vertical_retrace() ^ vsync_negative();
-}
-
-bool OTI087::blanked(int x, int y) const {
-    int const ht = crtc.horz_total + 5, vt = crtc.vert_total + 2;
-    int const hx = x * pixel_divisor() / (char_dots() * horizontal_multiplier());
-    int const vy = y / ((bit(ext[0x14], 7) ? 2 : 1) * vertical_divisor());
-    return (hx + ht - int(horizontal_blank_first()) % ht) % ht < int(horizontal_blank_length()) ||
-           (vy + vt - int(vertical_blank_first()) % vt) % vt < int(vertical_blank_length());
+    return vertical_retrace(hpos(), vpos()) ^ vsync_negative();
 }
 
 OTI087::OTI087() : memory(VRAM_SIZE) {
     next_blank = timing.frame_period();
-    next_frame = std::numeric_limits<double>::infinity();
-    next_line_zero = timing.line_period() * (timing.total_height - timing.height);
+    next_picture = timing.line_period() * (timing.total_height - timing.height);
     reset();
 }
 
 void OTI087::reset() {
+    // Guess: registers without a reset value in the databook are zero. The
+    // Oak's BIOS and the firmware set each register that they use.
     sequencer = {};
     sequencer.address_mask = ~0xc000U;
     crtc = {};
@@ -563,9 +651,11 @@ void OTI087::reset() {
     ext[1] = 0x20;
     ext[4] = 15;
     // Registers $07, $08 and $10 give the levels of the strap lines at reset.
-    // On this card the straps select the AT bus. Lines without a strap float,
-    // and nothing reads them; ones are this model's choice for $10
-    // (second-sight-reference docs/reference/oti087-registers.md).
+    // On this card the straps select the AT bus (second-sight-reference
+    // docs/reference/oti087-registers.md).
+    //
+    // Guess: $10 reads as ones, because its lines have no strap and float. The
+    // firmware never reads it.
     ext[7] = 0x56;
     ext[8] = 1;
     ext[0x10] = 0xff;
@@ -573,19 +663,18 @@ void OTI087::reset() {
     ext[0x20] = 1;
     ext[0x4c] = 0x10;
     index = setup = enable = 0;
-    packed_scanout = false;
-    rendering_snapshot = false;
-    test_data = 0xff;
     update_memory_mapping();
     next_latch = std::numeric_limits<double>::infinity();
     next_interrupt = std::numeric_limits<double>::infinity();
     update_raster_deadline();
-    starts = {{0, 0}};
-    display_changes.clear();
-    display_changes.reserve(16);
-    render_row = nullptr;
-    packed_valid = false;
-    packed_addresses_valid = false;
+    dram = {};
+    dram.place = [this](uint32_t address, bool write) { return dram_place(address, write); };
+    dram_epoch = now + DRAM_PHASE;
+    dram_changed();
+    beam_spans_valid = false;
+    drawn = colored = rows_valid = 0;
+    watch_all_vram();
+    changed = true;
     ramdac.reset();
     if (cint_callback)
         cint_callback(false);
@@ -629,11 +718,13 @@ void OTI087::attribute_write(uint8_t data) {
 
 void OTI087::sequencer_write(uint8_t data) {
     sequencer.data[sequencer.index] = data;
+    if (sequencer.index <= 1 || sequencer.index == 4)
+        dram_changed();
     // With the extended memory bit (bit 1) clear, the VGA has 64 KiB of memory
-    // (IBM p. 2-54). Neither IBM nor Oak says which address bits then have no
-    // effect. This model leaves 16 KiB in each of the four planes: it clears
-    // bits 14 and 15 of the address in a plane and keeps the higher bits of the
-    // Oak's bank. Packed modes don't use this mask.
+    // (IBM p. 2-54), so 16 KiB in each of the four planes.
+    // Guess: bits 14 and 15 of the address in a plane then have no effect, and
+    // the higher bits of the Oak's bank stay. No mode of the firmware clears
+    // this bit, and packed modes don't use this mask.
     if (sequencer.index == 4)
         sequencer.address_mask = bit(data, 1) ? ~0U : ~0xc000U;
     if (sequencer.index == 2)
@@ -670,6 +761,11 @@ void OTI087::recompute_params() {
     crtc.vert_retrace_start = (crtc.vert_retrace_start & 0x3ff) | (bit(ext[0x14], 2) << 10);
     if (cint_callback)
         cint_callback(cint_r());
+    beam_spans_valid = false;
+    dram_changed();
+    blank_in_picture = horizontal_blank_first() <= crtc.horz_disp_end || vertical_blank_first() <= crtc.vert_disp_end ||
+                       horizontal_blank_first() + horizontal_blank_length() > crtc.horz_total + 5u ||
+                       vertical_blank_first() + vertical_blank_length() > crtc.vert_total + 2u;
     // For a new mode, the firmware writes one register after the other. Keep
     // the last raster until the registers give a picture again.
     if (!crtc.horz_total || !crtc.horz_disp_end || !crtc.vert_disp_end)
@@ -687,41 +783,37 @@ void OTI087::recompute_params() {
     if (!hd || hd >= ht || !vd || vd >= vt)
         return;
     uint32_t clock = vclk_hz() / (bit(sequencer.data[1], 3) ? 2 : 1) / (output_divider ? 2 : 1);
-    if (timing.width != hd || timing.height != vd || timing.total_width != ht || timing.total_height != vt)
-        display_changes.clear();
+    if (timing.width != hd || timing.height != vd || timing.total_width != ht || timing.total_height != vt) {
+        // Pixels of the old mode don't fit the new one, so the next picture is
+        // that of the next frame.
+        drawing = false;
+        frame_pixels.clear();
+        packed_valid.clear();
+        border.clear();
+        new_border.clear();
+        border_start = 0;
+        drawn = colored = rows_valid = 0;
+    }
     timing = {hd, vd, ht, vt, clock, div, unsigned(crtc.horz_total + 5), vclk_hz(), interlace == 2, output_divider};
+    watch_all_vram();
     line_time = timing.line_period();
     pixel_time = timing.pixel_period();
+    dram_changed();
     // When the firmware changes the timing, the time of the last blank start
-    // stays, so the beam goes on from there. If the new frame is so short that
-    // it has already ended, a new blank starts now. This is the model's choice
-    // for a mode that is programmed only in part.
-    if (now - blank_origin >= timing.frame_period()) {
+    // stays, so the beam goes on from there.
+    // Guess: if the new frame is so short that it has already ended, a new
+    // blank starts now. This happens only for a mode that is programmed in
+    // part.
+    if (now - blank_origin >= timing.frame_period())
         blank_origin = now;
-        next_frame = now + timing.line_period() * (vt - active_end_line());
-    }
     reschedule(next_blank, time_until_pos(active_end_line()));
-    reschedule(next_line_zero, time_until_pos(0));
-    if (vpos() == 0)
-        starts = {{0, crtc.start_addr}};
-
+    reschedule(next_picture, time_until_picture());
     schedule_display_latch();
     double irq_delay = time_until_pos((crtc.vert_disp_end + 1) * vertical_divisor());
     if (get_interlace_mode())
         irq_delay = std::min(irq_delay, time_until_pos((crtc.vert_disp_end + 1) * vertical_divisor() + field_total()));
     reschedule(next_interrupt, irq_delay);
     update_raster_deadline();
-}
-
-int OTI087::vpos() const {
-    int line = int((now - blank_origin + pixel_time / 2) / line_time);
-    return (active_end_line() + line) % timing.total_height;
-}
-
-int OTI087::hpos() const {
-    double delta = now - blank_origin + pixel_time / 2;
-    int line = int(delta / line_time);
-    return int((delta - line * line_time) / pixel_time);
 }
 
 double OTI087::time_until_pos(int y, int x) const {
@@ -742,10 +834,76 @@ void OTI087::reschedule(double &event, double delay) const {
         event = now + delay;
 }
 
+void OTI087::set_up_dram(uint64_t tick) {
+    constexpr double HZ = OTI087DRAM::CLOCK_HZ, NS = HZ * 1e-9;
+    OTI087DRAM::Setup next;
+    next.line = line_time * HZ;
+    next.blank = (timing.total_width - blank_position()) * pixel_time * HZ;
+    next.start = dram_clock(blank_origin) - next.blank - active_end_line() * next.line;
+    // In graphics, a word has a byte of each plane, and the words of a line
+    // follow each other in a DRAM page.
+    //
+    // In text, a word has the code and attribute of a character from planes 0
+    // and 1, and from plane 2 the font byte of the character before it. These
+    // pairs of planes have their own address pins (Oak p. 15), so one DRAM
+    // cycle can read from both places. A font byte can be anywhere, so each
+    // word opens a new page. No other order is fast enough for the chip's
+    // modes with 132 columns: a character has 200 ns there (p. 2), and a whole
+    // cycle needs 175 ns. At the end of a line, one more word reads the last
+    // font byte.
+    bool const text = !packed() && !gc.alpha_dis;
+    int const bytes = packed() ? timing.width * ramdac.bytes_per_pixel() : (crtc.horz_disp_end + 1) * 4;
+    int const words = sequencer_shows() ? (bytes + 3) / 4 : 0;
+    if (words) {
+        next.words = words + text;
+        next.word = timing.width * pixel_time * HZ / words;
+    }
+    next.paged = !text;
+    // Guess: reads for the hardware cursor are not counted, because Oak doesn't
+    // tell when they come. They are only four words in each line with a cursor.
+    next.refresh = bit(ext[0x21], 7) ? 1 : bit(crtc.data[0x11], 6) ? 5 : 3;
+    next.shown = (crtc.vert_disp_end + 1) * vertical_divisor();
+    next.field = field_total();
+    next.lines = timing.total_height;
+    next.read_cache = bit(ext[0x22], 2);
+    next.write_cache = bit(ext[0x22], 3);
+    next.flush = bit(ext[3], 4);
+    next.minimum = ext[0x20] & 15;
+    next.board_waits = board_waits;
+    // Without chain-4, a read for the wide latch gets eight bytes, two words.
+    next.read_words = bit(ext[0x22], 4) && !bit(sequencer.data[4], 3) ? 2 : 1;
+    // When the chip sees the command of a read: it leaves the Z180 at the
+    // falling edge of T1, one tick after the start of the bus cycle. A write's
+    // command comes one tick later, at the start of T2 (UM0050 p. 20). Both
+    // need up to 35 ns through the Z180 and the U29 gate.
+    //
+    // Guess: inside the chip, the command waits for the second clock of the
+    // DRAM. A signal from another clock usually goes through two flip-flops, so
+    // that it is stable. With a third one, an average read would need 0.4 wait
+    // states more.
+    next.tick = tick_seconds * HZ;
+    next.command = dram_clock(bus_time ? bus_time() : now) - double(tick) * next.tick + next.tick + 35 * NS + 2;
+    // When the chip must be ready after a read's command: its IOCHRDY output
+    // needs 14 ns to go high, then 10 ns through the U15 Z180 memory decoder,
+    // and the Z180 needs it 15 ns before the falling edge of T2 (UM0050 pp.
+    // 27-28). This edge comes one PHI, two ticks, after the command. If the
+    // chip is later, the Z180 looks again one PHI later.
+    //
+    // Guess: 14 ns. Resistor R32 pulls IOCHRDY high. It has 2 kohm on some
+    // cards, as here, and 10 kohm on others, where an average read needs one
+    // wait state more (second-sight-reference docs/05-z180.md, "How long
+    // IOCHRDY holds an access"). Tracks on the board add some time that is not
+    // counted here.
+    next.ready = 2 * next.tick - (35 + 14 + 10 + 15) * NS - 2;
+    dram.set_up(next);
+    dram_valid = true;
+}
+
 // A new start address applies when the vertical retrace starts, not at the
-// blanking or the interrupt (IBM VGA/XGA TRM p. 2-67). For the odd field this
-// model uses the start of that field's own retrace (Oak p. 40), which no
-// document states.
+// blanking or the interrupt (IBM VGA/XGA TRM p. 2-67).
+//
+// Guess: in an interlaced mode, the odd field takes it at the start of its own
+// retrace (Oak p. 40). If not, a page flip shows one field later or earlier.
 void OTI087::schedule_display_latch() {
     unsigned total = field_total();
     unsigned retrace = (crtc.vert_retrace_start * vertical_divisor()) % total;
@@ -759,10 +917,12 @@ void OTI087::schedule_display_latch() {
 void OTI087::display_latch() {
     uint32_t address = latch_start_addr();
     if (address != crtc.start_addr) {
-        record_display_change();
-        starts.push_back({vpos(), address});
+        before_picture_change();
         crtc.start_addr = address;
     }
+    // Give the monitor the border below the picture now. finish_picture() did
+    // this for the border above and beside it, but the beam was not here yet.
+    present_border();
     schedule_display_latch();
 }
 
@@ -779,7 +939,7 @@ void OTI087::vertical_interrupt() {
 }
 
 void OTI087::update_raster_deadline() {
-    next_raster = std::min({next_frame, next_blank, next_line_zero, next_latch, next_interrupt});
+    next_raster = std::min({next_blank, next_picture, next_latch, next_interrupt});
 }
 
 double OTI087::next_event() const {
@@ -796,21 +956,17 @@ void OTI087::advance(double seconds) {
         double event = next_event();
         bool ee = event == eeprom.deadline(now);
         now = event;
+        beam.end = 0;
         ramdac.advance(now);
         if (event == next_raster) {
-            if (event == next_frame) {
-                frames++;
-                next_frame = std::numeric_limits<double>::infinity();
-            }
-            if (event == next_line_zero) {
-                starts = {{0, crtc.start_addr}};
-                display_changes.clear();
-                next_line_zero = now + timing.frame_period();
+            if (event == next_picture) {
+                begin_picture();
+                next_picture = now + timing.frame_period();
             }
             if (event == next_blank) {
+                finish_picture();
                 blank_origin = now;
                 next_blank = now + timing.frame_period();
-                next_frame = now + timing.line_period() * (timing.total_height - active_end_line());
             }
             if (event == next_latch)
                 display_latch();

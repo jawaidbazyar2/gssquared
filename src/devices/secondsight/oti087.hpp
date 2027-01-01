@@ -8,9 +8,13 @@
  *   picture. Its CRTC counts the characters and lines of the raster. Colors
  *   come from the Bt481 RAMDAC (bt481.hpp).
  *
- *   SSCard calls advance() before each access of the Z180. Times are in
- *   emulated seconds. Each period is a whole number of attoseconds (10^-18
- *   seconds), so that all video times round in the same way.
+ *   Nothing here runs by itself. advance() brings the chip to the current time,
+ *   and SSCard calls it before each I/O access of the Z180. Two kinds of access
+ *   are too frequent for that and have a faster way: reads of input status 1
+ *   (input_status()), and accesses to the VRAM (follow_beam()).
+ *
+ *   Times are in emulated seconds. Each period is a whole number of attoseconds
+ *   (10^-18 seconds), so that all video times round in the same way.
  *
  *   Sources: Oak OTI-087 February 1993 databook pp. 29-46 and OTI-087X addendum
  *   (https://bitsavers.org/components/oakTechnology/OTI-087_Feb1993.pdf); IBM
@@ -28,6 +32,7 @@
 #include <vector>
 #include "display/CardMonitorRaster.hpp"
 #include "bt481.hpp"
+#include "oti087_dram.hpp"
 #include "ss_eeprom.hpp"
 
 // Edges are inclusive, as in the CRTC registers: right < left or bottom < top
@@ -108,8 +113,15 @@ public:
     // Current position of the beam, in output pixels and raster lines. It
     // counts from the first displayed pixel and line, through the blanking and,
     // in an interlaced mode, through both fields.
-    int hpos() const;
-    int vpos() const;
+    int hpos() const { return beam_position() % timing.total_width; }
+    int vpos() const { return beam_position() / timing.total_width; }
+    // hpos() and vpos() as one number: output pixels since the start of the
+    // frame.
+    int beam_position() const {
+        int const position = int((now - blank_origin) / pixel_time + 0.5) + active_end_line() * timing.total_width;
+        int const total = timing.total_width * timing.total_height;
+        return position < total ? position : position % total;
+    }
     uint64_t frame_number() const { return frames; }
     // Seconds until the beam comes to (x,y) again, always more than zero.
     double time_until_pos(int y, int x = 0) const;
@@ -134,10 +146,10 @@ public:
     // Byte that memory_r() would return, for the debugger, without a change of
     // the chip's latches.
     uint8_t peek_memory(uint32_t address);
-    // Byte at an address in display order, for the debugger. Banks and latches
-    // have no part in this.
+    // Byte at an address in display order, for the debugger and for tests.
+    // Banks and latches have no part in this, and it takes no time of the DRAM.
     uint8_t mem_linear_r(uint32_t address) const { return linear_byte(address); }
-    void mem_linear_w(uint32_t address, uint8_t data) { linear_byte_w(address, data); }
+    void mem_linear_w(uint32_t address, uint8_t data);
 
     // For an AppleColor RGB, the U12 RGB timing logic halves the clock (board
     // ports $A8 and $A9).
@@ -150,9 +162,24 @@ public:
     void monitor_type_w(int applecolor) { vga_cable = !applecolor; }
     // Frequency of the selected clock in Hz (Oak OTI-068 frequency table p. 7).
     uint32_t vclk_hz() const;
-    // True if the write cache is on, which makes VRAM writes shorter (extended
-    // $22 bit 3, databook p. 42).
-    bool write_cache_enabled() const { return ext[0x22] & 8; }
+    // Wait states for a bus cycle of the Z180 to the VRAM. It starts at tick,
+    // which counts half clocks of the Z180 (half PHI). Call this once for each
+    // of these cycles, before memory_r() or memory_w().
+    unsigned memory_wait(uint32_t address, bool write, uint64_t tick) {
+        if (address - memory_base >= memory_size || (write && dram.post(address, tick)))
+            return 0;
+        return timed_wait(address, write, tick);
+    }
+    // Call this at each change of the Z180's clock rate. board_waits is the
+    // number of wait states that the board adds to each access of the VRAM.
+    void set_cpu_clock(double hz, unsigned board_waits);
+    // Input status 1 ($3BA or $3DA) at tick: where the beam is, and two bits of
+    // the pixel that it shows. Programs read it in a loop to wait for the beam,
+    // so this is faster than advance() and io_r().
+    uint8_t input_status(uint64_t tick);
+    bool is_input_status(uint16_t port) const {
+        return port == get_crtc_port() + 10 && enabled() && ext[0x19] != (port >> 4 & 15);
+    }
     // True if the chip requests an interrupt at the end of the picture (CINT).
     bool cint_r() const { return crtc.irq_latch && !crtc.irq_disable; }
     // Levels of the sync pins.
@@ -162,6 +189,18 @@ public:
     // bit 5.
     bool hsync_negative() const { return miscellaneous_output & 0x40; }
     bool vsync_negative() const { return ((miscellaneous_output >> 7) ^ (ext[3] >> 5)) & 1; }
+    // True if count is one of the length counts from start on. After total - 1,
+    // the count goes on with zero.
+    static bool in_range(int count, int start, int length, int total) {
+        int n = count - start;
+        if (n < 0)
+            n += total;
+        // While the firmware programs a mode, a register can be larger than
+        // total.
+        if (unsigned(n) >= unsigned(total))
+            n = (n % total + total) % total;
+        return n < length;
+    }
     // Length of a CRTC retrace pulse in characters or lines, or 0 for a pulse
     // that never ends. A pulse starts when the counter is at start. It ends
     // when the counter's low bits (mask) are equal to end; the counter goes
@@ -176,25 +215,53 @@ public:
     void bind_system_data(const uint8_t &data) { system_data = &data; }
     // Called with the current state of the interrupt request.
     std::function<void(bool)> cint_callback;
+    // Pixels are drawn later than the beam shows them (see beam_pixels). So a
+    // write to a byte that the beam has already shown must first draw the old
+    // pixels. To find these writes, each one would need advance(), which is
+    // slow. follow_beam() instead notes which bytes the beam shows up to now
+    // and in the next rows. memory_w() then calls advance() only for a write to
+    // one of them, with the time from bus_time().
+    //
+    // Returns for how many seconds that is enough. After this time, call
+    // advance() and follow_beam() again before the next write.
+    double follow_beam();
+    // Current time of the Z180 in absolute emulated seconds. memory_wait()
+    // calls it at the start of a bus cycle, and memory_w() at the end.
+    std::function<double()> bus_time;
     Bt481 &dac() { return ramdac; }
     const Bt481 &dac() const { return ramdac; }
     // Overscan (border) color.
     VideoColor border_color() const { return ramdac.pixel_select(attribute.data[0x11]); }
     SerialEEPROM93C46 &serial_eeprom() { return eeprom; }
 
+    // How many characters after its turn in the CRTC a character reaches the
+    // video connector, with IBM's DAC. Text needs one more character, to read
+    // the font.
+    //
+    // Guess: the Oak has the delays of IBM's VGA, whose HSYNC starts one border
+    // and one front porch after the display (VGA/XGA TRM pp. 4-4, 4-5, timing
+    // set 1). Oak's BIOS writes IBM's horizontal values into the CRTC, and with
+    // another delay the picture would not be at IBM's place on the monitor. One
+    // character more or less would move a color change in the middle of a line
+    // by eight pixels.
+    unsigned output_delay_characters() const { return gc.alpha_dis ? 2 : 3; }
+
     // Draw the part clip of the picture from the current registers and VRAM.
     void render(ss_video_buffer_t surface, ss_video_rect_t clip);
-    // Draw the picture of this frame. If registers or the start address changed
-    // during the frame, each part of the picture gets the values that it had.
+    // Draw the picture of this frame. Pixels that the beam has passed show the
+    // registers and the VRAM from that time, all others the current ones.
     void render_frame(ss_video_buffer_t surface);
-    // Picture of this frame, timing.width x timing.height opaque pixels, for
-    // the monitor. top and bottom are the first and last row that changed since
-    // frame_taken(); bottom < top means none. border_changes has the border
-    // colors of the frame, or is null if there was only one. All pointers are
-    // good until the next call.
+    // Last complete picture, timing.width x timing.height opaque pixels, for
+    // the monitor. pixels is null if this mode has no complete picture yet. top
+    // and bottom are the first and last row that changed since frame_taken();
+    // bottom < top means none. border is the border color. If the border had
+    // more than one color, border_changes has the color of each part, else it
+    // is null. All pointers are good until the chip runs again. Without calls,
+    // as with a hidden monitor, the chip draws nothing.
     struct frame_t {
         const uint32_t *pixels;
         int top, bottom;
+        uint32_t border;
         const std::vector<CardMonitorRaster::BorderChange> *border_changes;
     };
     frame_t completed_frame();
@@ -303,86 +370,230 @@ private:
     uint8_t ext[0x80] = {}, latch[8] = {};
     uint8_t index = 0, setup = 0, enable = 0;
     const uint8_t *system_data = nullptr;
-    uint8_t test_data = 0xff;
-    bool packed_scanout = false;
-    bool rendering_snapshot = false;
     bool output_divider = false, vga_cable = true;
     Bt481 ramdac;
     SerialEEPROM93C46 eeprom;
     ss_video_timing_t timing;
     // Kept, because their calculation needs two 64-bit divisions each.
     double line_time = timing.line_period(), pixel_time = timing.pixel_period();
-    double now = 0, blank_origin = 0, next_frame = 0, next_blank = 0, next_line_zero = 0, next_latch = 0;
+    double now = 0, blank_origin = 0, next_blank = 0, next_picture = 0, next_latch = 0;
     double next_interrupt = 0, next_raster = 0;
     uint64_t frames = 0;
-    // From raster line line on, the picture starts at this address.
-    struct start_change_t {
-        int line;
-        uint32_t address;
-    };
-    std::vector<start_change_t> starts;
-    // Display registers from before a write that changed the picture during the
-    // frame. At the end of the frame each part of the picture is drawn with its
-    // own registers. There is no such copy of the VRAM, so the picture shows
-    // what the VRAM has at the end.
-    struct display_registers_t {
-        sequencer_t sequencer;
-        crtc_t crtc;
-        graphics_t gc;
-        attribute_t attribute;
-        std::array<uint8_t, 128> ext;
-        Bt481 dac;
-        uint8_t setup, enable, test_data;
-    };
-    // position: end of the part of the frame with these registers, in output
-    // pixels in the order of the beam, with the blanking and both fields.
-    struct display_change_t {
-        int position;
-        display_registers_t registers;
-    };
-    std::vector<display_change_t> display_changes;
-    // Colors for the part that is drawn now.
+    // Colors of the current registers: for a pixel of eight bits, and for one
+    // of four bits that goes through the attribute controller's palette.
     std::array<uint32_t, 256> render_dac_colors{};
     std::array<uint32_t, 16> render_attribute_colors{};
     bool render_colors_valid = false;
+    // Tables that the draw functions use: the two above, or with draw_indexes
+    // set, tables that give an index for final_color() in place of a color. An
+    // index has zero in its high eight bits, and a color $FF.
+    uint32_t const *dac_colors = nullptr, *attribute_colors = nullptr;
+    bool draw_indexes = false;
+    enum : uint32_t { ATTRIBUTE_INDEX = 0x100, DAC_INDEX = 0x200, OVERSCAN_INDEX = 0x300 };
+    uint32_t final_color(uint32_t pixel);
+    // Color of an index that goes to the Bt481 without the attribute
+    // controller's plane enable register.
+    uint32_t dac_color(uint8_t index) const {
+        return draw_indexes ? DAC_INDEX | index : ramdac.pixel_select(index).value;
+    }
+
+    // A program can change registers and VRAM while the beam draws the picture.
+    // Before each change that shows, the pixels that the beam has passed are
+    // drawn into beam_pixels, from the old contents. All other pixels are drawn
+    // at the end of the picture. So a program that changes nothing during the
+    // picture needs only one drawing for each frame.
+    //
+    // A pixel gets its color some time after the chip has read its VRAM. So
+    // after a VRAM write, the last pixels in beam_pixels can still be indexes
+    // for final_color().
+    //
+    // drawn counts the pixels in beam_pixels, and colored those of them that
+    // have their color. Both count in the order of the beam, without the
+    // blanking. An interlaced frame has its even rows first.
+    std::vector<uint32_t> beam_pixels;
+    int drawn = 0, colored = 0;
+    // True from the end of the picture to the end of the frame: frame_pixels
+    // then has the picture of this frame.
+    bool finished = false;
+    // True if registers or shown bytes changed since the start of this frame,
+    // and during the frame before. Without changes in both, this picture is the
+    // same as the last one, and nothing is drawn.
+    bool changed = true, changed_before = true;
+    // Nothing is drawn if no one has asked for a picture for three frames, as
+    // with a hidden monitor, or in the rest of a frame after a mode change.
+    // last_request is the time of the last call of completed_frame().
+    bool drawing = true;
+    double last_request = 0;
+    // Row of the picture for a number in the order of the beam.
+    int picture_row(int number) const {
+        int const field_rows = timing.height / 2;
+        return !timing.interlaced ? number : number < field_rows ? number * 2 : (number - field_rows) * 2 + 1;
+    }
+    // Position in the frame, in output pixels with the blanking and both
+    // fields: of the CRTC's count, and of the pixel that goes into the Bt481.
+    // Both can be negative: the display FIFO reads the first line before the
+    // frame starts, and the output comes after the count.
+    int crtc_position() const;
+    int output_position() const { return crtc_position() - output_delay(); }
+    int output_delay() const;
+    // How many pixels of the picture come before a position in the frame.
+    int pixels_before(int position) const;
+    void begin_picture();
+    void finish_picture();
+    // Draw the pixels from to end (as in drawn) of the picture.
+    void draw_pixels(ss_video_buffer_t surface, int from, int end);
+    // Draw all pixels before read into beam_pixels. Those before output get
+    // their color too.
+    void draw_to(int read, int output);
+    // Call before_color_change() before a write that changes only colors, and
+    // before_picture_change() before any other write that changes the picture.
+    void before_color_change();
+    void before_picture_change();
+    // Call this after a change of the panning. It applies to the rows that the
+    // CRTC has not started.
+    void panning_changed();
+    // While the Bt481 moves a color between its registers and its palette, its
+    // outputs keep their color (L481A_C p. 8).
+    //
+    // Guess: for one pixel. The palette gives a color in each pixel clock, so
+    // one clock is enough to store or read one. Its data sheet gives only a
+    // limit: less than six pixel clocks, the time from one access to the next
+    // (p. 36).
+    static constexpr int HELD_PIXELS = 1;
+    void hold_output();
+    // Eight bits of the pixel that goes into the Bt481 when the output is at
+    // pixel x of raster line y. A negative x is a pixel of the line before,
+    // because the output is some pixels behind the CRTC's count.
+    uint8_t output_pixel(int x, int y);
+    // Eight bits of a pixel, from the current registers and VRAM. Most modes
+    // need render_part() for this. But if simple_pixels() is true, the pixel is
+    // just a byte or four bits of the VRAM, and pixel_index() is faster.
+    // pixel_index(y, x) also works in all modes with a hardware cursor, which
+    // inverts these bits.
+    bool simple_pixels() const {
+        return packed() || (gc.alpha_dis && char_dots() == 8 && !(attribute.data[0x10] & 2) &&
+                            (gc.shift256 ? bool(attribute.data[0x10] & 0x40) : !gc.shift_reg));
+    }
+    uint8_t pixel_index(int y, int x) const;
+    struct scan_row_t;
+    uint8_t pixel_index(scan_row_t const &row, unsigned dot) const;
+
     // Where the picture gets the bytes of a displayed row. address is the
     // CRTC's address count, scan the row in the character, and repeat how many
-    // times the line has been shown before. Below the line compare value
-    // (split), the address starts again at zero. pan is attribute register $13
-    // from the start of the row: it has no retrace latch, so a write shows from
-    // the next row (IBM VGA/XGA TRM p. 2-95).
+    // times the line has been shown before. Below the line compare value, the
+    // address starts again at zero. splits counts how many times that happened
+    // in the frame: a program that changes the value can have more than one.
+    // pan is attribute register $13 from the start of the row: it has no
+    // retrace latch, so a write shows from the next row (IBM VGA/XGA TRM p.
+    // 2-95).
     struct scan_row_t {
         uint32_t address;
-        unsigned scan, repeat;
-        bool split;
+        unsigned scan, repeat, splits;
         uint8_t pan;
     };
-    // Row for the draw functions while render_changes() runs. If it is null,
-    // they calculate the row from its number.
-    const scan_row_t *render_row = nullptr;
-    display_registers_t display_registers() const;
-    void display_registers(const display_registers_t &state);
-    // Call this before a write that changes the picture: it keeps the current
-    // registers for the part that the beam has drawn.
-    void record_display_change();
-    // Draw each part of the picture with its own registers.
-    void render_changes(ss_video_buffer_t surface);
-    // State for row y of the picture. In an interlaced mode, even rows are from
-    // one field and odd rows from the other.
-    scan_row_t scan_row(unsigned y) const;
+    // Rows of this frame. Rows after the first rows_valid ones, in the order of
+    // the beam, must be calculated again, because a register has changed.
+    std::vector<scan_row_t> rows;
+    int rows_valid = 0;
+    void update_rows();
     // Go from line field_line of a field to its next line: count the repeats,
     // the rows of the character and the split.
     void next_scan_row(scan_row_t &row, unsigned field_line) const;
+
+    // Part of the VRAM, in display order.
+    struct range_t {
+        uint32_t first, size;
+        bool contains(uint32_t address) const { return address - first < size; }
+    };
+    // A change of a byte in this range can change the picture of this frame.
+    range_t watched{0, 0};
+    // Part of the VRAM that the rows with these address counts show.
+    range_t shown_range(uint32_t low, uint32_t high) const;
+    // Bytes that the rows show from the first one that isn't drawn yet to
+    // near_row, in the order of the beam. Until the time that follow_beam()
+    // returned, the beam doesn't go past near_row.
+    range_t near{0, 0};
+    int near_row = 0;
+    // In text, a byte in plane 2 can be in a font, which all rows show.
+    bool near_font = false;
+    bool font_byte(uint32_t address) const { return near_font & ((address & 3) == 2); }
+    range_t shown_rows(int first, int last) const;
+    // Until the next follow_beam(), any write can change the picture.
+    void watch_all_vram();
+    // Call this before a byte in near changes. If the chip has already read
+    // this byte for the picture, it draws the pixels that it has read.
+    void before_vram_change(uint32_t address);
+    // How many pixels of the picture show the byte at this address as it was
+    // when the DRAM had read this many words of its line. Only text needs the
+    // address: the chip reads a character first and its font one word later, so
+    // a new byte in the font can still change a pixel that a new character
+    // can't.
+    int pixels_read(int words, uint32_t address) const;
+    // Bytes that changed in the blanking before a row, after the FIFO had read
+    // a part of it. panning_changed() needs the old ones to draw this part
+    // again.
+    struct early_write_t {
+        uint32_t address;
+        uint8_t old;
+        int words; // that the DRAM had read of this row
+    };
+    std::vector<early_write_t> early_writes;
+    int early_row = 0;
+    // Timing of the DRAM. Its 40 MHz clock and the Z180's come from two
+    // crystals, so a real card has another distance between them after each
+    // power-on. Here it is always DRAM_PHASE seconds, from the reset to
+    // dram_epoch, so that a program runs the same way each time.
+    static constexpr double DRAM_PHASE = 7e-9;
+    OTI087DRAM dram;
+    double dram_epoch = DRAM_PHASE;
+    // Converts a time to clocks of the DRAM.
+    double dram_clock(double seconds) const { return (seconds - dram_epoch) * OTI087DRAM::CLOCK_HZ; }
+    void set_up_dram(uint64_t tick);
+    unsigned timed_wait(uint32_t address, bool write, uint64_t tick);
+    OTI087DRAM::Place dram_place(uint32_t address, bool write) const;
+    // Call dram_changed() with each change of a value that set_up_dram() uses.
+    // The next access to the VRAM then calls set_up_dram() first.
+    bool dram_valid = false;
+    void dram_changed() {
+        dram.finish_write();
+        dram_valid = false;
+    }
+    double tick_seconds = 1; // half a PHI
+    unsigned board_waits = 0;
+    // How many output pixels later than the display enable of the CRTC the
+    // picture starts (display enable skew).
+    int display_skew() const {
+        return crtc.disp_enable_skew * char_dots() * horizontal_multiplier() / pixel_divisor();
+    }
+    // Start of the horizontal blanking in a line, in output pixels.
+    int blank_position() const {
+        return crtc.horz_blank_start * char_dots() * horizontal_multiplier() / pixel_divisor() % timing.total_width;
+    }
+    // Position in the frame where the line starts that the FIFO reads now. In
+    // the horizontal blanking, this is already the next line.
+    int fifo_line() const;
+    // Seconds until the FIFO starts to read the next frame.
+    double time_until_picture() const { return time_until_pos(timing.total_height - 1, blank_position()); }
     // Address in a plane for a value of the CRTC's address count and a row in
     // the character.
     uint32_t display_address(uint32_t counter, unsigned row_scan) const;
-    // Address in a plane for a character of the row. Shifts are powers of two:
-    // how many characters pass for each address count, and how many bytes are
-    // loaded together (IBM VGA/XGA TRM pp. 2-49, 2-50, 2-75).
-    uint32_t serializer_address(const scan_row_t &row, unsigned character, unsigned count_shift,
-                                unsigned load_shift) const;
-    unsigned serializer_load_shift() const;
-    unsigned serializer_count_shift() const { return crtc.div4 ? 2 : crtc.div2 ? 1 : 0; }
+    // How many characters show one address of the CRTC, as a power of two
+    unsigned count_shift() const { return crtc.div4 ? 2 : crtc.div2 ? 1 : 0; }
+    uint32_t character_address(const scan_row_t &row, unsigned character) const;
+    // What a character of a graphics mode shows: a byte of each plane, and how
+    // many characters have passed since the chip loaded these bytes. Its shift
+    // registers are connected in a chain. So after each character, register 0
+    // has the bits of register 1, 1 those of 2, and 2 those of 3 (Chips and
+    // Technologies 82C450 data book, p. 55), which shifts a color index right
+    // by one.
+    //
+    // Guess: register 3 gets zeros. No mode of the firmware uses this.
+    struct load_t {
+        uint8_t bytes[4];
+        unsigned later;
+    };
+    load_t load(const scan_row_t &row, unsigned character) const;
+    unsigned characters_since_load(unsigned character) const;
     void prepare_render_colors();
     // How many pixels the row moves to the left. A program can switch this off
     // below the split.
@@ -408,25 +619,32 @@ private:
     // this time and the EEPROM's.
     void update_raster_deadline();
     std::vector<uint32_t> frame_pixels;
-    // Last picture of a packed mode and the bytes that it came from. A row is
-    // drawn again only if its bytes or the colors are different.
-    std::vector<uint8_t> packed_source, packed_row;
-    // Address of each row. They are good while the registers in
-    // packed_address_state (pitch, split, preset row, interlace) stay the same.
-    std::vector<uint32_t> packed_addresses;
-    std::array<uint32_t, 10> packed_address_state{};
-    bool packed_addresses_valid = false;
-    bool packed_rows_in_memory = true;
-    std::array<uint32_t, 256> packed_palette{};
-    int packed_width = 0, packed_height = 0;
-    uint8_t packed_command = 0;
-    bool packed_valid = false, packed_asleep = false;
     int present_top = 0, present_bottom = -1;
-    std::vector<CardMonitorRaster::BorderChange> border_changes;
+    void present_rows(int top, int bottom);
+    // For a packed mode, the bytes and the colors that the rows of frame_pixels
+    // came from. A row is drawn again only if one of them is different.
+    // packed_valid is false for a row that has no bytes here.
+    std::vector<uint8_t> packed_source, packed_row, packed_valid;
+    std::array<uint32_t, 256> packed_palette{};
+    uint8_t packed_command = 0;
+    bool packed_asleep = false;
+    // Border colors that the monitor shows. Each part goes to the position end
+    // in the frame, and the last one to its end.
+    using BorderChange = CardMonitorRaster::BorderChange;
+    std::vector<BorderChange> border;
+    // Parts that the beam has drawn since the position border_start, in the
+    // order of the beam. A monitor gets them with the picture.
+    std::vector<BorderChange> new_border;
+    int border_start = 0;
+    void border_to(int position);
+    void present_border();
 
     // True if the chip is enabled and answers at its ports and its memory
     // (databook pp. 29-30).
-    bool enabled() const;
+    bool enabled() const { return (enable & 1) && (setup & 0x18) == 8; }
+    // False while the sequencer is in reset or its Screen Off bit is set. Then
+    // the Z180 has all the time of the VRAM (IBM pp. 2-48, 2-49).
+    bool sequencer_shows() const { return (sequencer.data[0] & 3) == 3 && !(sequencer.data[1] & 0x20); }
     // Calculate the raster and the times of its events from the registers (Oak
     // pp. 39-40; IBM VGA/XGA TRM, CRTC registers).
     void recompute_params();
@@ -449,9 +667,60 @@ private:
     // Extended $14 bit 7: a frame has two fields, with the even and the odd
     // lines (databook pp. 39-40).
     bool get_interlace_mode() const { return ext[0x14] & 0x80; }
-    // True if the beam is in the vertical retrace pulse, which can continue
-    // past the end of the frame.
-    bool vertical_retrace();
+    // True if output pixel x of raster line y is in the vertical retrace pulse,
+    // which can continue past the end of the frame.
+    bool vertical_retrace(int x, int y);
+    // Positions of the beam at which a signal is on: size positions from first
+    // on. If the signal is still on at the end of the line or the field, it
+    // continues at the start, for the positions below wrapped.
+    struct span_t {
+        unsigned first = 0, size = 0, wrapped = 0;
+        bool contains(unsigned n) const { return (n - first < size) | (n < wrapped); }
+    };
+    // input_status() must be fast, so it uses three steps, and each one is
+    // calculated again only when it can have changed:
+    // 1. update_beam_spans() converts the registers to positions of the beam,
+    //    after a register change.
+    // 2. set_beam() finds the line of the beam and what is the same on all of
+    //    it, at the start of a line and after each event of the chip.
+    // 3. Each read then only calculates the pixel in this line.
+    struct {
+        span_t blank_x;    // output pixels
+        span_t blank_y;    // raster lines of a field
+        span_t retrace[2]; // even and odd field, in pixels from its start
+        int shown_lines = 0, field_lines = 1; // lines of a field with a picture, all lines
+        int end_position = 0; // of the last picture line's end in the frame
+        int output_delay = 0; // output_delay()
+        int skew = 0;         // display_skew()
+        bool interlaced = false;
+    } beam_spans;
+    bool beam_spans_valid = false;
+    struct {
+        // These values are good from tick up to end. With end = 0, the next
+        // read calls set_beam() again.
+        uint64_t tick = 0, end = 0;
+        int64_t x = 0;    // pixel in the line at tick, with 32 bits after the point
+        int y = 0;        // raster line in the frame
+        int position = 0; // pixels from the start of the field to this line
+        int number = 0;   // pixels of the picture before this line
+        // Status bits that are the same on the whole line. If the retrace
+        // starts or ends in this line (retrace_edge), its bit is not here.
+        uint8_t status = 0;
+        bool retrace_edge = false;
+        bool odd = false;    // field
+        bool dark = false;   // line in the vertical blanking
+        bool simple = false; // pixel_index() can give its pixels, moved by pan
+        unsigned pan = 0;
+    } beam;
+    // What is different for each pixel of a line. HIDDEN: the CRTC's count is
+    // outside the picture (status bit 0). The others are about the output,
+    // which is some pixels behind the count: it is in the blanking (BLANK),
+    // still in the line before (PREVIOUS_LINE), or beside the picture (BORDER).
+    enum : uint8_t { HIDDEN = 1, BLANK = 2, PREVIOUS_LINE = 4, BORDER = 8 };
+    std::vector<uint8_t> beam_columns;
+    int64_t tick_pixels = 0; // pixels in a tick, with 32 bits after the point
+    void set_beam(uint64_t tick);
+    void update_beam_spans();
     // Base of the CRTC ports: $3Bx for monochrome or $3Dx for color
     // (Miscellaneous Output bit 0).
     uint16_t get_crtc_port() const { return miscellaneous_output & 1 ? 0x3d0 : 0x3b0; }
@@ -459,9 +728,20 @@ private:
     // Reading $36 also moves to the next byte of the latch.
     uint8_t extended_r();
     void extended_w(uint8_t data);
+    uint8_t dac_r(uint8_t rs) {
+        if (ramdac.moves_color(rs, false))
+            hold_output();
+        return ramdac.vga_r(rs);
+    }
     void dac_w(uint8_t rs, uint8_t data) {
-        if (ramdac.display_write(rs))
-            record_display_change();
+        if (ramdac.display_write(rs)) {
+            if ((rs & 3) == 1)
+                before_color_change();
+            else
+                before_picture_change();
+        }
+        if (ramdac.moves_color(rs, true))
+            hold_output();
         uint8_t command = ramdac.command_r();
         ramdac.vga_w(rs, data);
         if (command != ramdac.command_r())
@@ -473,24 +753,49 @@ private:
     void sequencer_write(uint8_t data);
     // Pitch of the rows, in the address units of the mode.
     uint16_t offset() const;
-    // Byte that a VGA write stores in a plane: from the write mode, the plane's
-    // read latch and the masks (IBM VGA graphics registers).
-    uint8_t vga_latch_write(int plane, uint8_t data);
     uint8_t rotate_right(uint8_t value) const { return (value >> gc.rotate_count) | (value << (8 - gc.rotate_count)); }
     // Oak $21 bits 3:2 = 01 selects a packed mode (databook p. 42).
     bool packed() const { return (ext[0x21] & 12) == 4; }
+    // A write in a packed mode stores the wide latch or an expanded pattern.
+    bool half_store() const { return packed() && ((ext[0x30] & 8) || (ext[0x30] & 3) == 1); }
+    // Byte of a latch that a write uses for byte pos of an eight-byte group.
+    // Extended register $22 selects the latch (Oak p. 42):
+    // - Bit 4 set: the Oak's eight-byte latch, whose halves bit 5 swaps, so that
+    //   a copy also works if its source and its destination are in different
+    //   halves.
+    // - Bit 4 clear and bit 0 set, in write mode 1: one byte of this latch,
+    //   which bits 2:0 of the address select.
+    // - Both clear: the VGA's four latches.
+    uint8_t latch_byte(unsigned pos, uint32_t address) const;
     bool scan_test() const { return (ext[3] & 0x87) == 0x85; }
     // True if the chip's memory window has this address. offset is then the
     // address in the VRAM, from the read bank or the write bank (Oak pp.
     // 42-46).
     bool decode_memory(uint32_t address, bool write, uint32_t &offset) const;
     void update_memory_mapping();
-    // Place in memory for an address in display order.
-    uint32_t storage_address(uint32_t address) const;
-    uint8_t linear_byte(uint32_t address) const;
+    // Place in memory for an address in display order. Each block of 256 KiB is
+    // stored as four planes of 64 KiB, the layout of the VGA modes.
+    static uint32_t storage_address(uint32_t linear) {
+        return (linear & 0xc0000) | ((linear & 3) << 16) | ((linear >> 2) & 0xffff);
+    }
+    // Addresses above $FFFFF select a second bank of DRAM (RASHn), which this
+    // card doesn't have (Oak p. 22; second-sight-reference
+    // docs/15-oak-drawing.md, "Hardware scrolling"). They don't mirror the
+    // first bank.
+    //
+    // Guess: a read there gives $FF. No chip drives the data lines then, so a
+    // real card can give any value.
+    uint8_t linear_byte(uint32_t address) const {
+        return address < VRAM_SIZE ? memory[storage_address(address)] : 0xff;
+    }
     void linear_byte_w(uint32_t address, uint8_t data);
     // With chain-4 on, the low two address bits select the plane.
     uint32_t chain4_address(uint32_t address) const;
+    // In odd/even mode with the chain bit set, another address bit takes the
+    // place of bit 0 (IBM pp. 2-84, 2-86).
+    // Guess: bit 16, as in the address counter of the CRTC with its 64 KiB
+    // setting. IBM doesn't name it.
+    uint32_t odd_even_address(uint32_t address) const;
     // Read in a VGA mode. It loads all four latches; read mode 1 returns the
     // result of the color compare (IBM VGA graphics controller read modes).
     uint8_t planar_r(uint32_t address);
@@ -499,26 +804,39 @@ private:
     // expansion (Oak pp. 42-46).
     void packed_w(uint32_t address, uint8_t data);
     // What a VGA write makes of one byte: data is the Z180's byte and saved the
-    // byte in the latch. For the Oak's wide latch the same rules are used,
-    // which no document states (second-sight-reference docs/15-oak-drawing.md,
-    // "The latch: copying 4 pixels per access").
+    // byte in the latch. Writes with the Oak's wide latch follow the same
+    // rules: Oak's own Windows driver draws XOR with it (second-sight-reference
+    // docs/15-oak-drawing.md, "The standard VGA graphics controller").
     uint8_t vga_write_byte(unsigned plane, uint8_t data, uint8_t saved) const {
-        auto bit = [](unsigned value, unsigned n) { return (value >> n) & 1; };
+        return uint8_t(vga_write_word(data, saved * 0x01010101U) >> (8 * plane));
+    }
+    // vga_write_byte() for the four planes together, plane 0 in the low byte
+    uint32_t vga_write_word(uint8_t value, uint32_t saved) const {
+        // $FF in the byte of each plane whose bit is set
+        static constexpr auto planes = [] {
+            std::array<uint32_t, 16> words{};
+            for (unsigned n = 0; n != 16; ++n)
+                for (unsigned p = 0; p != 4; ++p)
+                    words[n] |= (n >> p & 1) * (0xffU << (8 * p));
+            return words;
+        }();
+        uint32_t data = value * 0x01010101U, mask = gc.bit_mask * 0x01010101U;
         if (gc.plain_write)
             return data;
-        uint8_t mask = gc.bit_mask;
         switch (gc.write_mode) {
-            case 0:
-                data = bit(gc.enable_set_reset, plane) ? (bit(gc.set_reset, plane) ? 0xff : 0) : rotate_right(data);
+            case 0: {
+                uint32_t const set = planes[gc.enable_set_reset & 15];
+                data = (rotate_right(value) * 0x01010101U & ~set) | (planes[gc.set_reset & 15] & set);
                 break;
+            }
             case 1:
                 return saved;
             case 2:
-                data = bit(data, plane) ? 0xff : 0;
+                data = planes[value & 15];
                 break;
             case 3:
-                mask &= rotate_right(data);
-                data = bit(gc.set_reset, plane) ? 0xff : 0;
+                mask &= rotate_right(value) * 0x01010101U;
+                data = planes[gc.set_reset & 15];
                 break;
         }
         switch (gc.logical_op) {
@@ -529,10 +847,11 @@ private:
         return (data & mask) | (saved & ~mask);
     }
     void draw_packed(ss_video_buffer_t &surface, const ss_video_rect_t &clip);
-    // Faster way to draw a picture of a packed mode: it draws only the rows
-    // that changed. Returns false if it can't draw this picture, and the caller
-    // must use render().
-    bool render_packed_frame(ss_video_buffer_t surface);
+    // Faster way to finish the picture of a packed mode in frame_pixels: it
+    // draws only the rows that changed. Returns false if it can't draw this
+    // picture, and the caller must use draw_pixels().
+    bool finish_packed();
+    void render_part(ss_video_buffer_t surface, ss_video_rect_t clip);
     template<bool Test> void draw_text(ss_video_buffer_t &surface, const ss_video_rect_t &clip);
     void draw_scan_test(ss_video_buffer_t &surface, const ss_video_rect_t &clip);
     // Nine: characters have nine dots.
@@ -543,8 +862,18 @@ private:
     // 44-46).
     void draw_cursor(ss_video_buffer_t &surface, const ss_video_rect_t &clip);
     // True if the output pixel x,y is in the blanking.
-    bool blanked(int x, int y) const;
-    VideoColor attribute_color(uint8_t index) const;
+    bool blanked(int x, int y) {
+        if (!beam_spans_valid)
+            update_beam_spans();
+        return beam_spans.blank_x.contains(x) || beam_spans.blank_y.contains(unsigned(y) >> beam_spans.interlaced);
+    }
+    // True if the blanking covers a part of the picture, which no normal mode
+    // does.
+    bool blank_in_picture = false;
+    // Eight bits that the attribute controller makes of a pixel of four bits,
+    // and their color.
+    uint8_t attribute_index(uint8_t index) const;
+    VideoColor attribute_color(uint8_t index) const { return ramdac.pixel_select(attribute_index(index)); }
 public:
     // Registers for the port reads and the debugger. These functions change
     // nothing in the chip (IBM VGA/XGA TRM pp. 2-64 to 2-95).
