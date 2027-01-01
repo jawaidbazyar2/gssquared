@@ -37,5 +37,7 @@ typedef enum device_id {
     DEVICE_ID_RAMWORKS = 30,
     DEVICE_ID_PHASOR = 31,
     DEVICE_ID_SOFTCARD = 32,
+    // Second Sight that runs its own firmware on a Z180, unlike DEVICE_ID_SECOND_SIGHT.
+    DEVICE_ID_SECOND_SIGHT_Z180 = 33,
     NUM_DEVICE_IDS
 } device_id;

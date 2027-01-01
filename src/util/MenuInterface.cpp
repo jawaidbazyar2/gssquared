@@ -162,8 +162,8 @@ void MenuInterface::toggleSsTextMode() {
 	SystemSettings::instance().toggle_ss_text_mode();
 }
 
-void MenuInterface::setCardMonitorSeparate(bool separate) {
-	SystemSettings::instance().set_card_monitor_separate(separate);
+void MenuInterface::setCardMonitorView(int view) {
+	if (hasCardOutput()) computer_->video_system->set_card_monitor_view(view);
 }
 
 int MenuInterface::getCurrentSpeed() {
@@ -255,8 +255,13 @@ bool MenuInterface::getSsTextMode() {
 	return SystemSettings::instance().ss_text_mode();
 }
 
-bool MenuInterface::getCardMonitorSeparate() {
-	return SystemSettings::instance().card_monitor_separate();
+std::vector<std::string> MenuInterface::getCardMonitorViews() {
+	if (!hasCardOutput()) return {};
+	return computer_->video_system->card_monitor_views();
+}
+
+int MenuInterface::getCardMonitorView() {
+	return hasCardOutput() ? computer_->video_system->card_monitor_view() : -1;
 }
 
 bool MenuInterface::isEmulationRunning() {

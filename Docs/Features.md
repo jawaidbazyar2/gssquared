@@ -482,6 +482,15 @@ See [Cards_Parallel.md](Cards_Parallel.md).
 | `device.secondsight.vga` | VGA output path | Complete | all | IIgs slot 3 | External monitor modes | manual | [Cards_SecondSight.md](Cards_SecondSight.md) |
 | `device.secondsight.text-menu` | Display → Second Sight Text | Complete | all | Card | Text via VGA | manual | [Cards_SecondSight.md](Cards_SecondSight.md) |
 
+### Second Sight with Z180 (`second_sight_z180`)
+
+| `id` | feature | status | hosts | preconditions | verify | automation | notes |
+|------|---------|--------|-------|---------------|--------|------------|-------|
+| `device.secondsight-z180.firmware` | Card firmware on a Z180, with its own monitor output | Complete | all | IIgs or IIe Enhanced, slots 1–6 | Launch **Apple IIgs / Second Sight** | `sscardtest`, `ssclocktest`, `ssgeometrytest`, `ssoaktest` | [Cards_SecondSight.md](Cards_SecondSight.md) |
+| `device.secondsight-z180.monitor` | AppleColor RGB, VGA CRT or VGA LCD monitor | Complete | all | Card | Display → Second Sight → Monitor | `sslcdtest` | [Displays.md](Displays.md); on web, VGA LCD needs a hardware GPU |
+| `device.secondsight-z180.options` | Firmware, Lattice chip and INT0 pull-up choices, saved in the `.gs2` file | Complete | all | Card | Settings → Second Sight, then Machine → Restart | `systemconfigtest` (file) | [Cards_SecondSight.md](Cards_SecondSight.md) |
+| `device.secondsight-z180.debugger` | Panels for the board and its chips; card memory and Z180 instructions | Complete | macOS, linux, win | Card | `debug "z180"`, `list "z180" 0100` | `ssdebugtest` | [Cards_SecondSight.md](Cards_SecondSight.md#debugging) |
+
 ### VIDHD (`vidhd`)
 
 65816 //e high-density video (custom platform variant).

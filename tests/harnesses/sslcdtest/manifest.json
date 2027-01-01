@@ -1,0 +1,16 @@
+{
+  "id": "sslcdtest",
+  "suite": "video",
+  "tags": [
+    "native",
+    "video",
+    "ctest"
+  ],
+  "version": "1",
+  "scoring": "1",
+  "timeout": 120,
+  "completion": "One explicit verdict per declared check",
+  "checks": {
+    "sslcdtest": {"description": "Second Sight on the VGA LCD monitor", "source": "CTest sslcdtest", "expected": true}
+  }
+}

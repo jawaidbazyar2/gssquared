@@ -139,8 +139,18 @@ card = "bazfast3"
 Rules that bite people:
 
 - **One card per slot.** Do not list the same slot twice.
-- **Some cards only fit certain slots or machines.** Example: Videx 80-column card is slot 3 only, and only on Apple II / II+. Second Sight and the Video Overlay Card are IIgs-only and slot 3 only. [RamWorks](Cards_RamWorks.md) is //e-family **slot 0** only (the Aux slot).
+- **Some cards only fit certain slots or machines.** Example: Videx 80-column card is slot 3 only, and only on Apple II / II+. Second Sight (simulated) and the Video Overlay Card are IIgs-only and slot 3 only. Second Sight (with Z180) fits a IIgs or an enhanced IIe, in slots 1–6. [RamWorks](Cards_RamWorks.md) is //e-family **slot 0** only (the Aux slot).
 - **Most cards allow only one instance.** Phasor, Mockingboard, and Disk II are exceptions — you can have two Phasors or two Mockingboards in different slots.
+
+For **Second Sight (with Z180)**, select the card in the config editor slot list or write:
+
+```toml
+[[cards]]
+slot = 3
+card = "second_sight_z180"
+```
+
+Use only one Second Sight implementation per machine. This entry also has the card's options (firmware, Lattice chip, INT0 pull-up and monitor type), which the Settings and Display menus save there while the machine runs. See [Second Sight](Cards_SecondSight.md) and [SystemConfigTOML.md](SystemConfigTOML.md#second_sight_z180).
 
 ### Card types
 
@@ -162,7 +172,8 @@ Rules that bite people:
 | `"prodos_block2"` | Deprecated - do not use; prefer `"bazfast3"` |
 | `"bazfast3"` | SmartPort / hard-disk controller (also accepts `"smartport"` or `"pdblock3"`) |
 | `"vidhd"` | [VIDHD](Cards_VIDHD.md) (65816 //e only) |
-| `"second_sight"` | [Second Sight](Cards_SecondSight.md) (IIgs only) |
+| `"second_sight"` | [Second Sight](Cards_SecondSight.md), simulated card (IIgs only) |
+| `"second_sight_z180"` | [Second Sight (with Z180)](Cards_SecondSight.md) (IIgs or enhanced IIe) |
 | `"voc"` | [Video Overlay Card](Cards_VOC.md) (IIgs only, slot 3) |
 | `"super_serial"` | [Super Serial Card](Cards_SuperSerial.md) |
 | `"uthernet2"` | [Uthernet II](Cards_UthernetII.md) (IIe + IIgs; slots 1–7) |

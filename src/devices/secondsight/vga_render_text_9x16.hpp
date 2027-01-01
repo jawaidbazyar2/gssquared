@@ -90,3 +90,12 @@ inline int vga_text_pitch_from_crtc_offset(uint8_t crtc_offset) {
 void vga_raster_text_9x16(const uint8_t *vram, int vram_pitch, uint32_t *pixels, int pitch,
     vga_text_vram_layout_t layout = vga_text_vram_layout_t::Interleaved,
     int cols = VGA_TEXT_COLS);
+
+// One text row for Second Sight's Oak model, which has its own font and colors.
+// Glyph bit 7 is the left pixel. With line_graphics, character codes $C0-$DF
+// repeat bit 0 in column 9, for connected line drawings (Oak OTI-087 databook,
+// Attribute Mode Control, index $10). blink_off hides the glyph; cursor gives
+// the whole row the foreground color.
+void vga_raster_text_glyph_row(uint32_t *pixels, unsigned columns,
+    uint8_t glyph, uint8_t character, bool line_graphics, bool blink_off, bool cursor,
+    uint32_t foreground, uint32_t background);

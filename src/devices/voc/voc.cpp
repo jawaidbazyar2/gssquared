@@ -56,6 +56,7 @@ constexpr uint32_t SHR_WINDOW = 0x8000;
 
 struct voc_data : public SlotData {
     computer_t *computer = nullptr;
+    uint64_t card_picture = 0;
     uint8_t reg[VOC_REG_COUNT] = {};
     bool field_parity = false;
     std::unique_ptr<AppleII_View> view;
@@ -432,8 +433,6 @@ bool voc_frame(voc_data *d, bool /*force_full_frame*/) {
     static SDL_FRect dstadj = { 0.0f, 0.0f, (float)BORDER_WIDTH, (float)BORDER_HEIGHT };
     d->computer->video_system->render_rgba(d->frame->data(), 640, 400, &dstadj, false);
     d->frame->close();
-
-    d->field_parity = !d->field_parity;
     return true;
 }
 
@@ -458,10 +457,14 @@ void init_voc(computer_t *computer, SlotType_t slot) {
         computer->mmu->set_C0XX_write_handler(slot_base + off, {voc_write_c0xx, d});
     }
 
-    vs->register_card_picture(1, "GSSquared - Video Overlay Card",
+    d->card_picture = vs->register_card_picture(1, "Video Overlay Card",
         [d, computer](bool force_full_frame) -> bool {
             bool ret = voc_frame(d, force_full_frame);
-            if (ret && !force_full_frame && computer->clock && computer->clock->get_video_scanner()) {
+            // VOC picture replaces the Apple's display, so drop the Apple scan.
+            // If the VOC has its own window, the Apple window still needs that
+            // scan.
+            if (ret && !force_full_frame && computer->video_system->active_compose_output()->primary
+                && computer->clock && computer->clock->get_video_scanner()) {
                 computer->clock->get_video_scanner()->get_frame_scan()->clear();
             }
             return ret;
@@ -481,6 +484,15 @@ void init_voc(computer_t *computer, SlotType_t slot) {
     voc_init_camera(d);
 #endif
 
+    // $C0B0 tells software the current field, so it must change every frame,
+    // even when no VOC picture is drawn.
+    computer->device_frame_dispatcher->registerHandler([d]() {
+        if (d->interlace_enabled() && host_shr_enabled(d->computer)) {
+            d->field_parity = !d->field_parity;
+        }
+        return true;
+    });
+
     computer->register_reset_handler([d](bool /*cold_start*/) {
         d->reset_regs();
         return true;
@@ -490,7 +502,7 @@ void init_voc(computer_t *computer, SlotType_t slot) {
         if (d->computer && d->computer->video_system) {
             video_system_t *vs = d->computer->video_system;
             vs->set_base_overlay_active(false);
-            vs->unregister_card_picture();
+            vs->unregister_card_picture(d->card_picture);
         }
 #if !defined(__EMSCRIPTEN__)
         d->computer->voc_input = nullptr;

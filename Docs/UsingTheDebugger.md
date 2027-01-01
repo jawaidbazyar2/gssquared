@@ -233,6 +233,10 @@ You can also toggle panels with the buttons at the top of the Watch pane. Availa
 | `scc8530` | Apple IIgs | Serial chip registers |
 | `es5503` | Apple IIgs | Ensoniq DOC state |
 | `clock` | All | Emulator cycle counters / speed |
+| `ss-z180` | With Second Sight (with Z180) | Firmware, Lattice chip, host latches and capture state |
+| `z180` | With Second Sight (with Z180) | Registers, MMU, DMA, interrupts and the next instructions |
+| `oti087` | With Second Sight (with Z180) | Oak video mode, resolution, display start and raster timing |
+| `bt481` | With Second Sight (with Z180) | RAMDAC format, masks, indexed palette and overlay colors |
 
 ### Video thumbnails (Video pane)
 

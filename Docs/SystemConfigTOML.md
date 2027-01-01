@@ -208,6 +208,7 @@ The TOML key **`device`** is reserved for `[[connections]]` — the virtual peri
 | `"vidhd"` | `DEVICE_ID_VIDHD` | VIDHD | 65816 //e only |
 | `"bazfast3"` | `DEVICE_ID_PD_BLOCK3` | BazFast 3 (DMA Storage) | Multiple instances allowed |
 | `"second_sight"` | `DEVICE_ID_SECOND_SIGHT` | Second Sight | IIgs only, slot 3 only |
+| `"second_sight_z180"` | `DEVICE_ID_SECOND_SIGHT_Z180` | Second Sight (with Z180) | IIgs, IIe Enhanced or IIe Enh+65816; slots 1–6; one Second Sight device per machine |
 | `"voc"` | `DEVICE_ID_VOC` | Video Overlay Card | IIgs only, slot 3 only; see [Cards_VOC.md](Cards_VOC.md) |
 | `"softcard"` | `DEVICE_ID_SOFTCARD` | Z-80 SoftCard | Slots 1–7; see [Cards_SoftCard.md](Cards_SoftCard.md) |
 | `"uthernet2"` | `DEVICE_ID_UTHERNET2` | Uthernet II | IIe + IIgs; slots 1–7; multiple instances allowed; see `Docs/Networking.md` |
@@ -350,6 +351,28 @@ card = "parallel"
 slot = 1
 device = "file"
 ```
+
+### `second_sight_z180`
+
+[Second Sight (with Z180)](Cards_SecondSight.md). While the machine runs, the Settings and Display menus set these.
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `firmware` | string | `"1.4"` | `"1.4"`, `"1.5"` or `"2.0"`; read at power-on or Restart |
+| `lattice_chip` | string | `"original"` | `"original"` or `"v2.0"`; read at power-on or Restart |
+| `int0_pullup` | string | `"none"` | `"none"` (stock card) or `"added"`; read at power-on or Restart |
+| `monitor` | string | `"rgb"` | `"rgb"`, `"vga_crt"` or `"vga_lcd"` |
+| `eeprom` | string | erased | The card's EEPROM: 64 words, 256 hexadecimal digits; saved when a program writes it |
+
+```toml
+[[cards]]
+slot = 3
+card = "second_sight_z180"
+firmware = "2.0"
+lattice_chip = "v2.0"
+monitor = "vga_crt"
+```
+
 ### `mockingboard`, `mouse`, `videx`, `language_card`, clocks, storage cards, serial cards, etc.
 
 No additional v1 properties beyond `slot` and `card`. Card presence and slot are sufficient.

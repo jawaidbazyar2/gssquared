@@ -129,6 +129,9 @@ void video_system_t::destroy_output(video_output_t &out) {
     }
     out.voc_pass.destroy(out.gpu_device);
     out.crt_pass.destroy(out.gpu_device);
+    if (out.beside) {
+        return; // uses the primary's window and renderer
+    }
     if (out.renderer) {
         SDL_DestroyRenderer(out.renderer);
         out.renderer = nullptr;
@@ -193,20 +196,22 @@ video_output_t *video_system_t::focused_video_output() const {
     return nullptr;
 }
 
-// Register a secondary guest-video window (native only). Same 4:3 pin as primary.
-// Caller owns lifetime (on_close / remove_output); videosystem presents it.
+// Register a secondary guest-video window. On the web it is a part of the
+// canvas, placed by update_display(). Same 4:3 pin as primary. Caller owns
+// lifetime (on_close / remove_output); videosystem presents it.
 video_output_t *video_system_t::add_output(const char *title, int nom_w, int nom_h, std::function<void()> on_close) {
-#if defined(__EMSCRIPTEN__)
-    (void)title;
-    (void)nom_w;
-    (void)nom_h;
-    (void)on_close;
-    return nullptr;
-#else
     if (nom_w <= 0 || nom_h <= 0 || outputs.empty() || !outputs[0]) {
         return nullptr;
     }
     auto out = std::make_unique<video_output_t>();
+#if defined(__EMSCRIPTEN__)
+    (void)title;
+    (void)on_close;
+    out->beside = true;
+    out->window = window;
+    out->renderer = renderer;
+    out->aspect_ratio = aspect_ratio;
+#else
     // All retro monitor outputs use the same aspect pin as the primary window.
     const float out_aspect = aspect_ratio > 0.0f ? aspect_ratio : ((float)nom_w / (float)nom_h);
     if (!init_output(*out, title, nom_w, nom_h, out_aspect, false)) {
@@ -214,14 +219,14 @@ video_output_t *video_system_t::add_output(const char *title, int nom_w, int nom
     }
     out->on_close = std::move(on_close);
 
-    // Place beside the primary window, clamped to the display's usable bounds
-    // so the title bar stays reachable and the two windows do not stack.
-    if (window) {
+    // Place beside the last video window, clamped to the display's usable bounds
+    // so the title bar stays reachable and the windows do not stack.
+    if (SDL_Window *last = outputs.back()->window) {
         int px = 0, py = 0, pw = 0, ph = 0;
-        SDL_GetWindowPosition(window, &px, &py);
-        SDL_GetWindowSize(window, &pw, &ph);
+        SDL_GetWindowPosition(last, &px, &py);
+        SDL_GetWindowSize(last, &pw, &ph);
         SDL_Rect bounds{};
-        SDL_DisplayID disp = SDL_GetDisplayForWindow(window);
+        SDL_DisplayID disp = SDL_GetDisplayForWindow(last);
         if (disp != 0 && SDL_GetDisplayUsableBounds(disp, &bounds)) {
             int x = std::max(bounds.x, std::min(px + pw, bounds.x + bounds.w - nom_w));
             int y = std::max(bounds.y, std::min(py, bounds.y + bounds.h - nom_h));
@@ -238,11 +243,11 @@ video_output_t *video_system_t::add_output(const char *title, int nom_w, int nom
         SDL_SetWindowMouseGrab(out->window, true);
         SDL_SetWindowKeyboardGrab(out->window, true);
     }
+#endif
 
     video_output_t *raw = out.get();
     outputs.push_back(std::move(out));
     return raw;
-#endif
 }
 
 // Unregister a secondary output. Primary cannot be removed this way.
@@ -385,6 +390,10 @@ video_system_t::video_system_t(computer_t *computer) {
             toggle_crt_shader();
             return true;
         }
+        if (key == SDLK_F11 && has_card_output()) {
+            set_card_monitor_view((card_monitor_view() + 1) % static_cast<int>(card_monitor_views().size()));
+            return true;
+        }
         if (key == SDLK_PRINTSCREEN) {
             if (event.key.mod & SDL_KMOD_SHIFT) {
                 save_screenshot();
@@ -404,6 +413,8 @@ video_system_t::video_system_t(computer_t *computer) {
             case SDLK_F6:
             case SDLK_F7:
                 return true; // eat the keydown
+            case SDLK_F11:
+                return has_card_output();
             case SDLK_PRINTSCREEN:
                 if (event.key.mod & SDL_KMOD_SHIFT) {
                     save_screenshot();
@@ -425,8 +436,7 @@ video_system_t::video_system_t(computer_t *computer) {
 
 // Extras first, then primary-only GPU decoders, then output 0 (its CRT pass).
 video_system_t::~video_system_t() {
-    card_output = nullptr;
-    card_exclusive_output = nullptr;
+    card_pictures.clear();
     composing = nullptr;
     if (screenshot_writer) {
         delete screenshot_writer;
@@ -631,7 +641,7 @@ void video_system_t::render_frame(video_output_t &out, SDL_Texture *texture, SDL
         content = out.content;
     }
 
-    if (!out.primary) {
+    if (out.renderer != renderer) {
         texture = adopt_texture(out, texture);
         if (!texture) {
             return;
@@ -1109,32 +1119,38 @@ void video_system_t::toggle_crt_shader() {
     set_crt_shader_enabled(!crt_shader_enabled, true);
 }
 
+// GPU readback of part of a texture, with its color mod. Also works for
+// textures that SDL can't lock. Caller owns the surface.
+static SDL_Surface *read_texture(SDL_Renderer *renderer, SDL_Texture *texture, const SDL_FRect &srcrect) {
+    const int w = static_cast<int>(srcrect.w);
+    const int h = static_cast<int>(srcrect.h);
+    if (w <= 0 || h <= 0) {
+        return nullptr;
+    }
+
+    SDL_Texture *staging = SDL_CreateTexture(renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
+    if (!staging) {
+        return nullptr;
+    }
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
+    SDL_Texture *previous = SDL_GetRenderTarget(renderer);
+    SDL_Surface *surface = nullptr;
+    if (SDL_SetRenderTarget(renderer, staging)) {
+        if (SDL_RenderTexture(renderer, texture, &srcrect, nullptr)) {
+            surface = SDL_RenderReadPixels(renderer, nullptr);
+        }
+        SDL_SetRenderTarget(renderer, previous);
+    }
+    SDL_DestroyTexture(staging);
+    return surface;
+}
+
 // GPU readback of this output's last guest blit (not Shadow Mask). Caller owns the surface.
 SDL_Surface *video_system_t::capture_output_surface(video_output_t &out) {
     if (!out.last_texture || !out.renderer) {
         return nullptr;
     }
-    const int w = static_cast<int>(out.last_srcrect.w);
-    const int h = static_cast<int>(out.last_srcrect.h);
-    if (w <= 0 || h <= 0) {
-        return nullptr;
-    }
-
-    SDL_Texture *staging = SDL_CreateTexture(out.renderer, PIXEL_FORMAT, SDL_TEXTUREACCESS_TARGET, w, h);
-    if (!staging) {
-        return nullptr;
-    }
-    SDL_SetTextureBlendMode(out.last_texture, SDL_BLENDMODE_NONE);
-    SDL_Texture *previous = SDL_GetRenderTarget(out.renderer);
-    SDL_Surface *surface = nullptr;
-    if (SDL_SetRenderTarget(out.renderer, staging)) {
-        if (SDL_RenderTexture(out.renderer, out.last_texture, &out.last_srcrect, nullptr)) {
-            surface = SDL_RenderReadPixels(out.renderer, nullptr);
-        }
-        SDL_SetRenderTarget(out.renderer, previous);
-    }
-    SDL_DestroyTexture(staging);
-    return surface;
+    return read_texture(out.renderer, out.last_texture, out.last_srcrect);
 }
 
 // Debug captures always use the primary guest frame, independent of window focus.
@@ -1243,70 +1259,158 @@ void video_system_t::remove_exclusive(video_output_t &out, uint64_t id) {
     remove_layer(out, id);
 }
 
-void video_system_t::unbind_card_layers() {
-    if (card_exclusive_output) {
-        if (card_exclusive_id) {
-            remove_layer(*card_exclusive_output, card_exclusive_id);
-        }
-        if (card_base_id) {
-            remove_layer(*card_exclusive_output, card_base_id);
-        }
-        if (card_overlay_id) {
-            remove_layer(*card_exclusive_output, card_overlay_id);
-        }
-    }
-    card_exclusive_id = 0;
-    card_base_id = 0;
-    card_overlay_id = 0;
-    card_exclusive_output = nullptr;
-}
-
-void video_system_t::bind_card_layers(video_output_t &out) {
-    if (card_exclusive_output == &out && card_exclusive_id != 0) {
+// Move a card's layers to this output. With nullptr, remove them, so the card's
+// picture isn't shown.
+void video_system_t::bind_card_layers(card_picture_t &card, video_output_t *out) {
+    if (card.bound == out) {
         return;
     }
-    unbind_card_layers();
-    if (!card_picture_handler) {
+    if (card.bound) {
+        remove_layer(*card.bound, card.exclusive_id);
+        remove_layer(*card.bound, card.base_id);
+        remove_layer(*card.bound, card.overlay_id);
+        card.exclusive_id = card.base_id = card.overlay_id = 0;
+    }
+    card.bound = out;
+    if (!out) {
         return;
     }
-    card_exclusive_id = add_layer(out, video_layer_mode::exclusive, card_picture_weight,
-        [this](bool force_full_frame) {
-            return card_picture_handler ? card_picture_handler(force_full_frame) : false;
-        });
-    if (card_base_handler) {
-        card_base_id = add_layer(out, video_layer_mode::base, 0,
-            [this](bool force_full_frame) {
-                return card_base_handler ? card_base_handler(force_full_frame) : false;
-            });
+    card.exclusive_id = add_layer(*out, video_layer_mode::exclusive, card.weight, card.handler);
+    if (card.base) {
+        card.base_id = add_layer(*out, video_layer_mode::base, 0, card.base);
     }
     // Mega II overlay for VOC already lives on primary (display.cpp). Bind the
     // card overlay only on the extra window so Separate can key over camera.
-    if (card_overlay_handler && !out.primary) {
-        card_overlay_id = add_layer(out, video_layer_mode::overlay, 0,
-            [this](bool force_full_frame) {
-                return card_overlay_handler ? card_overlay_handler(force_full_frame) : false;
-            });
+    if (card.overlay && !out->primary) {
+        card.overlay_id = add_layer(*out, video_layer_mode::overlay, 0, card.overlay);
     }
-    card_exclusive_output = &out;
 }
 
-void video_system_t::register_card_picture(int weight, const char *window_title, FrameHandler handler,
-        FrameHandler base, FrameHandler overlay) {
-    unbind_card_layers();
-    card_picture_handler = std::move(handler);
-    card_base_handler = std::move(base);
-    card_overlay_handler = std::move(overlay);
-    card_picture_title = window_title && window_title[0] ? window_title : "GSSquared - Card Monitor";
-    card_picture_weight = weight;
-    sync_card_monitor_output();
+uint64_t video_system_t::register_card_picture(int weight, const char *name, FrameHandler handler,
+        FrameHandler base, FrameHandler overlay, bool own_monitor) {
+    auto card = std::make_unique<card_picture_t>();
+    const uint64_t id = card->id = next_layer_id++;
+    card->weight = weight;
+    card->name = name;
+    card->handler = std::move(handler);
+    card->base = std::move(base);
+    card->overlay = std::move(overlay);
+    card->own_monitor = own_monitor;
+    card_pictures.push_back(std::move(card));
+    sync_card_monitor_outputs();
+    return id;
 }
 
-void video_system_t::unregister_card_picture() {
-    unbind_card_layers();
-    card_picture_handler = {};
-    card_base_handler = {};
-    card_overlay_handler = {};
-    sync_card_monitor_output();
+void video_system_t::unregister_card_picture(uint64_t id) {
+    for (auto it = card_pictures.begin(); it != card_pictures.end(); ++it) {
+        card_picture_t &card = **it;
+        if (card.id == id) {
+            bind_card_layers(card, nullptr);
+            remove_output(card.output);
+            card_pictures.erase(it);
+            return;
+        }
+    }
+}
+
+CardMonitorView video_system_t::card_view() const {
+    if (const auto view = SystemSettings::instance().card_monitor()) {
+        return *view;
+    }
+    const bool own_monitor = std::any_of(card_pictures.begin(), card_pictures.end(),
+        [](const auto &card) { return card->own_monitor; });
+    return own_monitor ? CardMonitorView::Separate : CardMonitorView::Primary;
+}
+
+void video_system_t::set_card_view(CardMonitorView view, const std::string &card) {
+    SystemSettings::instance().set_card_monitor(view, card);
+    for (const auto &entry : card_pictures) {
+        entry->closed = false;
+    }
+}
+
+size_t video_system_t::primary_card() const {
+    for (size_t i = 0; i < card_pictures.size(); ++i) {
+        if (card_pictures[i]->name == SystemSettings::instance().card_monitor_card()) {
+            return i;
+        }
+    }
+    return card_pictures.size() - 1;
+}
+
+std::vector<std::string> video_system_t::card_monitor_views() const {
+    std::vector<std::string> views = {"Off"};
+    for (const auto &card : card_pictures) {
+        views.push_back(card_pictures.size() > 1 ? "Primary (" + card->name + ")" : "Primary");
+    }
+    views.push_back("Separate");
+    return views;
+}
+
+int video_system_t::card_monitor_view() const {
+    switch (card_view()) {
+        case CardMonitorView::Off:     return 0;
+        case CardMonitorView::Primary: return 1 + static_cast<int>(primary_card());
+        default:                       return 1 + static_cast<int>(card_pictures.size());
+    }
+}
+
+// Menu/F11 setter. Pictures move at the next frame().
+void video_system_t::set_card_monitor_view(int view) {
+    const auto views = card_monitor_views();
+    if (view < 0 || view >= static_cast<int>(views.size())) {
+        return;
+    }
+    if (view == 0) {
+        set_card_view(CardMonitorView::Off, "");
+    } else if (view <= static_cast<int>(card_pictures.size())) {
+        set_card_view(CardMonitorView::Primary, card_pictures[view - 1]->name);
+    } else {
+        set_card_view(CardMonitorView::Separate, "");
+    }
+    static char buffer[256];
+    snprintf(buffer, sizeof(buffer), "Card Monitor: %s", views[view].c_str());
+    event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, buffer));
+}
+
+bool video_system_t::map_card_mouse(SDL_Event &event) {
+    const bool motion = event.type == SDL_EVENT_MOUSE_MOTION;
+    if (!motion && event.type != SDL_EVENT_MOUSE_BUTTON_DOWN && event.type != SDL_EVENT_MOUSE_BUTTON_UP) {
+        return false;
+    }
+    SDL_Window *source = SDL_GetWindowFromEvent(&event);
+    float &x = motion ? event.motion.x : event.button.x;
+    float &y = motion ? event.motion.y : event.button.y;
+    for (size_t i = 1; i < outputs.size(); ++i) {
+        video_output_t &out = *outputs[i];
+        if (!source || out.window != source || out.content.w <= 0.0f || out.content.h <= 0.0f) {
+            continue;
+        }
+        SDL_FPoint point;
+        SDL_RenderCoordinatesFromWindow(out.renderer, x, y, &point.x, &point.y);
+        if (out.beside) {
+            // Control panel is open and covers the canvas, so it gets the
+            // event.
+            if (osd_control_panel_open) {
+                out.mouse_down = false;
+                continue;
+            }
+            // If a button was pressed on this picture, the guest must see its
+            // release, even if the pointer has left the picture. Otherwise the
+            // button stays down.
+            if (!out.mouse_down && !SDL_PointInRectFloat(&point, &out.content)) {
+                continue;
+            }
+            if (!motion) {
+                out.mouse_down = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            }
+        }
+        SDL_RenderCoordinatesToWindow(renderer,
+            content.x + (point.x - out.content.x) * content.w / out.content.w,
+            content.y + (point.y - out.content.y) * content.h / out.content.h, &x, &y);
+        return true;
+    }
+    return false;
 }
 
 video_output_t *video_system_t::active_compose_output() {
@@ -1319,43 +1423,37 @@ video_output_t *video_system_t::active_compose_output() {
     return nullptr;
 }
 
-void video_system_t::sync_card_monitor_output() {
-    const bool want_separate = SystemSettings::instance().card_monitor_separate()
-        && static_cast<bool>(card_picture_handler);
-    if (want_separate) {
-        if (!card_output) {
+void video_system_t::sync_card_monitor_outputs() {
+    if (card_pictures.empty() || outputs.empty() || !outputs[0]) {
+        return;
+    }
+    const CardMonitorView view = card_view();
+    for (size_t i = 0; i < card_pictures.size(); ++i) {
+        card_picture_t &card = *card_pictures[i];
+        const bool separate = view == CardMonitorView::Separate && !card.closed;
+        if (separate && !card.output) {
             const int nom_w = window_width > 0 ? window_width
                 : (BASE_WIDTH + border_width * 2) * SCALE_X;
             const int nom_h = window_height > 0 ? window_height
                 : (BASE_HEIGHT + border_height * 2) * SCALE_Y;
-            card_output = add_output(card_picture_title.c_str(), nom_w, nom_h, [this]() {
-                SystemSettings::instance().set_card_monitor_separate(false);
-                card_output = nullptr;
-                if (card_picture_handler && !outputs.empty() && outputs[0]) {
-                    bind_card_layers(*outputs[0]);
+            const std::string title = "GSSquared - " + card.name;
+            card.output = add_output(title.c_str(), nom_w, nom_h, [this, &card]() {
+                bind_card_layers(card, nullptr);
+                card.output = nullptr;
+                card.closed = true;
+                if (std::none_of(card_pictures.begin(), card_pictures.end(),
+                        [](const auto &other) { return other->output != nullptr; })) {
+                    set_card_view(CardMonitorView::Primary, card.name);
                 }
             });
         }
-        if (card_output) {
-            bind_card_layers(*card_output);
-        } else if (!outputs.empty() && outputs[0]) {
-            bind_card_layers(*outputs[0]);
-        }
-    } else {
-        if (card_output) {
-            card_output->on_close = {};
-            video_output_t *out = card_output;
-            card_output = nullptr;
-            if (card_picture_handler && !outputs.empty() && outputs[0]) {
-                bind_card_layers(*outputs[0]);
-            } else {
-                unbind_card_layers();
-            }
-            remove_output(out);
-        } else if (card_picture_handler && !outputs.empty() && outputs[0]) {
-            bind_card_layers(*outputs[0]);
+        if (separate) {
+            bind_card_layers(card, card.output ? card.output : outputs[0].get());
         } else {
-            unbind_card_layers();
+            const bool primary = view == CardMonitorView::Primary && i == primary_card();
+            bind_card_layers(card, primary ? outputs[0].get() : nullptr);
+            remove_output(card.output);
+            card.output = nullptr;
         }
     }
 }
@@ -1373,34 +1471,24 @@ SDL_Texture *video_system_t::adopt_texture(video_output_t &out, SDL_Texture *tex
         return nullptr;
     }
 
+    // Mega II's frame is not a streaming texture, so SDL can't lock it. Read it
+    // back; the surface may use another pixel format.
     bool copied = false;
     void *pixels = nullptr;
     int pitch = 0;
-    if (SDL_LockTexture(texture, nullptr, &pixels, &pitch) && pixels) {
-        copied = SDL_UpdateTexture(out.upload_texture, nullptr, pixels, pitch);
-        SDL_UnlockTexture(texture);
+    SDL_Surface *surface = read_texture(renderer, texture, { 0.0f, 0.0f, tw, th });
+    if (surface && SDL_LockTexture(out.upload_texture, nullptr, &pixels, &pitch)) {
+        copied = SDL_ConvertPixels(w, h, surface->format, surface->pixels, surface->pitch,
+            PIXEL_FORMAT, pixels, pitch);
+        SDL_UnlockTexture(out.upload_texture);
     }
-    if (!copied && !outputs.empty() && outputs[0] && outputs[0]->renderer) {
-        SDL_Renderer *src_r = outputs[0]->renderer;
-        SDL_Texture *prev = SDL_GetRenderTarget(src_r);
-        SDL_SetRenderTarget(src_r, texture);
-        SDL_Surface *surf = SDL_RenderReadPixels(src_r, nullptr);
-        SDL_SetRenderTarget(src_r, prev);
-        if (surf) {
-            copied = SDL_UpdateTexture(out.upload_texture, nullptr, surf->pixels, surf->pitch);
-            SDL_DestroySurface(surf);
-        }
-    }
+    SDL_DestroySurface(surface);
     if (!copied) {
         fprintf(stderr, "Failed to import texture for extra output: %s\n", SDL_GetError());
         return nullptr;
     }
 
-    Uint8 r = 255, g = 255, b = 255, a = 255;
-    SDL_GetTextureColorMod(texture, &r, &g, &b);
-    SDL_GetTextureAlphaMod(texture, &a);
-    SDL_SetTextureColorMod(out.upload_texture, r, g, b);
-    SDL_SetTextureAlphaMod(out.upload_texture, a);
+    SDL_SetTextureColorMod(out.upload_texture, 255, 255, 255);
     SDL_SetTextureBlendMode(out.upload_texture, SDL_BLENDMODE_NONE);
     return out.upload_texture;
 }
@@ -1474,13 +1562,16 @@ void video_system_t::compose_output(video_output_t &out, bool force_full_frame) 
     } else {
         SDL_SetRenderTarget(out.renderer, nullptr);
     }
-    SDL_SetRenderDrawColor(out.renderer, 0, 0, 0, 255);
-    SDL_RenderClear(out.renderer);
+    if (!out.beside) { // otherwise the primary has already cleared the canvas
+        SDL_SetRenderDrawColor(out.renderer, 0, 0, 0, 255);
+        SDL_RenderClear(out.renderer);
+    }
 
     composing = &out;
-    // Separate card window is the VOC/Videx monitor. The Apple window stays
-    // Mega II; overlay_active is set later on the extra compose if mixing.
-    if (out.primary && card_output) {
+    // overlay_active applies to the output with the VOC's base layer. Any other
+    // output, such as the Apple window when the VOC has its own, must show Mega
+    // II without the overlay.
+    if (out.bases.empty()) {
         overlay_active = false;
     }
     blending_overlay = false;
@@ -1514,7 +1605,7 @@ void video_system_t::compose_output(video_output_t &out, bool force_full_frame) 
 
 // One video tick: compose+CRT+OSD+present output 0, then the same for extras.
 void video_system_t::frame(bool force_full_frame) {
-    sync_card_monitor_output();
+    sync_card_monitor_outputs();
     update_display(force_full_frame);
 
     // If the CRT post-process shader is active, composite the offscreen scene
@@ -1541,7 +1632,7 @@ void video_system_t::frame(bool force_full_frame) {
 
     for (size_t i = 1; i < outputs.size(); ++i) {
         video_output_t *out = outputs[i].get();
-        if (!out || !out->renderer) continue;
+        if (!out || !out->renderer || out->beside) continue;
         compose_output(*out, force_full_frame);
         if (crt_shader_enabled && out->crt_pass.ok() && out->scene_target) {
             present_output(*out);
@@ -1550,11 +1641,33 @@ void video_system_t::frame(bool force_full_frame) {
     }
 }
 
-// Compose output 0 only (no present).
+// Compose output 0 and the outputs beside it (no present). Pictures side by
+// side have the same size and form a row in the middle of `target`, Apple
+// first. Afterwards `target` is the whole area again, for the menu and the OSD.
 void video_system_t::update_display(bool force_full_frame) {
-    if (!outputs.empty() && outputs[0]) {
-        compose_output(*outputs[0], force_full_frame);
+    if (outputs.empty() || !outputs[0]) {
+        return;
     }
+    const auto cells = 1 + std::count_if(outputs.begin(), outputs.end(),
+        [](const auto &out) { return out->beside; });
+    if (cells == 1) {
+        compose_output(*outputs[0], force_full_frame);
+        return;
+    }
+    const SDL_FRect full = target;
+    SDL_FRect cell = { full.x, 0.0f, full.w / cells, full.h / cells };
+    cell.y = full.y + (full.h - cell.h) / 2.0f;
+    for (const auto &out : outputs) {
+        if (out->primary || out->beside) {
+            out->target = cell;
+            if (out->primary) {
+                target = cell;
+            }
+            compose_output(*out, force_full_frame);
+            cell.x += cell.w;
+        }
+    }
+    outputs[0]->target = target = full;
 }
 
 // Blit this output's scene_target through its own CRT pass. Uniforms come from
