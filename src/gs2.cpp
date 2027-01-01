@@ -129,6 +129,10 @@ void handle_single_event(computer_t *computer, cpu_state *cpu, SDL_Event &event)
     if (computer->debug_window->handle_event(event)) { // ignores event if not for debug window
         return;
     }
+    if (computer->video_system->map_card_mouse(event)) { // mouse event on a card's own output, where the osd is not shown
+        computer->dispatch->dispatch(event);
+        return;
+    }
     if (!osd->event(event)) { // if osd doesn't handle it..
         computer->dispatch->dispatch(event); // they say call "once per frame"
     }

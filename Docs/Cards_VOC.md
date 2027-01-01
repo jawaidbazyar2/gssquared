@@ -39,6 +39,7 @@ Even lines come from `$E12000` (aux); odd lines from `$E02000` (main). Each bank
 
 **Display → Card Monitor** (same menu as Videx):
 
+- **Off:** the Apple window stays the regular IIgs picture, and the VOC picture does not show.
 - **Primary:** VOC picture is the Apple window. 640×400 replaces Mega II; camera overlay keys Mega II over the camera in that window.
 - **Separate:** extra window is the VOC monitor (640×400, or camera + keyed GS video, or pass-through graphics). The Apple window stays the regular IIgs picture. See [Two monitors](Displays.md#two-monitors) to copy either picture.
 

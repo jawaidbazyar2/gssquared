@@ -126,7 +126,8 @@ bool SystemSettings::load() {
     joyport_select_ = 1; // center
     ss_text_mode_ = false;
     voc_input_.clear();
-    card_monitor_separate_ = false;
+    card_monitor_.reset();
+    card_monitor_card_.clear();
     mono_persistence_ = true;
     scaling_sharp_ = false;
     pause_when_minimized_ = false;
@@ -194,7 +195,14 @@ bool SystemSettings::load() {
         if (const auto* display = table["display"].as_table()) {
             ss_text_mode_ = (*display)["ss_text_mode"].value_or(false);
             voc_input_ = (*display)["voc_input"].value_or("");
-            card_monitor_separate_ = (*display)["card_monitor_separate"].value_or(false);
+            const auto view = (*display)["card_monitor"].value_or(std::string());
+            if (view == "off") card_monitor_ = CardMonitorView::Off;
+            else if (view == "primary") card_monitor_ = CardMonitorView::Primary;
+            // Older versions write card_monitor_separate even if the user never
+            // chose, so only true counts as a choice.
+            else if (view == "separate" || (*display)["card_monitor_separate"].value_or(false))
+                card_monitor_ = CardMonitorView::Separate;
+            card_monitor_card_ = (*display)["card_monitor_card"].value_or("");
             mono_persistence_ = (*display)["mono_persistence"].value_or(true);
             if (const auto s = (*display)["scaling"].value<std::string>()) {
                 scaling_sharp_ = (*s == "sharp");
@@ -288,7 +296,13 @@ bool SystemSettings::save() const {
     toml::table display;
     display.insert("ss_text_mode", ss_text_mode_);
     display.insert("voc_input", voc_input_);
-    display.insert("card_monitor_separate", card_monitor_separate_);
+    // Store the view only once the user has chosen one. Until then, the
+    // installed cards decide the default.
+    if (card_monitor_) {
+        display.insert("card_monitor", *card_monitor_ == CardMonitorView::Off ? "off"
+            : *card_monitor_ == CardMonitorView::Primary ? "primary" : "separate");
+        display.insert("card_monitor_card", card_monitor_card_);
+    }
     display.insert("mono_persistence", mono_persistence_);
     display.insert("scaling", scaling_sharp_ ? "sharp" : "smooth");
     table.insert("display", std::move(display));
@@ -418,11 +432,12 @@ void SystemSettings::set_voc_input(const std::string &source) {
     save();
 }
 
-void SystemSettings::set_card_monitor_separate(bool separate) {
-    if (card_monitor_separate_ == separate) {
+void SystemSettings::set_card_monitor(CardMonitorView view, const std::string &card) {
+    if (card_monitor_ == view && card_monitor_card_ == card) {
         return;
     }
-    card_monitor_separate_ = separate;
+    card_monitor_ = view;
+    card_monitor_card_ = card;
     save();
 }
 

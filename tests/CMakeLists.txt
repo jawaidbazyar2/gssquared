@@ -2,6 +2,7 @@
 # iiemmu2test uses the oracle and golden data in the retired iiemmutest directory.
 # speaker needs a standalone computer interface before it can build again.
 add_subdirectory(harnesses/adbtest)
+add_subdirectory(harnesses/cardmonitortest)
 add_subdirectory(harnesses/clipboardtest)
 add_subdirectory(harnesses/cpu816test)
 add_subdirectory(harnesses/cputest)

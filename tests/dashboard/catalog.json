@@ -83,6 +83,7 @@
     "osktest": ["Input", "On-screen keyboard", "internal"],
     "ssgputexttest": ["Video", "Second Sight text", "internal"],
     "vsgtest": ["Video", "Video signal generator", "internal"],
+    "cardmonitortest": ["Video", "Card monitors", "internal"],
     "gs2packtest": ["Application", "Package handling", "internal"],
     "systemconfigtest": ["Application", "System configuration", "internal"],
     "devicememorytest": ["Application", "Card memory in the debugger", "internal"],
