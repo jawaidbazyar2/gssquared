@@ -1,5 +1,6 @@
 #pragma once
 
+#include "debugger/TraceFormatter.hpp"
 #include <vector>
 #include <SDL3/SDL.h>
 //#include <SDL3_ttf/SDL_ttf.h>
@@ -14,7 +15,6 @@
 #include "debugger/MemoryWatch.hpp"
 #include "debugger/BreakpointTable.hpp"
 #include "debugger/Monitor.hpp"
-#include "debugger/disasm.hpp"
 #include "debugger/DebugVideoView.hpp"
 
 #include <cstddef>
@@ -60,12 +60,11 @@ struct debug_window_t {
     Container_t *video_controls_container_ = nullptr;
     MemoryWatch memory_watches;
     DebugVideoViews video_views_;
-    Monitor monitor_;
+    TraceDisplayOptions trace_display_;
+    Monitor monitor_{trace_display_};
     uint32_t stepover_bp = 0;
     bool step_out_active = false;
     
-    Disassembler *disasm = nullptr;
-    Disassembler *step_disasm = nullptr;
     std::vector<std::string> debug_displays;
     
     int panel_visible[DEBUG_PANEL_COUNT] = {0};
@@ -85,7 +84,8 @@ struct debug_window_t {
 
     MMU *mmu = nullptr;
 
-    static constexpr size_t kTraceDisasmLineCount = 10;
+    static constexpr int kTraceDisasmLineCount = 10;
+    int trace_preview_count() const;
     void sync_trace_scrollbar();
     void apply_trace_scroll_position();
     void monitor_layout_metrics(int &base_line, int &buf_area_lines, int &textarea_pos) const;
@@ -105,9 +105,8 @@ struct debug_window_t {
     void resize(int width, int height);
     void separator_line(debug_panel_t pane, int y);
     void draw_text(debug_panel_t pane, int x, int y, const char *text);
-    void draw_trace_line_colored(debug_panel_t pane, int x, int y, const char *line,
-                                 const trace_column_layout &layout, bool show_opbytes,
-                                 bool header);
+    void draw_trace_line(int y, const char *line, const trace_column_layout &layout,
+                         bool irq = false, bool write = false);
     void resize_window();
     void toggle_panel(debug_panel_t panel);
     void render_pane_trace();
@@ -138,6 +137,7 @@ struct debug_window_t {
     void set_mmu(MMU *mmu);
 
 protected:
+    void bind_monitor();
     void execute_command(const std::string& command);
     void step_one();
     void resume();

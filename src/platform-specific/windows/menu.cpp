@@ -564,6 +564,7 @@ static void dispatchCommand(UINT id)
 
     // Edit / File
     case MENU_EDIT_COPY_SCREEN:      mi->editCopyScreen();      return;
+    case MENU_EDIT_COPY_TEXT_SCREEN:      mi->editCopyTextScreen();      return;
     case MENU_EDIT_PASTE_TEXT:       mi->editPasteText();       return;
     case MENU_FILE_SAVE_SCREENSHOT:  mi->fileSaveScreenshot();  return;
     case MENU_FILE_SAVE_COLLECTION:  mi->fileSaveCollection();  return;
@@ -729,6 +730,7 @@ static void setupMenus()
     // ── Edit ────────────────────────────────────────────────────────────────
     HMENU editPopup = CreatePopupMenu();
     AppendMenuW(editPopup, MF_STRING, MENU_EDIT_COPY_SCREEN, L"Copy Screen");
+    AppendMenuW(editPopup, MF_STRING, MENU_EDIT_COPY_TEXT_SCREEN, L"Copy Text Screen");
     AppendMenuW(editPopup, MF_STRING, MENU_EDIT_PASTE_TEXT,  L"Paste Text");
     AppendMenuW(g_menuBar, MF_STRING | MF_POPUP,
                 reinterpret_cast<UINT_PTR>(editPopup), L"Edit");

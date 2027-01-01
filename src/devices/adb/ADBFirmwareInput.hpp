@@ -11,6 +11,9 @@ class ADBFirmwareInput {
     ADBFirmware &firmware;
     std::string paste;
     size_t next = 0;
+    uint64_t paste_countdown = 1;
+    uint32_t key_writes_at_tap = 0;
+    uint64_t pending_lines = 0;
 
     uint8_t language() const {
         // Both ROMs store the configuration byte at MCU RAM $00.
@@ -19,7 +22,7 @@ class ADBFirmwareInput {
 
     bool type(uint8_t byte) {
         switch (byte) {
-            case '\r': case '\n': return keyboard.tap(ADB_RETURN);
+            case '\r': return keyboard.tap(ADB_RETURN);
             case '\t': return keyboard.tap(ADB_TAB);
             case ' ': return keyboard.tap(ADB_SPACE);
             case 0x1b: return keyboard.tap(ADB_ESCAPE);
@@ -68,13 +71,31 @@ public:
     void start_paste(const std::string &text) {
         paste = text;
         next = 0;
+        pending_lines = 0;
+        paste_countdown = 1;
     }
-    void frame() {
-        if (paste.empty() || (firmware.registers().status() & 8) || !keyboard.ready_for_paste()) return;
+    // Space taps at least half a frame apart. Once due, retry each scanline
+    // so a busy ROM doesn't cost another half frame of latency.
+    void paste_scanline(uint64_t ticks_per_frame, uint64_t ticks_per_line) {
+        if (paste.empty() || --paste_countdown != 0) return;
+        paste_countdown = 1;
+        if ((firmware.registers().status() & 8) || !keyboard.ready_for_paste()) return;
+        // The ADB queue drains before the ROM writes KeyGLU. A fast guest
+        // may also clear the latch between polls. Wait for a new write,
+        // bounded in case the ROM filters a key without producing a byte.
+        const auto writes = firmware.registers().key_write_count();
+        if (writes == key_writes_at_tap && pending_lines > 0) {
+            --pending_lines;
+            return;
+        }
         while (next < paste.size()) {
             const uint8_t byte = paste[next++];
-            if (byte == '\r' && next < paste.size() && paste[next] == '\n') ++next;
-            if (type(byte)) break;
+            if (type(byte)) {
+                key_writes_at_tap = writes;
+                paste_countdown = ticks_per_frame / (2 * ticks_per_line);
+                pending_lines = 8 * paste_countdown; // up to four frames after the cooldown
+                break;
+            }
         }
         if (next == paste.size()) paste.clear();
     }

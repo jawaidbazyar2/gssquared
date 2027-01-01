@@ -1,6 +1,7 @@
 #include "devices/adb/ADB_Keyboard.hpp"
 #include "devices/adb/ADB_Mouse.hpp"
 #include "devices/adb/ADBFirmwareInput.hpp"
+#include "util/KeyboardPaste.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -393,10 +394,16 @@ static void host_input(const std::vector<uint8_t> &rom) {
     CHECK(f.load(rom.data(), rom.size(), 0));
     uint64_t t = 2200000 * 16;
     f.sync(t);
+    constexpr int lines = 262;
+    constexpr int ticks = 912;
+    int line = 0;
+    auto scanline = [&] {
+        f.set_vbl(line >= 212, t += ticks);
+        input.paste_scanline(lines * ticks, ticks);
+        line = (line + 1) % lines;
+    };
     auto frame = [&] {
-        input.frame();
-        f.set_vbl(true, t += 45800);
-        f.set_vbl(false, t += 193144);
+        for (int i = 0; i < lines; ++i) scanline();
     };
     auto wait = [&](uint8_t flag) {
         for (int i = 0; i < 90; ++i) {
@@ -435,13 +442,28 @@ static void host_input(const std::vector<uint8_t> &rom) {
     CHECK(f.read(0xc024, t) == 0xfa);
     CHECK(!input.mouse.wire_busy());
 
-    input.start_paste("aA!\r\nb");
+    input.start_paste(normalize_keyboard_paste("aA!\r\nb\n\nc\rd"));
     CHECK(wait(8));
     frame();
     frame();
-    for (auto byte : std::string("aA!\rb")) {
+    for (auto byte : std::string("aA!\rb\r\rc\rd")) {
         CHECK(read_key() == (byte | 0x80));
     }
+    // A prompt reader should receive more than one character per frame.
+    // The delayed reader above must still see every character in order.
+    std::string expected;
+    for (int i = 0; i < 6; ++i) expected += "abc ABC!123\r";
+    input.start_paste(expected);
+    std::string received;
+    for (int i = 0; i < 60 * lines; ++i) {
+        scanline();
+        if (f.read(0xc027, t) & 8) {
+            received += static_cast<char>(f.read(0xc000, t) & 0x7f);
+            f.read(0xc010, t);
+        }
+    }
+    CHECK(received == expected);
+
     keyboard_events::down = SDL_EVENT_USER;
     keyboard_events::up = SDL_EVENT_USER+1;
     keyboard_events::source = 1;
@@ -519,7 +541,6 @@ static void accessibility(const std::vector<uint8_t> &rom) {
     }
     auto frames = [&](int count) {
         while (count--) {
-            input.frame();
             f.set_vbl(true, t += 45800);
             f.set_vbl(false, t += 193144);
         }

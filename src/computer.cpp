@@ -1,3 +1,4 @@
+#include "util/KeyboardPaste.hpp"
 #include <cstring>
 #include <iostream>
 #include <cstdint>
@@ -12,6 +13,9 @@
 #include "debugger/BreakpointTable.hpp"
 #include "util/EventDispatcher.hpp"
 #include "videosystem.hpp"
+#include "display/display.hpp"
+#include "display/text_screen.hpp"
+#include "mmus/mmu_ii.hpp"
 #include "util/mount.hpp"
 #include "platforms.hpp"
 #include "mbus/MessageBus.hpp"
@@ -111,6 +115,13 @@ computer_t::computer_t(NClockII *clock) {
     dispatch = new EventDispatcher(); // has to be very first thing, devices etc are going to immediately register handlers.
     device_frame_dispatcher = new DeviceFrameDispatcher();
 
+    // Handle Shift+Insert after the debugger and OSD, before keyboard devices.
+    dispatch->registerHandler(SDL_EVENT_KEY_DOWN, [this](const SDL_Event &event) {
+        if (event.key.key != SDLK_INSERT || !(event.key.mod & SDL_KMOD_SHIFT)) return false;
+        paste_clipboard();
+        return true;
+    });
+
     audio_system = new AudioSystem(this);
     sound_effect = new SoundEffect(audio_system);
 
@@ -145,7 +156,7 @@ computer_t::computer_t(NClockII *clock) {
         if (key == SDLK_F9) { 
             return true; // eat the keydown
         } else if (key == SDLK_INSERT) {
-            if (event.key.mod & SDL_KMOD_SHIFT) return false; // Shift+Insert is paste (keyboard / KeyGloo)
+            if (event.key.mod & SDL_KMOD_SHIFT) return false; // Leave Shift+Insert to the guest input dispatcher
             if (event.key.repeat == 1) return false; // ignore repeats otherwise it will forget the original speed
             begin_temp_speed_boost();
             return true;
@@ -165,7 +176,7 @@ computer_t::computer_t(NClockII *clock) {
             send_clock_mode_message(speed_new);
             return true; 
         } else if (key == SDLK_INSERT) {
-            if (event.key.mod & SDL_KMOD_SHIFT) return false; // Shift+Insert is paste (keyboard / KeyGloo)
+            if (event.key.mod & SDL_KMOD_SHIFT) return false; // Leave Shift+Insert to the guest input dispatcher
             return end_temp_speed_boost();
         }
         return false;
@@ -236,20 +247,29 @@ computer_t::computer_t(NClockII *clock) {
             case MENU_EDIT_COPY_SCREEN:
                 video_system->copy_screen();
                 return true;
+            case MENU_EDIT_COPY_TEXT_SCREEN: {
+                auto *ds = static_cast<display_state_t *>(cached_display_state);
+                if (!ds || !ds->mmu) return true;
+                const bool uppercase_only = ds->video_scanner_type == Scanner_AppleII;
+                const auto text = text_page::visible_text(ds->mmu->get_memory_base(),
+                                                          ds->mmu->get_memory_size(),
+                                                          ds->ss, uppercase_only);
+                if (text.empty()) {
+                    event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "No text to copy"));
+                } else if (!SDL_SetClipboardText(text.c_str())) {
+                    event_queue->addEvent(new Event(EVENT_SHOW_MESSAGE, 0, "Could not copy text"));
+                }
+                return true;
+            }
             case MENU_FILE_SAVE_SCREENSHOT:
                 video_system->save_screenshot();
                 return true;
             case MENU_FILE_MOUNT_DRIVERS:
                 toggle_mount_drivers();
                 return true;
-            case MENU_EDIT_PASTE_TEXT: {
-                char *text = SDL_GetClipboardText();
-                if (text) {
-                    start_keyboard_paste(std::string(text));
-                    SDL_free(text);
-                }
+            case MENU_EDIT_PASTE_TEXT:
+                paste_clipboard();
                 return true;
-            }
             case MENU_OPEN_DEBUG_WINDOW:
                 debug_window->set_open();
                 return true;
@@ -476,7 +496,15 @@ void computer_t::set_module_state(module_id_t module_id, void *state) {
     module_store[module_id] = state;
 }
 
+void computer_t::paste_clipboard() {
+    if (char *text = SDL_GetClipboardText()) {
+        start_keyboard_paste(text);
+        SDL_free(text);
+    }
+}
+
 bool computer_t::start_keyboard_paste(std::string text) {
+    text = normalize_keyboard_paste(std::move(text));
     auto *kb = static_cast<keyboard_state_t *>(module_store[MODULE_KEYBOARD]);
     if (kb) {
         kb->paste_buffer = std::move(text);

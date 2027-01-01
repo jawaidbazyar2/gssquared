@@ -1,3 +1,4 @@
+#include "debugger/TraceFormatter.hpp"
 #include "debugger/Monitor.hpp"
 #include "debugger/DebugVideoView.hpp"
 
@@ -8,14 +9,15 @@
 #include <iostream>
 #include <sstream>
 
-void Monitor::bind(MMU *mmu, MemoryWatch *watches, BreakpointTable *breakpoints, Disassembler *disasm,
-                   std::vector<std::string> *debug_displays, system_trace_buffer *trace_buffer,
+void Monitor::bind(MMU *mmu, MemoryWatch *watches, BreakpointTable *breakpoints,
+                   std::vector<std::string> *debug_displays, processor_type model,
+                   const system_trace_buffer *trace_buffer,
                    DebugVideoViews *video_views, DebugMemory *device_memory) {
     mmu_ = mmu;
     watches_ = watches;
     breakpoints_ = breakpoints;
-    disasm_ = disasm;
     debug_displays_ = debug_displays;
+    model_ = model;
     trace_ = trace_buffer;
     video_views_ = video_views;
     device_memory_ = device_memory;
@@ -782,6 +784,9 @@ void Monitor::cmd_mx(bool is_m) {
         return;
     }
     flag = is_8;
+    if (!is_8) cursor_.context.emulation = false;
+    if (is_m) cursor_.context.m_8bit = is_8;
+    else cursor_.context.x_8bit = is_8;
     addFormattedOutput("%s = %d", name, flag ? 8 : 16);
 }
 
@@ -808,33 +813,20 @@ void Monitor::cmd_list() {
         list_device();
         return;
     }
-    if (!disasm_) {
-        return;
+    if (!mmu_) return;
+    if (nodes_.size() == 2 && nodes_[1].type == MON_NODE_TYPE_NUMBER) {
+        // An explicit address starts a new listing with the monitor defaults.
+        // A bare L continues the previous walk, including its width changes.
+        cursor_ = {as_address(nodes_[1].val_number), {false, m_8bit_, x_8bit_}, std::nullopt};
     }
-    if (nodes_.size() == 2) {
-        const auto &node1 = nodes_[1];
-        if (node1.type == MON_NODE_TYPE_NUMBER) {
-            disasm_->setAddress(as_address(node1.val_number));
-        }
+    addFormattedOutput("M=%d X=%d", cursor_.context.m_8bit ? 8 : 16,
+                       cursor_.context.x_8bit ? 8 : 16);
+    const TraceFormatter formatter(model_, display_);
+    line_buffer row;
+    const auto records = speculate_memory(*mmu_, model_, cursor_, 30);
+    for (const auto &entry : records) {
+        addOutput(formatter.format_row(entry, RowKind::Speculative, row) + formatter.layout().pc);
     }
-    disasm_->set_mx(m_8bit_, x_8bit_);
-    addFormattedOutput("M=%d X=%d", m_8bit_ ? 8 : 16, x_8bit_ ? 8 : 16);
-    if (trace_) {
-        // Shift columns so PC starts at 0 (monitor has no register columns).
-        const trace_column_layout &src = trace_->get_layout();
-        trace_column_layout mon = src;
-        const int base = src.pc;
-        mon.pc = 0;
-        mon.opbytes = src.opbytes - base;
-        mon.opcode = src.opcode - base;
-        mon.operand = src.operand - base;
-        mon.eaddr = src.eaddr - base;
-        mon.dir = src.dir - base;
-        mon.data = src.data - base;
-        mon.label = src.label - base;
-        disasm_->set_format(mon, trace_->decode_opts.show_opbytes);
-    }
-    addOutput(disasm_->disassemble(30));
 }
 
 void Monitor::cmd_help() {
@@ -948,17 +940,12 @@ void Monitor::cmd_load() {
 }
 
 void Monitor::cmd_sload() {
-    if (trace_ == nullptr) {
-        addOutput("Error: trace buffer not set");
-        return;
-    }
-    const auto &node1 = nodes_[1];
-    if (node1.type != MON_NODE_TYPE_STRING) {
+    if (nodes_.size() < 2 || nodes_[1].type != MON_NODE_TYPE_STRING) {
         addOutput("Error: expected string 'filename' as first argument");
         return;
     }
-    std::string filename = node1.val_string;
-    if (!trace_->load_labels_from_file(filename)) {
+    const auto &filename = nodes_[1].val_string;
+    if (!display_.load_labels_from_file(filename)) {
         addFormattedOutput("Error: could not load symbol table from file: %s", filename.c_str());
         return;
     }
@@ -966,17 +953,17 @@ void Monitor::cmd_sload() {
 }
 
 void Monitor::cmd_slookup() {
-    const auto &node1 = nodes_[1];
-    if (node1.type != MON_NODE_TYPE_NUMBER) {
+    if (nodes_.size() < 2 || nodes_[1].type != MON_NODE_TYPE_NUMBER) {
         addOutput("Error: expected number as first argument");
         return;
     }
-    uint32_t address = as_address(node1.val_number);
-    addFormattedOutput("%s: %s", format_addr(address).c_str(), trace_->get_label(address));
+    uint32_t address = as_address(nodes_[1].val_number);
+    const char *label = display_.get_label(address);
+    addFormattedOutput("%s: %s", format_addr(address).c_str(), label ? label : "(no label)");
 }
 
 void Monitor::cmd_sclear() {
-    trace_->clear_labels();
+    display_.labels.clear();
     addOutput("Cleared symbol table");
 }
 
@@ -995,7 +982,7 @@ void Monitor::cmd_trsave() {
         return;
     }
     const std::string &filename = node1.val_string;
-    if (!trace_->save_to_file(filename)) {
+    if (!save_trace(*trace_, filename)) {
         addFormattedOutput("Error: could not save trace to file: %s", filename.c_str());
         return;
     }

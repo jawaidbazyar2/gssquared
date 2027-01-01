@@ -1030,9 +1030,6 @@ class KeyGloo : public ADBMouseSync
             }
             if (!paste_buffer.empty() && !(key_latch.keycode & 0x80)) {
                 uint8_t key = static_cast<uint8_t>(paste_buffer[0]);
-                if (key == '\n') {
-                    key = '\r';
-                }
                 store_key_to_buffer(key, vars.currmod.value);
                 paste_buffer.erase(0, 1);
             }
